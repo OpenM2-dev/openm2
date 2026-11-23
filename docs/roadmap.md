@@ -67,7 +67,13 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **Local saves on a real Windows install:** the first release with the server, played from the setup's install: a new save, a game, the launcher closed and opened again, the character still there.
 - **An original sample world** in the repo, under `docs/source-policy.md`, "Original content". It needs a rule that lets it through `just no-assets`.
   - The gate: `play` on our own server with only the sample world, and no Metin2 files on the machine.
-- **A WebGPU build.**
+- **Playing in a browser:** the client built for the web (WebGPU through wgpu), the same session, interface and renderer. The core is ready for it: `m2-protocol`, `m2-core`, `m2-formats`, `m2-ui` and `m2-content` do no I/O. The edges are not: TCP with a pinned key, threads and blocking waits, files read from disk, system fonts, and aws-lc-rs, which doesn't build for the browser. In order:
+  - a spike: `view map` in the browser, reading an asset folder over HTTP, to settle wgpu on the web, the shaders, loading without blocking and the build's size;
+  - `m2-client` out of `m2-cli` (`architecture.md`, "Later crates"), with files, the clock, the clipboard and the settings' storage behind small interfaces, so the desktop client works as before;
+  - a web driver for `m2-core` on one thread (the socket's messages and the page's frames step the session), over a WebSocket, and a WebSocket listener in `m2-server` on a certificate the browser trusts: a page can't pin a self-signed key;
+  - sign-in with a provider from a page: the provider in a popup, so the connection and its nonce stay, and a redirect to the page that the server accepts beside `127.0.0.1`;
+  - the player's own client imported in the page, from a folder and keys file they pick, into the browser's own storage, as the launcher imports it on the desktop;
+  - an open font in the web build, since a page sees no system fonts.
 - **Fuzz targets** for the parsers and the protocol, run in Linux CI (nightly and cargo-fuzz).
 - **The chat window:** the taskbar's other button.
 - **Mounts in the interface:**
@@ -82,6 +88,12 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **The launcher on a real channel on Windows:** an update to a new version, and a manifest edited by hand refused. The first release with its own channel is the first that can show it: the one after it updates from it.
 
 ## Open questions
+- **Playing in a browser** ("Next"):
+  - WebSocket or WebTransport: WebTransport takes a self-signed certificate only by its hash, and only one valid for 14 days at most;
+  - WebGPU only, or WebGL2 too for browsers without it;
+  - which open font, since openm2 ships none today (`architecture.md`, "Design choices");
+  - device-key sign-in, which binds to the TLS exporter, and a page can't read it;
+  - how long the import takes in a page, and how much storage browsers grant.
 - **Run speeds with a weapon:** walks are timed with the race's run speed without a weapon, on the server and in the client alike. A character holding a weapon runs with that weapon's motion, so its feet may slide a little. Timing by the weapon would need the import to take each weapon kind's run speed, and the server to send it when the weapon changes.
 - **Clocks drifting apart:** the client sets its estimate of the server's clock once, from GameTime. The server makes up for moves up to 500 ms old. Over a long session, clocks drifting apart by more than that could get paths refused at their corners. A GameTime now and then would fix it.
 - **Monsters that cannot reach a player:** an aggressive monster with no path to a player searches for one again about every tick while the player stays in sight. Remembering whom it could not reach would spare the searches.
