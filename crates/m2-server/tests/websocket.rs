@@ -3,7 +3,10 @@
 //! would, without TLS on the loopback address and with TLS; and what it
 //! refuses: other paths, pages and subprotocols, text, frames and messages
 //! over the limits, too many messages, a device's key, an upgrade that
-//! never comes, and no TLS off the loopback address.
+//! never comes, and no TLS off the loopback address. Behind proxies: the
+//! limits by the address they forward, an upgrade refused when they
+//! forward none, other clients closed, and the header not read when no
+//! proxies are named.
 
 mod support;
 
@@ -55,6 +58,7 @@ fn server_with(tls: WebSocketTls, change: impl FnOnce(ServerConfig) -> ServerCon
             port: 0,
             origins: vec![PAGE.to_owned()],
             tls,
+            proxies: Vec::new(),
         }),
         ..Harness::config()
     };
@@ -73,6 +77,8 @@ struct Ask<'a> {
     protocol: Option<&'a str>,
     /// TLS, pinning this key; none for plain.
     pin: Option<KeyPin>,
+    /// The lines of X-Forwarded-For it sends, as a proxy would.
+    forwarded: &'a [&'a str],
 }
 
 impl Ask<'_> {
@@ -83,6 +89,7 @@ impl Ask<'_> {
             origin: Some(PAGE),
             protocol: Some(websocket::PROTOCOL),
             pin,
+            forwarded: &[],
         }
     }
 }
@@ -122,6 +129,9 @@ impl Page {
                 "sec-websocket-protocol",
                 HeaderValue::from_str(protocol).unwrap(),
             );
+        }
+        for line in ask.forwarded {
+            headers.append("x-forwarded-for", HeaderValue::from_str(line).unwrap());
         }
         let (socket, response) = tokio_tungstenite::client_async(request, io).await?;
         assert_eq!(
@@ -361,6 +371,7 @@ fn upgrades_are_refused_for_other_paths_pages_and_subprotocols() {
                 origin,
                 protocol,
                 pin: None,
+                forwarded: &[],
             };
             match Page::open(&harness, ask).await {
                 Err(tungstenite::Error::Http(response)) => {
@@ -510,6 +521,7 @@ fn no_tls_only_on_a_loopback_address() {
             port: 0,
             origins: vec![PAGE.to_owned()],
             tls: WebSocketTls::Plain,
+            proxies: Vec::new(),
         }),
         ..Harness::config()
     };
@@ -530,6 +542,7 @@ fn origins_are_written_as_browsers_send_them() {
                 port: 0,
                 origins: origins.iter().map(|o| (*o).to_owned()).collect(),
                 tls: WebSocketTls::Plain,
+                proxies: Vec::new(),
             }),
             ..Harness::config()
         };
@@ -565,4 +578,138 @@ fn origins_are_written_as_browsers_send_them() {
         };
     }
     start(&["http://127.0.0.1:8080", PAGE]).unwrap();
+}
+
+/// A server behind a proxy, `proxies`, that lets one connection in from an
+/// address.
+fn behind(proxies: &[&str]) -> Harness {
+    let proxies: Vec<String> = proxies.iter().map(|p| (*p).to_owned()).collect();
+    server_with(WebSocketTls::Plain, |mut config| {
+        config.websocket.as_mut().unwrap().proxies = proxies;
+        config.core.max_per_address = 1;
+        config
+    })
+}
+
+/// A page's connection through a proxy on 127.0.0.1, which forwards
+/// `forwarded`.
+async fn through(harness: &Harness, forwarded: &[&str]) -> Result<Page, tungstenite::Error> {
+    let ask = Ask {
+        forwarded,
+        ..Ask::page(AUTH_PATH, None)
+    };
+    Page::open(harness, ask).await
+}
+
+/// The Refused the server sends a connection it lets in no further.
+async fn refused(page: &mut Page) -> u8 {
+    let ServerMessage::Refused(refused) = page.receive().await else {
+        panic!("not refused");
+    };
+    refused.reason
+}
+
+#[test]
+fn behind_a_proxy_the_limits_hold_for_each_players_address() {
+    let harness = behind(&["127.0.0.1", "10.0.0.0/8"]);
+    harness.runtime.block_on(async {
+        let mut first = through(&harness, &["198.51.100.7"]).await.unwrap();
+        first.hello().await;
+        // The same player, whatever it writes to the left, and through
+        // another proxy in front of this one.
+        for forwarded in [
+            &["198.51.100.7"][..],
+            &["203.0.113.9, 198.51.100.7"],
+            &["198.51.100.7, 10.1.2.3"],
+            &["198.51.100.7", "10.1.2.3"],
+        ] {
+            let mut again = through(&harness, forwarded).await.unwrap();
+            assert_eq!(refused(&mut again).await, 3, "{forwarded:?}");
+        }
+        // Another player.
+        let mut other = through(&harness, &["198.51.100.8"]).await.unwrap();
+        other.hello().await;
+        drop(first);
+    });
+}
+
+#[test]
+fn without_proxies_the_forwarded_address_is_not_read() {
+    let harness = server_with(WebSocketTls::Plain, |mut config| {
+        config.core.max_per_address = 1;
+        config
+    });
+    harness.runtime.block_on(async {
+        let mut first = through(&harness, &["198.51.100.7"]).await.unwrap();
+        first.hello().await;
+        // Both come from 127.0.0.1.
+        let mut second = through(&harness, &["198.51.100.8"]).await.unwrap();
+        assert_eq!(refused(&mut second).await, 3);
+        drop(first);
+    });
+}
+
+#[test]
+fn a_proxy_must_forward_the_players_address() {
+    let harness = behind(&["127.0.0.1"]);
+    harness.runtime.block_on(async {
+        for forwarded in [
+            &[][..],
+            &[""],
+            &["unknown"],
+            &["198.51.100.7, unknown"],
+            &["proxy.example.org"],
+        ] {
+            match through(&harness, forwarded).await {
+                Err(tungstenite::Error::Http(response)) => {
+                    assert_eq!(response.status().as_u16(), 400, "{forwarded:?}");
+                }
+                Err(error) => panic!("{forwarded:?}: {error}"),
+                Ok(_) => panic!("{forwarded:?}: upgraded"),
+            }
+        }
+    });
+}
+
+#[test]
+fn only_the_proxies_may_connect() {
+    let harness = behind(&["10.0.0.0/8"]);
+    harness.runtime.block_on(async {
+        // 127.0.0.1 is no proxy: closed before its upgrade.
+        match through(&harness, &["198.51.100.7"]).await {
+            Err(tungstenite::Error::Http(response)) => panic!("answered {}", response.status()),
+            Err(_) => {}
+            Ok(_) => panic!("upgraded"),
+        }
+    });
+}
+
+#[test]
+fn proxies_are_written_one_way() {
+    let harness = Harness::new();
+    let start = |proxy: &str| {
+        let config = ServerConfig {
+            websocket: Some(WebSocketConfig {
+                port: 0,
+                origins: vec![PAGE.to_owned()],
+                tls: WebSocketTls::Plain,
+                proxies: vec![proxy.to_owned()],
+            }),
+            ..Harness::config()
+        };
+        harness
+            .runtime
+            .block_on(m2_server::start(config, harness.memory()))
+    };
+    match start("10.0.0.1/8") {
+        Err(StartError::WebSocket(WebSocketError::ProxyForm { should, .. })) => {
+            assert_eq!(should, "10.0.0.0/8");
+        }
+        other => panic!("{other:?}"),
+    }
+    let Err(StartError::WebSocket(WebSocketError::NotAProxy(_))) = start("proxy.example.org")
+    else {
+        panic!("a name taken");
+    };
+    start("127.0.0.1").unwrap();
 }

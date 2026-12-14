@@ -184,8 +184,9 @@ struct WebSocketArgs {
     /// That certificate's private key (PEM); with --websocket-cert.
     #[arg(long, env = "OPENM2_WEBSOCKET_KEY", value_name = "FILE")]
     websocket_key: Option<PathBuf>,
-    /// No TLS on the WebSocket listener, for a page on the same machine:
-    /// only with --listen on a loopback address.
+    /// No TLS on the WebSocket listener: for a page on the same machine,
+    /// with --listen on a loopback address; or behind --websocket-proxies,
+    /// which end TLS for it.
     #[arg(
         long,
         env = "OPENM2_WEBSOCKET_PLAIN",
@@ -195,6 +196,18 @@ struct WebSocketArgs {
         default_value = "false"
     )]
     websocket_plain: bool,
+    /// The proxies in front of the WebSocket listener that end TLS for it
+    /// (docs/server.md, "Behind a proxy"), each an address (`203.0.113.7`)
+    /// or a range (`10.0.0.0/8`), separated by commas. Only they may
+    /// connect, and the player's address is read from their
+    /// X-Forwarded-For.
+    #[arg(
+        long,
+        env = "OPENM2_WEBSOCKET_PROXIES",
+        value_name = "ADDRESSES",
+        value_delimiter = ','
+    )]
+    websocket_proxies: Vec<String>,
 }
 
 impl WebSocketArgs {
@@ -208,8 +221,19 @@ impl WebSocketArgs {
             .filter(|origin| !origin.is_empty())
             .cloned()
             .collect();
+        let proxies: Vec<String> = self
+            .websocket_proxies
+            .iter()
+            .filter(|proxy| !proxy.is_empty())
+            .cloned()
+            .collect();
         let Some(port) = self.websocket_port else {
-            if !origins.is_empty() || cert.is_some() || key.is_some() || self.websocket_plain {
+            if !origins.is_empty()
+                || !proxies.is_empty()
+                || cert.is_some()
+                || key.is_some()
+                || self.websocket_plain
+            {
                 bail!(
                     "the WebSocket listener's settings need --websocket-port (OPENM2_WEBSOCKET_PORT)"
                 );
@@ -236,7 +260,12 @@ impl WebSocketArgs {
             (None, None, true) => WebSocketTls::Plain,
             (None, None, false) => WebSocketTls::Server,
         };
-        Ok(Some(WebSocketConfig { port, origins, tls }))
+        Ok(Some(WebSocketConfig {
+            port,
+            origins,
+            tls,
+            proxies,
+        }))
     }
 }
 

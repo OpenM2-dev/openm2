@@ -10,6 +10,11 @@
 //! messages, read by the same [`Reader`] and written a batch to a message.
 //! A device's key cannot sign in on it: a browser cannot see the TLS
 //! channel binding the key would sign.
+//!
+//! Behind proxies that end TLS for it ([`proxy`]), only they may connect,
+//! and the player's address is the one they forward.
+
+mod proxy;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -38,6 +43,8 @@ use crate::tls::Identity;
 
 /// What a WebSocket's reader takes in at a time, in bytes.
 const READ_BUFFER: usize = 8 * 1024;
+/// The header in which proxies forward the address that connected to them.
+const X_FORWARDED_FOR: &str = "x-forwarded-for";
 
 /// A WebSocket listener (`docs/server.md`, "WebSocket").
 #[derive(Debug, Clone)]
@@ -49,6 +56,12 @@ pub struct WebSocketConfig {
     pub origins: Vec<String>,
     /// Its TLS.
     pub tls: WebSocketTls,
+    /// The proxies in front of it that end TLS for it, each an address
+    /// (`203.0.113.7`) or a range (`10.0.0.0/8`); none when clients
+    /// connect to it themselves. When named, only they may connect, and
+    /// the player's address is read from their `X-Forwarded-For`
+    /// (`docs/server.md`, "Behind a proxy").
+    pub proxies: Vec<String>,
 }
 
 /// The WebSocket listener's TLS.
@@ -60,8 +73,8 @@ pub enum WebSocketTls {
     /// A certificate of its own, from an authority, while the two ports
     /// keep the server's (a self-signed one that desktop clients pin).
     Own(Identity),
-    /// None, only on a loopback address: a page on the same machine, while
-    /// developing.
+    /// None: on a loopback address, a page on the same machine while
+    /// developing; or behind proxies that end TLS for it.
     Plain,
 }
 
@@ -84,9 +97,23 @@ pub enum WebSocketError {
         /// As browsers send it.
         should: String,
     },
-    /// No TLS, off a loopback address.
-    #[error("no TLS only on a loopback address, not {0}: a browser on another machine needs TLS")]
+    /// No TLS, off a loopback address and with no proxy to end it.
+    #[error(
+        "no TLS only on a loopback address or behind proxies that end it, not {0}: a browser on another machine needs TLS"
+    )]
     PlainNotLoopback(IpAddr),
+    /// A proxy is neither an address nor a range.
+    #[error("{0:?} is not a proxy: an address (203.0.113.7) or a range (10.0.0.0/8)")]
+    NotAProxy(String),
+    /// A proxy is written another way than the server writes it.
+    #[error("write the proxy {given:?} as {should:?}")]
+    ProxyForm {
+        /// As given.
+        given: String,
+        /// As the server writes it: the range's first address, lowercase
+        /// and short, with no `/32` or `/128` for one address.
+        should: String,
+    },
 }
 
 impl WebSocketConfig {
@@ -131,8 +158,21 @@ pub(super) struct Upgrade {
     tls: Option<TlsAcceptor>,
     /// The pages that may connect.
     origins: BTreeSet<String>,
-    /// How its TLS is described in the log.
+    /// The proxies in front of it; none when clients connect themselves.
+    proxies: proxy::Proxies,
+    /// How its TLS (and its proxies) are described in the log.
     described: String,
+}
+
+/// What an upgrade's request asked for, once checked.
+struct Checked {
+    /// The server it asked for.
+    listener: Listener,
+    /// The page it came from (its `Origin`).
+    page: String,
+    /// The player's address: the connection's own, or the one its proxy
+    /// forwards.
+    player: IpAddr,
 }
 
 /// Why a WebSocket connection never reached the core.
@@ -175,7 +215,8 @@ impl Upgrade {
         identity: &Identity,
     ) -> Result<Self, WebSocketError> {
         let origins = config.origins()?;
-        let (tls, described) = match &config.tls {
+        let proxies = proxy::Proxies::new(&config.proxies)?;
+        let (tls, mut described) = match &config.tls {
             WebSocketTls::Server => (
                 Some(identity.websocket_config()),
                 format!("TLS 1.3 with the server's key {}", identity.pin()),
@@ -184,24 +225,42 @@ impl Upgrade {
                 Some(own.websocket_config()),
                 format!("TLS 1.3 with its own key {}", own.pin()),
             ),
-            WebSocketTls::Plain if listen.is_loopback() => (None, "no TLS".to_owned()),
+            WebSocketTls::Plain if listen.is_loopback() || !proxies.is_empty() => {
+                (None, "no TLS".to_owned())
+            }
             WebSocketTls::Plain => return Err(WebSocketError::PlainNotLoopback(listen)),
         };
+        if !proxies.is_empty() {
+            described.push_str(&format!(", behind the proxies {}", proxies.describe()));
+        }
         Ok(Self {
             tls: tls.map(TlsAcceptor::from),
             origins,
+            proxies,
             described,
         })
     }
 
-    /// Its TLS, for the log.
+    /// Its TLS and its proxies, for the log.
     pub(super) fn describe(&self) -> &str {
         &self.described
     }
 
+    /// True when `peer` may connect: anyone, or only the proxies when
+    /// there are some.
+    pub(super) fn admits(&self, peer: IpAddr) -> bool {
+        self.proxies.is_empty() || self.proxies.contains(peer)
+    }
+
+    /// True when `peer` is one of the proxies, which carries many players'
+    /// connections.
+    pub(super) fn is_proxy(&self, peer: IpAddr) -> bool {
+        self.proxies.contains(peer)
+    }
+
     /// Runs a connection's TLS handshake and its upgrade: the WebSocket,
-    /// the server it asked for and the page it came from.
-    async fn accept(&self, stream: TcpStream) -> Result<(Socket, Listener, String), Refusal> {
+    /// and what its request asked for.
+    async fn accept(&self, stream: TcpStream, peer: IpAddr) -> Result<(Socket, Checked), Refusal> {
         let io: Box<dyn Io> = match &self.tls {
             Some(acceptor) => Box::new(acceptor.accept(stream).await.map_err(Refusal::Tls)?),
             None => Box::new(stream),
@@ -211,9 +270,9 @@ impl Upgrade {
             clippy::result_large_err,
             reason = "tungstenite's callback answers with its ErrorResponse"
         )]
-        let check = |request: &Request, mut response: Response| match self.check(request) {
-            Ok(upgrade) => {
-                answer = Some(Ok(upgrade));
+        let check = |request: &Request, mut response: Response| match self.check(request, peer) {
+            Ok(checked) => {
+                answer = Some(Ok(checked));
                 response
                     .headers_mut()
                     .insert(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL));
@@ -236,17 +295,21 @@ impl Upgrade {
         match (upgraded, answer) {
             (_, Some(Err(why))) => Err(Refusal::Refused(why)),
             (Err(error), _) => Err(Refusal::Failed(error)),
-            (Ok(socket), Some(Ok((listener, page)))) => Ok((socket, listener, page)),
+            (Ok(socket), Some(Ok(checked))) => Ok((socket, checked)),
             // An upgrade goes through the check.
             (Ok(_), None) => Err(Refusal::Refused("no request")),
         }
     }
 
-    /// Checks an upgrade's request: the path names the server, the page is
-    /// one that may connect, and the client speaks [`PROTOCOL`]. Returns the
-    /// server and the page (its `Origin`); refused with an HTTP status, and
-    /// why.
-    fn check(&self, request: &Request) -> Result<(Listener, String), (StatusCode, &'static str)> {
+    /// Checks an upgrade's request from `peer`: the path names the server,
+    /// the page is one that may connect, the client speaks [`PROTOCOL`],
+    /// and a proxy forwards the player's address. Refused with an HTTP
+    /// status, and why.
+    fn check(
+        &self,
+        request: &Request,
+        peer: IpAddr,
+    ) -> Result<Checked, (StatusCode, &'static str)> {
         let listener = match (request.uri().path(), request.uri().query()) {
             (AUTH_PATH, None) => Listener::Auth,
             (GAME_PATH, None) => Listener::Game,
@@ -268,7 +331,26 @@ impl Upgrade {
         if !speaks {
             return Err((StatusCode::BAD_REQUEST, "it does not speak openm2.1"));
         }
-        Ok((listener, page.to_owned()))
+        // Read only from a proxy: anyone else could write it.
+        let forwarded: Vec<&str> = if self.proxies.contains(peer) {
+            request
+                .headers()
+                .get_all(X_FORWARDED_FOR)
+                .iter()
+                .map(|line| line.to_str().unwrap_or("?"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let player = self
+            .proxies
+            .player(peer, &forwarded)
+            .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
+        Ok(Checked {
+            listener,
+            page: page.to_owned(),
+            player,
+        })
     }
 }
 
@@ -284,9 +366,10 @@ pub(super) async fn handshake(
     inputs: mpsc::Sender<Message>,
 ) {
     let _ = stream.set_nodelay(true);
-    let result = tokio::time::timeout(edge.handshake_timeout, upgrade.accept(stream)).await;
+    let result =
+        tokio::time::timeout(edge.handshake_timeout, upgrade.accept(stream, peer.ip())).await;
     drop(slot);
-    let (socket, listener, page) = match result {
+    let (socket, checked) = match result {
         Ok(Ok(upgraded)) => upgraded,
         Ok(Err(refusal)) => {
             edge.metrics.upgrade(refusal.result());
@@ -300,12 +383,15 @@ pub(super) async fn handshake(
         }
     };
     edge.metrics.upgrade("ok");
+    if checked.player != peer.ip().to_canonical() {
+        tracing::debug!(target: "m2_server", "websocket: {peer}: forwarded for {}", checked.player);
+    }
     let conn = ConnId(edge.numbers.fetch_add(1, Ordering::Relaxed) + 1);
     let message = Message::Accepted {
         conn,
-        listener,
-        peer: peer.ip(),
-        page: Some(page),
+        listener: checked.listener,
+        peer: checked.player,
+        page: Some(checked.page),
         link: Link::WebSocket(Box::new(socket)),
         binding: None,
     };
@@ -379,4 +465,41 @@ pub(super) async fn write_loop(
         }
     }
     let _ = write.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    fn config(tls: WebSocketTls, proxies: &[&str]) -> WebSocketConfig {
+        WebSocketConfig {
+            port: 0,
+            origins: vec!["https://play.example.org".to_owned()],
+            tls,
+            proxies: proxies.iter().map(|p| (*p).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn no_tls_off_a_loopback_address_only_behind_proxies() {
+        let identity = Identity::self_signed().unwrap();
+        let everywhere = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+        let plain = config(WebSocketTls::Plain, &[]);
+        let Err(WebSocketError::PlainNotLoopback(_)) = Upgrade::new(&plain, everywhere, &identity)
+        else {
+            panic!("no TLS on every address");
+        };
+        let behind = config(WebSocketTls::Plain, &["10.0.0.0/8"]);
+        let upgrade = Upgrade::new(&behind, everywhere, &identity).unwrap();
+        assert_eq!(upgrade.describe(), "no TLS, behind the proxies 10.0.0.0/8");
+        assert!(upgrade.admits("10.1.2.3".parse().unwrap()));
+        assert!(upgrade.is_proxy("::ffff:10.1.2.3".parse().unwrap()));
+        assert!(!upgrade.admits("198.51.100.7".parse().unwrap()));
+        let direct =
+            Upgrade::new(&config(WebSocketTls::Server, &[]), everywhere, &identity).unwrap();
+        assert!(direct.admits("198.51.100.7".parse().unwrap()));
+        assert!(!direct.is_proxy("198.51.100.7".parse().unwrap()));
+    }
 }

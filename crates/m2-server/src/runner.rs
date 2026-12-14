@@ -66,7 +66,9 @@ const MAX_MESSAGES_PER_SECOND: u32 = 100;
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// TLS handshakes under way at most, and from one address: a client that
 /// opens connections and never finishes their handshakes holds a few, not
-/// all. Past them a new connection is closed at once.
+/// all. Past them a new connection is closed at once. A WebSocket's proxy
+/// counts in the first only: it carries many players, and passes on only
+/// requests it has whole.
 const MAX_HANDSHAKES: usize = 256;
 const MAX_HANDSHAKES_PER_ADDRESS: usize = 16;
 
@@ -188,7 +190,7 @@ pub enum StartError {
     #[error(transparent)]
     Tls(#[from] TlsError),
     /// The WebSocket listener's settings do not hold.
-    #[error("the WebSocket listener: {0}")]
+    #[error("the WebSocket listener")]
     WebSocket(#[from] WebSocketError),
 }
 
@@ -311,20 +313,24 @@ struct Handshakes(Mutex<(usize, BTreeMap<IpAddr, usize>)>);
 /// One handshake under way; counted until dropped.
 struct Slot {
     handshakes: Arc<Handshakes>,
-    peer: IpAddr,
+    /// Its address, when counted by address.
+    peer: Option<IpAddr>,
 }
 
 impl Handshakes {
-    /// A slot for a handshake with `peer`, unless too many are under way.
-    fn enter(self: &Arc<Self>, peer: IpAddr) -> Option<Slot> {
+    /// A slot for a handshake, unless too many are under way: in all, and
+    /// from `peer` when it is counted by address (not a proxy's).
+    fn enter(self: &Arc<Self>, peer: Option<IpAddr>) -> Option<Slot> {
         let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (total, by_address) = &mut *guard;
-        let here = by_address.get(&peer).copied().unwrap_or(0);
+        let here = peer.map_or(0, |peer| by_address.get(&peer).copied().unwrap_or(0));
         if *total >= MAX_HANDSHAKES || here >= MAX_HANDSHAKES_PER_ADDRESS {
             return None;
         }
         *total += 1;
-        by_address.insert(peer, here + 1);
+        if let Some(peer) = peer {
+            by_address.insert(peer, here + 1);
+        }
         Some(Slot {
             handshakes: self.clone(),
             peer,
@@ -341,12 +347,15 @@ impl Drop for Slot {
             .unwrap_or_else(PoisonError::into_inner);
         let (total, by_address) = &mut *guard;
         *total = total.saturating_sub(1);
-        match by_address.get(&self.peer).copied() {
+        let Some(peer) = self.peer else {
+            return;
+        };
+        match by_address.get(&peer).copied() {
             Some(count) if count > 1 => {
-                by_address.insert(self.peer, count - 1);
+                by_address.insert(peer, count - 1);
             }
             _ => {
-                by_address.remove(&self.peer);
+                by_address.remove(&peer);
             }
         }
     }
@@ -357,6 +366,8 @@ enum Message {
     Accepted {
         conn: ConnId,
         listener: Listener,
+        /// The client's address: the connection's own, or the one a
+        /// WebSocket's proxy forwards.
         peer: IpAddr,
         /// The page a WebSocket came from (its `Origin`); none on openm2's
         /// ports.
@@ -469,7 +480,18 @@ async fn accept(listener: TcpListener, door: Door, edge: Edge, inputs: mpsc::Sen
                 continue;
             }
         };
-        let Some(slot) = edge.handshakes.enter(peer.ip()) else {
+        // An IPv4 address on an IPv6 listener counts as itself.
+        let address = peer.ip().to_canonical();
+        let counted = match &door {
+            Door::Openm2(_) => Some(address),
+            Door::WebSocket(upgrade) if !upgrade.admits(address) => {
+                edge.metrics.upgrade("refused");
+                tracing::debug!(target: "m2_server", "{door}: closed {peer}: not one of its proxies");
+                continue;
+            }
+            Door::WebSocket(upgrade) => (!upgrade.is_proxy(address)).then_some(address),
+        };
+        let Some(slot) = edge.handshakes.enter(counted) else {
             match door {
                 Door::Openm2(_) => edge.metrics.handshake("busy"),
                 Door::WebSocket(_) => edge.metrics.upgrade("busy"),
@@ -541,7 +563,7 @@ async fn handshake(
     let message = Message::Accepted {
         conn,
         listener: kind,
-        peer: peer.ip(),
+        peer: peer.ip().to_canonical(),
         page: None,
         link: Link::Tls(Box::new(stream)),
         binding,

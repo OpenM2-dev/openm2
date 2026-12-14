@@ -164,6 +164,7 @@ fn server(runtime: &Runtime) -> Running {
             port: 0,
             origins: vec![PAGE.to_owned()],
             tls: WebSocketTls::Plain,
+            proxies: Vec::new(),
         }),
         ..ServerConfig::default()
     };

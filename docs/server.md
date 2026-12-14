@@ -198,14 +198,42 @@ For clients in a browser the server can listen on one more port: a WebSocket to 
 - **The certificate:** a browser takes only one from an authority it trusts, for the name the page connects to. A pin is no use to it.
   - By default the WebSocket uses the server's own certificate ([TLS](#tls)), which is right when that one is yours (`--tls-cert`).
   - `--websocket-cert` and `--websocket-key` (`OPENM2_WEBSOCKET_CERT`, `OPENM2_WEBSOCKET_KEY`) give it one of its own, PEM files as for `--tls-cert`. The two ports keep the server's, a self-signed key desktop clients pin. Restart the server when you renew it.
-  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop: `just web`'s `?server=ws://127.0.0.1:PORT`, with `--websocket-origins http://127.0.0.1:8080`, asks the server how to sign in and signs in with its providers (registered with the page's redirect, `http://127.0.0.1:8080/signin.html`, below). It works only with `--listen` on a loopback address: the server refuses to start otherwise.
+  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop: `just web`'s `?server=ws://127.0.0.1:PORT`, with `--websocket-origins http://127.0.0.1:8080`, asks the server how to sign in and signs in with its providers (registered with the page's redirect, `http://127.0.0.1:8080/signin.html`, below). It works only with `--listen` on a loopback address, or behind proxies that end TLS ([Behind a proxy](#behind-a-proxy)): the server refuses to start otherwise.
 - **The same rules as the two ports:**
   - the TLS handshake and the upgrade within 10 s, among the same handshakes under way;
   - then the same limits ([`specs/server/session.md`](specs/server/session.md), "Connections"), with WebSocket messages counting against the 100 a second too;
   - refused upgrades and failed handshakes logged at debug and counted in `openm2.websocket.upgrades`.
 - **No devices' keys:** a page can't read the TLS channel binding a device's key signs, so players in a browser sign in with a provider.
 - **A provider's sign-in from a page** opens in a window of the page's own and comes back to the page's `/signin.html` (`<origin>/signin.html`, for each origin you list). Register that redirect at each provider too ([Sign-in with a provider](#sign-in-with-a-provider)); the server takes it only on a connection from that page, and the loopback one only on the two ports.
-- **Not behind a proxy that ends TLS** (Cloudflare, nginx, a cloud's HTTPS ingress) yet: every player would come from the proxy's address, and the limits per address would hold them all at once. For now the server ends TLS itself.
+
+### Behind a proxy
+A proxy that ends TLS (Cloudflare, nginx, a cloud's HTTPS ingress) can stand in front of the WebSocket, with a certificate browsers trust. Name it, or every player comes from its address and the limits per address hold them all at once:
+- **`--websocket-proxies`** (`OPENM2_WEBSOCKET_PROXIES`): the proxies' addresses as the server sees them, separated by commas, each an address (`203.0.113.7`) or a range (`10.0.0.0/8`, `2400:cb00::/32`). The server refuses to start with one written another way (`10.0.0.1/8`), and says how to write it.
+- **Only they may connect** to the WebSocket's port. Any other address is closed at once, logged at debug and counted as `refused` in `openm2.websocket.upgrades`: a player who reached the port past the proxy would get around it.
+- **The player's address** comes from `X-Forwarded-For`, which each proxy adds the address that connected to it to:
+  - the server reads it from the right, skips the entries that are proxies, and takes the first that isn't one. Entries to its left came from the player, who can write anything there, so they are ignored;
+  - several `X-Forwarded-For` lines are one list, in order. An entry may carry a port (`203.0.113.7:51234`, `[2001:db8::7]:51234`);
+  - an upgrade from a proxy with no `X-Forwarded-For`, or with something other than an address where the player's should be, is refused with 400;
+  - without `--websocket-proxies` the header is never read.
+- **The limits** per address ([`specs/server/session.md`](specs/server/session.md), "Connections") then hold for each player. The proxies count against the 256 handshakes under way, not against the 16 from one address: each carries many players, and passes on only requests it has whole.
+- **From the proxy to the server:**
+  - `--websocket-plain` turns TLS off on any address once proxies are named: they have ended it. Keep that hop on a network of yours;
+  - or keep TLS on it, with the server's certificate or `--websocket-cert`, one the proxy trusts.
+- **The proxy** passes the path (`/auth`, `/game`), the `Origin` and the subprotocol on as they are, and the WebSocket's upgrade. The game server pings every 5 s, as the auth server does while a player signs in at a provider, so a proxy's idle timeout (nginx's is 60 s) doesn't close a quiet connection.
+- **Some proxies:**
+  - Cloudflare: name all its published ranges, IPv4 and IPv6 ([cloudflare.com/ips](https://www.cloudflare.com/ips/)), and check them now and then;
+  - a cloud's HTTPS ingress: name the range its requests come from, often its environment's own subnet;
+  - nginx on the same machine: `--websocket-plain --websocket-proxies 127.0.0.1`, with a `location` such as:
+    ```nginx
+    location ~ ^/(auth|game)$ {
+        proxy_pass http://127.0.0.1:11003;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+    ```
+- **The two openm2 ports stay direct:** their TLS ends at the server, since a device's key signs it, and a proxy in front of them would hide the players' addresses.
 
 ## The database's TLS
 The server talks to Postgres over TLS and checks the database's certificate and name, unless `OPENM2_DATABASE_URL` says otherwise with `sslmode`. This is openm2's default, `verify-full`; libpq and sqlx would `prefer` TLS without checking it.
@@ -291,7 +319,8 @@ A program that starts the server for its player (the launcher for a local save, 
 | `OPENM2_WEBSOCKET_PORT`, `--websocket-port` | none: no WebSocket | the WebSocket's port, for clients in a browser ([WebSocket](#websocket)) |
 | `OPENM2_WEBSOCKET_ORIGINS`, `--websocket-origins` | none (required with the port) | the pages that may connect to the WebSocket, by their origins, separated by commas |
 | `OPENM2_WEBSOCKET_CERT`, `--websocket-cert`; `OPENM2_WEBSOCKET_KEY`, `--websocket-key` | none: the server's certificate | the WebSocket's own certificate chain and its key, PEM |
-| `OPENM2_WEBSOCKET_PLAIN`, `--websocket-plain` | `false` | no TLS on the WebSocket: only with `--listen` on a loopback address |
+| `OPENM2_WEBSOCKET_PLAIN`, `--websocket-plain` | `false` | no TLS on the WebSocket: only with `--listen` on a loopback address, or behind `--websocket-proxies` |
+| `OPENM2_WEBSOCKET_PROXIES`, `--websocket-proxies` | none: clients connect themselves | the proxies in front of the WebSocket that end TLS, addresses or ranges separated by commas: only they may connect, and the player's address is read from their `X-Forwarded-For` ([Behind a proxy](#behind-a-proxy)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | where traces and metrics go (OTLP over HTTP, e.g. `http://127.0.0.1:4318`); unset or empty: logs only. The other standard `OTEL_*` variables apply too |
 | `RUST_LOG` | `info` | what is logged to stderr (`m2_server=debug`, `warn`, …) |
 

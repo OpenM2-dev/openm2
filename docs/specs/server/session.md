@@ -14,8 +14,14 @@ Each rule says where it comes from:
   - a handshake that fails, ends without `openm2/1` or takes more than 10 s closes the connection (logged at debug);
   - at most 256 handshakes are under way at once, and 16 from one address; past them a new connection is closed at once, so connections that never finish their handshakes cannot hold the server.
 - **A WebSocket listener** (openm2), when the operator sets one (`docs/server.md`, "WebSocket"; [`../protocol/openm2/README.md`](../protocol/openm2/README.md), "WebSocket"): one more port for clients in a browser, reaching either server by its path.
-  - Its TLS handshake (none on a loopback address) and its WebSocket upgrade come first, within the same 10 s and among the same 256 and 16 handshakes as above.
+  - Its TLS handshake (none on a loopback address, or behind proxies) and its WebSocket upgrade come first, within the same 10 s and among the same 256 and 16 handshakes as above.
   - An upgrade to another path, from a page the operator doesn't list, or without the subprotocol `openm2.1` is refused with 404, 403 or 400 (logged at debug).
+  - **Behind proxies** that end TLS, when the operator names them (`docs/server.md`, "Behind a proxy"):
+    - only they may connect; any other address is closed before its handshake;
+    - the client's address, for the limits by address below and the throttling of failed logins ("Throttling"), is the rightmost `X-Forwarded-For` entry that is not a proxy (the leftmost when all are). An upgrade from a proxy with no such header, or with something other than an address there, is refused with 400;
+    - a proxy counts against the 256 handshakes, not the 16 from one address.
+  - With no proxies named, `X-Forwarded-For` is not read.
+- An IPv4 address on an IPv6 listener (`::ffff:203.0.113.7`) counts as the IPv4 address, on every listener.
   - From there a connection is the same as on the two ports, with the same limits below. Every WebSocket message counts against the 100 a second too, pings included, and a text message or one over 64 KiB closes it.
   - It has no TLS channel binding, so a device's key cannot sign in on it ("Signing in with a device key").
 - Every connection that finished its handshake (and its upgrade) gets a number; the core handles one input at a time.
