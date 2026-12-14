@@ -65,7 +65,7 @@ pub mod vfs;
 pub use archive::Archive;
 pub use error::AssetError;
 pub use extract::{ExtractReport, extract};
-pub use folder::AssetFolder;
+pub use folder::{AssetFolder, AssetStore};
 pub use keys::{load_keys, parse_keys};
 pub use path::safe_relative_path;
 pub use texture::{find_texture, sub_image_path, texture_paths};

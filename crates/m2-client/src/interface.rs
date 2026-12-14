@@ -1131,7 +1131,7 @@ impl GpuInterface {
         gpu: &Gpu,
         format: wgpu::TextureFormat,
         ui: &mut Ui,
-        files: Option<&Files<'_>>,
+        files: Option<&dyn Files>,
         filter: UiFilter,
     ) -> Result<Self> {
         let mut interface = Self {
@@ -1147,7 +1147,7 @@ impl GpuInterface {
 
     /// Loads the images the interface names that it has no sprite for yet
     /// (new item icons), each once.
-    pub fn load_missing(&mut self, gpu: &Gpu, ui: &mut Ui, files: &Files<'_>) -> Result<()> {
+    pub fn load_missing(&mut self, gpu: &Gpu, ui: &mut Ui, files: &dyn Files) -> Result<()> {
         let mut missing = ui.missing_images();
         missing.retain(|path| !self.failed.contains(path));
         if missing.is_empty() {
@@ -1160,7 +1160,7 @@ impl GpuInterface {
         &mut self,
         gpu: &Gpu,
         ui: &mut Ui,
-        files: &Files<'_>,
+        files: &dyn Files,
         paths: BTreeSet<String>,
     ) -> Result<()> {
         let notes = load_art(gpu, &mut self.renderer, &mut self.images, ui, files, &paths)?;
@@ -1192,7 +1192,7 @@ impl GpuInterface {
         &mut self,
         gpu: &Gpu,
         ui: &mut Ui,
-        files: Option<&Files<'_>>,
+        files: Option<&dyn Files>,
         view: &wgpu::TextureView,
         (width, height): (u32, u32),
     ) -> Result<()> {
@@ -1226,7 +1226,7 @@ fn load_art(
     renderer: &mut UiRenderer,
     images: &mut HashMap<Vec<u8>, Uploaded>,
     ui: &mut Ui,
-    files: &Files<'_>,
+    files: &dyn Files,
     paths: &BTreeSet<String>,
 ) -> Result<Vec<String>> {
     let mut notes = Vec::new();
@@ -1296,7 +1296,7 @@ fn load_art(
 /// An image the interface names as pixels ([`locate`]): the part cut out
 /// of its image, or the image whole. For pictures drawn on the CPU (the
 /// minimap's marks).
-pub(crate) fn read_art(files: &Files<'_>, name: &str) -> Result<RgbaImage> {
+pub(crate) fn read_art(files: &dyn Files, name: &str) -> Result<RgbaImage> {
     let (path, part) = locate(name)?;
     let image = read_image(files, &path)?;
     let Some([left, top, right, bottom]) = part else {
@@ -1319,7 +1319,7 @@ pub(crate) fn read_art(files: &Files<'_>, name: &str) -> Result<RgbaImage> {
 }
 
 /// An image file of an asset folder: a PNG file.
-pub(crate) fn read_image(files: &Files<'_>, path: &[u8]) -> Result<RgbaImage> {
+pub(crate) fn read_image(files: &dyn Files, path: &[u8]) -> Result<RgbaImage> {
     let bytes = files.read_bytes(path)?;
     Ok(decode_any(&bytes)
         .with_context(|| format!("reading {}", path.escape_ascii()))?

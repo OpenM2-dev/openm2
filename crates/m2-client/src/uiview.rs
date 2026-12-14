@@ -34,6 +34,7 @@ use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{self, GpuInterface, ScaleArgs};
 use crate::inventory::Inventory;
 use crate::messenger::FriendsWindow;
+use crate::parts::Files;
 use crate::screens::{self, Screen};
 use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
@@ -690,12 +691,13 @@ fn screenshot(
     options: GpuOptions,
     out: &Path,
 ) -> Result<()> {
-    let files = source.map(Source::files);
+    let assets = source.map(Source::files);
+    let files = assets.as_ref().map(|f| f as &dyn Files);
     let gpu = Gpu::headless(options)?;
     let renderer = Renderer::new(&gpu, OFFSCREEN_FORMAT, 1)?;
     ui.set_scale(args.scale.scale(None));
     let filter = args.scale.filter();
-    let mut gpu_ui = GpuInterface::new(&gpu, OFFSCREEN_FORMAT, ui, files.as_ref(), filter)?;
+    let mut gpu_ui = GpuInterface::new(&gpu, OFFSCREEN_FORMAT, ui, files, filter)?;
     let (width, height) = args.size;
     let target = Offscreen::new(&gpu, &renderer, width, height)?;
     renderer.draw(
@@ -705,7 +707,7 @@ fn screenshot(
         &background(),
         &[],
     )?;
-    gpu_ui.draw(&gpu, ui, files.as_ref(), target.view(), args.size)?;
+    gpu_ui.draw(&gpu, ui, files, target.view(), args.size)?;
     let image = target.read(&gpu)?;
     std::fs::write(out, m2_render::png::encode(&image)?)
         .with_context(|| format!("writing {}", out.display()))?;
@@ -760,10 +762,11 @@ impl UiWindow {
             &background(),
             &[],
         )?;
+        let assets = self.source.as_ref().map(Source::files);
         gpu_ui.draw(
             &surface.gpu,
             &mut self.ui,
-            self.source.as_ref().map(Source::files).as_ref(),
+            assets.as_ref().map(|f| f as &dyn Files),
             &view,
             surface.attachments.size(),
         )?;
@@ -795,11 +798,12 @@ impl ApplicationHandler for UiWindow {
             |surface| {
                 let display = surface.window.scale_factor();
                 self.ui.set_scale(self.scale.scale(Some(display)));
+                let assets = self.source.as_ref().map(Source::files);
                 let gpu_ui = GpuInterface::new(
                     &surface.gpu,
                     surface.renderer.format(),
                     &mut self.ui,
-                    self.source.as_ref().map(Source::files).as_ref(),
+                    assets.as_ref().map(|f| f as &dyn Files),
                     self.scale.filter(),
                 )?;
                 Ok((surface, gpu_ui))

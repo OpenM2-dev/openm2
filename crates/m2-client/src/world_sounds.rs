@@ -95,7 +95,7 @@ impl<B: Backend> WorldSounds<B> {
     }
 
     /// The decoded sound at `path`, read the first time.
-    fn sound(&mut self, files: &Files<'_>, path: &[u8]) -> Option<Pcm> {
+    fn sound(&mut self, files: &dyn Files, path: &[u8]) -> Option<Pcm> {
         if let Some(sound) = self.sounds.get(path) {
             return sound.clone();
         }
@@ -114,7 +114,7 @@ impl<B: Backend> WorldSounds<B> {
     }
 
     /// Plays the sound at `path` once, from `at`.
-    pub fn play_at(&mut self, files: &Files<'_>, path: &[u8], at: Vec3) {
+    pub fn play_at(&mut self, files: &dyn Files, path: &[u8], at: Vec3) {
         if self.audio.is_none() {
             return;
         }
@@ -133,7 +133,7 @@ impl<B: Backend> WorldSounds<B> {
     /// (as for its effects), from an actor at `at`.
     pub fn motion(
         &mut self,
-        files: &Files<'_>,
+        files: &dyn Files,
         motion: &Motion,
         at: Vec3,
         before: Option<MotionClock>,
@@ -151,7 +151,7 @@ impl<B: Backend> WorldSounds<B> {
     }
 
     /// A hit at `at`.
-    pub fn hit(&mut self, files: &Files<'_>, at: Vec3) {
+    pub fn hit(&mut self, files: &dyn Files, at: Vec3) {
         let file = self
             .hit_sounds
             .get(self.hits % self.hit_sounds.len().max(1))
@@ -164,7 +164,7 @@ impl<B: Backend> WorldSounds<B> {
 
     /// An effect started at `at` (its path in the asset folder): its
     /// sounds, each at its time.
-    pub fn effect(&mut self, files: &Files<'_>, effect: &[u8], at: Vec3) {
+    pub fn effect(&mut self, files: &dyn Files, effect: &[u8], at: Vec3) {
         if self.audio.is_none() {
             return;
         }
@@ -211,7 +211,7 @@ impl<B: Backend> WorldSounds<B> {
 
     /// One frame: the sounds of effects whose time came, and the sound
     /// spots in reach started, followed and stopped.
-    pub fn advance(&mut self, files: &Files<'_>, seconds: f32) {
+    pub fn advance(&mut self, files: &dyn Files, seconds: f32) {
         if self.audio.is_none() {
             return;
         }
@@ -315,6 +315,7 @@ mod tests {
     use m2_formats::wav::{self, Wave};
 
     use super::*;
+    use crate::parts::Assets;
 
     /// The sounds of a hit.
     const HIT_SOUNDS: [&[u8]; 2] = [
@@ -396,7 +397,7 @@ mod tests {
     #[test]
     fn sound_spots_play_while_the_listener_is_in_reach() {
         let (_folder, assets) = assets("spots");
-        let files = Files::Assets(&assets);
+        let files = Assets(&assets);
         let mut sounds = sounds();
         sounds.set_map(vec![SoundSpot {
             position: Vec3::ZERO,
@@ -426,7 +427,7 @@ mod tests {
     #[test]
     fn an_effects_sounds_come_at_their_times() {
         let (_folder, assets) = assets("effect");
-        let files = Files::Assets(&assets);
+        let files = Assets(&assets);
         let mut sounds = sounds();
         sounds.effect(&files, b"effect/test/boom.effect.toml", Vec3::ZERO);
         // The first at once, the second half a second later.
@@ -453,7 +454,7 @@ mod tests {
     #[test]
     fn missing_sounds_are_looked_for_once_and_silence_reads_nothing() {
         let (_folder, assets) = assets("missing");
-        let files = Files::Assets(&assets);
+        let files = Assets(&assets);
         let mut sounds = sounds();
         sounds.play_at(&files, b"sound/missing.wav", Vec3::ZERO);
         assert!(matches!(

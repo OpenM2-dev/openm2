@@ -4,12 +4,12 @@
 //! one. They read everything through a `Source`: the world's maps, the
 //! tables of items, monsters and skills, the interface's skin, the music
 //! and the sounds of a hit; models, textures and sounds through its
-//! [`Files`].
+//! [`Assets`]. The folder is on disk for the desktop's client, or in any
+//! other [`AssetStore`].
 
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use m2_assets::AssetFolder;
 use m2_assets::folder::{FOLDER_FILE, FolderFile, resolve};
 use m2_assets::items::{Items, MonsterInfo, Monsters};
 use m2_assets::items_file::ItemsFile;
@@ -17,6 +17,7 @@ use m2_assets::map_file::MapFile;
 use m2_assets::skills::Skills;
 use m2_assets::skills_file::SkillsFile;
 use m2_assets::skin_file::SkinFile;
+use m2_assets::{AssetFolder, AssetStore};
 use m2_core::FlightKind;
 use m2_formats::RawStr;
 use m2_formats::map::AREA_CELLS;
@@ -25,7 +26,7 @@ use m2_ui::Skins;
 
 use crate::actors::Shining;
 use crate::glows::UpgradeGlow;
-use crate::parts::Files;
+use crate::parts::Assets;
 
 /// The music of `play`'s screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,22 +159,26 @@ impl WorldMap {
 
 /// Where the game is read from: an asset folder and its `assets.toml`.
 pub(crate) struct Source {
-    pub folder: AssetFolder,
+    pub folder: Box<dyn AssetStore>,
     pub index: FolderFile,
 }
 
 impl Source {
-    /// The asset folder at `root`.
+    /// The asset folder at `root` on disk.
     pub fn open(root: &Path) -> Result<Self> {
-        let folder = AssetFolder::new(root);
-        let index = FolderFile::read(&folder)
-            .with_context(|| format!("reading the asset folder {}", root.display()))?;
+        Self::from_store(Box::new(AssetFolder::new(root)))
+            .with_context(|| format!("reading the asset folder {}", root.display()))
+    }
+
+    /// The asset folder whose files `folder` keeps.
+    pub fn from_store(folder: Box<dyn AssetStore>) -> Result<Self> {
+        let index = FolderFile::read(folder.as_ref())?;
         Ok(Self { folder, index })
     }
 
     /// Its files.
-    pub fn files(&self) -> Files<'_> {
-        Files::Assets(&self.folder)
+    pub fn files(&self) -> Assets<'_> {
+        Assets(self.folder.as_ref())
     }
 
     /// A file `assets.toml` names, as a path of the folder.

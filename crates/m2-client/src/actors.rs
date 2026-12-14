@@ -86,25 +86,23 @@ impl Timed for MotionSound {
 impl MotionSound {
     /// The sounds an asset folder's effect file plays; none if they can't
     /// be read (a note says why).
-    pub(crate) fn of_effect(files: &Files<'_>, effect: &[u8]) -> Vec<Self> {
-        match files {
-            Files::Assets(folder) => {
-                let read = std::str::from_utf8(effect)
-                    .map_err(|_| "not UTF-8".to_owned())
-                    .and_then(|path| {
-                        let text = folder.read_text(path).map_err(|e| e.to_string())?;
-                        let file = EffectFile::parse(&text)?;
-                        Ok(file.to_effect(&|r| resolve(path, r))?.1)
-                    });
-                match read {
-                    Ok(script) => Self::of_script(&script),
-                    Err(error) => {
-                        eprintln!("note: {}: {error}", effect.escape_ascii());
-                        Vec::new()
-                    }
-                }
+    pub(crate) fn of_effect(files: &dyn Files, effect: &[u8]) -> Vec<Self> {
+        let Some(folder) = files.store() else {
+            return Vec::new();
+        };
+        let read = std::str::from_utf8(effect)
+            .map_err(|_| "not UTF-8".to_owned())
+            .and_then(|path| {
+                let text = folder.read_text(path).map_err(|e| e.to_string())?;
+                let file = EffectFile::parse(&text)?;
+                Ok(file.to_effect(&|r| resolve(path, r))?.1)
+            });
+        match read {
+            Ok(script) => Self::of_script(&script),
+            Err(error) => {
+                eprintln!("note: {}: {error}", effect.escape_ascii());
+                Vec::new()
             }
-            Files::Disk => Vec::new(),
         }
     }
 
@@ -695,7 +693,7 @@ impl PlayerMotions {
 
 /// Reads the motions an actor may or may not have.
 struct Loader<'a> {
-    files: &'a Files<'a>,
+    files: &'a dyn Files,
     parts: &'a [LoadedPart],
     /// Motions that are there but do not read.
     notes: Vec<String>,
@@ -704,7 +702,7 @@ struct Loader<'a> {
 }
 
 impl<'a> Loader<'a> {
-    fn new(files: &'a Files<'a>, parts: &'a [LoadedPart]) -> Self {
+    fn new(files: &'a dyn Files, parts: &'a [LoadedPart]) -> Self {
         Self {
             files,
             parts,
@@ -805,7 +803,7 @@ impl<'a> Loader<'a> {
 }
 
 /// Puts the weapon model at `path` into the hands `grip` says.
-fn hold(files: &Files<'_>, model: &mut ActorModel, path: &str, grip: Grip) {
+fn hold(files: &dyn Files, model: &mut ActorModel, path: &str, grip: Grip) {
     let Some(body) = model.parts.first() else {
         return;
     };
@@ -887,20 +885,20 @@ pub(crate) fn load_monster(source: &Source, vnum: u16) -> Result<ActorModel> {
 }
 
 /// An item's model on the ground (`ground.rs`): one part, no motions.
-pub(crate) fn load_item(files: &Files<'_>, path: &str) -> Result<ActorModel> {
+pub(crate) fn load_item(files: &dyn Files, path: &str) -> Result<ActorModel> {
     finish(files, &[PartSpec::plain(path)], &[], &[])
 }
 
-fn files_read(files: &Files<'_>, path: &str) -> Result<Vec<u8>> {
-    match files {
-        Files::Assets(_) => files.read(path),
-        Files::Disk => bail!("{path}: actors and motions are read from an asset folder"),
+fn files_read(files: &dyn Files, path: &str) -> Result<Vec<u8>> {
+    if files.store().is_none() {
+        bail!("{path}: actors and motions are read from an asset folder");
     }
+    files.read(path)
 }
 
 /// The actor file at `path` of an asset folder, and what it says in the
 /// client's types (its files as paths of the folder).
-fn read_actor(files: &Files<'_>, path: &str) -> Result<(ActorFile, RaceData)> {
+fn read_actor(files: &dyn Files, path: &str) -> Result<(ActorFile, RaceData)> {
     let text = String::from_utf8(files_read(files, path)?)
         .with_context(|| format!("{path} is not UTF-8 text"))?;
     let file = ActorFile::parse(&text)
@@ -916,7 +914,7 @@ fn read_actor(files: &Files<'_>, path: &str) -> Result<(ActorFile, RaceData)> {
 /// Reads the parts and the two motions, each the first of its paths that
 /// reads.
 fn finish(
-    files: &Files<'_>,
+    files: &dyn Files,
     specs: &[PartSpec],
     wait: &[String],
     run: &[String],
@@ -1012,14 +1010,14 @@ fn place_spheres(model: &mut ActorModel, collisions: &[Collision]) {
 
 /// A motion file of an asset folder, its animation, and how fast it moves
 /// forward.
-fn load_motion(files: &Files<'_>, path: &str, parts: &[LoadedPart]) -> Result<Motion> {
+fn load_motion(files: &dyn Files, path: &str, parts: &[LoadedPart]) -> Result<Motion> {
     load_motion_with(files, path, parts, None)
 }
 
 /// [`load_motion`], taking its animation from `animations` if it was read
 /// before (and keeping it there).
 fn load_motion_with(
-    files: &Files<'_>,
+    files: &dyn Files,
     path: &str,
     parts: &[LoadedPart],
     animations: Option<&mut BTreeMap<String, Animation>>,

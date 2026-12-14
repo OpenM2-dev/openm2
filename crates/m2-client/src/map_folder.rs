@@ -1,13 +1,14 @@
 //! An asset folder's maps (`docs/specs/assets.md`, "Maps"): a map file and
-//! its areas' files and rasters, read from disk for `assets check`, the
-//! walls, the minimap and the atlas; the map `view map` and `play` draw, read
-//! from disk with `m2_scene::MapLoad` ([`read_map`]); and the rasters
-//! written from the client's, for `assets import`.
+//! its areas' files and rasters, read for `assets check`, the walls, the
+//! minimap and the atlas; the map `view map` and `play` draw, read with
+//! `m2_scene::MapLoad` ([`read_map`]); and the rasters written from the
+//! client's, for `assets import`. The folder is read through an
+//! [`AssetStore`]: on disk for the desktop's client and the tools.
 
 use std::mem;
 
 use anyhow::{Context, Result};
-use m2_assets::AssetFolder;
+use m2_assets::AssetStore;
 use m2_assets::folder::{IMPORT_TEXT, resolve};
 use m2_assets::map_file::{
     AREA_FILE, ATTRIBUTES, AreaFile, HEIGHTS, MINIMAP, MapFile, SHADOWS, TILES, WATER, area_folder,
@@ -27,7 +28,7 @@ use crate::source::Source;
 /// A map of an asset folder.
 pub struct AssetMap<'a> {
     /// The asset folder the map is in.
-    pub folder: &'a AssetFolder,
+    pub folder: &'a dyn AssetStore,
     /// The map file's path in the folder.
     pub path: String,
     /// The map file, read.
@@ -37,7 +38,7 @@ pub struct AssetMap<'a> {
 impl<'a> AssetMap<'a> {
     /// The map `name` names: a map file's path, or the folder of one
     /// (`metin2_map_a1`, holding `metin2_map_a1/map.toml`).
-    pub fn open(folder: &'a AssetFolder, name: &str) -> Result<Self> {
+    pub fn open(folder: &'a dyn AssetStore, name: &str) -> Result<Self> {
         let path = map_file_path(name);
         let text = folder
             .read_text(&path)
@@ -139,12 +140,12 @@ impl<'a> AssetMap<'a> {
 /// Area (`x`, `y`)'s picture from above of an asset folder's map file
 /// `map`, if it has one.
 pub(crate) fn area_minimap(
-    files: &Files<'_>,
+    files: &dyn Files,
     map: &[u8],
     x: u32,
     y: u32,
 ) -> Result<Option<RgbaImage>> {
-    let Files::Assets(folder) = files else {
+    let Some(folder) = files.store() else {
         return Ok(None);
     };
     let map = std::str::from_utf8(map).context("the map's path is not UTF-8")?;
@@ -172,7 +173,7 @@ pub(crate) fn atlas_of(
     let mut notes = Vec::new();
     let opened = std::str::from_utf8(map)
         .context("the map's path is not UTF-8")
-        .and_then(|map| AssetMap::open(&source.folder, map));
+        .and_then(|map| AssetMap::open(source.folder.as_ref(), map));
     let map = match opened {
         Ok(map) => map,
         Err(error) => {
@@ -208,10 +209,10 @@ pub fn grey_png(grid: &Grid<u8>) -> Result<Vec<u8>> {
     )?)
 }
 
-/// Reads the map `name` of `folder` (`parts` of it), its files from disk,
-/// its effects into `library`.
+/// Reads the map `name` of `folder` (`parts` of it), its effects into
+/// `library`.
 pub fn read_map(
-    folder: &AssetFolder,
+    folder: &dyn AssetStore,
     name: &str,
     parts: MapParts,
     library: &mut EffectLibrary,
@@ -224,7 +225,7 @@ pub fn read_map(
 }
 
 /// Steps `load` to its end, reading the files it asks for from `folder`.
-fn read_steps(load: &mut MapLoad, folder: &AssetFolder) -> Result<LoadedMap> {
+fn read_steps(load: &mut MapLoad, folder: &dyn AssetStore) -> Result<LoadedMap> {
     loop {
         match load.step()? {
             Step::Read(paths) => {

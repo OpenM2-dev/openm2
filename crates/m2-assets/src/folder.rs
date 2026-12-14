@@ -235,10 +235,40 @@ fn png_text(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+/// Where an asset folder's files are kept: on disk ([`AssetFolder`]), or
+/// in another store of the same paths, such as a web page's. Paths are the
+/// folder's (UTF-8, `/` between folders).
+pub trait AssetStore {
+    /// True if the store has a file at `path`.
+    fn exists(&self, path: &str) -> bool;
+
+    /// Reads the file at `path`.
+    fn read(&self, path: &str) -> Result<Vec<u8>, AssetError>;
+
+    /// Reads a text file.
+    fn read_text(&self, path: &str) -> Result<String, AssetError> {
+        let bytes = self.read(path)?;
+        String::from_utf8(bytes).map_err(|_| AssetError::Asset {
+            path: path.to_owned(),
+            detail: "it is not UTF-8 text".to_owned(),
+        })
+    }
+}
+
 /// An asset folder on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetFolder {
     root: PathBuf,
+}
+
+impl AssetStore for AssetFolder {
+    fn exists(&self, path: &str) -> bool {
+        AssetFolder::exists(self, path)
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, AssetError> {
+        AssetFolder::read(self, path)
+    }
 }
 
 impl AssetFolder {
@@ -276,11 +306,7 @@ impl AssetFolder {
 
     /// Reads a text file.
     pub fn read_text(&self, path: &str) -> Result<String, AssetError> {
-        let bytes = self.read(path)?;
-        String::from_utf8(bytes).map_err(|_| AssetError::Asset {
-            path: path.to_owned(),
-            detail: "it is not UTF-8 text".to_owned(),
-        })
+        AssetStore::read_text(self, path)
     }
 
     /// Every file in the folder, by path, sorted. Links are not followed;
@@ -772,7 +798,7 @@ impl FolderFile {
     }
 
     /// Reads the folder's `assets.toml`.
-    pub fn read(folder: &AssetFolder) -> Result<Self, AssetError> {
+    pub fn read(folder: &dyn AssetStore) -> Result<Self, AssetError> {
         let text = folder.read_text(FOLDER_FILE)?;
         Self::parse(&text).map_err(|detail| AssetError::Asset {
             path: FOLDER_FILE.to_owned(),

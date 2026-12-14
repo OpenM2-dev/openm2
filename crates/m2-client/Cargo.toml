@@ -27,6 +27,8 @@ m2-ui.workspace = true
 serde.workspace = true
 toml.workspace = true
 tracing.workspace = true
+# The clock, the same on the desktop and in a browser.
+web-time.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 

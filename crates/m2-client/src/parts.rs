@@ -2,11 +2,12 @@
 //! animations, from an asset folder or from loose files on disk ([`Files`]).
 //! The game's actors read theirs here, and so does `openm2 view model`.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use m2_assets::folder::{AssetFolder, resolve};
+use m2_assets::AssetStore;
+use m2_assets::folder::resolve;
 use m2_formats::dds::Dds;
 use m2_formats::gltf::Gltf;
 use m2_formats::gr2::Gr2;
@@ -46,105 +47,80 @@ pub fn name_bytes(name: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Where model and texture paths are read from.
-pub enum Files<'a> {
-    /// Paths on disk (`view model`'s loose files).
-    Disk,
-    /// Paths in an asset folder.
-    Assets(&'a AssetFolder),
-}
+/// Where models, textures, effects and sounds are read from: an asset
+/// folder's files ([`Assets`], the game's), or loose files on disk
+/// (`openm2 view model`'s, in `m2-cli`). Effects are read through
+/// [`ReadAsset`](m2_scene::ReadAsset), from an asset folder only.
+pub trait Files: m2_scene::ReadAsset {
+    /// The file at `path`, as paths are shown: a path of the asset folder
+    /// (bytes escaped as `\xNN`), or on disk.
+    fn read(&self, path: &str) -> Result<Vec<u8>>;
 
-/// Effects are read from an asset folder only.
-impl m2_scene::ReadAsset for Files<'_> {
-    fn read_asset(&self, path: &str) -> std::result::Result<std::borrow::Cow<'_, [u8]>, String> {
-        match self {
-            Files::Disk => Err("effects are read from an asset folder".to_owned()),
-            Files::Assets(folder) => folder.read_asset(path),
-        }
-    }
-}
-
-impl Files<'_> {
-    /// The file at `path`: a path of the asset folder (bytes escaped as
-    /// `\xNN`), or on disk.
-    pub fn read(&self, path: &str) -> Result<Vec<u8>> {
-        match self {
-            Files::Disk => std::fs::read(path).with_context(|| format!("reading {path}")),
-            Files::Assets(folder) => folder
-                .read(&asset_path(path)?)
-                .with_context(|| format!("reading {path}")),
-        }
-    }
-
-    /// Reads the file at a path as bytes: a path of an asset folder
-    /// (UTF-8), a path on disk.
-    pub fn read_bytes(&self, path: &[u8]) -> Result<Vec<u8>> {
-        let shown = || path.escape_ascii().to_string();
-        match self {
-            Files::Disk => {
-                let path = String::from_utf8_lossy(path).into_owned();
-                std::fs::read(&path).with_context(|| format!("reading {path}"))
-            }
-            Files::Assets(folder) => {
-                let path = std::str::from_utf8(path)
-                    .with_context(|| format!("{} is not UTF-8", shown()))?;
-                folder.read(path).with_context(|| format!("reading {path}"))
-            }
-        }
-    }
+    /// The file at a path as bytes: a path of an asset folder (UTF-8), or
+    /// on disk.
+    fn read_bytes(&self, path: &[u8]) -> Result<Vec<u8>>;
 
     /// True if there is a file at a path ([`Self::read_bytes`]).
-    pub fn has(&self, path: &[u8]) -> bool {
-        match self {
-            Files::Disk => Path::new(String::from_utf8_lossy(path).as_ref()).is_file(),
-            Files::Assets(folder) => std::str::from_utf8(path).is_ok_and(|p| folder.exists(p)),
-        }
-    }
-
-    /// The paths to try for a texture that the model at `model` names.
-    pub fn texture_candidates(&self, model: &str, texture: &[u8]) -> Vec<String> {
-        let gltf = model.to_ascii_lowercase().ends_with(".glb");
-        match self {
-            // A glTF file's images are paths relative to it.
-            Files::Assets(_) => asset_path(model)
-                .ok()
-                .and_then(|model| resolve(&model, &String::from_utf8_lossy(texture)).ok())
-                .into_iter()
-                .collect(),
-            Files::Disk if gltf => {
-                let folder = Path::new(model).parent().unwrap_or(Path::new(""));
-                vec![
-                    folder
-                        .join(String::from_utf8_lossy(texture).as_ref())
-                        .to_string_lossy()
-                        .into_owned(),
-                ]
-            }
-            Files::Disk => {
-                let name = String::from_utf8_lossy(texture);
-                let file = name.rsplit(['\\', '/']).next().unwrap_or(&name).to_owned();
-                let folder = Path::new(model).parent().unwrap_or(Path::new(""));
-                let lower = file.to_ascii_lowercase();
-                let mut paths = vec![folder.join(&file).to_string_lossy().into_owned()];
-                if lower != file {
-                    paths.push(folder.join(lower).to_string_lossy().into_owned());
-                }
-                paths
-            }
-        }
-    }
+    fn has(&self, path: &[u8]) -> bool;
 
     /// True if there is a file at `path` (as [`Self::read`] takes it).
-    pub fn exists(&self, path: &str) -> bool {
-        match self {
-            Files::Disk => Path::new(path).is_file(),
-            Files::Assets(folder) => asset_path(path).is_ok_and(|p| folder.exists(&p)),
-        }
+    fn exists(&self, path: &str) -> bool;
+
+    /// The paths to try for a texture that the model at `model` names.
+    fn texture_candidates(&self, model: &str, texture: &[u8]) -> Vec<String>;
+
+    /// The asset folder's files, if these are an asset folder's: actors,
+    /// motions, flying effects and the minimap are read only from one.
+    fn store(&self) -> Option<&dyn AssetStore>;
+
+    /// A text file ([`Self::read`]).
+    fn read_text(&self, path: &str) -> Result<String> {
+        String::from_utf8(self.read(path)?).with_context(|| format!("{path} is not UTF-8 text"))
+    }
+}
+
+/// An asset folder's files, wherever they are kept ([`AssetStore`]).
+#[derive(Clone, Copy)]
+pub struct Assets<'a>(pub &'a dyn AssetStore);
+
+impl m2_scene::ReadAsset for Assets<'_> {
+    fn read_asset(&self, path: &str) -> std::result::Result<Cow<'_, [u8]>, String> {
+        self.0.read(path).map(Cow::Owned).map_err(|e| e.to_string())
+    }
+}
+
+impl Files for Assets<'_> {
+    fn read(&self, path: &str) -> Result<Vec<u8>> {
+        self.0
+            .read(&asset_path(path)?)
+            .with_context(|| format!("reading {path}"))
     }
 
-    /// A text file of an asset folder.
-    pub fn read_text(&self, path: &str) -> Result<String> {
-        String::from_utf8(self.read(path)?).with_context(|| format!("{path} is not UTF-8 text"))
+    fn read_bytes(&self, path: &[u8]) -> Result<Vec<u8>> {
+        let path = std::str::from_utf8(path)
+            .with_context(|| format!("{} is not UTF-8", path.escape_ascii()))?;
+        self.0.read(path).with_context(|| format!("reading {path}"))
+    }
+
+    fn has(&self, path: &[u8]) -> bool {
+        std::str::from_utf8(path).is_ok_and(|p| self.0.exists(p))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        asset_path(path).is_ok_and(|p| self.0.exists(&p))
+    }
+
+    /// Relative to the model, as every reference in an asset folder is.
+    fn texture_candidates(&self, model: &str, texture: &[u8]) -> Vec<String> {
+        asset_path(model)
+            .ok()
+            .and_then(|model| resolve(&model, &String::from_utf8_lossy(texture)).ok())
+            .into_iter()
+            .collect()
+    }
+
+    fn store(&self) -> Option<&dyn AssetStore> {
+        Some(self.0)
     }
 }
 
@@ -211,7 +187,7 @@ pub fn file_name(path: &str) -> String {
 /// Reads models and their textures: `overrides` first, then each part's
 /// skins, then the textures the model names.
 pub fn load_parts(
-    files: &Files<'_>,
+    files: &dyn Files,
     specs: &[PartSpec],
     overrides: &[(String, String)],
     notes: &mut Vec<String>,
@@ -275,7 +251,7 @@ pub fn load_parts(
 }
 
 /// The GR2 file at `path`, read.
-pub fn read_gr2(files: &Files<'_>, path: &str) -> Result<Gr2File> {
+pub fn read_gr2(files: &dyn Files, path: &str) -> Result<Gr2File> {
     let bytes = files.read(path)?;
     let gr2 = Gr2::parse(&bytes).with_context(|| format!("reading {path}"))?;
     Gr2File::read(&gr2).with_context(|| format!("reading {path}"))
@@ -283,7 +259,7 @@ pub fn read_gr2(files: &Files<'_>, path: &str) -> Result<Gr2File> {
 
 /// The first model of a GR2 or glTF file, with the images a glTF file holds
 /// for it (by their index in the file).
-pub fn read_model(files: &Files<'_>, path: &str) -> Result<(Model, BTreeMap<usize, Vec<u8>>)> {
+pub fn read_model(files: &dyn Files, path: &str) -> Result<(Model, BTreeMap<usize, Vec<u8>>)> {
     if path.to_ascii_lowercase().ends_with(".glb") {
         let bytes = files.read(path)?;
         let gltf = Gltf::parse(&bytes).with_context(|| format!("reading {path}"))?;
@@ -305,7 +281,7 @@ pub fn read_model(files: &Files<'_>, path: &str) -> Result<(Model, BTreeMap<usiz
 }
 
 /// The first animation of a GR2 or glTF file.
-pub fn read_animation(files: &Files<'_>, path: &str) -> Result<Animation> {
+pub fn read_animation(files: &dyn Files, path: &str) -> Result<Animation> {
     let animation = if path.to_ascii_lowercase().ends_with(".glb") {
         let bytes = files.read(path)?;
         let gltf = Gltf::parse(&bytes).with_context(|| format!("reading {path}"))?;
@@ -322,7 +298,7 @@ pub fn read_animation(files: &Files<'_>, path: &str) -> Result<Animation> {
     animation.with_context(|| format!("{path} holds no animation"))
 }
 
-fn read_texture(files: &Files<'_>, path: &str) -> Result<TextureData> {
+fn read_texture(files: &dyn Files, path: &str) -> Result<TextureData> {
     let bytes = files.read(path)?;
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".dds") {

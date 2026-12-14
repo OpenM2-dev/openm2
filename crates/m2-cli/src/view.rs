@@ -6,16 +6,18 @@
 //! motion scripts are drawn once `openm2 assets import` has made actors of
 //! them.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use glam::Mat4;
+use m2_assets::AssetStore;
 use m2_assets::actor_file::{ACTOR_SUFFIX, ActorFile, MOTION_SUFFIX, MotionFile};
 use m2_assets::folder::{AssetFolder, resolve};
 use m2_client::cli::{MAX_SIDE, parse_size};
-use m2_client::parts::{Files, LoadedPart, PartSpec, load_parts, read_animation};
+use m2_client::parts::{Assets, Files, LoadedPart, PartSpec, load_parts, read_animation};
 use m2_formats::RgbaImage;
 use m2_formats::model::Animation;
 use m2_formats::script::race::{PartEntry, PartList};
@@ -23,6 +25,7 @@ use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{
     AnimationBinding, Bounds, Camera, Gpu, GpuOptions, Offscreen, Pose, Renderer, Scene,
 };
+use m2_scene::ReadAsset;
 
 /// Most poses one screenshot may hold.
 const MAX_FRAMES: u32 = 64;
@@ -251,7 +254,7 @@ struct Plan {
 }
 
 /// Resolves actors and motion files.
-fn plan(args: &ModelArgs, files: &Files<'_>) -> Result<Plan> {
+fn plan(args: &ModelArgs, files: &dyn Files) -> Result<Plan> {
     let is = |path: &str, extension: &str| path.to_ascii_lowercase().ends_with(extension);
     for path in std::iter::once(&args.path).chain(&args.anim) {
         if is(path, ".msm") || is(path, ".msa") {
@@ -261,10 +264,10 @@ fn plan(args: &ModelArgs, files: &Files<'_>) -> Result<Plan> {
         }
     }
     let needs_assets = |path: &str| -> Result<()> {
-        match files {
-            Files::Assets(_) => Ok(()),
-            Files::Disk => bail!("{path} names files of an asset folder: add --assets"),
+        if files.store().is_none() {
+            bail!("{path} names files of an asset folder: add --assets");
         }
+        Ok(())
     };
     let mut parts = Vec::new();
     let mut actor: Option<ActorFile> = None;
@@ -421,12 +424,65 @@ pub(crate) fn load(args: &ModelArgs) -> Result<Loaded> {
     Ok(loaded)
 }
 
+/// Loose files on disk: a model and an animation without an asset folder,
+/// their paths on disk.
+struct LooseFiles;
+
+/// Effects are read from an asset folder only.
+impl ReadAsset for LooseFiles {
+    fn read_asset(&self, _path: &str) -> std::result::Result<Cow<'_, [u8]>, String> {
+        Err("effects are read from an asset folder".to_owned())
+    }
+}
+
+impl Files for LooseFiles {
+    fn read(&self, path: &str) -> Result<Vec<u8>> {
+        std::fs::read(path).with_context(|| format!("reading {path}"))
+    }
+
+    fn read_bytes(&self, path: &[u8]) -> Result<Vec<u8>> {
+        self.read(&String::from_utf8_lossy(path))
+    }
+
+    fn has(&self, path: &[u8]) -> bool {
+        self.exists(&String::from_utf8_lossy(path))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        Path::new(path).is_file()
+    }
+
+    /// A glTF file's images are paths relative to it; a GR2 file names its
+    /// textures as the client keeps them, so they are looked for by name
+    /// beside it, as named and in lowercase.
+    fn texture_candidates(&self, model: &str, texture: &[u8]) -> Vec<String> {
+        let folder = Path::new(model).parent().unwrap_or(Path::new(""));
+        let name = String::from_utf8_lossy(texture);
+        let path = |file: &str| folder.join(file).to_string_lossy().into_owned();
+        if model.to_ascii_lowercase().ends_with(".glb") {
+            return vec![path(&name)];
+        }
+        let file = name.rsplit(['\\', '/']).next().unwrap_or(&name);
+        let lower = file.to_ascii_lowercase();
+        let mut paths = vec![path(file)];
+        if lower != file {
+            paths.push(path(&lower));
+        }
+        paths
+    }
+
+    fn store(&self) -> Option<&dyn AssetStore> {
+        None
+    }
+}
+
 /// Reads one model's parts, their textures and the animation.
 fn load_one(args: &ModelArgs) -> Result<Loaded> {
     let folder = args.assets.as_ref().map(AssetFolder::new);
-    let files = match &folder {
-        Some(folder) => Files::Assets(folder),
-        None => Files::Disk,
+    let assets = folder.as_ref().map(|folder| Assets(folder));
+    let files: &dyn Files = match &assets {
+        Some(assets) => assets,
+        None => &LooseFiles,
     };
     let overrides: Vec<(String, String)> = args
         .textures
@@ -437,14 +493,14 @@ fn load_one(args: &ModelArgs) -> Result<Loaded> {
                 .with_context(|| format!("--texture `{t}` is not NAME=PATH"))
         })
         .collect::<Result<_>>()?;
-    let plan = plan(args, &files)?;
+    let plan = plan(args, files)?;
 
     let mut notes = Vec::new();
-    let parts = load_parts(&files, &plan.parts, &overrides, &mut notes)?;
+    let parts = load_parts(files, &plan.parts, &overrides, &mut notes)?;
 
     let animation = match &plan.anim {
         Some(path) => {
-            let animation = read_animation(&files, path)?;
+            let animation = read_animation(files, path)?;
             if let Some((script, duration)) = &plan.motion_duration
                 && (duration - animation.duration).abs() > 0.001
             {

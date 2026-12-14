@@ -460,7 +460,7 @@ impl PlayInterface {
         &mut self,
         gpu: &Gpu,
         format: wgpu::TextureFormat,
-        files: &Files<'_>,
+        files: &dyn Files,
         filter: UiFilter,
     ) -> anyhow::Result<()> {
         let mut interface = GpuInterface::new(gpu, format, &mut self.ui, Some(files), filter)?;
@@ -984,7 +984,7 @@ impl PlayInterface {
     pub fn draw(
         &mut self,
         gpu: &Gpu,
-        files: &Files<'_>,
+        files: &dyn Files,
         view: &wgpu::TextureView,
         size: (u32, u32),
     ) -> anyhow::Result<()> {
@@ -1698,8 +1698,8 @@ impl PlayInterface {
 
 /// The computer's Unix time, in seconds; 0 if its clock is before 1970.
 fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
 }
 

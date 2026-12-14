@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, ValueEnum};
@@ -66,6 +66,7 @@ use m2_render::{
 use m2_scene::{GpuMap, LoadedMap, MapParts};
 use m2_ui::Cooldown;
 use m2_ui::Label;
+use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -76,7 +77,7 @@ use winit::window::{UserAttentionType, WindowId};
 use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, Shining};
 use crate::character::Tab;
 use crate::cli::{open_capture, parse_walk, print_event, shown};
-use crate::clipboard::{Clipboard, Shortcut};
+use crate::clipboard::{Clipboard, Shortcut, SystemClipboard};
 use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
@@ -84,7 +85,8 @@ use crate::interface::{ScaleArgs, readable, wheel_lines};
 use crate::map_folder::AssetMap;
 use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
-use crate::parts::Files;
+use crate::parts::Assets;
+use crate::player_file::{DiskFile, PlayerFile};
 use crate::screens::{Action, PlayInterface, Progress, Screen, failure_text};
 use crate::server_list::{ServerAction, ServerRow};
 use crate::servers::{AskError, Check, Reach, SavedServer, ServerAddress, ServersFile};
@@ -1429,7 +1431,7 @@ impl Game {
             effects: self.play_effects,
         };
         let loaded = crate::map_folder::read_map(
-            &self.source.folder,
+            self.source.folder.as_ref(),
             &entry.map,
             parts,
             &mut self.effects.library,
@@ -1466,7 +1468,7 @@ impl Game {
             i32::try_from(entry.base[0]).ok()?,
             i32::try_from(entry.base[1]).ok()?,
         );
-        let map = AssetMap::open(&self.source.folder, &entry.map);
+        let map = AssetMap::open(self.source.folder.as_ref(), &entry.map);
         let walk = map
             .as_ref()
             .map_err(|error| anyhow::anyhow!("{error:#}"))
@@ -3083,8 +3085,10 @@ struct Client<'a> {
     /// The browser came back (or the sign-in ended): the window comes to
     /// the front at the next frame.
     come_back: bool,
-    /// The player's settings, as the Settings window shows them.
+    /// The player's settings, as the Settings window shows them, and their
+    /// file.
     settings: Settings,
+    settings_file: Option<Box<dyn PlayerFile>>,
     /// The display's scale factor, once the window is open.
     display: Option<f64>,
     /// Since when the settings changed without being written.
@@ -3094,7 +3098,7 @@ struct Client<'a> {
     official: Option<(String, ServerAddress)>,
     /// The player's servers, the board's other rows, and their file.
     book: ServersFile,
-    book_path: Option<PathBuf>,
+    book_file: Option<Box<dyn PlayerFile>>,
     /// The server joined: the one a sign-in goes to.
     server: Option<NetConfig>,
     /// How the board's servers answer: (round, row, answer), the answers
@@ -3139,7 +3143,7 @@ fn load_skill_numbers(source: &Source) -> Result<SkillNumbers> {
 
 /// The files effects are read from, the asset folder's, unless effects are
 /// off (`--no-effects`).
-fn effect_files(source: &Source, on: bool) -> Option<Files<'_>> {
+fn effect_files(source: &Source, on: bool) -> Option<Assets<'_>> {
     on.then(|| source.files())
 }
 
@@ -3153,7 +3157,8 @@ impl<'a> Client<'a> {
                 Err(error) => eprintln!("note: the client's logo shows: {error:#}"),
             }
         }
-        let settings = player_settings(args);
+        let settings_file = args.settings.clone().map(on_disk);
+        let settings = player_settings(args, settings_file.as_deref());
         interface.set_settings(settings);
         interface
             .ui
@@ -3203,9 +3208,10 @@ impl<'a> Client<'a> {
             .official
             .clone()
             .map(|name| (name, args.server.address()));
-        let book_path =
-            crate::servers::file_path(args.servers.as_deref(), args.settings.as_deref());
-        let book = book_path
+        let book_file =
+            crate::servers::file_path(args.servers.as_deref(), args.settings.as_deref())
+                .map(on_disk);
+        let book = book_file
             .as_deref()
             .map(ServersFile::load)
             .unwrap_or_default();
@@ -3225,11 +3231,12 @@ impl<'a> Client<'a> {
             signing_in: false,
             come_back: false,
             settings,
+            settings_file,
             display: None,
             unsaved: None,
             official,
             book,
-            book_path,
+            book_file,
             server: None,
             pings: None,
             ping_round: 0,
@@ -3265,8 +3272,8 @@ impl<'a> Client<'a> {
             return;
         }
         self.unsaved = None;
-        if let Some(path) = &self.args.settings
-            && let Err(error) = self.settings.write(path)
+        if let Some(file) = &self.settings_file
+            && let Err(error) = self.settings.write(file.as_ref())
         {
             eprintln!("note: the settings were not saved: {error:#}");
         }
@@ -3549,8 +3556,8 @@ impl<'a> Client<'a> {
 
     /// Writes the player's servers file, if there is one.
     fn save_servers(&mut self) {
-        if let Some(path) = &self.book_path
-            && let Err(error) = self.book.write(path)
+        if let Some(file) = &self.book_file
+            && let Err(error) = self.book.write(file.as_ref())
         {
             eprintln!("note: the servers were not saved: {error:#}");
         }
@@ -4111,14 +4118,15 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
     }
 }
 
+/// One of the player's files, on disk.
+fn on_disk(path: PathBuf) -> Box<dyn PlayerFile> {
+    Box::new(DiskFile(path))
+}
+
 /// The player's settings: their file's (`--settings`), with the volumes
 /// the flags give for this session.
-fn player_settings(args: &PlayArgs) -> Settings {
-    let mut settings = args
-        .settings
-        .as_deref()
-        .map(Settings::load)
-        .unwrap_or_default();
+fn player_settings(args: &PlayArgs, file: Option<&dyn PlayerFile>) -> Settings {
+    let mut settings = file.map(Settings::load).unwrap_or_default();
     let volume = |flag: Option<f32>, or: f32| {
         flag.filter(|v| v.is_finite())
             .map_or(or, |v| v.clamp(0.0, 1.0))
@@ -4179,7 +4187,7 @@ fn window(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
         pressed_at: None,
         turning: false,
         held: ModifiersState::empty(),
-        clipboard: Clipboard::default(),
+        clipboard: Box::new(SystemClipboard::default()),
         last_frame: None,
         error: None,
     };
@@ -4227,7 +4235,7 @@ struct PlayWindow<'c, 'a> {
     /// The modifier keys held: with Shift, digits 1 to 4 choose the
     /// quickslot bar's page; with Ctrl, fields paste and copy.
     held: ModifiersState,
-    clipboard: Clipboard,
+    clipboard: Box<dyn Clipboard>,
     last_frame: Option<Instant>,
     error: Option<anyhow::Error>,
 }

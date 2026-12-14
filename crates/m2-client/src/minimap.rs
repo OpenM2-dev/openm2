@@ -114,7 +114,7 @@ pub(crate) struct MinimapArt {
 impl MinimapArt {
     /// Reads the images of the skin's looks from `files`; notes say what
     /// could not be read.
-    pub fn load(files: &Files<'_>, skins: &Skins) -> (Self, Vec<String>) {
+    pub fn load(files: &dyn Files, skins: &Skins) -> (Self, Vec<String>) {
         let mut notes = Vec::new();
         let mut read = |look: &str| {
             let Some(Skin::Image { image, .. }) = skins.skins.get(look) else {
@@ -170,7 +170,7 @@ impl AreaPictures {
     /// Reads the pictures of the areas that a square `half` centimetres
     /// out from `centre` covers, those not read yet. Notes say which could
     /// not be read.
-    fn load_around(&mut self, files: &Files<'_>, centre: (f64, f64), half: f64) -> Vec<String> {
+    fn load_around(&mut self, files: &dyn Files, centre: (f64, f64), half: f64) -> Vec<String> {
         let mut notes = Vec::new();
         let range = |c: f64, areas: u32| {
             let first = ((c - half) / AREA_CM).floor().max(0.0);
@@ -628,7 +628,7 @@ impl MapPictures {
         self.atlas_drawn = None;
     }
 
-    fn art(&mut self, files: &Files<'_>, skins: &Skins) -> &MinimapArt {
+    fn art(&mut self, files: &dyn Files, skins: &Skins) -> &MinimapArt {
         self.art.get_or_insert_with(|| {
             let (art, notes) = MinimapArt::load(files, skins);
             for note in notes {
@@ -645,7 +645,7 @@ impl MapPictures {
     #[allow(clippy::too_many_arguments)]
     pub fn minimap(
         &mut self,
-        files: &Files<'_>,
+        files: &dyn Files,
         skins: &Skins,
         map: &[u8],
         areas: [u32; 2],

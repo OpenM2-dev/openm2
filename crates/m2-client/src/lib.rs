@@ -13,6 +13,12 @@
 //! ([`walls`]), effects in the world ([`world_effects`]), and what the
 //! import makes for the game ([`source`], the built-in skin and the client's
 //! text in [`interface`]).
+//!
+//! What the game reads and keeps goes through small interfaces, so that a
+//! client other than the desktop's can give its own: the asset folder's
+//! files (`m2_assets::AssetStore`, under [`parts::Files`]), the player's
+//! files ([`player_file::PlayerFile`]) and the clipboard. Its clock is
+//! `web-time`'s, the system's on the desktop.
 
 mod actors;
 mod affects;
@@ -34,6 +40,7 @@ mod minimap;
 mod nametags;
 pub mod parts;
 pub mod play;
+pub mod player_file;
 mod screens;
 mod server_list;
 pub mod servers;

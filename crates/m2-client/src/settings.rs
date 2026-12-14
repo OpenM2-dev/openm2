@@ -1,29 +1,24 @@
 //! The player's own settings (`docs/specs/client.md`, "The player's
 //! settings"): the volumes, muting, the interface's size and the names over
 //! characters, chosen in the
-//! game's Settings window (`menu.rs`) and kept in a file of the player's,
-//! `--settings FILE` or `OPENM2_SETTINGS` (the launcher's install folder's
-//! `settings.toml`). Unlike `openm2.toml`, the game's own settings, nothing
-//! in it stops the game: a file that is missing or can't be read gives the
-//! defaults, values out of range are brought into it, and keys a later
-//! version writes are left alone.
+//! game's Settings window (`menu.rs`) and kept in a file of the player's
+//! ([`PlayerFile`]): on disk, `--settings FILE` or `OPENM2_SETTINGS` (the
+//! launcher's install folder's `settings.toml`). Unlike `openm2.toml`, the
+//! game's own settings, nothing in it stops the game: a file that is
+//! missing or can't be read gives the defaults, values out of range are
+//! brought into it, and keys a later version writes are left alone.
 
-use std::fs::File as FsFile;
-use std::io::Read as _;
-use std::path::Path;
-
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use m2_audio::Volumes;
 use serde::{Deserialize, Serialize};
+
+use crate::player_file::PlayerFile;
 
 /// The environment variable naming the file, as `--settings` does.
 pub const ENV: &str = "OPENM2_SETTINGS";
 
 /// The format this build reads and writes.
 const FORMAT: u32 = 1;
-
-/// The largest file read, in bytes.
-const MAX_SIZE: u64 = 64 * 1024;
 
 /// The smallest and largest interface size: times the display's scale.
 pub const SIZES: (f32, f32) = (0.5, 2.0);
@@ -68,16 +63,16 @@ struct SettingsFile {
 }
 
 impl Settings {
-    /// The settings in `path`: the defaults when it doesn't exist, and,
-    /// with a note, when it can't be read.
-    pub fn load(path: &Path) -> Self {
-        match read_small(path).and_then(|text| text.map(|t| Self::parse(&t)).transpose()) {
+    /// The settings in `file`: the defaults when there are none, and, with
+    /// a note, when they can't be read.
+    pub fn load(file: &dyn PlayerFile) -> Self {
+        match file
+            .read()
+            .and_then(|text| text.map(|t| Self::parse(&t)).transpose())
+        {
             Ok(settings) => settings.unwrap_or_default(),
             Err(error) => {
-                eprintln!(
-                    "note: {}: {error:#}; playing with the default settings",
-                    path.display()
-                );
+                eprintln!("note: {file}: {error:#}; playing with the default settings");
                 Self::default()
             }
         }
@@ -120,17 +115,9 @@ impl Settings {
         toml::to_string(&file).unwrap_or_default()
     }
 
-    /// Writes the settings to `path`, through a file beside it renamed into
-    /// place, making its folder if need be.
-    pub fn write(self, path: &Path) -> Result<()> {
-        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(folder)
-                .with_context(|| format!("making {}", folder.display()))?;
-        }
-        let part = path.with_extension("toml.part");
-        std::fs::write(&part, self.to_text())
-            .with_context(|| format!("writing {}", part.display()))?;
-        std::fs::rename(&part, path).with_context(|| format!("writing {}", path.display()))
+    /// Keeps the settings in `file`.
+    pub fn write(self, file: &dyn PlayerFile) -> Result<()> {
+        file.write(&self.to_text())
     }
 
     /// The volumes to play at: none while muted.
@@ -166,26 +153,10 @@ pub fn percent(value: f32) -> String {
     format!("{}%", (value * 100.0).round() as i32)
 }
 
-/// A small file's text, or none when it doesn't exist.
-fn read_small(path: &Path) -> Result<Option<String>> {
-    let file = match FsFile::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("reading it"),
-    };
-    let mut text = String::new();
-    file.take(MAX_SIZE + 1)
-        .read_to_string(&mut text)
-        .context("reading it")?;
-    if text.len() as u64 > MAX_SIZE {
-        bail!("it is larger than {} KiB", MAX_SIZE / 1024);
-    }
-    Ok(Some(text))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player_file::DiskFile;
 
     #[test]
     fn every_setting_is_read_and_written_back() {
@@ -230,7 +201,7 @@ mod tests {
     #[test]
     fn a_missing_or_bad_file_gives_the_defaults_and_a_written_one_is_read_back() {
         let folder = std::env::temp_dir().join(format!("openm2-settings-{}", std::process::id()));
-        let path = folder.join("player").join("settings.toml");
+        let path = DiskFile(folder.join("player").join("settings.toml"));
         assert_eq!(Settings::load(&path), Settings::default());
         let chosen = Settings {
             music: 0.2,
@@ -238,7 +209,7 @@ mod tests {
         };
         chosen.write(&path).unwrap();
         assert_eq!(Settings::load(&path), chosen);
-        std::fs::write(&path, "not toml at all [").unwrap();
+        std::fs::write(&path.0, "not toml at all [").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
         let _ = std::fs::remove_dir_all(&folder);
     }

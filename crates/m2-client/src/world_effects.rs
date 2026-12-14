@@ -383,18 +383,18 @@ impl WorldEffects {
     /// The flying effect at `path` of an asset folder, read with its
     /// effects the first time. `None` if it cannot be read (a note says
     /// why).
-    fn fly_model(&mut self, files: &Files<'_>, path: &[u8]) -> Option<Arc<FlyModel>> {
+    fn fly_model(&mut self, files: &dyn Files, path: &[u8]) -> Option<Arc<FlyModel>> {
         if let Some(found) = self.flies.get(path) {
             return found.clone();
         }
-        let read = match files {
-            Files::Assets(folder) => std::str::from_utf8(path)
+        let read = match files.store() {
+            Some(folder) => std::str::from_utf8(path)
                 .map_err(|_| "not UTF-8".to_owned())
                 .and_then(|path| {
                     let text = folder.read_text(path).map_err(|e| e.to_string())?;
                     FlyFile::parse(&text)?.to_flying(&|r| resolve(path, r))
                 }),
-            Files::Disk => Err("flying effects are read from an asset folder".to_owned()),
+            None => Err("flying effects are read from an asset folder".to_owned()),
         };
         let model = match read {
             Ok(data) => {
@@ -431,7 +431,7 @@ impl WorldEffects {
     /// Sends the flying effect at `path` off from `from` at the one we see
     /// as `target`; it turns towards it on its first step. False if the
     /// file cannot be read.
-    pub fn launch(&mut self, files: &Files<'_>, path: &[u8], from: Vec3, target: u32) -> bool {
+    pub fn launch(&mut self, files: &dyn Files, path: &[u8], from: Vec3, target: u32) -> bool {
         let Some(model) = self.fly_model(files, path) else {
             return false;
         };
@@ -482,7 +482,7 @@ impl WorldEffects {
     /// placed by `attached_place` and leave their tails. One that comes
     /// within its bomb range of its target ends there with its bomb effect
     /// (unturned, its origin there), one past its range ends with none.
-    pub fn fly(&mut self, files: &Files<'_>, seconds: f32, targets: &[(u32, Vec3)]) {
+    pub fn fly(&mut self, files: &dyn Files, seconds: f32, targets: &[(u32, Vec3)]) {
         let mut flights = std::mem::take(&mut self.flights);
         let mut ended = Vec::new();
         flights.retain_mut(|flight| {
@@ -564,7 +564,7 @@ impl WorldEffects {
     }
 
     /// Plays the effect at `path` once with its origin at `at`, unturned.
-    pub fn play_at(&mut self, files: &Files<'_>, path: &[u8], at: Vec3) {
+    pub fn play_at(&mut self, files: &dyn Files, path: &[u8], at: Vec3) {
         let Some(model) = self.library.get(files, path) else {
             return;
         };
@@ -577,7 +577,7 @@ impl WorldEffects {
     /// Plays the effect at `path` once at `place`, every particle drawn
     /// with the PNG texture at `texture` instead of its own: a damage
     /// number's digit.
-    pub fn play_retextured(&mut self, files: &Files<'_>, path: &[u8], texture: &[u8], place: Mat4) {
+    pub fn play_retextured(&mut self, files: &dyn Files, path: &[u8], texture: &[u8], place: Mat4) {
         let Some(model) = self.library.retextured(files, path, texture) else {
             return;
         };
@@ -587,7 +587,7 @@ impl WorldEffects {
 
     /// Plays the effect at `path` once at `place`, without its sounds: a
     /// miss.
-    pub fn play_placed(&mut self, files: &Files<'_>, path: &[u8], place: Mat4) {
+    pub fn play_placed(&mut self, files: &dyn Files, path: &[u8], place: Mat4) {
         let Some(model) = self.library.get(files, path) else {
             return;
         };
@@ -599,7 +599,7 @@ impl WorldEffects {
     /// sphere's, `BoundingSpherePosition`) at `centre`, turned by `turn`
     /// about it. Effects are made around their centre: the client's hit
     /// effect has its sparks 1.2 m above its origin.
-    pub fn play_centred(&mut self, files: &Files<'_>, path: &[u8], centre: Vec3, turn: Mat4) {
+    pub fn play_centred(&mut self, files: &dyn Files, path: &[u8], centre: Vec3, turn: Mat4) {
         let Some(model) = self.library.get(files, path) else {
             return;
         };
@@ -618,7 +618,7 @@ impl WorldEffects {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn actor(
         &mut self,
-        files: &Files<'_>,
+        files: &dyn Files,
         vid: u32,
         place: Mat4,
         pose: Option<&Pose>,
@@ -732,7 +732,7 @@ impl WorldEffects {
     /// and ending when it leaves (a state's, a glow's). Call it after [`Self::actor`] in the frame.
     pub(crate) fn loops(
         &mut self,
-        files: &Files<'_>,
+        files: &dyn Files,
         vid: u32,
         place: Mat4,
         pose: Option<&Pose>,
@@ -772,7 +772,7 @@ impl WorldEffects {
     /// bone (a potion's, a level's). Its sounds start
     /// ([`Self::take_started`]). Call it after `actor` in the
     /// frame.
-    pub fn once(&mut self, files: &Files<'_>, vid: u32, place: Mat4, path: &[u8]) {
+    pub fn once(&mut self, files: &dyn Files, vid: u32, place: Mat4, path: &[u8]) {
         self.once_over(files, vid, place, path, 0.0);
     }
 
@@ -781,7 +781,7 @@ impl WorldEffects {
     /// head.
     pub fn once_over(
         &mut self,
-        files: &Files<'_>,
+        files: &dyn Files,
         vid: u32,
         place: Mat4,
         path: &[u8],
@@ -815,7 +815,7 @@ impl WorldEffects {
 
     /// The items on the ground (by vid, where they lie): `effect`, the
     /// twinkle, over each.
-    pub fn items(&mut self, files: &Files<'_>, effect: Option<&[u8]>, items: &[(u32, Vec3)]) {
+    pub fn items(&mut self, files: &dyn Files, effect: Option<&[u8]>, items: &[(u32, Vec3)]) {
         self.items
             .retain(|vid, _| items.iter().any(|(v, _)| v == vid));
         let Some(effect) = effect else {
@@ -965,9 +965,27 @@ pub(crate) fn due<'a, T: Timed>(
 
 #[cfg(test)]
 mod tests {
+    use m2_assets::{AssetError, AssetStore};
+
     use super::*;
     use crate::actors::MotionEffect;
     use crate::actors::tests::motion;
+    use crate::parts::Assets;
+
+    /// No files: what the library doesn't hold already isn't found.
+    struct NoFiles;
+
+    impl AssetStore for NoFiles {
+        fn exists(&self, _path: &str) -> bool {
+            false
+        }
+
+        fn read(&self, path: &str) -> Result<Vec<u8>, AssetError> {
+            Err(AssetError::NotFound(path.into()))
+        }
+    }
+
+    const NONE: Assets<'static> = Assets(&NoFiles);
 
     fn effect(time: f32) -> MotionEffect {
         MotionEffect {
@@ -1051,7 +1069,7 @@ mod tests {
             };
             world.library.insert(path, Arc::new(model));
         }
-        let files = Files::Disk;
+        let files = NONE;
         let glow = Loop {
             path: b"glow.mse".to_vec(),
             bone: Some(RawStr::from("equip_right")),
@@ -1113,7 +1131,7 @@ mod tests {
             parts: Vec::new(),
         };
         world.library.insert(b"level_up.mse", Arc::new(model));
-        let files = Files::Disk;
+        let files = NONE;
         let now = MotionClock { key: 0, time: 0.0 };
         let here = Mat4::from_translation(Vec3::new(500.0, 0.0, 0.0));
         // Not before the actor's first frame.
@@ -1350,13 +1368,13 @@ mod tests {
     fn a_flight_leaves_towards_its_target_and_ends_there() {
         let mut world = flying(arrow());
         let target = [(1, Vec3::new(500.0, 0.0, 0.0))];
-        world.fly(&Files::Disk, 0.1, &target);
+        world.fly(&NONE, 0.1, &target);
         let flight = &world.flights[0];
         let way = flight.velocity.unwrap().normalize();
         assert!(way.distance(Vec3::X) < 1e-5, "{way}");
         assert!(flight.at.distance(Vec3::new(100.0, 0.0, 0.0)) < 1e-2);
         for _ in 0..4 {
-            world.fly(&Files::Disk, 0.1, &target);
+            world.fly(&NONE, 0.1, &target);
         }
         // 5 m at 10 m/s: there after half a second.
         assert_eq!(world.flying(), 0);
@@ -1371,9 +1389,9 @@ mod tests {
             ..arrow()
         });
         // It leaves at its target, which then stands off to its side.
-        world.fly(&Files::Disk, 0.01, &[(1, Vec3::new(0.0, -2000.0, 0.0))]);
+        world.fly(&NONE, 0.01, &[(1, Vec3::new(0.0, -2000.0, 0.0))]);
         let side = [(1, Vec3::new(2000.0, -100.0, 0.0))];
-        world.fly(&Files::Disk, 0.5, &side);
+        world.fly(&NONE, 0.5, &side);
         let way = world.flights[0].velocity.unwrap();
         let turned = way.angle_between(Vec3::NEG_Y).to_degrees();
         assert!((turned - 45.0).abs() < 0.1, "{turned}");
@@ -1383,16 +1401,16 @@ mod tests {
             homing_max_angle: 90.0,
             ..arrow()
         });
-        world.fly(&Files::Disk, 0.01, &[(1, Vec3::new(0.0, -2000.0, 0.0))]);
-        world.fly(&Files::Disk, 0.01, &side);
+        world.fly(&NONE, 0.01, &[(1, Vec3::new(0.0, -2000.0, 0.0))]);
+        world.fly(&NONE, 0.01, &side);
         let way = world.flights[0].velocity.unwrap().normalize();
         let there = (side[0].1 - world.flights[0].at).normalize();
         assert!(way.angle_between(there).to_degrees() < 1.0, "{way}");
         // Not homing: it keeps its way, and ends past its range.
         let mut world = flying(arrow());
-        world.fly(&Files::Disk, 0.01, &[(1, Vec3::new(0.0, -2000.0, 0.0))]);
+        world.fly(&NONE, 0.01, &[(1, Vec3::new(0.0, -2000.0, 0.0))]);
         for _ in 0..60 {
-            world.fly(&Files::Disk, 0.1, &side);
+            world.fly(&NONE, 0.1, &side);
             if let Some(flight) = world.flights.first() {
                 let way = flight.velocity.unwrap().normalize();
                 assert!(way.distance(Vec3::NEG_Y) < 1e-5);
@@ -1409,10 +1427,10 @@ mod tests {
             ..arrow()
         });
         let target = [(1, Vec3::new(0.0, -5000.0, 0.0))];
-        world.fly(&Files::Disk, 0.001, &target);
+        world.fly(&NONE, 0.001, &target);
         assert!(world.flights[0].at.y > 0.0, "back first");
         for _ in 0..10 {
-            world.fly(&Files::Disk, 0.05, &target);
+            world.fly(&NONE, 0.05, &target);
         }
         assert!(world.flights[0].at.y < -1000.0, "{}", world.flights[0].at);
         assert!(world.flights[0].velocity.unwrap().length() > 4000.0);
@@ -1484,7 +1502,7 @@ mod tests {
             let mut highest: f32 = 0.0;
             let mut steps = 0;
             while world.flying() > 0 && steps < 600 {
-                world.fly(&Files::Disk, 1.0 / 60.0, &[(1, gained)]);
+                world.fly(&NONE, 1.0 / 60.0, &[(1, gained)]);
                 if let Some(flight) = world.flights.first() {
                     highest = highest.max(flight.at.z);
                     if steps == 59 {
@@ -1524,7 +1542,7 @@ mod tests {
         });
         let target = [(1, Vec3::new(1000.0, 0.0, 0.0))];
         for _ in 0..10 {
-            world.fly(&Files::Disk, 1.0 / 60.0, &target);
+            world.fly(&NONE, 1.0 / 60.0, &target);
         }
         assert_eq!(world.flying(), 0);
     }
@@ -1537,7 +1555,7 @@ mod tests {
         world.advance(0.1, Vec3::ZERO, 1000.0, &[3]);
         assert!(world.aims.is_empty(), "the shooter is gone");
         // An unreadable flying effect flies nothing.
-        assert!(!world.launch(&Files::Disk, b"a.fly.toml", Vec3::ZERO, 1));
+        assert!(!world.launch(&NONE, b"a.fly.toml", Vec3::ZERO, 1));
         assert_eq!(world.flying(), 0);
     }
 }

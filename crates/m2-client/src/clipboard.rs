@@ -65,41 +65,66 @@ fn letter(logical: &Key, physical: PhysicalKey) -> Option<char> {
     }
 }
 
-/// The system's clipboard, opened at its first use and kept open: on X11,
-/// what was copied lasts only while it is.
-#[derive(Default)]
-pub(crate) struct Clipboard(Option<arboard::Clipboard>);
+/// A clipboard the interface's fields paste from and copy to: the
+/// system's on the desktop ([`SystemClipboard`]).
+pub(crate) trait Clipboard {
+    /// Its text: none when it is empty or holds no text.
+    fn text(&mut self) -> Result<Option<String>, String>;
 
-impl Clipboard {
+    /// Puts `text` on it.
+    fn set_text(&mut self, text: String) -> Result<(), String>;
+
     /// Does a shortcut on the field with the keyboard. A note if the
     /// clipboard failed; its text is never in it.
-    pub(crate) fn apply(&mut self, shortcut: Shortcut, ui: &mut Ui) -> Option<String> {
+    fn apply(&mut self, shortcut: Shortcut, ui: &mut Ui) -> Option<String> {
         match shortcut {
-            Shortcut::Paste => match self.open().and_then(|c| c.get_text()) {
-                Ok(text) => {
+            Shortcut::Paste => match self.text() {
+                Ok(Some(text)) => {
                     ui.paste(&text);
                     None
                 }
-                // Empty, or not text.
-                Err(arboard::Error::ContentNotAvailable) => None,
+                Ok(None) => None,
                 Err(error) => Some(format!("pasting from the clipboard: {error}")),
             },
             Shortcut::Copy => {
                 let text = ui.copy().filter(|text| !text.is_empty())?;
-                self.open()
-                    .and_then(|c| c.set_text(text))
+                self.set_text(text)
                     .err()
                     .map(|error| format!("copying to the clipboard: {error}"))
             }
         }
     }
+}
 
+/// The system's clipboard, opened at its first use and kept open: on X11,
+/// what was copied lasts only while it is.
+#[derive(Default)]
+pub(crate) struct SystemClipboard(Option<arboard::Clipboard>);
+
+impl SystemClipboard {
     fn open(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
         let clipboard = match self.0.take() {
             Some(clipboard) => clipboard,
             None => arboard::Clipboard::new()?,
         };
         Ok(self.0.insert(clipboard))
+    }
+}
+
+impl Clipboard for SystemClipboard {
+    fn text(&mut self) -> Result<Option<String>, String> {
+        match self.open().and_then(|c| c.get_text()) {
+            Ok(text) => Ok(Some(text)),
+            // Empty, or not text.
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn set_text(&mut self, text: String) -> Result<(), String> {
+        self.open()
+            .and_then(|c| c.set_text(text))
+            .map_err(|error| error.to_string())
     }
 }
 

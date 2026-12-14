@@ -5,21 +5,19 @@
 //! - **An address** is `host` (ports 11002 and 13001), or `host:AUTH:GAME`,
 //!   an IPv6 address in brackets, and optionally `#sha256:…`, the key: a
 //!   server's link, which its owner can publish.
-//! - **The player's servers file**, `servers.toml`, beside the player's
-//!   settings (`--servers FILE` over it): the servers added in the game's
-//!   Servers board and the one joined last. As with the settings, nothing in
-//!   it stops the game.
+//! - **The player's servers file** ([`PlayerFile`]): the servers added in
+//!   the game's Servers board and the one joined last. On disk it is
+//!   `servers.toml`, beside the player's settings (`--servers FILE` over
+//!   it). As with the settings, nothing in it stops the game.
 //! - **Asking a server** ([`ask`]) runs the session the login screen runs
 //!   for its providers: TLS, `Hello`, `Welcome`, the providers.
 
 use std::fmt;
-use std::fs::File as FsFile;
-use std::io::Read as _;
 use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use m2_core::{
     Command, Event, Millis, Refusal, ServerKind, Session, SessionConfig, SessionError,
     SignInProvider, Stage,
@@ -27,8 +25,10 @@ use m2_core::{
 use m2_net::{Controller, NetConfig, ProbeError, Trust};
 use m2_protocol::tls::KeyPin;
 use serde::{Deserialize, Serialize};
+use web_time::Instant;
 
 use crate::cli::{AUTH_PORT, GAME_PORT};
+use crate::player_file::PlayerFile;
 
 /// The file's name beside the player's settings.
 pub const FILE_NAME: &str = "servers.toml";
@@ -41,9 +41,6 @@ pub const MAX_NAME: usize = 32;
 
 /// The format this build reads and writes.
 const FORMAT: u32 = 1;
-
-/// The largest file read, in bytes.
-const MAX_SIZE: u64 = 64 * 1024;
 
 /// The longest host name, in bytes (a DNS name's limit).
 const MAX_HOST: usize = 253;
@@ -261,23 +258,23 @@ struct EntryText {
 }
 
 impl ServersFile {
-    /// The servers in `path`: none when it doesn't exist, and, with a note,
-    /// when it can't be read. A server that doesn't read is left out, with a
-    /// note.
-    pub fn load(path: &Path) -> Self {
-        match read_small(path).and_then(|text| text.map(|t| Self::parse(&t)).transpose()) {
-            Ok(Some((file, notes))) => {
+    /// The servers in `file`: none when there are none, and, with a note,
+    /// when they can't be read. A server that doesn't read is left out,
+    /// with a note.
+    pub fn load(file: &dyn PlayerFile) -> Self {
+        match file
+            .read()
+            .and_then(|text| text.map(|t| Self::parse(&t)).transpose())
+        {
+            Ok(Some((servers, notes))) => {
                 for note in notes {
-                    eprintln!("note: {}: {note}", path.display());
+                    eprintln!("note: {file}: {note}");
                 }
-                file
+                servers
             }
             Ok(None) => Self::default(),
             Err(error) => {
-                eprintln!(
-                    "note: {}: {error:#}; the servers list starts empty",
-                    path.display()
-                );
+                eprintln!("note: {file}: {error:#}; the servers list starts empty");
                 Self::default()
             }
         }
@@ -354,17 +351,9 @@ impl ServersFile {
         toml::to_string(&file).unwrap_or_default()
     }
 
-    /// Writes the file to `path`, through a file beside it renamed into
-    /// place, making its folder if need be.
-    pub fn write(&self, path: &Path) -> Result<()> {
-        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(folder)
-                .with_context(|| format!("making {}", folder.display()))?;
-        }
-        let part = path.with_extension("toml.part");
-        std::fs::write(&part, self.to_text())
-            .with_context(|| format!("writing {}", part.display()))?;
-        std::fs::rename(&part, path).with_context(|| format!("writing {}", path.display()))
+    /// Keeps the servers in `file`.
+    pub fn write(&self, file: &dyn PlayerFile) -> Result<()> {
+        file.write(&self.to_text())
     }
 }
 
@@ -375,23 +364,6 @@ pub fn file_path(servers: Option<&Path>, settings: Option<&Path>) -> Option<Path
     servers
         .map(Path::to_path_buf)
         .or_else(|| settings.map(|path| path.with_file_name(FILE_NAME)))
-}
-
-/// A file's text, if it exists and fits in [`MAX_SIZE`].
-fn read_small(path: &Path) -> Result<Option<String>> {
-    let file = match FsFile::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("reading it"),
-    };
-    let mut text = String::new();
-    file.take(MAX_SIZE + 1)
-        .read_to_string(&mut text)
-        .context("reading it")?;
-    if text.len() as u64 > MAX_SIZE {
-        bail!("it is larger than {} KiB", MAX_SIZE / 1024);
-    }
-    Ok(Some(text))
 }
 
 /// What a server said about itself.
@@ -593,6 +565,7 @@ pub fn check(address: &ServerAddress, may_ask: bool) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player_file::{DiskFile, MAX_SIZE};
 
     const PIN: &str = "sha256:5e1f0a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7";
 
@@ -737,14 +710,15 @@ mod tests {
             Some(PathBuf::from("x.toml"))
         );
         assert_eq!(file_path(None, None), None);
+        let on_disk = DiskFile(path.clone());
         // Missing, damaged or too large: an empty list.
-        assert_eq!(ServersFile::load(&path), ServersFile::default());
+        assert_eq!(ServersFile::load(&on_disk), ServersFile::default());
         std::fs::write(&path, "not toml [").unwrap();
-        assert_eq!(ServersFile::load(&path), ServersFile::default());
+        assert_eq!(ServersFile::load(&on_disk), ServersFile::default());
         std::fs::write(&path, "#".repeat(MAX_SIZE as usize + 1)).unwrap();
-        assert_eq!(ServersFile::load(&path), ServersFile::default());
+        assert_eq!(ServersFile::load(&on_disk), ServersFile::default());
         // Written into a folder it makes, and read back.
-        let deeper = dir.join("new").join(FILE_NAME);
+        let deeper = DiskFile(dir.join("new").join(FILE_NAME));
         let file = ServersFile {
             last: Some("a.example".to_owned()),
             servers: vec![SavedServer {

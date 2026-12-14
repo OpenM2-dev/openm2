@@ -10,7 +10,7 @@ use glam::{Mat4, Vec3};
 use m2_assets::AssetFolder;
 use m2_assets::fly_file::FLY_SUFFIX;
 use m2_client::cli::parse_size;
-use m2_client::parts::{Files, name_bytes};
+use m2_client::parts::{Assets, Files, name_bytes};
 use m2_client::world_effects::WorldEffects;
 use m2_formats::RgbaImage;
 use m2_render::renderer::OFFSCREEN_FORMAT;
@@ -88,7 +88,7 @@ pub fn view_effect(args: EffectArgs) -> Result<ExitCode> {
         );
     }
     let folder = AssetFolder::new(&args.assets);
-    let files = Files::Assets(&folder);
+    let files = Assets(&folder);
     let path = name_bytes(&args.path)?;
     if args.path.to_ascii_lowercase().ends_with(FLY_SUFFIX) {
         return view_flight(&args, &files, &path, (width, height), (columns, rows));
@@ -176,7 +176,7 @@ pub fn view_effect(args: EffectArgs) -> Result<ExitCode> {
 /// flight in a grid, seen from its side.
 fn view_flight(
     args: &EffectArgs,
-    files: &Files<'_>,
+    files: &dyn Files,
     path: &[u8],
     (width, height): (u32, u32),
     (columns, rows): (u32, u32),
