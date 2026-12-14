@@ -351,7 +351,7 @@ Signs in with a provider, on the auth server: the code the provider gave, for th
 | `provider` | `string<16>` | The provider's id, from SignInOptions. |
 | `code` | `string<4096>` | The authorization code from the provider's redirect. **Secret:** blanked in logs and captures. |
 | `verifier` | `string<128>` | The PKCE code verifier whose S256 challenge the authorization request carried. **Secret:** blanked in logs and captures. |
-| `redirect` | `string<64>` | The redirect URI the authorization request carried: `http://127.0.0.1:<port>/callback`. |
+| `redirect` | `string<256>` | The redirect URI the authorization request carried: `http://127.0.0.1:<port>/callback` from a desktop, the page's `<origin>/signin.html` from a page on the WebSocket. |
 
 ### LeaveGame (id 29, client → server)
 

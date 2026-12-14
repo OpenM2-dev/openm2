@@ -1338,6 +1338,11 @@ impl Session {
         }
     }
 
+    /// The settings it was made with.
+    pub fn config(&self) -> &SessionConfig {
+        &self.config
+    }
+
     /// Where the session is.
     pub fn stage(&self) -> Stage {
         self.stage

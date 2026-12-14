@@ -34,10 +34,18 @@
 //! - **Nothing waits to write:** a socket buffers what it cannot send yet.
 //!   Past [`WebConfig::max_buffered`] unsent bytes the driver closes it, as
 //!   the desktop's write timeout would.
-//! - **Signing in:** not with the device's key, since a page cannot read
-//!   the connection's TLS channel binding that the signature covers; and
-//!   not yet with a provider (`docs/roadmap.md`). Both fail the sign-in and
-//!   say why.
+//! - **Signing in with a provider:** in a window of the page's own, which
+//!   the page opens on the player's click (browsers let a page open one
+//!   only then). The driver hands the sign-in over
+//!   ([`WebDriver::take_sign_in`]), takes its code back
+//!   ([`WebDriver::signed_in`]) and gives up after
+//!   [`WebConfig::sign_in_timeout`]. `PageNet` sends the window to the
+//!   provider ([`crate::authorize`]), with the page's own
+//!   `<origin>/signin.html` as the redirect, and hears the code from that
+//!   page.
+//! - **Not with the device's key:** a page cannot read the connection's
+//!   TLS channel binding that the signature covers. That fails the sign-in
+//!   and says why.
 //! - No capture, and no count of the bytes.
 
 #[cfg(target_arch = "wasm32")]
@@ -49,7 +57,9 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use m2_core::{Command, ConnId, Effect, Input, Millis, ServerKind, Session};
+use m2_core::{
+    Command, ConnId, Effect, Input, Millis, ServerKind, Session, SignInCode, SignInProvider,
+};
 use m2_protocol::profile::openm2::{
     ClientMessage, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, ServerMessage,
 };
@@ -60,6 +70,7 @@ use url::{Host, Url};
 use web_time::Instant;
 
 use crate::Controller;
+use crate::authorize::SIGN_IN_TIMEOUT;
 
 #[cfg(target_arch = "wasm32")]
 pub use page::PageNet;
@@ -71,6 +82,14 @@ pub const TICK: Duration = Duration::from_millis(100);
 /// The most unsent bytes a socket may hold by default before the driver
 /// closes it.
 pub const MAX_BUFFERED: u64 = 1024 * 1024;
+
+/// The `BroadcastChannel` on which the page's sign-in page
+/// (`<origin>/signin.html`) passes the provider's redirect back: its query,
+/// without the `?`, as a string. A channel and not the window's opener,
+/// since a provider's pages often cut the window off from the page that
+/// opened it (`Cross-Origin-Opener-Policy`); only pages of the same origin
+/// hear it.
+pub const SIGN_IN_CHANNEL: &str = "openm2-sign-in";
 
 /// Where a page finds the server: its WebSocket's scheme, host and port,
 /// and nothing else. `wss://`, or `ws://` only to this machine (a loopback
@@ -139,6 +158,12 @@ impl WebAddress {
         });
         url.into()
     }
+
+    /// True when the server is on this machine: only then may a provider's
+    /// authorization endpoint be plain `http` on this machine too.
+    pub fn is_this_machine(&self) -> bool {
+        self.url.host().is_some_and(|host| is_loopback(&host))
+    }
 }
 
 impl fmt::Display for WebAddress {
@@ -156,7 +181,7 @@ fn is_loopback(host: &Host<&str>) -> bool {
     }
 }
 
-/// Where to connect, and how often to tick.
+/// Where to connect, how often to tick, and how long to wait.
 #[derive(Debug, Clone)]
 pub struct WebConfig {
     /// The server's WebSocket: both servers' paths are on it.
@@ -166,18 +191,34 @@ pub struct WebConfig {
     /// The most unsent bytes a socket may hold before the driver closes
     /// it: the server is not reading them.
     pub max_buffered: u64,
+    /// How long a provider's sign-in may take, from the window sent to the
+    /// provider to its code back.
+    pub sign_in_timeout: Duration,
 }
 
 impl WebConfig {
     /// Defaults: a tick every [`TICK`], at most [`MAX_BUFFERED`] unsent
-    /// bytes.
+    /// bytes, [`SIGN_IN_TIMEOUT`] for a sign-in.
     pub fn new(address: WebAddress) -> Self {
         Self {
             address,
             tick: TICK,
             max_buffered: MAX_BUFFERED,
+            sign_in_timeout: SIGN_IN_TIMEOUT,
         }
     }
+}
+
+/// A sign-in at a provider for the page to carry out, from
+/// [`WebDriver::take_sign_in`]: its window goes to the provider's
+/// authorization endpoint with this nonce, and the code comes back through
+/// [`WebDriver::signed_in`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInRequest {
+    /// The provider, as the server offers it.
+    pub provider: SignInProvider,
+    /// The server's nonce, for the authorization request.
+    pub nonce: String,
 }
 
 /// The page's WebSockets, as the driver uses them. Each socket reports to
@@ -248,6 +289,10 @@ pub struct WebDriver<S> {
     links: BTreeMap<ConnId, Link>,
     remote: WebRemote,
     start: Instant,
+    /// The sign-in the session asked for, until the page takes it.
+    sign_in: Option<SignInRequest>,
+    /// When the sign-in under way gives up; none when there is none.
+    sign_in_until: Option<Millis>,
 }
 
 impl<S: Sockets> WebDriver<S> {
@@ -269,6 +314,8 @@ impl<S: Sockets> WebDriver<S> {
                 ended: Rc::default(),
             },
             start: Instant::now(),
+            sign_in: None,
+            sign_in_until: None,
         }
     }
 
@@ -301,6 +348,33 @@ impl<S: Sockets> WebDriver<S> {
     /// closed then.
     pub fn is_finished(&self) -> bool {
         self.session.is_finished()
+    }
+
+    /// The sign-in at a provider the session asked for, once: the page
+    /// sends its window to the provider, then reports with
+    /// [`WebDriver::signed_in`].
+    pub fn take_sign_in(&mut self) -> Option<SignInRequest> {
+        self.sign_in.take()
+    }
+
+    /// True while a provider's sign-in waits for its code: from the
+    /// session's asking until [`WebDriver::signed_in`], the time running
+    /// out, or the session ending.
+    pub fn is_signing_in(&self) -> bool {
+        self.sign_in_until.is_some()
+    }
+
+    /// The provider's code came back with its verifier and redirect, or
+    /// the sign-in failed, in words. Ignored when no sign-in waits.
+    pub fn signed_in(&mut self, result: Result<SignInCode, String>) {
+        if self.sign_in_until.take().is_some() {
+            self.sign_in = None;
+            self.feed(match result {
+                Ok(code) => Input::SignInCode(code),
+                Err(reason) => Input::SignInFailed { reason },
+            });
+        }
+        self.settle();
     }
 
     /// Starts the session: it connects to the auth server.
@@ -371,11 +445,21 @@ impl<S: Sockets> WebDriver<S> {
         self.settle();
     }
 
-    /// Time passed: the session checks its timeouts, the controller acts.
+    /// Time passed: the session checks its timeouts, a sign-in past its
+    /// time fails, the controller acts.
     pub fn tick(&mut self) {
         if !self.session.is_finished() {
             self.feed(Input::Tick);
             let now = self.now();
+            if self.sign_in_until.is_some_and(|until| now >= until) {
+                self.sign_in = None;
+                self.sign_in_until = None;
+                let reason = format!(
+                    "the provider's window did not come back within {} s",
+                    self.config.sign_in_timeout.as_secs()
+                );
+                self.feed(Input::SignInFailed { reason });
+            }
             for command in self.controller.on_tick(now) {
                 self.feed(Input::Command(command));
             }
@@ -418,6 +502,8 @@ impl<S: Sockets> WebDriver<S> {
         if self.session.is_finished() && !self.remote.ended.get() {
             self.remote.ended.set(true);
             self.remote.queue.borrow_mut().clear();
+            self.sign_in = None;
+            self.sign_in_until = None;
             self.stop("session ended");
         }
     }
@@ -479,9 +565,13 @@ impl<S: Sockets> WebDriver<S> {
                 let _ = self.flush_link(conn);
                 self.drop_link(conn, "closed by us");
             }
-            Effect::SignIn { provider, .. } => queue.push_back(Input::SignInFailed {
-                reason: format!("a page cannot sign in at {} yet", provider.name),
-            }),
+            Effect::SignIn { provider, nonce } => {
+                let timeout =
+                    u64::try_from(self.config.sign_in_timeout.as_millis()).unwrap_or(u64::MAX);
+                tracing::info!(provider = %provider.id, "signing in at the provider");
+                self.sign_in = Some(SignInRequest { provider, nonce });
+                self.sign_in_until = Some(Millis(now.0.saturating_add(timeout)));
+            }
             Effect::SignWithKey { .. } => queue.push_back(Input::SignInFailed {
                 reason: "a page cannot sign in with the device's key: it cannot read the \
                          connection's TLS channel binding that the signature covers"
@@ -593,6 +683,7 @@ fn encode(message: &ClientMessage) -> Result<Vec<u8>, String> {
 mod tests {
     use m2_core::{Event, SessionConfig, SessionError, Stage};
     use m2_protocol::profile::openm2::{Provider, SignInOptions, Welcome};
+    use secrecy::SecretString;
 
     use super::*;
 
@@ -720,6 +811,12 @@ mod tests {
     fn an_address_is_wss_or_ws_on_this_machine() {
         let address = WebAddress::parse(ADDRESS).unwrap();
         assert_eq!(address.to_string(), ADDRESS);
+        assert!(!address.is_this_machine());
+        assert!(
+            WebAddress::parse("wss://127.0.0.1:11443")
+                .unwrap()
+                .is_this_machine()
+        );
         assert_eq!(
             address.url(ServerKind::Auth),
             "wss://play.example.org:11443/auth"
@@ -734,7 +831,8 @@ mod tests {
             "ws://localhost:11443",
             "ws://LOCALHOST",
         ] {
-            assert!(WebAddress::parse(local).is_ok(), "{local}");
+            let address = WebAddress::parse(local).unwrap();
+            assert!(address.is_this_machine(), "{local}");
         }
         assert!(matches!(
             WebAddress::parse("ws://play.example.org:11443"),
@@ -910,16 +1008,80 @@ mod tests {
         assert!(failure.contains("is not taking what we send"), "{failure}");
     }
 
+    /// A code back from the page's sign-in window.
+    fn code() -> SignInCode {
+        SignInCode {
+            code: SecretString::from("c0de"),
+            verifier: SecretString::from("v".repeat(43)),
+            redirect: "https://page.example/signin.html".to_owned(),
+        }
+    }
+
     #[test]
-    fn signing_in_fails_in_a_page_for_now() {
+    fn a_providers_sign_in_is_the_pages_and_its_code_goes_to_the_server() {
+        let (mut driver, _, conn) = open(SessionConfig::provider("test").unwrap());
+        assert!(!driver.is_signing_in());
+        driver.received(conn, &welcome());
+        driver.received(conn, &options());
+        assert!(driver.is_signing_in());
+        let request = driver.take_sign_in().unwrap();
+        assert_eq!(request.provider.id, "test");
+        assert_eq!(
+            request.provider.authorize,
+            "https://id.example.org/authorize"
+        );
+        assert_eq!(request.nonce, "nonce");
+        assert_eq!(driver.take_sign_in(), None, "handed over once");
+        assert_eq!(driver.session().stage(), Stage::SigningIn);
+
+        driver.signed_in(Ok(code()));
+        assert!(!driver.is_signing_in());
+        let Some(ClientMessage::ProviderLogin(login)) = driver.sockets().messages(conn).pop()
+        else {
+            panic!("no ProviderLogin");
+        };
+        assert_eq!(login.provider, "test");
+        assert_eq!(login.code, "c0de");
+        assert_eq!(login.verifier, "v".repeat(43));
+        assert_eq!(login.redirect, "https://page.example/signin.html");
+
+        // A second answer has no sign-in to go to.
+        let sent = driver.sockets().messages(conn).len();
+        driver.signed_in(Err("late".to_owned()));
+        assert_eq!(driver.session().error(), None);
+        assert_eq!(driver.sockets().messages(conn).len(), sent);
+    }
+
+    #[test]
+    fn a_sign_in_that_fails_or_takes_too_long_fails_the_session() {
         let (mut driver, _, conn) = open(SessionConfig::provider("test").unwrap());
         driver.received(conn, &welcome());
         driver.received(conn, &options());
-        assert!(matches!(
-            driver.session().error(),
-            Some(SessionError::SignIn { reason }) if reason.contains("cannot sign in at Test ID yet")
-        ));
+        driver.signed_in(Err("the provider refused: access_denied".to_owned()));
+        assert!(failure_of(&driver).contains("access_denied"));
+        assert!(!driver.is_signing_in());
 
+        let (mut driver, _, conn) = open(SessionConfig::provider("test").unwrap());
+        driver.config.sign_in_timeout = Duration::ZERO;
+        driver.received(conn, &welcome());
+        driver.received(conn, &options());
+        driver.tick();
+        assert!(failure_of(&driver).contains("did not come back within 0 s"));
+        assert!(!driver.is_signing_in());
+        assert_eq!(driver.take_sign_in(), None);
+        // Once the session ended, a code is dropped.
+        driver.signed_in(Ok(code()));
+        assert!(
+            !driver
+                .sockets()
+                .messages(conn)
+                .iter()
+                .any(|message| matches!(message, ClientMessage::ProviderLogin(_)))
+        );
+    }
+
+    #[test]
+    fn a_page_cannot_sign_in_with_the_devices_key() {
         let (mut driver, _, conn) = open(SessionConfig::device_key());
         driver.received(conn, &welcome());
         driver.received(conn, &options());

@@ -54,7 +54,7 @@ async fn run() -> Result<()> {
         None => {
             status(
                 "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
-                 or ?map=NAME, a map's folder. Or a server to ask how to sign in: \
+                 or ?map=NAME, a map's folder. Or a server to sign in to: \
                  ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine).",
             );
             Ok(())

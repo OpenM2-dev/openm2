@@ -198,13 +198,13 @@ For clients in a browser the server can listen on one more port: a WebSocket to 
 - **The certificate:** a browser takes only one from an authority it trusts, for the name the page connects to. A pin is no use to it.
   - By default the WebSocket uses the server's own certificate ([TLS](#tls)), which is right when that one is yours (`--tls-cert`).
   - `--websocket-cert` and `--websocket-key` (`OPENM2_WEBSOCKET_CERT`, `OPENM2_WEBSOCKET_KEY`) give it one of its own, PEM files as for `--tls-cert`. The two ports keep the server's, a self-signed key desktop clients pin. Restart the server when you renew it.
-  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop: `just web`'s `?server=ws://127.0.0.1:PORT`, with `--websocket-origins http://127.0.0.1:8080`, asks the server how to sign in. It works only with `--listen` on a loopback address: the server refuses to start otherwise.
+  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop: `just web`'s `?server=ws://127.0.0.1:PORT`, with `--websocket-origins http://127.0.0.1:8080`, asks the server how to sign in and signs in with its providers (registered with the page's redirect, `http://127.0.0.1:8080/signin.html`, below). It works only with `--listen` on a loopback address: the server refuses to start otherwise.
 - **The same rules as the two ports:**
   - the TLS handshake and the upgrade within 10 s, among the same handshakes under way;
   - then the same limits ([`specs/server/session.md`](specs/server/session.md), "Connections"), with WebSocket messages counting against the 100 a second too;
   - refused upgrades and failed handshakes logged at debug and counted in `openm2.websocket.upgrades`.
 - **No devices' keys:** a page can't read the TLS channel binding a device's key signs, so players in a browser sign in with a provider.
-- **Not for a page yet:** the providers' redirect is still the client's own loopback address, which a page has no use for. A page's own redirect comes next (`docs/roadmap.md`).
+- **A provider's sign-in from a page** opens in a window of the page's own and comes back to the page's `/signin.html` (`<origin>/signin.html`, for each origin you list). Register that redirect at each provider too ([Sign-in with a provider](#sign-in-with-a-provider)); the server takes it only on a connection from that page, and the loopback one only on the two ports.
 - **Not behind a proxy that ends TLS** (Cloudflare, nginx, a cloud's HTTPS ingress) yet: every player would come from the proxy's address, and the limits per address would hold them all at once. For now the server ends TLS itself.
 
 ## The database's TLS
@@ -221,6 +221,7 @@ Players sign in with an OpenID Connect provider of yours, or with their device's
 
 1. **Register openm2 at the provider** as a desktop (native, "installed") application, with the authorization code flow and PKCE:
    - the redirect URI `http://127.0.0.1/callback`: the client listens on a port the system picks, and providers that follow RFC 8252 accept any port on the loopback address (some want the port left out, some `http://localhost` registered as well);
+   - with a WebSocket for pages ([WebSocket](#websocket)), also each page's `<origin>/signin.html`, such as `https://play.example.org/signin.html`, on the same client. A provider that keeps desktop and web clients apart (Google's "Desktop app" takes no such redirect) can't serve both yet: its players sign in from one or the other;
    - the scope `openid` only: the server reads no e-mail or profile;
    - a public client needs no secret; a confidential one gets `client_secret_post`.
 2. **List it** in a TOML file (`--providers`, `OPENM2_PROVIDERS`; `deploy/providers.example.toml`), 1 to 8 of them:

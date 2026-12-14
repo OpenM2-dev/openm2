@@ -358,6 +358,9 @@ enum Message {
         conn: ConnId,
         listener: Listener,
         peer: IpAddr,
+        /// The page a WebSocket came from (its `Origin`); none on openm2's
+        /// ports.
+        page: Option<String>,
         link: Link,
         /// The connection's TLS channel binding (RFC 9266), which a
         /// device's key signs; none on a WebSocket, whose client cannot
@@ -539,6 +542,7 @@ async fn handshake(
         conn,
         listener: kind,
         peer: peer.ip(),
+        page: None,
         link: Link::Tls(Box::new(stream)),
         binding,
     };
@@ -556,6 +560,7 @@ impl Core {
                 conn,
                 listener,
                 peer,
+                page,
                 link,
                 binding,
             } => {
@@ -583,6 +588,7 @@ impl Core {
                     conn,
                     listener,
                     peer,
+                    page,
                 });
             }
             Message::Received(conn, message) => {

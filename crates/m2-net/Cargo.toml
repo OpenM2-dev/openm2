@@ -8,8 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Both drivers build a provider's authorization request (`authorize`).
+base64.workspace = true
 m2-core.workspace = true
 m2-protocol.workspace = true
+secrecy.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
@@ -20,25 +23,28 @@ web-time.workspace = true
 # loopback address, the device's key and captures.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 aws-lc-rs.workspace = true
-base64.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 rustls-webpki.workspace = true
-secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-# The page's driver: the browser's WebSocket and its timer.
+# The page's driver: the browser's WebSocket and its timer, and for a
+# provider's sign-in a window, a channel back from it and the browser's crypto.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "BinaryType",
+    "BroadcastChannel",
     "CloseEvent",
+    "Crypto",
     "Event",
     "EventTarget",
+    "Location",
     "MessageEvent",
+    "SubtleCrypto",
     "WebSocket",
     "Window",
 ] }

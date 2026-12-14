@@ -1738,7 +1738,7 @@ pub struct ProviderLogin {
     pub code: String,
     /// The PKCE code verifier whose S256 challenge the authorization request carried.
     pub verifier: String,
-    /// The redirect URI the authorization request carried: `http://127.0.0.1:<port>/callback`.
+    /// The redirect URI the authorization request carried: `http://127.0.0.1:<port>/callback` from a desktop, the page's `<origin>/signin.html` from a page on the WebSocket.
     pub redirect: String,
 }
 
@@ -1748,7 +1748,7 @@ impl Decode for ProviderLogin {
             provider: r.string(16)?,
             code: r.string(4096)?,
             verifier: r.string(128)?,
-            redirect: r.string(64)?,
+            redirect: r.string(256)?,
         })
     }
 }
@@ -1758,7 +1758,7 @@ impl Encode for ProviderLogin {
         w.string(&self.provider, 16)?;
         w.string(&self.code, 4096)?;
         w.string(&self.verifier, 128)?;
-        w.string(&self.redirect, 64)?;
+        w.string(&self.redirect, 256)?;
         Ok(())
     }
 }

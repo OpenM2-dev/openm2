@@ -192,6 +192,48 @@ fn what_the_server_can_check_itself_is_refused_before_the_provider() {
 }
 
 #[test]
+fn a_page_signs_in_with_its_own_redirect_only() {
+    const PAGE: &str = "https://play.example";
+    let login = |redirect: &str| {
+        ClientMessage::ProviderLogin(ProviderLogin {
+            provider: "example".to_owned(),
+            code: "the-code".to_owned(),
+            verifier: "v".repeat(43),
+            redirect: redirect.to_owned(),
+        })
+    };
+
+    let mut h = harness();
+    h.note("a page's connection: its own sign-in page is the redirect");
+    let auth = h.connect_page(Listener::Auth, PAGE);
+    h.start_sign_in(auth);
+    h.send(auth, login("https://play.example/signin.html"));
+    let sign_in = h.answer_sign_in(Ok(identity("player-1")));
+    assert_eq!(sign_in.redirect, "https://play.example/signin.html");
+    assert!(h.client(auth).ticket.is_some());
+
+    for (what, redirect) in [
+        ("a desktop's", "http://127.0.0.1:50000/callback"),
+        ("another page's", "https://other.example/signin.html"),
+        ("another path's", "https://play.example/callback"),
+    ] {
+        let mut h = harness();
+        let auth = h.connect_page(Listener::Auth, PAGE);
+        h.start_sign_in(auth);
+        h.send(auth, login(redirect));
+        assert!(h.sign_ins.is_empty(), "{what}");
+        assert_eq!(refused(&h, auth), (Some(6), true), "{what}");
+    }
+
+    h.note("a desktop's connection: never a page's redirect");
+    let auth = h.connect(Listener::Auth);
+    h.start_sign_in(auth);
+    h.send(auth, login("https://play.example/signin.html"));
+    assert!(h.sign_ins.is_empty());
+    assert_eq!(refused(&h, auth), (Some(6), true));
+}
+
+#[test]
 fn sign_ins_are_for_the_auth_server_before_a_login() {
     let mut h = harness();
     let game = h.connect(Listener::Game);

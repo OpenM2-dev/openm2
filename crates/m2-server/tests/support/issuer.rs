@@ -4,7 +4,9 @@
 //! that checks the code, the PKCE verifier, the redirect and the client's
 //! credentials, and hands out ID tokens signed with P-256 keys made at test
 //! time. [`browse`] plays the browser, [`browse_as`] for a player the test
-//! names. The server's tests sign in with it, and the CLI's too.
+//! names, and [`redirect_as`] a page's sign-in window, which the provider
+//! sends back to the page. The server's tests sign in with it, and the
+//! CLI's too.
 
 #![allow(dead_code)]
 
@@ -272,7 +274,8 @@ fn authorize(state: &mut State, query: &str) -> (&'static str, String, String) {
         || get("scope") != "openid"
         || get("state").is_empty()
         || get("nonce").is_empty()
-        || !get("redirect_uri").starts_with("http://127.0.0.1:")
+        || !(get("redirect_uri").starts_with("http://127.0.0.1:")
+            || get("redirect_uri").ends_with("/signin.html"))
     {
         return error("invalid_request");
     }
@@ -354,26 +357,34 @@ fn token(state: &mut State, url: &str, body: &str) -> (&'static str, String, Str
 /// The browser: opens `url` (the authorization request), follows its
 /// redirect to the client's listener, and returns that page's status line.
 pub fn browse(url: &str) -> Result<String, String> {
+    let second = get(&redirect(url)?)?;
+    Ok(second.lines().next().unwrap_or_default().to_owned())
+}
+
+/// A page's sign-in window: opens `url` (the authorization request) and
+/// returns where the provider sends it back, not followed: the page's
+/// `signin.html` with the code and the state.
+pub fn redirect(url: &str) -> Result<String, String> {
     let first = get(url)?;
-    let location = first
+    first
         .lines()
         .find_map(|line| {
             let (name, value) = line.split_once(':')?;
             name.eq_ignore_ascii_case("location")
                 .then(|| value.trim().to_owned())
         })
-        .ok_or_else(|| format!("no redirect: {first}"))?;
-    let second = get(&location)?;
-    Ok(second.lines().next().unwrap_or_default().to_owned())
+        .ok_or_else(|| format!("no redirect: {first}"))
+}
+
+/// [`redirect`] for the player `subject`, as [`browse_as`] names them.
+pub fn redirect_as(url: &str, subject: &str) -> Result<String, String> {
+    redirect(&format!("{url}&{}", hint(subject)))
 }
 
 /// The browser of the player `subject`: [`browse`], with the authorization
 /// request naming them (`login_hint`, which the issuer signs in).
 pub fn browse_as(url: &str, subject: &str) -> Result<String, String> {
-    let hint: String = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("login_hint", subject)
-        .finish();
-    browse(&format!("{url}&{hint}"))
+    browse(&format!("{url}&{}", hint(subject)))
 }
 
 /// A GET over plain HTTP; the whole answer.
@@ -396,4 +407,11 @@ fn get(url: &str) -> Result<String, String> {
         .read_to_string(&mut answer)
         .map_err(|e| e.to_string())?;
     Ok(answer)
+}
+
+/// `login_hint` naming the player `subject`, which the issuer signs in.
+fn hint(subject: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("login_hint", subject)
+        .finish()
 }

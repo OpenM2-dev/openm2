@@ -44,7 +44,11 @@
 //!
 //! **In a browser** ([`web`]), the server's WebSocket on the page's one
 //! thread: the sockets' events and a timer step the session, and nothing
-//! waits. Only that driver and [`Controller`] are built for a browser.
+//! waits. A provider's sign-in opens in a window of the page's own. Only
+//! that driver, [`authorize`] and [`Controller`] are built for a browser.
+//!
+//! Both build a provider's authorization request and read its redirect
+//! with [`authorize`].
 //!
 //! Logging (`tracing`): connections at info, messages at debug (name and
 //! length only, never contents).
@@ -53,6 +57,7 @@
 //! [`Effect::SignIn`]: m2_core::Effect::SignIn
 //! [`Effect::SignWithKey`]: m2_core::Effect::SignWithKey
 
+pub mod authorize;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
 #[cfg(not(target_arch = "wasm32"))]

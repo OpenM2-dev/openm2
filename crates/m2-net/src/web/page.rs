@@ -2,25 +2,47 @@
 //! [`WebDriver`] on the browser's WebSockets and a timer. Each socket's
 //! events and each tick step the driver in turn, as the browser calls
 //! them; none of them waits.
+//!
+//! A provider's sign-in has a window of its own:
+//!
+//! 1. [`PageNet::start`] opens it, on the player's click, at the page's own
+//!    `/signin.html`, which waits;
+//! 2. once the session asks, it goes to the provider's authorization
+//!    endpoint, with a PKCE verifier and a state from the browser's
+//!    `crypto`, and the page listens on [`SIGN_IN_CHANNEL`];
+//! 3. the provider sends it back to `/signin.html`, which passes the query
+//!    on that channel and closes; the answer with our state goes to the
+//!    session.
+//!
+//! The window closes when the sign-in ends, however it ends.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
-use m2_core::{Command, ConnId, Session};
-use m2_protocol::websocket::PROTOCOL;
+use m2_core::{Command, ConnId, Session, SignInCode};
+use m2_protocol::key_sign_in::PROVIDER as KEY_PROVIDER;
+use m2_protocol::websocket::{PROTOCOL, SIGN_IN_PATH};
+use secrecy::SecretString;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{BinaryType, CloseEvent, Event, MessageEvent, WebSocket};
+use web_sys::{BinaryType, BroadcastChannel, CloseEvent, Event, MessageEvent, WebSocket, Window};
 
-use super::{Sockets, WebConfig, WebDriver, WebRemote};
+use super::{SIGN_IN_CHANNEL, SignInRequest, Sockets, WebConfig, WebDriver, WebRemote};
 use crate::Controller;
+use crate::authorize::{self, Answer, STATE_BYTES, VERIFIER_BYTES};
+
+/// The sign-in window's name: a second sign-in reuses an open one.
+const WINDOW_NAME: &str = "openm2-sign-in";
+/// The sign-in window's look: a small window of its own.
+const WINDOW_FEATURES: &str = "popup,width=480,height=640";
 
 /// A session running in the page over the server's WebSocket, from
 /// [`PageNet::start`] until it logs out or fails. Dropping it stops its
-/// timer and closes its sockets, whether or not the session has ended.
+/// timer, closes its sockets and its sign-in window, whether or not the
+/// session has ended.
 pub struct PageNet {
     shared: Rc<Shared>,
 }
@@ -34,6 +56,13 @@ struct Shared {
     /// [`PageNet::ended`]'s promises, resolved when the session ends.
     waiting: RefCell<Vec<Function>>,
     stopped: Cell<bool>,
+    /// The provider's sign-in window, while a sign-in may still need it.
+    sign_in: RefCell<Option<SignInWindow>>,
+    /// Sign-in windows shut, kept until the next tick: one may be shut from
+    /// inside its own channel's callback, which must not go while it runs.
+    retired: RefCell<Vec<SignInWindow>>,
+    /// Itself, for the sign-in's callbacks.
+    owner: Weak<Shared>,
 }
 
 /// The timer that ticks the session.
@@ -42,8 +71,42 @@ struct Timer {
     _tick: Closure<dyn FnMut()>,
 }
 
+/// A provider's sign-in window and, once it went to the provider, the
+/// channel its answer comes back on.
+struct SignInWindow {
+    window: Window,
+    channel: Option<Listening>,
+}
+
+/// The channel a sign-in's answer comes back on, and its callback.
+struct Listening {
+    channel: BroadcastChannel,
+    _message: Closure<dyn FnMut(MessageEvent)>,
+}
+
+impl SignInWindow {
+    /// Stops listening and closes the window (a provider's page may have
+    /// cut it off, and then it stays for the player to close).
+    fn shut(&self) {
+        if let Some(Listening { channel, .. }) = &self.channel {
+            channel.set_onmessage(None);
+            channel.close();
+        }
+        let _ = self.window.close();
+    }
+}
+
+impl Drop for SignInWindow {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
+
 impl PageNet {
-    /// Starts `session` against the server at `config`'s address.
+    /// Starts `session` against the server at `config`'s address. A session
+    /// that signs in at a provider opens its window here, so call this from
+    /// the player's click: browsers let a page open a window only then. A
+    /// window the browser blocks is an error.
     pub fn start(
         session: Session,
         config: WebConfig,
@@ -53,6 +116,25 @@ impl PageNet {
         let every = i32::try_from(config.tick.as_millis())
             .unwrap_or(i32::MAX)
             .max(1);
+        let signs_in = session
+            .config()
+            .provider_id()
+            .is_some_and(|id| id != KEY_PROVIDER);
+        let sign_in = if signs_in {
+            let opened = window
+                .open_with_url_and_target_and_features(SIGN_IN_PATH, WINDOW_NAME, WINDOW_FEATURES)
+                .map_err(|e| words(&e))?
+                .ok_or(
+                    "the browser blocked the sign-in window: let this page open windows, then \
+                     try again",
+                )?;
+            Some(SignInWindow {
+                window: opened,
+                channel: None,
+            })
+        } else {
+            None
+        };
         let shared = Rc::new_cyclic(|owner: &Weak<Shared>| {
             let sockets = PageSockets {
                 owner: owner.clone(),
@@ -66,6 +148,9 @@ impl PageNet {
                 timer: RefCell::default(),
                 waiting: RefCell::default(),
                 stopped: Cell::new(false),
+                sign_in: RefCell::new(sign_in),
+                retired: RefCell::default(),
+                owner: owner.clone(),
             }
         });
         let owner = Rc::downgrade(&shared);
@@ -76,6 +161,9 @@ impl PageNet {
                 // another one.
                 driver.sockets_mut().closed.clear();
             });
+            if let Some(shared) = owner.upgrade() {
+                shared.retired.take();
+            }
         });
         let id = window
             .set_interval_with_callback_and_timeout_and_arguments_0(
@@ -128,21 +216,56 @@ impl Drop for PageNet {
         if let Ok(mut driver) = self.shared.driver.try_borrow_mut() {
             driver.stop("the page stopped");
         }
+        drop(self.shared.sign_in.take());
+        self.shared.retired.take();
     }
 }
 
 impl Shared {
     /// Runs `f` on the driver, unless a step is under way (a command sent
-    /// from inside one waits in its queue until it ends). Stops the timer
-    /// once the session has ended.
+    /// from inside one waits in its queue until it ends). Then sends the
+    /// sign-in window to the provider when the session asks, shuts it once
+    /// the sign-in is over, and stops the timer once the session has ended.
     fn step(&self, f: impl FnOnce(&mut WebDriver<PageSockets>)) {
-        let ended = {
-            let Ok(mut driver) = self.driver.try_borrow_mut() else {
-                return;
-            };
-            f(&mut driver);
-            driver.is_finished()
+        let Ok(mut driver) = self.driver.try_borrow_mut() else {
+            return;
         };
+        f(&mut driver);
+        drop(driver);
+        self.stepped();
+    }
+
+    /// After a step (not generic, so that the sign-in's own steps don't
+    /// make the compiler instantiate [`Shared::step`] without end).
+    fn stepped(&self) {
+        let (ended, request, signing_in, local) = {
+            let mut driver = self.driver.borrow_mut();
+            (
+                driver.is_finished(),
+                driver.take_sign_in(),
+                driver.is_signing_in(),
+                driver.config().address.is_this_machine(),
+            )
+        };
+        if let Some(request) = request {
+            let owner = self.owner.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Err(reason) = send_to_provider(&owner, request, local).await {
+                    step(&owner, |driver| driver.signed_in(Err(reason)));
+                }
+            });
+        }
+        // A window still waiting for the session's ask stays; one that went
+        // to the provider stays while the sign-in waits.
+        let over = self
+            .sign_in
+            .borrow()
+            .as_ref()
+            .is_some_and(|window| ended || (window.channel.is_some() && !signing_in));
+        if over && let Some(window) = self.sign_in.take() {
+            window.shut();
+            self.retired.borrow_mut().push(window);
+        }
         if ended {
             self.stop();
         }
@@ -168,6 +291,96 @@ fn step(owner: &Weak<Shared>, f: impl FnOnce(&mut WebDriver<PageSockets>)) {
     if let Some(shared) = owner.upgrade() {
         shared.step(f);
     }
+}
+
+/// Sends the sign-in window to the provider for `request`: a PKCE verifier
+/// and a state from the browser's `crypto`, the challenge from its SHA-256,
+/// the page's own `<origin>/signin.html` as the redirect. Listens on
+/// [`SIGN_IN_CHANNEL`] first; the answer with this state goes to the
+/// driver. An error, in words, fails the sign-in; nothing happens when the
+/// sign-in ended meanwhile.
+async fn send_to_provider(
+    owner: &Weak<Shared>,
+    request: SignInRequest,
+    local: bool,
+) -> Result<(), String> {
+    let SignInRequest { provider, nonce } = request;
+    let endpoint = authorize::endpoint(&provider, local).ok_or_else(|| {
+        format!(
+            "the server's authorization endpoint for {} is not an https URL",
+            provider.name
+        )
+    })?;
+    let page = web_sys::window().ok_or("the page has no window")?;
+    let crypto = page.crypto().map_err(|e| words(&e))?;
+    let mut random = [0u8; VERIFIER_BYTES + STATE_BYTES];
+    crypto
+        .get_random_values_with_u8_array(&mut random)
+        .map_err(|e| words(&e))?;
+    let (verifier, state) = random.split_at(VERIFIER_BYTES);
+    let (verifier, state) = (authorize::encode(verifier), authorize::encode(state));
+    let digest = crypto
+        .subtle()
+        .digest_with_str_and_u8_array("SHA-256", verifier.as_bytes())
+        .map_err(|e| words(&e))?;
+    let digest = JsFuture::from(digest).await.map_err(|e| words(&e))?;
+    let challenge = authorize::encode(&Uint8Array::new(&digest).to_vec());
+    let origin = page.location().origin().map_err(|e| words(&e))?;
+    let redirect = format!("{origin}{SIGN_IN_PATH}");
+    let url = authorize::Request {
+        provider: &provider,
+        nonce: &nonce,
+        redirect: &redirect,
+        state: &state,
+        challenge: &challenge,
+        prompt: None,
+    }
+    .url(endpoint);
+
+    let Some(shared) = owner.upgrade() else {
+        return Ok(());
+    };
+    let mut slot = shared.sign_in.borrow_mut();
+    let Some(window) = slot.as_mut() else {
+        return Ok(());
+    };
+    if window.window.closed().unwrap_or(true) {
+        return Err("the sign-in window was closed".to_owned());
+    }
+    let channel = BroadcastChannel::new(SIGN_IN_CHANNEL).map_err(|e| words(&e))?;
+    let listener = owner.clone();
+    let mut verifier = Some(SecretString::from(verifier));
+    let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        let Some(query) = event.data().as_string() else {
+            return;
+        };
+        let result = match authorize::answer(&query, &state) {
+            // Another sign-in's, or none.
+            None => return,
+            Some(Answer::Refused(error)) => Err(format!("the provider refused: {error}")),
+            Some(Answer::Code(code)) => {
+                let Some(verifier) = verifier.take() else {
+                    return;
+                };
+                Ok(SignInCode {
+                    code,
+                    verifier,
+                    redirect: redirect.clone(),
+                })
+            }
+        };
+        step(&listener, |driver| driver.signed_in(result));
+    });
+    channel.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    window.channel = Some(Listening {
+        channel,
+        _message: on_message,
+    });
+    window
+        .window
+        .location()
+        .set_href(&url)
+        .map_err(|e| words(&e))
 }
 
 /// The browser's WebSockets.

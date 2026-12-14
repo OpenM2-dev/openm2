@@ -412,7 +412,7 @@ fields = [
   { name = "provider", type = "string<16>", doc = "The provider's id, from SignInOptions." },
   { name = "code", type = "string<4096>", doc = "The authorization code from the provider's redirect.", secret = true },
   { name = "verifier", type = "string<128>", doc = "The PKCE code verifier whose S256 challenge the authorization request carried.", secret = true },
-  { name = "redirect", type = "string<64>", doc = "The redirect URI the authorization request carried: `http://127.0.0.1:<port>/callback`." },
+  { name = "redirect", type = "string<256>", doc = "The redirect URI the authorization request carried: `http://127.0.0.1:<port>/callback` from a desktop, the page's `<origin>/signin.html` from a page on the WebSocket." },
 ]
 
 [[message]]

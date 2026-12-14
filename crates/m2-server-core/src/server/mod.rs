@@ -103,6 +103,9 @@ pub enum Input {
         listener: Listener,
         /// Where it comes from.
         peer: IpAddr,
+        /// The page a WebSocket connection came from: its `Origin`, one the
+        /// operator lets in. None on openm2's own ports.
+        page: Option<String>,
     },
     /// A message arrived on a connection.
     Message(ConnId, ClientMessage),
@@ -695,6 +698,9 @@ impl Player {
 struct Conn {
     listener: Listener,
     peer: IpAddr,
+    /// The page a WebSocket connection came from; a sign-in's redirect on
+    /// it is that page's own.
+    page: Option<String>,
     opened: Millis,
     /// When the client last sent something.
     heard: Millis,
@@ -913,7 +919,8 @@ impl Server {
                 conn,
                 listener,
                 peer,
-            } => self.accept(now, conn, listener, peer),
+                page,
+            } => self.accept(now, conn, listener, peer, page),
             Input::Message(conn, message) => self.message(now, conn, message),
             Input::Closed { conn, reason } => self.forget(now, conn, reason),
             Input::Stored { request, answer } => self.stored(now, request, answer),
@@ -929,7 +936,14 @@ impl Server {
         std::mem::take(&mut self.out)
     }
 
-    fn accept(&mut self, now: Millis, conn: ConnId, listener: Listener, peer: IpAddr) {
+    fn accept(
+        &mut self,
+        now: Millis,
+        conn: ConnId,
+        listener: Listener,
+        peer: IpAddr,
+        page: Option<String>,
+    ) {
         if self.conns.contains_key(&conn) {
             return;
         }
@@ -955,6 +969,7 @@ impl Server {
             Conn {
                 listener,
                 peer,
+                page,
                 opened: now,
                 heard: now,
                 stage: Stage::Hello,

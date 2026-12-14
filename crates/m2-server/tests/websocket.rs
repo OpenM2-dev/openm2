@@ -10,13 +10,11 @@ mod support;
 use std::io::Read as _;
 use std::net::{IpAddr, Ipv4Addr, TcpStream as StdTcpStream};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use m2_core::SignInProvider;
-use m2_net::Trust;
+use m2_net::{Trust, authorize};
 use m2_protocol::profile::openm2::{
     ClientMessage, Hello, KeyLogin, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, PROTOCOL, Pong,
     ProviderLogin, ServerMessage, StartSignIn, TicketLogin,
@@ -186,8 +184,50 @@ impl Page {
     }
 }
 
-/// Signs `subject` in with the fake provider on `/auth`, then logs in with
-/// the ticket on `/game`: the character list comes back.
+/// The page's sign-in at the fake provider, as its window would go:
+/// the authorization request with the page's own `signin.html` as the
+/// redirect, and the code the provider sends back there. Returns the
+/// ProviderLogin to send.
+async fn page_sign_in(provider: &SignInProvider, nonce: &str, subject: &str) -> ProviderLogin {
+    let redirect = format!("{PAGE}{}", websocket::SIGN_IN_PATH);
+    let verifier = authorize::encode(&[7; authorize::VERIFIER_BYTES]);
+    let state = authorize::encode(&[9; authorize::STATE_BYTES]);
+    let challenge = authorize::encode(
+        aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes()).as_ref(),
+    );
+    let endpoint = authorize::endpoint(provider, true).unwrap();
+    let url = authorize::Request {
+        provider,
+        nonce,
+        redirect: &redirect,
+        state: &state,
+        challenge: &challenge,
+        prompt: None,
+    }
+    .url(endpoint);
+    let player = subject.to_owned();
+    let back = tokio::task::spawn_blocking(move || support::issuer::redirect_as(&url, &player))
+        .await
+        .unwrap()
+        .unwrap();
+    let (to, query) = back.split_once('?').unwrap();
+    assert_eq!(
+        to, redirect,
+        "the provider sends the window back to the page"
+    );
+    let Some(authorize::Answer::Code(code)) = authorize::answer(query, &state) else {
+        panic!("no code in {back}");
+    };
+    ProviderLogin {
+        provider: provider.id.clone(),
+        code: code.expose_secret().to_owned(),
+        verifier,
+        redirect,
+    }
+}
+
+/// Signs `subject` in with the fake provider on `/auth`, as a page does,
+/// then logs in with the ticket on `/game`: the character list comes back.
 async fn sign_in_and_log_in(harness: &Harness, subject: &str, pin: Option<KeyPin>) {
     let mut auth = Page::open(harness, Ask::page(AUTH_PATH, pin))
         .await
@@ -198,20 +238,8 @@ async fn sign_in_and_log_in(harness: &Harness, subject: &str, pin: Option<KeyPin
         panic!("no sign-in options");
     };
     let provider = SignInProvider::from(options.providers[0].clone());
-    let pending = m2_net::signin::begin(&provider, &options.nonce, true, None).unwrap();
-    let (url, player) = (pending.url().to_owned(), subject.to_owned());
-    thread::spawn(move || support::issuer::browse_as(&url, &player));
-    let code = tokio::task::spawn_blocking(move || pending.wait(PATIENCE, &AtomicBool::new(false)))
-        .await
-        .unwrap()
-        .unwrap();
-    auth.send(ClientMessage::ProviderLogin(ProviderLogin {
-        provider: provider.id,
-        code: code.code.expose_secret().to_owned(),
-        verifier: code.verifier.expose_secret().to_owned(),
-        redirect: code.redirect,
-    }))
-    .await;
+    let login = page_sign_in(&provider, &options.nonce, subject).await;
+    auth.send(ClientMessage::ProviderLogin(login)).await;
     let ServerMessage::SignedIn(signed_in) = auth.receive().await else {
         panic!("not signed in");
     };

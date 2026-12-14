@@ -4,15 +4,15 @@
 //!
 //! [`begin`] checks the provider's authorization endpoint, listens on
 //! `127.0.0.1` at a port the system picks, and builds the authorization
-//! request: the authorization code flow with PKCE (S256), a random state,
-//! the server's nonce and, when the client's settings ask for one, a
-//! [`SignInPrompt`]. The caller opens [`Pending::url`] in a browser;
-//! [`Pending::wait`] answers the browser's requests until one brings the
-//! redirect back with the state, then returns the code with its verifier.
+//! request (`authorize`): the authorization code flow with PKCE (S256), a
+//! random state, the server's nonce and, when the client's settings ask
+//! for one, a [`SignInPrompt`]. The caller opens [`Pending::url`] in a
+//! browser; [`Pending::wait`] answers the browser's requests until one
+//! brings the redirect back with the state, then returns the code with its
+//! verifier.
 //!
 //! - **The endpoint** must be `https`; plain `http` only on the loopback
-//!   address, and only when the game server is on this machine too (a
-//!   server elsewhere must not point the browser at local services).
+//!   address, and only when the game server is on this machine too.
 //! - **Stray requests** (another path, another state, a second tab) get an
 //!   error page and the wait goes on; a redirect with `error` ends it.
 //! - **The pages** are static: nothing from the request is echoed.
@@ -25,15 +25,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use m2_core::{SignInCode, SignInProvider};
 use secrecy::SecretString;
 use thiserror::Error;
-use url::Url;
 
-/// How long [`Pending::wait`] waits for the browser by default.
-pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+use crate::authorize::{self, Answer, STATE_BYTES, VERIFIER_BYTES};
+pub use crate::authorize::{SIGN_IN_TIMEOUT, is_loopback_host};
+
 /// The redirect's path.
 const CALLBACK: &str = "/callback";
 /// The longest request read from the browser.
@@ -121,16 +119,6 @@ impl std::fmt::Debug for Pending {
     }
 }
 
-/// True for a host on this machine: `localhost` or a loopback address.
-pub fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .parse::<IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-}
-
 /// Checks the endpoint, listens for the redirect and builds the
 /// authorization request. `local_server` says whether the game server is on
 /// this machine (only then may the endpoint be plain `http` on loopback).
@@ -141,44 +129,31 @@ pub fn begin(
     local_server: bool,
     prompt: Option<SignInPrompt>,
 ) -> Result<Pending, SignInError> {
-    let bad = || SignInError::Endpoint {
-        provider: provider.name.clone(),
-    };
-    let mut url = Url::parse(&provider.authorize).map_err(|_| bad())?;
-    let endpoint_loopback = url.host_str().is_some_and(is_loopback_host);
-    let scheme_ok = match url.scheme() {
-        "https" => true,
-        "http" => local_server && endpoint_loopback,
-        _ => false,
-    };
-    if !scheme_ok || url.username() != "" || url.password().is_some() || url.host().is_none() {
-        return Err(bad());
-    }
+    let endpoint =
+        authorize::endpoint(provider, local_server).ok_or_else(|| SignInError::Endpoint {
+            provider: provider.name.clone(),
+        })?;
     let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
         .map_err(SignInError::Listen)?;
     let port = listener.local_addr().map_err(SignInError::Listen)?.port();
     let redirect = format!("http://127.0.0.1:{port}{CALLBACK}");
-    let verifier = random_text::<32>()?;
-    let state = random_text::<16>()?;
-    let challenge = URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(
-        &aws_lc_rs::digest::SHA256,
-        verifier.as_bytes(),
-    ));
-    url.query_pairs_mut()
-        .append_pair("response_type", "code")
-        .append_pair("client_id", &provider.client_id)
-        .append_pair("redirect_uri", &redirect)
-        .append_pair("scope", "openid")
-        .append_pair("state", &state)
-        .append_pair("nonce", nonce)
-        .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "S256");
-    if let Some(prompt) = prompt {
-        url.query_pairs_mut().append_pair("prompt", prompt.as_str());
+    let verifier = random_text::<VERIFIER_BYTES>()?;
+    let state = random_text::<STATE_BYTES>()?;
+    let challenge = authorize::encode(
+        aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes()).as_ref(),
+    );
+    let url = authorize::Request {
+        provider,
+        nonce,
+        redirect: &redirect,
+        state: &state,
+        challenge: &challenge,
+        prompt: prompt.map(SignInPrompt::as_str),
     }
+    .url(endpoint);
     Ok(Pending {
         listener,
-        url: url.into(),
+        url,
         redirect,
         state,
         verifier: SecretString::from(verifier),
@@ -190,13 +165,13 @@ pub fn begin(
 fn random_text<const N: usize>() -> Result<String, SignInError> {
     let mut bytes = [0u8; N];
     aws_lc_rs::rand::fill(&mut bytes).map_err(|_| SignInError::Random)?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    Ok(authorize::encode(&bytes))
 }
 
 /// What one browser request was.
 enum Request {
     /// The redirect, with its code.
-    Code(String),
+    Code(SecretString),
     /// The redirect, with the provider's error.
     Error(String),
     /// Anything else.
@@ -239,7 +214,7 @@ impl Pending {
             match self.answer(stream) {
                 Request::Code(code) => {
                     return Ok(SignInCode {
-                        code: SecretString::from(code),
+                        code,
                         verifier: self.verifier,
                         redirect: self.redirect,
                     });
@@ -296,22 +271,10 @@ impl Pending {
         if path != CALLBACK {
             return Request::Stray;
         }
-        let (mut state, mut code, mut error) = (None, None, None);
-        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-            match &*key {
-                "state" => state = Some(value.into_owned()),
-                "code" => code = Some(value.into_owned()),
-                "error" => error = Some(value.into_owned()),
-                _ => {}
-            }
-        }
-        if state.as_deref() != Some(self.state.as_str()) {
-            return Request::Stray;
-        }
-        match (code, error) {
-            (_, Some(error)) => Request::Error(shown(&error)),
-            (Some(code), None) if !code.is_empty() => Request::Code(code),
-            _ => Request::Stray,
+        match authorize::answer(query, &self.state) {
+            Some(Answer::Code(code)) => Request::Code(code),
+            Some(Answer::Refused(error)) => Request::Error(error),
+            None => Request::Stray,
         }
     }
 
@@ -324,16 +287,6 @@ impl Pending {
     fn verifier(&self) -> &str {
         secrecy::ExposeSecret::expose_secret(&self.verifier)
     }
-}
-
-/// A provider's error code for a message: letters, digits and `_`, at most
-/// 64.
-fn shown(error: &str) -> String {
-    error
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .take(64)
-        .collect()
 }
 
 /// A request's head, up to the blank line; none past [`MAX_REQUEST`] bytes or
@@ -365,7 +318,10 @@ const STRAY: &str = "<!doctype html><meta charset=utf-8><title>openm2</title>\
 mod tests {
     use std::sync::Arc;
 
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use secrecy::ExposeSecret as _;
+    use url::Url;
 
     use super::*;
 

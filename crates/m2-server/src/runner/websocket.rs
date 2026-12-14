@@ -200,8 +200,8 @@ impl Upgrade {
     }
 
     /// Runs a connection's TLS handshake and its upgrade: the WebSocket,
-    /// and the server it asked for.
-    async fn accept(&self, stream: TcpStream) -> Result<(Socket, Listener), Refusal> {
+    /// the server it asked for and the page it came from.
+    async fn accept(&self, stream: TcpStream) -> Result<(Socket, Listener, String), Refusal> {
         let io: Box<dyn Io> = match &self.tls {
             Some(acceptor) => Box::new(acceptor.accept(stream).await.map_err(Refusal::Tls)?),
             None => Box::new(stream),
@@ -212,8 +212,8 @@ impl Upgrade {
             reason = "tungstenite's callback answers with its ErrorResponse"
         )]
         let check = |request: &Request, mut response: Response| match self.check(request) {
-            Ok(listener) => {
-                answer = Some(Ok(listener));
+            Ok(upgrade) => {
+                answer = Some(Ok(upgrade));
                 response
                     .headers_mut()
                     .insert(SEC_WEBSOCKET_PROTOCOL, HeaderValue::from_static(PROTOCOL));
@@ -236,16 +236,17 @@ impl Upgrade {
         match (upgraded, answer) {
             (_, Some(Err(why))) => Err(Refusal::Refused(why)),
             (Err(error), _) => Err(Refusal::Failed(error)),
-            (Ok(socket), Some(Ok(listener))) => Ok((socket, listener)),
+            (Ok(socket), Some(Ok((listener, page)))) => Ok((socket, listener, page)),
             // An upgrade goes through the check.
             (Ok(_), None) => Err(Refusal::Refused("no request")),
         }
     }
 
     /// Checks an upgrade's request: the path names the server, the page is
-    /// one that may connect, and the client speaks [`PROTOCOL`]. Refused
-    /// with an HTTP status, and why.
-    fn check(&self, request: &Request) -> Result<Listener, (StatusCode, &'static str)> {
+    /// one that may connect, and the client speaks [`PROTOCOL`]. Returns the
+    /// server and the page (its `Origin`); refused with an HTTP status, and
+    /// why.
+    fn check(&self, request: &Request) -> Result<(Listener, String), (StatusCode, &'static str)> {
         let listener = match (request.uri().path(), request.uri().query()) {
             (AUTH_PATH, None) => Listener::Auth,
             (GAME_PATH, None) => Listener::Game,
@@ -254,9 +255,9 @@ impl Upgrade {
             }
         };
         let origin = request.headers().get(ORIGIN).and_then(|o| o.to_str().ok());
-        if !origin.is_some_and(|origin| self.origins.contains(origin)) {
+        let Some(page) = origin.filter(|origin| self.origins.contains(*origin)) else {
             return Err((StatusCode::FORBIDDEN, "a page that may not connect"));
-        }
+        };
         let speaks = request
             .headers()
             .get_all(SEC_WEBSOCKET_PROTOCOL)
@@ -267,7 +268,7 @@ impl Upgrade {
         if !speaks {
             return Err((StatusCode::BAD_REQUEST, "it does not speak openm2.1"));
         }
-        Ok(listener)
+        Ok((listener, page.to_owned()))
     }
 }
 
@@ -285,7 +286,7 @@ pub(super) async fn handshake(
     let _ = stream.set_nodelay(true);
     let result = tokio::time::timeout(edge.handshake_timeout, upgrade.accept(stream)).await;
     drop(slot);
-    let (socket, listener) = match result {
+    let (socket, listener, page) = match result {
         Ok(Ok(upgraded)) => upgraded,
         Ok(Err(refusal)) => {
             edge.metrics.upgrade(refusal.result());
@@ -304,6 +305,7 @@ pub(super) async fn handshake(
         conn,
         listener,
         peer: peer.ip(),
+        page: Some(page),
         link: Link::WebSocket(Box::new(socket)),
         binding: None,
     };

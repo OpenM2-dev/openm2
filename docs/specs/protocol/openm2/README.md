@@ -60,7 +60,7 @@ A page can't open a TCP connection, offer an ALPN name or pin a key. So a client
   - without TLS (`ws://`) only on a loopback address, for a page on the same machine.
 - **The path names the server:** `/auth` or `/game`, with no query. Another path is refused (404).
 - **The subprotocol `openm2.1` is the major version,** as the ALPN name is under TLS (a subprotocol's name may not hold `/`). The client offers it in `Sec-WebSocket-Protocol`, and the server names it in its answer. A client that doesn't offer it is refused (400).
-- **The page:** the upgrade's `Origin` must be one the server's operator lists, exactly as browsers send it. One missing or not listed is refused (403).
+- **The page:** the upgrade's `Origin` must be one the server's operator lists, exactly as browsers send it. One missing or not listed is refused (403). A provider's sign-in on the connection comes back to that page's own `<origin>/signin.html`, and the server takes no other redirect on it (`session.md`, "Signing in with a provider").
 - **The upgrade comes first,** within the 10 s a TLS handshake has, and the client sends Hello after it.
 - **Binary messages carry the frames:**
   - the bytes are those a TCP connection carries, cut anywhere, and the reader joins them;

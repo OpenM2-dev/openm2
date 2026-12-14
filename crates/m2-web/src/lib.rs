@@ -1,7 +1,8 @@
 //! openm2 in a browser, its first steps (`docs/roadmap.md`, "Playing in a
 //! browser"): a model or a map of an asset folder, fetched over HTTP and
 //! drawn with `m2-render` on WebGPU in the page's canvas; and a server
-//! asked how to sign in, over its WebSocket.
+//! asked how to sign in and signed in to at its providers, over its
+//! WebSocket.
 //!
 //! - [`query`]: what the page's address asks for, `?model=PATH`,
 //!   `?map=NAME` with where to look from, or `?server=ADDRESS`. Plain Rust,

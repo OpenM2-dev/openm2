@@ -14,8 +14,8 @@ pub enum Request {
     Model(String),
     /// A map.
     Map(MapRequest),
-    /// A server, asked how to sign in: its WebSocket's address, as given
-    /// (the page checks it, `m2_net::web::WebAddress`).
+    /// A server, asked how to sign in and signed in to: its WebSocket's
+    /// address, as given (the page checks it, `m2_net::web::WebAddress`).
     Server(String),
 }
 

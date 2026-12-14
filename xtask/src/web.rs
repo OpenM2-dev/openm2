@@ -15,6 +15,9 @@ use crate::util::{display_path, output, repo_root, run};
 
 const TARGET: &str = "wasm32-unknown-unknown";
 
+/// The site's own files, from `crates/m2-web`.
+const PAGES: [&str; 3] = ["index.html", "signin.html", "signin.js"];
+
 /// `just web --assets DIR [--port N]`
 pub fn web(assets: &Path, port: u16) -> Result<()> {
     if !assets.is_dir() {
@@ -48,11 +51,11 @@ pub fn web(assets: &Path, port: u16) -> Result<()> {
             &wasm.to_string_lossy(),
         ],
     )?;
-    fs::copy(
-        root.join("crates/m2-web/index.html"),
-        site.join("index.html"),
-    )
-    .context("copying the page")?;
+    // The page, and the sign-in window's page that a provider sends back.
+    for name in PAGES {
+        fs::copy(root.join("crates/m2-web").join(name), site.join(name))
+            .with_context(|| format!("copying {name}"))?;
+    }
     let module = pkg.join("m2_web_bg.wasm");
     let size = fs::metadata(&module)
         .with_context(|| format!("reading {}", display_path(&module)))?
@@ -98,7 +101,7 @@ fn serve(site: &Path, assets: &Path, port: u16) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
     println!(
-        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in {}), ?map=NAME (a map's folder there) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}); Ctrl+C stops",
+        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in {}), ?map=NAME (a map's folder there) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html); Ctrl+C stops",
         assets.display()
     );
     for stream in listener.incoming() {

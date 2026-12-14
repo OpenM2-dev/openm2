@@ -7,12 +7,19 @@
 <style>
   html, body { margin: 0; height: 100%; background: #292e38; color: #dde2ea; }
   canvas { display: block; width: 100%; height: 100%; }
-  #status { position: fixed; left: 12px; bottom: 12px; margin: 0; font: 13px/1.4 system-ui, sans-serif; white-space: pre-wrap; }
+  #panel { position: fixed; left: 12px; bottom: 12px; font: 13px/1.4 system-ui, sans-serif; }
+  #actions { display: flex; gap: 8px; margin-bottom: 8px; }
+  #actions:empty { display: none; }
+  #actions button { font: inherit; }
+  #status { margin: 0; font: inherit; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
+<div id="panel">
+<div id="actions"></div>
 <pre id="status">Starting…</pre>
+</div>
 <script type="module">
   import init from "./pkg/m2_web.js";
   init().catch((error) => {
