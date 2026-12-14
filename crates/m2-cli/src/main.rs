@@ -18,7 +18,6 @@ mod content;
 mod effects;
 mod fight;
 mod files;
-mod floors;
 mod glows;
 mod ground;
 mod inspect;

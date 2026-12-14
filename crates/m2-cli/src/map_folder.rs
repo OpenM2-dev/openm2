@@ -1,19 +1,21 @@
 //! An asset folder's maps (`docs/specs/assets.md`, "Maps"): a map file and
-//! its areas' files and rasters, read into the renderer's types for `view
-//! map` and `play`; and the rasters written from the client's, for `assets
-//! import`.
+//! its areas' files and rasters, read from disk for `assets check`, the
+//! walls, the minimap and the atlas (`view map` and `play` draw a map read
+//! with `m2_scene::MapLoad`, `mapview.rs`); and the rasters written from
+//! the client's, for `assets import`.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use m2_assets::AssetFolder;
 use m2_assets::folder::{IMPORT_TEXT, resolve};
 use m2_assets::map_file::{
-    AREA_FILE, ATTRIBUTES, AreaFile, HEIGHTS, HEIGHTS_SIDE, MAP_FILE, MINIMAP, MapFile, SHADOWS,
-    TILES, TILES_SIDE, WATER, area_folder,
+    AREA_FILE, ATTRIBUTES, AreaFile, HEIGHTS, MINIMAP, MapFile, SHADOWS, TILES, WATER, area_folder,
 };
 use m2_formats::RgbaImage;
-use m2_formats::map::grid::{AttrMap, Grid, HeightMap, MAX_SIDE, TileMap, WaterMap};
+use m2_formats::map::grid::{AttrMap, Grid, HeightMap};
 use m2_formats::map::points::MapPoint;
-use m2_render::png::{decode_any, decode_grey8, decode_grey16, encode_grey8, encode_grey16};
+use m2_render::png::{decode_any, encode_grey8, encode_grey16};
+use m2_scene::map::map_file_path;
+use m2_scene::rasters::{read_attributes, read_heights, read_tiles, read_water};
 
 use crate::source::Source;
 use crate::view::Files;
@@ -26,28 +28,11 @@ pub(crate) struct AssetMap<'a> {
     pub file: MapFile,
 }
 
-/// One area of an asset folder's map, as the client's types.
-pub(crate) struct AssetArea {
-    pub heights: HeightMap,
-    pub tiles: TileMap,
-    pub shadows: Option<RgbaImage>,
-    pub water: Option<WaterMap>,
-    /// `area.toml`; empty without one.
-    pub file: AreaFile,
-}
-
 impl<'a> AssetMap<'a> {
     /// The map `name` names: a map file's path, or the folder of one
     /// (`metin2_map_a1`, holding `metin2_map_a1/map.toml`).
     pub fn open(folder: &'a AssetFolder, name: &str) -> Result<Self> {
-        let name = name.trim_matches('/');
-        let path = if name.ends_with(".toml") {
-            name.to_owned()
-        } else if name.is_empty() {
-            MAP_FILE.to_owned()
-        } else {
-            format!("{name}/{MAP_FILE}")
-        };
+        let path = map_file_path(name);
         let text = folder
             .read_text(&path)
             .with_context(|| format!("reading the map {path}"))?;
@@ -77,9 +62,10 @@ impl<'a> AssetMap<'a> {
         self.optional(x, y, HEIGHTS).is_some()
     }
 
-    /// Area (`x`, `y`): its heights and tiles, which it must have, its
-    /// shadows and water if it has them, and its file.
-    pub fn area(&self, x: u32, y: u32) -> Result<AssetArea> {
+    /// Reads area (`x`, `y`) as `view map` does (`m2_scene::MapLoad`), for
+    /// `assets check`: its heights and tiles, which it must have, its file,
+    /// and its shadows and water if it has them.
+    pub fn check_area(&self, x: u32, y: u32) -> Result<()> {
         let read = |name: &str| -> Result<(String, Vec<u8>)> {
             let path = self
                 .area_path(x, y, name)
@@ -88,40 +74,24 @@ impl<'a> AssetMap<'a> {
             Ok((path, bytes))
         };
         let (path, bytes) = read(HEIGHTS)?;
-        let heights = read_heights(&bytes).with_context(|| format!("reading {path}"))?;
+        read_heights(&bytes).with_context(|| format!("reading {path}"))?;
         let (path, bytes) = read(TILES)?;
-        let tiles = read_tiles(&bytes).with_context(|| format!("reading {path}"))?;
+        read_tiles(&bytes).with_context(|| format!("reading {path}"))?;
         let file = match self.optional(x, y, AREA_FILE) {
             Some(path) => AreaFile::parse(&self.folder.read_text(&path)?)
                 .map_err(anyhow::Error::msg)
                 .with_context(|| format!("reading {path}"))?,
             None => AreaFile::default(),
         };
-        let shadows = match self.optional(x, y, SHADOWS) {
-            Some(path) => Some(
-                decode_any(&self.folder.read(&path)?)
-                    .with_context(|| format!("reading {path}"))?
-                    .0,
-            ),
-            None => None,
-        };
-        let water = match self.optional(x, y, WATER) {
-            Some(path) => Some(
-                read_water(
-                    &self.folder.read(&path)?,
-                    file.water_steps(self.file.height_cm()),
-                )
-                .with_context(|| format!("reading {path}"))?,
-            ),
-            None => None,
-        };
-        Ok(AssetArea {
-            heights,
-            tiles,
-            shadows,
-            water,
-            file,
-        })
+        if let Some(path) = self.optional(x, y, SHADOWS) {
+            decode_any(&self.folder.read(&path)?).with_context(|| format!("reading {path}"))?;
+        }
+        if let Some(path) = self.optional(x, y, WATER) {
+            let steps = file.water_steps(self.file.height_cm());
+            read_water(&self.folder.read(&path)?, steps)
+                .with_context(|| format!("reading {path}"))?;
+        }
+        Ok(())
     }
 
     /// Area (`x`, `y`)'s movement flags, if it has them.
@@ -209,55 +179,6 @@ pub(crate) fn atlas_of(
         None
     });
     (picture, map.file.points(), notes)
-}
-
-/// Fails unless a raster is `side` × `side`.
-fn sides(what: &str, width: u32, height: u32, side: u32) -> Result<()> {
-    if width != side || height != side {
-        bail!("{what} {width}×{height}: an area's are {side}×{side}");
-    }
-    Ok(())
-}
-
-/// [`HEIGHTS`]: 16-bit grey, [`HEIGHTS_SIDE`] a side.
-pub(crate) fn read_heights(bytes: &[u8]) -> Result<HeightMap> {
-    let (width, height, samples) = decode_grey16(bytes)?;
-    sides("heights", width, height, HEIGHTS_SIDE)?;
-    let grid = Grid::new(width, height, samples).context("the heights end early")?;
-    Ok(HeightMap { grid })
-}
-
-/// [`TILES`]: 8-bit grey, [`TILES_SIDE`] a side.
-pub(crate) fn read_tiles(bytes: &[u8]) -> Result<TileMap> {
-    let (width, height, samples) = decode_grey8(bytes)?;
-    sides("tiles", width, height, TILES_SIDE)?;
-    let grid = Grid::new(width, height, samples).context("the tiles end early")?;
-    Ok(TileMap { grid })
-}
-
-/// An 8-bit grey raster of any size up to the client's grids' largest.
-fn small_grid(what: &str, bytes: &[u8]) -> Result<Grid<u8>> {
-    let (width, height, samples) = decode_grey8(bytes)?;
-    let largest = u32::from(MAX_SIDE);
-    if width > largest || height > largest {
-        bail!("{what} {width}×{height}: at most {largest} a side");
-    }
-    Grid::new(width, height, samples).with_context(|| format!("the {what} end early"))
-}
-
-/// [`WATER`]: a layer per cell, its heights in steps from the area file.
-pub(crate) fn read_water(bytes: &[u8], heights: Vec<i32>) -> Result<WaterMap> {
-    Ok(WaterMap {
-        layers: small_grid("water", bytes)?,
-        heights,
-    })
-}
-
-/// [`ATTRIBUTES`]: flags per square.
-pub(crate) fn read_attributes(bytes: &[u8]) -> Result<AttrMap> {
-    Ok(AttrMap {
-        grid: small_grid("attributes", bytes)?,
-    })
 }
 
 /// [`HEIGHTS`] of the client's heights, marked as imported.

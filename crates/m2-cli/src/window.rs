@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
-use glam::Vec3;
 use m2_render::renderer::Attachments;
 use m2_render::{
     Bounds, Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, GpuTexture, Renderer, Scene,
     WindowSurface, World,
 };
+use m2_scene::{GpuMap, LoadedMap};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -24,7 +24,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::effects::{EffectLibrary, PlacedEffects, upload_pending};
-use crate::mapview::{self, GpuMap, LoadedMap, MapArgs};
+use crate::mapview::{self, MapArgs, MapEffects};
 use crate::view::{Loaded, ModelArgs, angles};
 
 /// Animation step for the arrow keys, in seconds.
@@ -313,12 +313,13 @@ impl ApplicationHandler for Viewer {
 pub(crate) fn run_map(
     args: &MapArgs,
     map: LoadedMap,
+    effects: MapEffects,
     library: EffectLibrary,
     options: GpuOptions,
 ) -> Result<()> {
     let aspect = args.size.0 as f32 / args.size.1.max(1) as f32;
     let camera = mapview::camera(args, &map, aspect)?;
-    let effects = PlacedEffects::new(&map.effects, 1.0);
+    let effects = PlacedEffects::new(&effects, 1.0);
     let mut viewer = MapViewer {
         library,
         effects,
@@ -414,18 +415,7 @@ impl MapViewer {
         let held = &self.held;
         let ahead = f32::from(u8::from(held.forward)) - f32::from(u8::from(held.back));
         let side = f32::from(u8::from(held.right)) - f32::from(u8::from(held.left));
-        if ahead == 0.0 && side == 0.0 {
-            return;
-        }
-        let (sin, cos) = self.camera.yaw.sin_cos();
-        let forward = Vec3::new(-sin, cos, 0.0);
-        let right = Vec3::new(cos, sin, 0.0);
-        let speed = self.camera.distance.max(500.0) * if held.fast { 2.0 } else { 0.5 };
-        let mut target = self.camera.target + (forward * ahead + right * side) * speed * seconds;
-        if let Some(z) = self.map.ground_at(target.x, target.y) {
-            target.z = z;
-        }
-        self.camera.target = target;
+        m2_scene::walk(&mut self.camera, &self.map, ahead, side, held.fast, seconds);
     }
 
     fn redraw(&mut self) -> Result<()> {
@@ -440,7 +430,7 @@ impl MapViewer {
             return Ok(());
         };
         let surface = &mut state.surface;
-        let scene = mapview::scene(&self.map, self.camera, self.fog);
+        let scene = m2_scene::scene(&self.map, self.camera, self.fog);
         let Some((frame, view)) = surface.frame()? else {
             return Ok(());
         };
@@ -545,9 +535,8 @@ impl ApplicationHandler for MapViewer {
                 if self.dragging
                     && let Some(last) = self.cursor
                 {
-                    self.camera.yaw -= (position.x - last.x) as f32 * TURN;
-                    self.camera.pitch =
-                        (self.camera.pitch + (position.y - last.y) as f32 * TURN).clamp(0.05, 1.55);
+                    let (dx, dy) = (position.x - last.x, position.y - last.y);
+                    m2_scene::turn(&mut self.camera, dx as f32, dy as f32);
                 }
                 self.cursor = Some(position);
             }
@@ -556,8 +545,7 @@ impl ApplicationHandler for MapViewer {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                self.camera.distance =
-                    (self.camera.distance * 0.9f32.powf(lines)).clamp(200.0, 500_000.0);
+                m2_scene::zoom(&mut self.camera, lines);
             }
             _ => {}
         }

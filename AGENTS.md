@@ -33,7 +33,7 @@ Run everything through `just` from the repo root. CI runs `just check`. Every `o
 | `just test` | All tests. `just test -p m2-protocol` passes args to `cargo test` |
 | `just gen` | Regenerate message code and docs from `crates/m2-protocol/packets/*.toml` |
 | `just drift` | Fail if generated files are out of date |
-| `just web --assets <dir>` | Build the browser spike (`crates/m2-web`) for wasm32 and serve it on 127.0.0.1 with an asset folder; open the address it prints with `?model=PATH`, a `.glb` file's path in the folder. Needs wasm-bindgen-cli at the version of the wasm-bindgen crate in `Cargo.lock` (it says which); ask the human to install it |
+| `just web --assets <dir>` | Build the browser spike (`crates/m2-web`) for wasm32 and serve it on 127.0.0.1 with an asset folder; open the address it prints with `?model=PATH`, a `.glb` file's path in the folder, or `?map=NAME`, a map's folder there (with `at=X,Y`, `distance`, `yaw`, `pitch`, `radius`, `objects=0` and `fog=1` as `view map` takes them). Needs wasm-bindgen-cli at the version of the wasm-bindgen crate in `Cargo.lock` (it says which); ask the human to install it |
 | `just check-deps` | Enforce the crate dependency direction and `publish = false` |
 | `just no-assets` | Fail if game files, archive keys or large binaries are in the tree |
 | `just deny` | cargo-deny: advisories, licenses, bans, sources |
@@ -61,7 +61,7 @@ Run everything through `just` from the repo root. CI runs `just check`. Every `o
 | `just openm2 map info <map> --client <dir>` | What a map is made of, with its atlas points (`map ls`, `map check`; `map attr` draws its attribute flags) |
 | `just openm2 view model <gr2\|glb> --anim <gr2\|glb> --screenshot local/x.png` | Draw a posed model into a PNG, or in a window without `--screenshot`; with `--assets <dir>` an actor file (`--shape`, `--hair`, `--motion`). Use the `verify-visually` skill |
 | `just openm2 view map <map> --assets <dir> --screenshot local/x.png` | Draw a map of an asset folder: terrain, water, buildings, trees, effects (`--at X,Y --distance M --pitch 90`, `--floors`, `--no-effects`); a window with WASD without `--screenshot` |
-| `just openm2 view tree <recipe> --screenshot local/x.png` | Grow trees from openm2's recipes (`crates/m2-cli/trees.ron`), no client needed (`--season`, `--variants`, `--seed`) |
+| `just openm2 view tree <recipe> --screenshot local/x.png` | Grow trees from openm2's recipes (`crates/m2-scene/trees.ron`), no client needed (`--season`, `--variants`, `--seed`) |
 | `just openm2 view effect <x.effect.toml> --assets <dir> --screenshot local/x.png` | Play an effect file and draw it at `--time S`, or `--frames N --duration S` in a grid; a `.fly.toml` flies at a target |
 | `just openm2 sound info <file> --client <dir>` | A sound's kind, rate, channels, length and peak (`sound wav`, `sound play`, `sound check`). Agents cannot hear: check numbers, and ask the human to listen |
 | `just openm2 view ui [layout.ron] --assets <dir> --screenshot local/x.png` | Draw interface layouts, or one of `play`'s screens with `--screen login\|select\|create\|loading\|game`, filled in with `--set`, `--value`, `--show`, `--item`, `--skill`, … and scaled with `--ui-scale` (`docs/specs/ui.md`). Use the `verify-visually` skill |
@@ -85,7 +85,6 @@ crates/
   m2-audio/      sound: WAV and MP3 decoded into frames, loudness and side by distance, kira output (sounds, loops, streamed music). Owns no clock
   m2-cli/        the `openm2` binary: inspection tools, game file and model tools, the headless bot, the game window (`play`)
     ui/            the skin file and layouts of openm2's windows (RON)
-    trees.ron      the built-in tree recipes and the words of tree files' names that pick them
     tests/         end-to-end tests against a scripted server (tests/support/) and synthetic clients; own_server.rs runs the bot on m2-server
   m2-content/    openm2's own game content format: maps, monsters, items, skills, races, levels, drops, starting items, shops, packs and spawns as TOML files, walk masks as PNG; parsing, rules and writing; skills' formulas; straight walks and paths across walk masks. No I/O
   m2-server-core/ openm2's own server as a deterministic state machine: connections' messages, the time and storage answers in; messages, storage requests and events out; the world's monsters and NPCs, fights, deaths and levels, items and the ground, shops, skills, whispers and friends. No I/O, no clock
@@ -93,7 +92,9 @@ crates/
     src/store/migrations/  the database's migrations, numbered SQL files (never changed once released)
   m2-update/     updates without I/O: a channel's manifests, their Ed25519 signatures, paths that can't leave the install folder, the checks, the plan of what to reuse and the requests that fetch the rest; bundles of small files
   m2-launcher/   `openm2-launcher`: a channel's signed manifest, files and bundles over HTTPS, 8 requests at once, the install folder's versions (app/, previous/, staging/) and their swap, the launcher's own update, the player's client folder and keys, the client's import into `imported/`, then `openm2 play`; local saves (`saves.rs`, `host.rs`: `openm2-server` run on one, the world imported into `content/`); its window (`src/window/`, `ui/`: the layout and the flat-colour skin)
-  m2-web/        the browser build's first step, for wasm32: a model of an asset folder fetched over HTTP and drawn with m2-render on WebGPU in a canvas (`src/page.rs`, wasm32 only; `src/model.rs`, tested on any system); index.html, the page `just web` serves
+  m2-scene/      what the client draws of an asset folder, read without I/O: a map (terrain, water, buildings and their floors, trees, the sky) in steps that ask for the files they need (`MapLoad`), glTF models, a map on the GPU at once or a piece at a time; `view map` and `play` read the files from disk, the browser fetches them
+    trees.ron      the built-in tree recipes and the words of tree files' names that pick them
+  m2-web/        the browser build's first steps, for wasm32: a model or a map of an asset folder fetched over HTTP and drawn with m2-render on WebGPU in a canvas (`src/page.rs`, `model_page.rs`, `map_page.rs`, wasm32 only; `src/query.rs` and `src/model.rs`, tested on any system); index.html, the page `just web` serves
 branding/        the project's logo (the README's banner, the launcher's, the login screen's, the setup's icon and pictures), not under the code's licence; made outside the repo, never edited here (its README)
 Dockerfile, compose.yaml, deploy/   the server's image, the server with Postgres (and a collector for telemetry; an empty content folder; licenses/ the terms the image carries)
 xtask/           codegen and the checks behind `just` (Rust, not shell scripts)
@@ -114,11 +115,11 @@ docs/
 ```
 
 ## Conventions
-- **Dependencies point one way:** `m2-protocol` → `m2-core` → `m2-net` → `m2-cli`, `m2-formats` → `m2-assets` → `m2-cli`, `m2-formats`, `m2-ui` → `m2-render` → `m2-cli`, `m2-formats` → `m2-audio` → `m2-cli`, `m2-protocol` → `m2-server-core` → `m2-server`, `m2-content` → `m2-server-core`, `m2-server` and `m2-cli` (the import), `m2-update` → `m2-launcher` and `m2-cli` (`release`), and `m2-ui`, `m2-render` → `m2-launcher` (its window), and `m2-formats`, `m2-assets`, `m2-render` → `m2-web` (the browser). Tests may use more (`ALLOWED_DEV_DEPS`): the server's tests run the client's session and host a save as the launcher does, the CLI's tests start the server. `just check-deps` enforces it. A new crate goes into `ALLOWED_DEPS` in `xtask/src/checks.rs` and into `docs/architecture.md`.
+- **Dependencies point one way:** `m2-protocol` → `m2-core` → `m2-net` → `m2-cli`, `m2-formats` → `m2-assets` → `m2-cli`, `m2-formats`, `m2-ui` → `m2-render` → `m2-cli`, `m2-formats` → `m2-audio` → `m2-cli`, `m2-protocol` → `m2-server-core` → `m2-server`, `m2-content` → `m2-server-core`, `m2-server` and `m2-cli` (the import), `m2-update` → `m2-launcher` and `m2-cli` (`release`), and `m2-ui`, `m2-render` → `m2-launcher` (its window), and `m2-formats`, `m2-assets`, `m2-render` → `m2-scene` → `m2-cli` and `m2-web` (the browser). Tests may use more (`ALLOWED_DEV_DEPS`): the server's tests run the client's session and host a save as the launcher does, the CLI's tests start the server. `just check-deps` enforces it. A new crate goes into `ALLOWED_DEPS` in `xtask/src/checks.rs` and into `docs/architecture.md`.
 - **Messages are data.** Declare them in `crates/m2-protocol/packets/openm2.toml` and run `just gen`. Never edit `generated.rs` or `docs/specs/protocol/openm2/messages.md` by hand; `just drift` fails otherwise.
 - **Messages are keyed by direction and id.** The same id means different things client→server and server→client. `Hello`, `Welcome` and `Refused` never change.
 - **Bytes from the network or a game file are untrusted** (the server's from clients, the client's from servers).
-  - Parsers return errors and never panic: `unwrap`, `expect`, indexing and `panic!` are denied in `m2-protocol`, `m2-core`, `m2-formats`, `m2-assets`, `m2-render`, `m2-ui`, `m2-audio`, `m2-content`, `m2-server-core` and `m2-update`.
+  - Parsers return errors and never panic: `unwrap`, `expect`, indexing and `panic!` are denied in `m2-protocol`, `m2-core`, `m2-formats`, `m2-assets`, `m2-render`, `m2-scene`, `m2-ui`, `m2-audio`, `m2-content`, `m2-server-core`, `m2-update` and `m2-web`.
   - Check lengths and counts against the bytes actually left, and cap sizes before allocating.
   - Names from game files become paths on disk only through `m2_assets::safe_relative_path`.
 - **Game files:**

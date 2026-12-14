@@ -1977,6 +1977,7 @@ dependencies = [
  "m2-net",
  "m2-protocol",
  "m2-render",
+ "m2-scene",
  "m2-server",
  "m2-server-core",
  "m2-ui",
@@ -2089,6 +2090,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "m2-scene"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "m2-assets",
+ "m2-formats",
+ "m2-render",
+]
+
+[[package]]
 name = "m2-server"
 version = "0.21.0"
 dependencies = [
@@ -2170,8 +2182,8 @@ dependencies = [
  "anyhow",
  "js-sys",
  "m2-assets",
- "m2-formats",
  "m2-render",
+ "m2-scene",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

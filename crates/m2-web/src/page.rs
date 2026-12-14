@@ -1,27 +1,24 @@
-//! The page: its canvas, the model and its textures fetched from the asset
-//! folder, the GPU, and a frame whenever the browser asks for one. The
-//! page has one thread, so nothing here waits: fetches and the GPU's start
-//! are awaited on the browser's own event loop.
+//! The page: what its address asks for, drawn in its canvas, and what the
+//! model and map pages share. The page has one thread, so nothing here
+//! waits: fetches and the GPU's start are awaited on the browser's own
+//! event loop, and long work gives it back now and then ([`yield_now`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use m2_render::renderer::Attachments;
-use m2_render::{
-    Bounds, Camera, Gpu, GpuOptions, GpuPart, Pose, Renderer, Scene, TextureData, WindowSurface,
-};
+use m2_render::{Gpu, GpuOptions, Renderer, WindowSurface};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{HtmlCanvasElement, Response, UrlSearchParams, Window};
 
-use crate::model::{self, TextureSource};
+use crate::model::asset_url;
+use crate::query::{self, Request};
 
-/// How fast the model turns, in radians a second.
-const TURN: f32 = 0.4;
-/// The camera's height angle, in radians.
-const PITCH: f32 = 0.25;
+/// Most files fetched at once.
+const AT_ONCE: usize = 32;
 
 /// What `requestAnimationFrame` calls: the frame, then asking for the next.
 type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
@@ -50,86 +47,59 @@ async fn run() -> Result<()> {
         .map_err(|_| anyhow!("`view` is not a canvas"))?;
     let search = window.location().search().map_err(js)?;
     let params = UrlSearchParams::new_with_str(&search).map_err(js)?;
-    let Some(requested) = params.get("model") else {
-        status("Name a model: ?model=PATH, a .glb file's path in the asset folder.");
-        return Ok(());
-    };
-    let path = model::model_path(&requested).map_err(|why| anyhow!("?model={why}"))?;
-    status(&format!("Loading {path}…"));
-
-    let file = model::read(&path, &fetch(&window, &path).await?)?;
-    let mut notes = Vec::new();
-    let mut textures = Vec::new();
-    for (texture, source) in file.part.textures.iter().zip(&file.textures) {
-        let png = match source {
-            TextureSource::Embedded(png) => Ok(png.clone()),
-            TextureSource::File(file) => fetch(&window, file).await,
-            TextureSource::Missing(why) => Err(anyhow!("{why}")),
-        };
-        match png.and_then(|png| Ok(TextureData::from_png(&png)?)) {
-            Ok(data) => textures.push(Some(data.with_alpha(texture.alpha))),
-            Err(error) => {
-                notes.push(format!("{error:#}"));
-                textures.push(None);
-            }
+    match query::request(|name| params.get(name)).map_err(anyhow::Error::msg)? {
+        Some(Request::Model(path)) => crate::model_page::show(window, canvas, path).await,
+        Some(Request::Map(request)) => crate::map_page::show(window, canvas, request).await,
+        None => {
+            status(
+                "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
+                 or ?map=NAME, a map's folder.",
+            );
+            Ok(())
         }
     }
-    let bounds = model::rest_bounds(&file.part).context("the model has no vertices")?;
-
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::BROWSER_WEBGPU,
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let surface = instance
-        .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-        .map_err(|e| anyhow!("drawing in the canvas: {e}"))?;
-    let gpu = Gpu::for_surface_async(instance, &surface, GpuOptions::default()).await?;
-    let size = pixel_size(&window, &canvas);
-    canvas.set_width(size.0);
-    canvas.set_height(size.1);
-    let surface = WindowSurface::new(&gpu, surface, size)?;
-    let format = surface.format();
-    let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;
-    let attachments = Attachments::new(&gpu, &renderer, size.0, size.1);
-    let part = renderer.upload(&gpu, &file.part, &textures)?;
-    let skeleton = &file.part.skeleton;
-    renderer.set_palette(&gpu, &part, &Pose::rest(skeleton).palette(skeleton));
-    gpu.check("uploading the model")?;
-
-    notes.insert(0, format!("{path}, drawn with {}", gpu.adapter_name()));
-    status(&notes.join("\n"));
-    animate(View {
-        window,
-        canvas,
-        gpu,
-        surface,
-        renderer,
-        attachments,
-        part,
-        bounds,
-        start: None,
-    });
-    Ok(())
 }
 
-/// Everything a frame draws with.
-struct View {
-    window: Window,
-    canvas: HtmlCanvasElement,
-    gpu: Gpu,
-    surface: WindowSurface,
-    renderer: Renderer,
-    attachments: Attachments,
-    part: GpuPart,
-    bounds: Bounds,
-    /// The first frame's time, in milliseconds.
-    start: Option<f64>,
+/// The canvas drawn into: the GPU, the canvas's surface and the renderer.
+pub(crate) struct Screen {
+    pub window: Window,
+    pub canvas: HtmlCanvasElement,
+    pub gpu: Gpu,
+    pub surface: WindowSurface,
+    pub renderer: Renderer,
+    pub attachments: Attachments,
 }
 
-impl View {
-    /// Draws a frame at `now`, the browser's time in milliseconds,
-    /// following the canvas's size first.
-    fn frame(&mut self, now: f64) -> Result<()> {
+impl Screen {
+    /// Starts the browser's WebGPU on `canvas`, at the screen's own pixels.
+    pub async fn open(window: Window, canvas: HtmlCanvasElement) -> Result<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::BROWSER_WEBGPU,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+            .map_err(|e| anyhow!("drawing in the canvas: {e}"))?;
+        let gpu = Gpu::for_surface_async(instance, &surface, GpuOptions::default()).await?;
+        let size = pixel_size(&window, &canvas);
+        canvas.set_width(size.0);
+        canvas.set_height(size.1);
+        let surface = WindowSurface::new(&gpu, surface, size)?;
+        let format = surface.format();
+        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;
+        let attachments = Attachments::new(&gpu, &renderer, size.0, size.1);
+        Ok(Self {
+            window,
+            canvas,
+            gpu,
+            surface,
+            renderer,
+            attachments,
+        })
+    }
+
+    /// Follows the canvas's size on the screen: before each frame.
+    pub fn fit(&mut self) {
         let size = pixel_size(&self.window, &self.canvas);
         if size != self.surface.size() {
             self.canvas.set_width(size.0);
@@ -138,32 +108,22 @@ impl View {
                 self.attachments = Attachments::new(&self.gpu, &self.renderer, size.0, size.1);
             }
         }
-        let start = *self.start.get_or_insert(now);
-        let seconds = ((now - start) / 1000.0) as f32;
+    }
+
+    /// The canvas's width over its height.
+    pub fn aspect(&self) -> f32 {
         let (width, height) = self.attachments.size();
-        let aspect = width as f32 / height.max(1) as f32;
-        let camera = Camera::framing(self.bounds, seconds * TURN, PITCH, aspect);
-        let Some((frame, view)) = self.surface.frame(&self.gpu)? else {
-            return Ok(());
-        };
-        self.renderer.draw(
-            &self.gpu,
-            &self.attachments,
-            &view,
-            &Scene::new(camera),
-            &[&self.part],
-        )?;
-        self.surface.present(&self.gpu, frame);
-        Ok(())
+        width as f32 / height.max(1) as f32
     }
 }
 
-/// Draws a frame whenever the browser asks, until one fails.
-fn animate(mut view: View) {
+/// Calls `frame` with the browser's time in milliseconds whenever the
+/// browser draws, until it fails.
+pub(crate) fn animate(mut frame: impl FnMut(f64) -> Result<()> + 'static) {
     let callback: FrameCallback = Rc::default();
     let next = Rc::clone(&callback);
     *callback.borrow_mut() = Some(Closure::new(move |now: f64| {
-        if let Err(error) = view.frame(now) {
+        if let Err(error) = frame(now) {
             status(&format!("{error:#}"));
             return;
         }
@@ -193,25 +153,82 @@ fn pixel_size(window: &Window, canvas: &HtmlCanvasElement) -> (u32, u32) {
 }
 
 /// A file of the asset folder, by its path there.
-async fn fetch(window: &Window, path: &str) -> Result<Vec<u8>> {
-    let response: Response = JsFuture::from(window.fetch_with_str(&model::asset_url(path)))
+pub(crate) async fn fetch(window: &Window, path: &str) -> Result<Vec<u8>> {
+    let buffer = JsFuture::from(fetch_buffer(window.clone(), path.to_owned()))
         .await
-        .map_err(js)
-        .with_context(|| format!("fetching {path}"))?
-        .dyn_into()
-        .map_err(|_| anyhow!("fetching {path}: not a response"))?;
-    if !response.ok() {
-        bail!("fetching {path}: HTTP {}", response.status());
+        .map_err(js)?;
+    if buffer.is_null() {
+        bail!("fetching {path}: HTTP 404");
     }
-    let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
-        .await
-        .map_err(js)
-        .with_context(|| format!("fetching {path}"))?;
     Ok(js_sys::Uint8Array::new(&buffer).to_vec())
 }
 
+/// Files of the asset folder, by their paths there, fetched up to
+/// [`AT_ONCE`] at a time: each one's bytes, or `None` where the folder has
+/// none.
+pub(crate) async fn fetch_files(window: &Window, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>> {
+    let mut files = Vec::with_capacity(paths.len());
+    for chunk in paths.chunks(AT_ONCE) {
+        let fetches: js_sys::Array = chunk
+            .iter()
+            .map(|path| fetch_buffer(window.clone(), path.clone()))
+            .collect();
+        let buffers: js_sys::Array = JsFuture::from(js_sys::Promise::all(&fetches))
+            .await
+            .map_err(js)?
+            .dyn_into()
+            .map_err(|_| anyhow!("fetching: not a list"))?;
+        files.extend(
+            buffers.iter().map(|buffer| {
+                (!buffer.is_null()).then(|| js_sys::Uint8Array::new(&buffer).to_vec())
+            }),
+        );
+    }
+    Ok(files)
+}
+
+/// A promise of a file's bytes (an `ArrayBuffer`), `null` where the folder
+/// has no such file; it fails on any other answer.
+fn fetch_buffer(window: Window, path: String) -> js_sys::Promise {
+    wasm_bindgen_futures::future_to_promise(async move {
+        let failed = |why: String| JsValue::from_str(&format!("fetching {path}: {why}"));
+        let response: Response = JsFuture::from(window.fetch_with_str(&asset_url(&path)))
+            .await
+            .map_err(|e| failed(format!("{:#}", js(e))))?
+            .dyn_into()
+            .map_err(|_| failed("not a response".to_owned()))?;
+        if response.status() == 404 {
+            return Ok(JsValue::NULL);
+        }
+        if !response.ok() {
+            return Err(failed(format!("HTTP {}", response.status())));
+        }
+        JsFuture::from(response.array_buffer()?)
+            .await
+            .map_err(|e| failed(format!("{:#}", js(e))))
+    })
+}
+
+/// Gives the browser its event loop back for a moment: it draws and answers
+/// input, then the caller goes on.
+pub(crate) async fn yield_now(window: &Window) -> Result<()> {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        if window.set_timeout_with_callback(&resolve).is_err() {
+            // Without a timer, go on at once.
+            let _ = resolve.call0(&JsValue::NULL);
+        }
+    });
+    JsFuture::from(promise).await.map_err(js)?;
+    Ok(())
+}
+
+/// The browser's clock, in milliseconds.
+pub(crate) fn now(window: &Window) -> f64 {
+    window.performance().map_or(0.0, |p| p.now())
+}
+
 /// Shows `text` in the page's status line.
-fn status(text: &str) {
+pub(crate) fn status(text: &str) {
     if let Some(element) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.get_element_by_id("status"))
@@ -221,7 +238,7 @@ fn status(text: &str) {
 }
 
 /// A JavaScript exception as an error.
-fn js(value: JsValue) -> anyhow::Error {
+pub(crate) fn js(value: JsValue) -> anyhow::Error {
     let text = value
         .as_string()
         .or_else(|| {

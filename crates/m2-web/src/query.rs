@@ -1,0 +1,95 @@
+//! What the page's address asks for: `?model=PATH`, or `?map=NAME` with
+//! where to look from, in the words and units of `openm2 view map`.
+
+use m2_assets::folder::resolve;
+use m2_scene::{MapParts, Viewpoint};
+
+use crate::model::model_path;
+
+/// What the page shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    /// A model: a `.glb` file's path in the asset folder.
+    Model(String),
+    /// A map.
+    Map(MapRequest),
+}
+
+/// A map to show, and how.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapRequest {
+    /// A folder of the asset folder holding its `map.toml`, or a map
+    /// file's path.
+    pub name: String,
+    /// What of it to read: never its effects, which the page doesn't play
+    /// yet.
+    pub parts: MapParts,
+    /// Where the camera starts.
+    pub viewpoint: Viewpoint,
+    /// The environment's fog.
+    pub fog: bool,
+}
+
+/// What the query asks for, `param` giving each parameter's value by
+/// name; `None` when it names neither a model nor a map.
+///
+/// A map takes `at=X,Y` (metres east and south of its top left corner),
+/// `above`, `distance` and `radius` (metres), `yaw` and `pitch` (degrees),
+/// `objects=0` for the ground alone and `fog=1`.
+pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>, String> {
+    if let Some(model) = param("model") {
+        let path = model_path(&model).map_err(|why| format!("?model={why}"))?;
+        return Ok(Some(Request::Model(path)));
+    }
+    let Some(map) = param("map") else {
+        return Ok(None);
+    };
+    // A folder may end in `/`, as `view map` takes it.
+    let name = resolve("", map.trim_end_matches('/')).map_err(|why| format!("?map={why}"))?;
+    let number = |name: &str| -> Result<Option<f32>, String> {
+        param(name)
+            .map(|text| parse_number(&text).map_err(|why| format!("?{name}={why}")))
+            .transpose()
+    };
+    let at = param("at")
+        .map(|text| parse_point(&text).map_err(|why| format!("?at={why}")))
+        .transpose()?;
+    let defaults = Viewpoint::default();
+    let viewpoint = Viewpoint {
+        at,
+        above: number("above")?.unwrap_or(defaults.above),
+        distance: number("distance")?,
+        yaw: number("yaw")?.unwrap_or(defaults.yaw),
+        pitch: number("pitch")?.unwrap_or(defaults.pitch),
+    };
+    let to_cm = |metres: f32| metres * 100.0;
+    let parts = MapParts {
+        focus: at.map(|(x, y)| (to_cm(x), to_cm(y))),
+        radius: number("radius")?.map(to_cm),
+        objects: param("objects").is_none_or(|v| v != "0"),
+        effects: false,
+    };
+    Ok(Some(Request::Map(MapRequest {
+        name,
+        parts,
+        viewpoint,
+        fog: param("fog").is_some_and(|v| v != "0"),
+    })))
+}
+
+/// A finite number.
+fn parse_number(text: &str) -> Result<f32, String> {
+    text.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("`{text}` is not a number"))
+}
+
+/// `X,Y`.
+fn parse_point(text: &str) -> Result<(f32, f32), String> {
+    let (x, y) = text
+        .split_once(',')
+        .ok_or_else(|| format!("`{text}` is not X,Y"))?;
+    Ok((parse_number(x)?, parse_number(y)?))
+}

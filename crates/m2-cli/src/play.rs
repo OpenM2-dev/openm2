@@ -63,6 +63,7 @@ use m2_render::{
     Bounds, Camera, EffectGeometry, Gpu, GpuArea, GpuEffects, GpuOptions, GpuPart, GpuShineMap,
     GpuTexture, Offscreen, Renderer, Scene, World as WorldDraw,
 };
+use m2_scene::{GpuMap, LoadedMap, MapParts};
 use m2_ui::Cooldown;
 use m2_ui::Label;
 use winit::application::ApplicationHandler;
@@ -82,7 +83,7 @@ use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
 use crate::interface::{ScaleArgs, readable, wheel_lines};
 use crate::map_folder::AssetMap;
-use crate::mapview::{self, GpuMap, LoadedMap};
+use crate::mapview;
 use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
 use crate::screens::{Action, PlayInterface, Progress, Screen, failure_text};
@@ -1418,15 +1419,19 @@ impl Game {
             local.0 / 100.0,
             local.1 / 100.0
         );
-        let parts = mapview::MapParts {
+        let parts = MapParts {
             focus: Some(local),
             radius: Some(self.radius),
             objects: true,
             effects: self.play_effects,
         };
-        let loaded = AssetMap::open(&self.source.folder, &entry.map)
-            .and_then(|map| mapview::load_map(&map, parts, &mut self.effects.library))
-            .with_context(|| format!("reading {}", entry.name()))?;
+        let (loaded, effects) = mapview::read_map(
+            &self.source.folder,
+            &entry.map,
+            parts,
+            &mut self.effects.library,
+        )
+        .with_context(|| format!("reading {}", entry.name()))?;
         for note in &loaded.notes {
             eprintln!("note: {note}");
         }
@@ -1435,8 +1440,8 @@ impl Game {
             loaded.floors.len(),
             loaded.floored
         );
-        self.effects.set_map(&loaded.effects);
-        self.sounds.set_map(loaded.sounds.clone());
+        self.effects.set_map(&effects);
+        self.sounds.set_map(mapview::sound_spots(&loaded.sounds));
         if self.walls.as_ref().is_none_or(|(read, _)| *read != folder) {
             let walls = self.read_walls(&entry);
             self.walls = Some((folder, walls));
@@ -2912,7 +2917,7 @@ impl Game {
 
     fn scene(&self) -> Option<Scene> {
         let map = self.map.as_ref()?;
-        Some(mapview::scene(&map.loaded, self.camera, self.fog))
+        Some(m2_scene::scene(&map.loaded, self.camera, self.fog))
     }
 
     /// A line for the window title in the game.

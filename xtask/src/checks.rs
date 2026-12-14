@@ -11,9 +11,9 @@ use crate::util::{output, repo_root};
 /// Which workspace crates each crate may depend on. Dependencies point one way:
 /// protocol → core → net → cli, formats → assets → cli, formats → render →
 /// cli, protocol → server-core → server, content → server-core, server and
-/// cli (the import), update → launcher and cli (`release`), and ui and render
-/// → launcher (its window). A new crate must be added here and to
-/// docs/architecture.md.
+/// cli (the import), update → launcher and cli (`release`), ui and render
+/// → launcher (its window), and formats, assets and render → scene → cli
+/// and web. A new crate must be added here and to docs/architecture.md.
 const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("m2-protocol", &[]),
     ("m2-core", &["m2-protocol"]),
@@ -38,6 +38,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "m2-formats",
             "m2-assets",
             "m2-render",
+            "m2-scene",
             "m2-ui",
             "m2-audio",
             "m2-content",
@@ -46,7 +47,8 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ),
     ("m2-update", &[]),
     ("m2-launcher", &["m2-update", "m2-ui", "m2-render"]),
-    ("m2-web", &["m2-formats", "m2-assets", "m2-render"]),
+    ("m2-scene", &["m2-formats", "m2-assets", "m2-render"]),
+    ("m2-web", &["m2-assets", "m2-render", "m2-scene"]),
     ("xtask", &[]),
 ];
 

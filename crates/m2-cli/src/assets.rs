@@ -76,9 +76,10 @@ use m2_formats::tga::Tga;
 use m2_formats::{RawStr, RgbaImage, normalize_name};
 use m2_render::terrain::TEXTURE_SPAN;
 use m2_render::{Season, TreeBook};
+use m2_scene::rasters::read_attributes as read_attributes_png;
 
 use crate::files::{KeysArg, open_vfs};
-use crate::map_folder::{AssetMap, grey_png, heights_png, read_attributes as read_attributes_png};
+use crate::map_folder::{AssetMap, grey_png, heights_png};
 
 mod play;
 
@@ -1888,7 +1889,7 @@ fn import(args: &ImportArgs) -> Result<ExitCode> {
         for (path, error) in &properties.failures {
             import.fail(path, format!("{error}"));
         }
-        let book = crate::trees::built_in()?;
+        let book = m2_scene::trees::built_in()?;
         let context = MapContext {
             properties: &properties,
             book: &book,
@@ -2470,7 +2471,7 @@ fn check_file(
                         continue;
                     }
                     *checked.files.entry("areas").or_default() += 1;
-                    let area = map.area(x, y).and_then(|_| {
+                    let area = map.check_area(x, y).and_then(|()| {
                         map.attributes(x, y)?;
                         map.minimap(x, y)
                     });

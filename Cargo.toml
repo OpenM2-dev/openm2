@@ -25,6 +25,7 @@ m2-server = { path = "crates/m2-server" }
 m2-update = { path = "crates/m2-update" }
 m2-launcher = { path = "crates/m2-launcher" }
 m2-web = { path = "crates/m2-web" }
+m2-scene = { path = "crates/m2-scene" }
 
 anyhow = "=1.0.104"
 # The system's clipboard for text fields: text only, no

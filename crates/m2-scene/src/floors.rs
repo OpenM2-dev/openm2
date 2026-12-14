@@ -32,8 +32,8 @@ const EDGE: f32 = 1e-4;
 const SHOWN_ABOVE: f32 = 3.0;
 
 /// The floors of a map, in the scene's coordinates.
-#[derive(Default)]
-pub(crate) struct Floors {
+#[derive(Debug, Default)]
+pub struct Floors {
     triangles: Vec<[Vec3; 3]>,
     /// Indexes into `triangles` by the square they cover part of.
     cells: HashMap<(i32, i32), Vec<usize>>,
@@ -46,7 +46,7 @@ fn cell(c: f32) -> i32 {
 
 impl Floors {
     /// Adds a model's height plane triangles, placed by `transform`.
-    pub(crate) fn add(&mut self, triangles: &[[[f32; 3]; 3]], transform: Mat4) {
+    pub fn add(&mut self, triangles: &[[[f32; 3]; 3]], transform: Mat4) {
         for corners in triangles {
             let [a, b, c] = corners.map(|c| transform.transform_point3(Vec3::from(c)));
             if !(a.is_finite() && b.is_finite() && c.is_finite()) {
@@ -68,12 +68,17 @@ impl Floors {
     }
 
     /// The number of triangles.
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.triangles.len()
     }
 
+    /// True without triangles.
+    pub fn is_empty(&self) -> bool {
+        self.triangles.is_empty()
+    }
+
     /// The height of the highest floor over scene (`x`, `y`), if any.
-    pub(crate) fn height_at(&self, x: f32, y: f32) -> Option<f32> {
+    pub fn height_at(&self, x: f32, y: f32) -> Option<f32> {
         let p = Vec2::new(x, y);
         self.cells
             .get(&(cell(x), cell(y)))?
@@ -87,7 +92,7 @@ impl Floors {
 
     /// The floors as a model in one colour, a little above where they are,
     /// both sides drawn: for `view map --floors`.
-    pub(crate) fn part(&self, rgba: [u8; 4]) -> Result<(Part, Vec<Option<TextureData>>)> {
+    pub fn part(&self, rgba: [u8; 4]) -> Result<(Part, Vec<Option<TextureData>>)> {
         let lift = Vec3::Z * SHOWN_ABOVE;
         let mut vertices = Vec::with_capacity(self.triangles.len() * 3);
         let mut indices = Vec::with_capacity(self.triangles.len() * 6);

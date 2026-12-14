@@ -25,6 +25,7 @@ m2-formats.workspace = true
 m2-net.workspace = true
 m2-protocol.workspace = true
 m2-render.workspace = true
+m2-scene.workspace = true
 m2-ui.workspace = true
 m2-update.workspace = true
 # The release key read from the environment.

@@ -65,7 +65,14 @@ pub fn preflight(full: bool) -> Result<()> {
 }
 
 /// The crates the browser build compiles, for wasm32 (`crates/m2-web`).
-const WEB_PACKAGES: &[&str] = &["m2-web", "m2-render", "m2-formats", "m2-assets", "m2-ui"];
+const WEB_PACKAGES: &[&str] = &[
+    "m2-web",
+    "m2-scene",
+    "m2-render",
+    "m2-formats",
+    "m2-assets",
+    "m2-ui",
+];
 const WEB_CLIPPY: &str =
     "cargo clippy --package m2-web --target wasm32-unknown-unknown --locked -- -D warnings";
 

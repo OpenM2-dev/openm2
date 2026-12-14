@@ -1,0 +1,78 @@
+//! What the page's address asks for.
+
+use std::collections::HashMap;
+
+use m2_scene::{MapParts, Viewpoint};
+use m2_web::query::{MapRequest, Request, request};
+
+fn ask(query: &[(&str, &str)]) -> Result<Option<Request>, String> {
+    let params: HashMap<&str, &str> = query.iter().copied().collect();
+    request(|name| params.get(name).map(|v| (*v).to_owned()))
+}
+
+#[test]
+fn a_model_or_a_map_or_nothing() {
+    assert_eq!(
+        ask(&[("model", "/npc/a.glb")]),
+        Ok(Some(Request::Model("npc/a.glb".to_owned())))
+    );
+    assert_eq!(ask(&[]), Ok(None));
+    assert_eq!(
+        ask(&[("map", "metin2_map_a1/")]),
+        Ok(Some(Request::Map(MapRequest {
+            name: "metin2_map_a1".to_owned(),
+            parts: MapParts {
+                effects: false,
+                ..MapParts::default()
+            },
+            viewpoint: Viewpoint::default(),
+            fog: false,
+        })))
+    );
+}
+
+#[test]
+fn a_map_is_looked_at_as_view_map_looks() {
+    let Ok(Some(Request::Map(map))) = ask(&[
+        ("map", "a1"),
+        ("at", "120.5, 80"),
+        ("radius", "300"),
+        ("distance", "50"),
+        ("yaw", "-90"),
+        ("pitch", "90"),
+        ("above", "2"),
+        ("objects", "0"),
+        ("fog", "1"),
+    ]) else {
+        panic!("a map");
+    };
+    assert_eq!(
+        map.viewpoint,
+        Viewpoint {
+            at: Some((120.5, 80.0)),
+            above: 2.0,
+            distance: Some(50.0),
+            yaw: -90.0,
+            pitch: 90.0,
+        }
+    );
+    assert_eq!(map.parts.focus, Some((12_050.0, 8_000.0)));
+    assert_eq!(map.parts.radius, Some(30_000.0));
+    assert!(!map.parts.objects && !map.parts.effects && map.fog);
+}
+
+#[test]
+fn what_is_not_a_place_or_a_number_is_refused() {
+    assert_eq!(
+        ask(&[("map", "../secret")]),
+        Err("?map=`../secret`: it leaves the asset folder".to_owned())
+    );
+    assert_eq!(
+        ask(&[("map", "a1"), ("at", "12")]),
+        Err("?at=`12` is not X,Y".to_owned())
+    );
+    assert_eq!(
+        ask(&[("map", "a1"), ("yaw", "NaN")]),
+        Err("?yaw=`NaN` is not a number".to_owned())
+    );
+}

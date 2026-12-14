@@ -1,0 +1,309 @@
+//! A map read in steps from files in memory, as a page fetches them: what
+//! each step asks for, and the map it makes.
+
+use std::collections::HashMap;
+
+use m2_assets::folder::{FORMAT, to_toml};
+use m2_assets::map_file::{AreaFile, MapFile, ObjectFile, TextureFile};
+use m2_formats::RawStr;
+use m2_formats::gltf::{Glb, write_glb};
+use m2_formats::model::{Group, Mesh, Model, Texture, Vertices};
+use m2_scene::{LoadedMap, MapLoad, MapParts, Step};
+
+/// A PNG of one colour, `side` pixels a side.
+fn png(side: u32) -> Vec<u8> {
+    let image = m2_formats::RgbaImage::filled(side, side, [200, 100, 50, 255]).unwrap();
+    m2_render::png::encode(&image).unwrap()
+}
+
+/// A square floor tile 2 m a side, textured with `texture`, and its floor.
+fn tile(texture: &str) -> Vec<u8> {
+    let mesh = Mesh {
+        name: RawStr::from("tile"),
+        vertices: Vertices {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [200.0, 0.0, 0.0],
+                [200.0, 200.0, 0.0],
+                [0.0, 200.0, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
+            uvs: vec![[0.0, 0.0]; 4],
+            bone_indices: Vec::new(),
+            bone_weights: Vec::new(),
+        },
+        indices: vec![0, 1, 2, 0, 2, 3],
+        groups: vec![Group {
+            first: 0,
+            count: 6,
+            texture: Some(0),
+        }],
+        bones: Vec::new(),
+    };
+    let model = Model {
+        name: RawStr::from("tile"),
+        meshes: vec![mesh],
+        textures: vec![Texture::file(texture)],
+        ..Model::default()
+    };
+    write_glb(&Glb {
+        generator: "test",
+        models: &[model],
+        floors: &[[[0.0, 0.0, 10.0], [200.0, 0.0, 10.0], [200.0, 200.0, 10.0]]],
+        ..Glb::default()
+    })
+    .unwrap()
+}
+
+fn object(at: [f64; 3]) -> ObjectFile {
+    ObjectFile {
+        at,
+        ..ObjectFile::default()
+    }
+}
+
+/// An asset folder in memory: map `m`, 2 × 1 areas of which only the west
+/// one is there, a terrain texture, and on it two tiles sharing a
+/// texture (one placed twice), a tile whose file is missing, a tree and an
+/// effect.
+fn folder() -> HashMap<String, Vec<u8>> {
+    let map = MapFile {
+        format: FORMAT,
+        size: [2, 1],
+        cell: 2.0,
+        height_step: 0.5,
+        textures: vec![TextureFile {
+            number: 1,
+            file: "ground.png".to_owned(),
+            repeat: [4.0, 4.0],
+        }],
+        ..MapFile::default()
+    };
+    let area = AreaFile {
+        format: FORMAT,
+        objects: vec![
+            ObjectFile {
+                model: Some("/houses/a.glb".to_owned()),
+                ..object([10.0, -10.0, 0.0])
+            },
+            ObjectFile {
+                model: Some("/houses/a.glb".to_owned()),
+                ..object([20.0, -10.0, 0.0])
+            },
+            ObjectFile {
+                model: Some("/houses/b.glb".to_owned()),
+                ..object([30.0, -10.0, 0.0])
+            },
+            ObjectFile {
+                model: Some("/houses/gone.glb".to_owned()),
+                ..object([40.0, -10.0, 0.0])
+            },
+            ObjectFile {
+                tree: Some("beech".to_owned()),
+                ..object([50.0, -10.0, 0.0])
+            },
+            ObjectFile {
+                effect: Some("/fire.effect.toml".to_owned()),
+                ..object([60.0, -10.0, 0.0])
+            },
+        ],
+        ..AreaFile::default()
+    };
+    // Flat ground at 0.
+    let heights = vec![0u16; 131 * 131];
+    let tiles = vec![1u8; 258 * 258];
+    HashMap::from([
+        (
+            "m/map.toml".to_owned(),
+            to_toml(&map, false).unwrap().into_bytes(),
+        ),
+        (
+            "m/000000/heights.png".to_owned(),
+            m2_render::png::encode_grey16(131, 131, &heights, None).unwrap(),
+        ),
+        (
+            "m/000000/tiles.png".to_owned(),
+            m2_render::png::encode_grey8(258, 258, &tiles, None).unwrap(),
+        ),
+        (
+            "m/000000/area.toml".to_owned(),
+            to_toml(&area, false).unwrap().into_bytes(),
+        ),
+        ("m/ground.png".to_owned(), png(8)),
+        ("houses/a.glb".to_owned(), tile("wall.png")),
+        ("houses/b.glb".to_owned(), tile("wall.png")),
+        ("houses/wall.png".to_owned(), png(4)),
+    ])
+}
+
+/// Reads map `m` of `files`, each step's files given at once; the files
+/// each step asked for, in order, and the map.
+fn load(files: &HashMap<String, Vec<u8>>, parts: MapParts) -> (Vec<Vec<String>>, LoadedMap) {
+    let mut load = MapLoad::new("m", parts);
+    let mut asked = Vec::new();
+    loop {
+        match load.step().unwrap() {
+            Step::Read(paths) => {
+                for path in &paths {
+                    load.give(path, files.get(path).cloned());
+                }
+                asked.push(paths);
+            }
+            Step::Busy => {}
+            Step::Done(map) => return (asked, *map),
+        }
+    }
+}
+
+#[test]
+fn each_step_asks_for_the_files_the_last_named() {
+    let (asked, _) = load(&folder(), MapParts::default());
+    assert_eq!(asked[0], ["m/map.toml"]);
+    assert_eq!(asked[1], ["m/000000/heights.png", "m/001000/heights.png"]);
+    // Only the area that has heights, the terrain's texture.
+    assert_eq!(
+        asked[2],
+        [
+            "m/000000/area.toml",
+            "m/000000/shadows.png",
+            "m/000000/tiles.png",
+            "m/000000/water.png",
+            "m/ground.png",
+        ]
+    );
+    // Each model file once, in the order they are first placed.
+    assert_eq!(
+        asked[3],
+        ["houses/a.glb", "houses/b.glb", "houses/gone.glb"]
+    );
+    // Their texture once, though two models use it.
+    assert_eq!(asked[4], ["houses/wall.png"]);
+    assert_eq!(asked.len(), 5);
+}
+
+#[test]
+fn the_map_has_what_its_files_say() {
+    let (_, map) = load(&folder(), MapParts::default());
+    assert_eq!(map.areas.len(), 1);
+    assert_eq!(map.layers.len(), 1);
+    assert!(map.layers[0].is_some());
+    // Two tiles, then the four grown beeches.
+    assert_eq!(map.models.len(), 2 + 4);
+    for model in &map.models[..2] {
+        assert!(model.parts[0].1[0].is_some(), "the shared wall texture");
+    }
+    // Three tiles and the tree: the missing tile is left out with a note.
+    assert_eq!(map.objects.len(), 4);
+    assert_eq!(map.objects[0].0, map.objects[1].0);
+    assert_eq!(
+        map.notes,
+        ["houses/gone.glb: houses/gone.glb: no such file in the asset folder"]
+    );
+    // Each placed tile's floor, 10 cm up.
+    assert_eq!(map.floored, 3);
+    assert_eq!(map.floors.len(), 3);
+    assert_eq!(map.ground_at(1_150.0, -950.0), Some(10.0));
+    assert_eq!(map.height_at(1_150.0, -950.0), Some(0.0));
+    // The effect, by its file, for the caller to read.
+    assert_eq!(map.effects.len(), 1);
+    assert_eq!(map.effects[0].0, b"fire.effect.toml");
+}
+
+#[test]
+fn without_objects_it_reads_only_the_ground() {
+    let parts = MapParts {
+        objects: false,
+        ..MapParts::default()
+    };
+    let (asked, map) = load(&folder(), parts);
+    assert_eq!(asked.len(), 3);
+    assert_eq!(map.areas.len(), 1);
+    assert!(map.models.is_empty() && map.objects.is_empty() && map.effects.is_empty());
+}
+
+#[test]
+fn only_the_areas_near_the_point_are_read() {
+    // The east area, 256 m east: nothing there has heights.
+    let parts = MapParts {
+        focus: Some((40_000.0, 10_000.0)),
+        radius: Some(1_000.0),
+        ..MapParts::default()
+    };
+    let mut load = MapLoad::new("m", parts);
+    let files = folder();
+    let mut steps = 0;
+    let error = loop {
+        steps += 1;
+        match load.step() {
+            Ok(Step::Read(paths)) => {
+                for path in &paths {
+                    load.give(path, files.get(path).cloned());
+                }
+            }
+            Ok(_) => {}
+            Err(error) => break error,
+        }
+    };
+    assert!(
+        format!("{error:#}").starts_with("no areas to draw"),
+        "{error:#}"
+    );
+    assert_eq!(steps, 3);
+    // The load is over.
+    assert!(load.step().is_err());
+}
+
+#[test]
+fn a_missing_map_file_is_an_error() {
+    let mut load = MapLoad::new("/nowhere/", MapParts::default());
+    let Ok(Step::Read(paths)) = load.step() else {
+        panic!("the map file first");
+    };
+    assert_eq!(paths, ["nowhere/map.toml"]);
+    load.give("nowhere/map.toml", None);
+    let error = load.step().unwrap_err();
+    assert_eq!(
+        format!("{error:#}"),
+        "reading the map nowhere/map.toml: no such file in the asset folder"
+    );
+}
+
+#[test]
+fn a_file_not_given_is_an_error_not_a_hang() {
+    let files = folder();
+    let mut load = MapLoad::new("m", MapParts::default());
+    let Ok(Step::Read(paths)) = load.step() else {
+        panic!("the map file first");
+    };
+    load.give(&paths[0], files.get(&paths[0]).cloned());
+    // The heights asked for, none given.
+    assert!(matches!(load.step(), Ok(Step::Read(_))));
+    let error = load.step().unwrap_err();
+    assert!(
+        format!("{error:#}").starts_with("no areas to draw"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn two_terrain_textures_may_name_one_file() {
+    let mut files = folder();
+    let mut map = MapFile::parse(std::str::from_utf8(&files["m/map.toml"]).unwrap()).unwrap();
+    map.textures.push(TextureFile {
+        number: 2,
+        file: "ground.png".to_owned(),
+        repeat: [8.0, 8.0],
+    });
+    files.insert(
+        "m/map.toml".to_owned(),
+        to_toml(&map, false).unwrap().into_bytes(),
+    );
+    let (_, map) = load(&files, MapParts::default());
+    assert_eq!(map.layers.len(), 2);
+    assert!(map.layers.iter().all(Option::is_some));
+    assert!(
+        map.notes.iter().all(|n| !n.contains("ground")),
+        "{:?}",
+        map.notes
+    );
+}
