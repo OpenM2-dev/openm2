@@ -7,7 +7,7 @@
 - `pose.rs`: CPU skeletons. `transform_matrix` (T × R × S, as Granny's), `Pose` (rest, animated from an animation's keys, following another skeleton by bone name, palette), `AnimationBinding`.
 - `model.rs`: `Part` (one model of the model layer as a vertex list, joints into its own skeleton, draws per texture: `Part::from_model`), `Vertex`, `TextureData` (levels from DDS or TGA, alpha as coverage or not).
 - `camera.rs`: `Camera` (orbit, framing a box, light direction, `ray` for picking), `Bounds`.
-- `gpu.rs`: `Gpu` (adapter, device, queue; wgpu errors collected and returned by `check`; `GpuOptions`: software, low power), `block_on`.
+- `gpu.rs`: `Gpu` (adapter, device, queue; wgpu errors collected and returned by `check`; `GpuOptions`: software, low power; `for_surface_async` for the browser, where nothing may block), `block_on`.
 - `surface.rs`: `WindowSurface`, a window's surface its caller made, configured for gamma space (a non-sRGB view), its frames; no winit.
 - `terrain.rs`: `AreaMesh` (an area's mesh, tile map, shadows and water from its grids), `MapScale`, `TerrainLayer`, texture helpers (`layer_side`, `resample`, `mip_chain`), `TEXTURE_SPAN`.
 - `effect.rs`: effects on the CPU. `EffectModel` (a script with its mesh files and texture numbers), `EffectInstance` (one playing: emitters, particles, mesh frames, seeded randomness; `advance`, `draw`, `finished`), `EffectGeometry` (world-space triangles in runs by texture and blending), `View`, `position_at`.

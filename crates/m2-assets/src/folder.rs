@@ -113,7 +113,11 @@ pub fn folder_of(path: &str) -> &str {
 /// resolved; a reference that would leave the folder, or gives a path
 /// [`check_path`] refuses, is an error.
 pub fn resolve(from: &str, reference: &str) -> Result<String, String> {
-    let fail = |why: &str| format!("`{}` (in {from}): {why}", reference.escape_debug());
+    // An empty `from` is a path from the root, in no file.
+    let fail = |why: &str| match from {
+        "" => format!("`{}`: {why}", reference.escape_debug()),
+        _ => format!("`{}` (in {from}): {why}", reference.escape_debug()),
+    };
     let (base, rest) = match reference.strip_prefix('/') {
         Some(rest) => ("", rest),
         None => (folder_of(from), reference),

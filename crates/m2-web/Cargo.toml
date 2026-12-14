@@ -1,0 +1,38 @@
+[package]
+name = "m2-web"
+description = "openm2 in a browser, its first step: a model of an asset folder, fetched over HTTP and drawn with m2-render on WebGPU in a canvas."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# The browser loads the cdylib (through wasm-bindgen); the rlib is for tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+m2-assets.workspace = true
+m2-formats.workspace = true
+m2-render.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "Location",
+    "Response",
+    "UrlSearchParams",
+    "Window",
+    "console",
+] }
+# The browser's WebGPU, for m2-render's wgpu too.
+wgpu = { workspace = true, features = ["webgpu"] }
+
+[lints]
+workspace = true

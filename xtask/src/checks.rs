@@ -46,6 +46,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ),
     ("m2-update", &[]),
     ("m2-launcher", &["m2-update", "m2-ui", "m2-render"]),
+    ("m2-web", &["m2-formats", "m2-assets", "m2-render"]),
     ("xtask", &[]),
 ];
 

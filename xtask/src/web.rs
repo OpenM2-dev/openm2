@@ -1,0 +1,240 @@
+//! `just web`: builds the browser spike (`crates/m2-web`) with wasm-bindgen
+//! into `target/web/`, then serves it on 127.0.0.1 with an asset folder
+//! under `assets/`, until stopped. A development server: GET and HEAD of
+//! files only, nothing cached, never on another address.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use anyhow::{Context, Result, bail};
+
+use crate::util::{display_path, output, repo_root, run};
+
+const TARGET: &str = "wasm32-unknown-unknown";
+
+/// `just web --assets DIR [--port N]`
+pub fn web(assets: &Path, port: u16) -> Result<()> {
+    if !assets.is_dir() {
+        bail!("{} is not a folder", assets.display());
+    }
+    let root = repo_root();
+    check_wasm_bindgen()?;
+    run(
+        "cargo",
+        &[
+            "build",
+            "--package",
+            "m2-web",
+            "--target",
+            TARGET,
+            "--release",
+            "--locked",
+        ],
+    )?;
+    let site = root.join("target/web");
+    let wasm = root.join(format!("target/{TARGET}/release/m2_web.wasm"));
+    let pkg = site.join("pkg");
+    run(
+        "wasm-bindgen",
+        &[
+            "--target",
+            "web",
+            "--no-typescript",
+            "--out-dir",
+            &pkg.to_string_lossy(),
+            &wasm.to_string_lossy(),
+        ],
+    )?;
+    fs::copy(
+        root.join("crates/m2-web/index.html"),
+        site.join("index.html"),
+    )
+    .context("copying the page")?;
+    let module = pkg.join("m2_web_bg.wasm");
+    let size = fs::metadata(&module)
+        .with_context(|| format!("reading {}", display_path(&module)))?
+        .len();
+    println!(
+        "{}: {:.1} MB",
+        display_path(&module),
+        size as f64 / 1_000_000.0
+    );
+    serve(&site, assets, port)
+}
+
+/// Fails, saying how to install it, unless wasm-bindgen-cli is there in the
+/// version of the wasm-bindgen crate in Cargo.lock (they must match).
+fn check_wasm_bindgen() -> Result<()> {
+    let lock: toml::Table = fs::read_to_string(repo_root().join("Cargo.lock"))
+        .context("reading Cargo.lock")?
+        .parse()
+        .context("parsing Cargo.lock")?;
+    let version = lock
+        .get("package")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .find(|p| p.get("name").and_then(|n| n.as_str()) == Some("wasm-bindgen"))
+        .and_then(|p| p.get("version"))
+        .and_then(|v| v.as_str())
+        .context("Cargo.lock has no wasm-bindgen")?;
+    let install = format!(
+        "ask the human to install it: `cargo install --locked wasm-bindgen-cli --version {version}`"
+    );
+    match output("wasm-bindgen", &["--version"]) {
+        Ok(found) if found.split_whitespace().nth(1) == Some(version) => Ok(()),
+        Ok(found) => bail!(
+            "wasm-bindgen-cli is {}, not {version} as the crate in Cargo.lock; {install}",
+            found.trim()
+        ),
+        Err(_) => bail!("wasm-bindgen-cli {version} is missing; {install}"),
+    }
+}
+
+fn serve(site: &Path, assets: &Path, port: u16) -> Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
+    println!(
+        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in {}); Ctrl+C stops",
+        assets.display()
+    );
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let (site, assets) = (site.to_owned(), assets.to_owned());
+        thread::spawn(move || {
+            if let Err(error) = answer(stream, &site, &assets) {
+                eprintln!("{error:#}");
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Answers one request, then closes the connection.
+fn answer(mut stream: TcpStream, site: &Path, assets: &Path) -> Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut request = String::new();
+    reader.read_line(&mut request)?;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? <= 2 {
+            break;
+        }
+    }
+    let mut words = request.split_whitespace();
+    let method = words.next().unwrap_or_default();
+    let target = words.next().unwrap_or_default();
+    let file = match method {
+        "GET" | "HEAD" => local_file(target, site, assets),
+        _ => None,
+    };
+    let Some((path, body)) = file.and_then(|p| fs::read(&p).ok().map(|body| (p, body))) else {
+        let text = "not found\n";
+        write!(
+            stream,
+            "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        )?;
+        return Ok(());
+    };
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        content_type(&path),
+        body.len()
+    )?;
+    if method == "GET" {
+        stream.write_all(&body)?;
+    }
+    Ok(())
+}
+
+/// The file a request's target names: `/assets/…` in the asset folder,
+/// anything else in the built site; `None` for a name that could leave
+/// them.
+fn local_file(target: &str, site: &Path, assets: &Path) -> Option<PathBuf> {
+    let path = percent_decode(target.split(['?', '#']).next()?)?;
+    let (root, rest) = match path.strip_prefix("/assets/") {
+        Some(rest) => (assets, rest),
+        None => (site, path.strip_prefix('/')?),
+    };
+    let rest = if rest.is_empty() { "index.html" } else { rest };
+    let mut file = root.to_path_buf();
+    for name in rest.split('/') {
+        if name.is_empty() || name == "." || name == ".." || name.contains(['\\', ':', '\0']) {
+            return None;
+        }
+        file.push(name);
+    }
+    file.is_file().then_some(file)
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        if byte == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = tail.get(2..)?;
+        } else {
+            bytes.push(byte);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn content_type(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    match extension.as_deref() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript",
+        Some("wasm") => "application/wasm",
+        Some("png") => "image/png",
+        Some("glb") => "model/gltf-binary",
+        Some("json") => "application/json",
+        Some("toml" | "txt") => "text/plain; charset=utf-8",
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_stay_in_their_folders() {
+        let dir = std::env::temp_dir().join(format!("xtask-web-{}", std::process::id()));
+        let (site, assets) = (dir.join("site"), dir.join("assets"));
+        fs::create_dir_all(site.join("pkg")).unwrap();
+        fs::create_dir_all(assets.join("ymir work")).unwrap();
+        fs::write(site.join("index.html"), "").unwrap();
+        fs::write(site.join("pkg/m.js"), "").unwrap();
+        fs::write(assets.join("ymir work/a.png"), "").unwrap();
+        fs::write(dir.join("secret.txt"), "").unwrap();
+
+        let get = |target: &str| local_file(target, &site, &assets);
+        assert_eq!(get("/"), Some(site.join("index.html")));
+        assert_eq!(get("/?model=x.glb"), Some(site.join("index.html")));
+        assert_eq!(get("/pkg/m.js"), Some(site.join("pkg/m.js")));
+        assert_eq!(
+            get("/assets/ymir%20work/a.png"),
+            Some(assets.join("ymir work").join("a.png"))
+        );
+        assert_eq!(get("/../secret.txt"), None);
+        assert_eq!(get("/assets/..%2Fsecret.txt"), None);
+        assert_eq!(get("/assets/%2E%2E/secret.txt"), None);
+        assert_eq!(get("/assets/ymir%20work%5C..%5C..%5Csecret.txt"), None);
+        assert_eq!(get("/pkg"), None);
+        assert_eq!(get("/%zz"), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

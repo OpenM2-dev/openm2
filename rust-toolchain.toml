@@ -1,4 +1,6 @@
 [toolchain]
 channel = "1.99.1"
 components = ["clippy", "rustfmt"]
+# The browser build (crates/m2-web).
+targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

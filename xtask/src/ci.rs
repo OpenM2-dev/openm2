@@ -64,6 +64,29 @@ pub fn preflight(full: bool) -> Result<()> {
     Ok(())
 }
 
+/// The crates the browser build compiles, for wasm32 (`crates/m2-web`).
+const WEB_PACKAGES: &[&str] = &["m2-web", "m2-render", "m2-formats", "m2-assets", "m2-ui"];
+const WEB_CLIPPY: &str =
+    "cargo clippy --package m2-web --target wasm32-unknown-unknown --locked -- -D warnings";
+
+/// Clippy on the browser build: its page code compiles for wasm32 only.
+fn web_clippy() -> Result<()> {
+    run(
+        "cargo",
+        &[
+            "clippy",
+            "--package",
+            "m2-web",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--locked",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )
+}
+
 fn step(name: &str, recipe: &str, f: impl FnOnce() -> Result<()>) -> Result<()> {
     println!("\n==> {name}");
     if let Err(err) = f() {
@@ -136,6 +159,12 @@ pub fn ci(quick: bool) -> Result<()> {
                 run("cargo", &test)
             })?;
         }
+        if packages
+            .as_ref()
+            .is_none_or(|set| set.iter().any(|name| WEB_PACKAGES.contains(&name.as_str())))
+        {
+            step("browser build (clippy)", WEB_CLIPPY, web_clippy)?;
+        }
         step("generated files", "just drift", codegen::drift)?;
         println!("\nquick check passed (run `just check` before handing off)");
         return Ok(());
@@ -155,6 +184,7 @@ pub fn ci(quick: bool) -> Result<()> {
             ],
         )
     })?;
+    step("browser build (clippy)", WEB_CLIPPY, web_clippy)?;
     step("tests", "just test", || {
         run("cargo", &["test", "--workspace", "--locked"])
     })?;

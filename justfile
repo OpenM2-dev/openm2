@@ -60,6 +60,10 @@ changelog *args:
 notices *args:
     cargo xtask notices {{args}}
 
+# The browser spike (crates/m2-web), built and served on 127.0.0.1 with an asset folder (`just web --assets DIR [--port 8080]`); open the address it prints with ?model=PATH, a .glb file's path in DIR. Needs wasm-bindgen-cli
+web *args:
+    cargo xtask web {{args}}
+
 # Run the openm2 CLI (e.g. `just openm2 messages`). Arguments keep their quoting: game paths have spaces (`d:/ymir work/…`).
 [windows]
 [positional-arguments]

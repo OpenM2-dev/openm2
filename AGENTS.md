@@ -33,6 +33,7 @@ Run everything through `just` from the repo root. CI runs `just check`. Every `o
 | `just test` | All tests. `just test -p m2-protocol` passes args to `cargo test` |
 | `just gen` | Regenerate message code and docs from `crates/m2-protocol/packets/*.toml` |
 | `just drift` | Fail if generated files are out of date |
+| `just web --assets <dir>` | Build the browser spike (`crates/m2-web`) for wasm32 and serve it on 127.0.0.1 with an asset folder; open the address it prints with `?model=PATH`, a `.glb` file's path in the folder. Needs wasm-bindgen-cli at the version of the wasm-bindgen crate in `Cargo.lock` (it says which); ask the human to install it |
 | `just check-deps` | Enforce the crate dependency direction and `publish = false` |
 | `just no-assets` | Fail if game files, archive keys or large binaries are in the tree |
 | `just deny` | cargo-deny: advisories, licenses, bans, sources |
@@ -92,6 +93,7 @@ crates/
     src/store/migrations/  the database's migrations, numbered SQL files (never changed once released)
   m2-update/     updates without I/O: a channel's manifests, their Ed25519 signatures, paths that can't leave the install folder, the checks, the plan of what to reuse and the requests that fetch the rest; bundles of small files
   m2-launcher/   `openm2-launcher`: a channel's signed manifest, files and bundles over HTTPS, 8 requests at once, the install folder's versions (app/, previous/, staging/) and their swap, the launcher's own update, the player's client folder and keys, the client's import into `imported/`, then `openm2 play`; local saves (`saves.rs`, `host.rs`: `openm2-server` run on one, the world imported into `content/`); its window (`src/window/`, `ui/`: the layout and the flat-colour skin)
+  m2-web/        the browser build's first step, for wasm32: a model of an asset folder fetched over HTTP and drawn with m2-render on WebGPU in a canvas (`src/page.rs`, wasm32 only; `src/model.rs`, tested on any system); index.html, the page `just web` serves
 branding/        the project's logo (the README's banner, the launcher's, the login screen's, the setup's icon and pictures), not under the code's licence; made outside the repo, never edited here (its README)
 Dockerfile, compose.yaml, deploy/   the server's image, the server with Postgres (and a collector for telemetry; an empty content folder; licenses/ the terms the image carries)
 xtask/           codegen and the checks behind `just` (Rust, not shell scripts)
@@ -112,7 +114,7 @@ docs/
 ```
 
 ## Conventions
-- **Dependencies point one way:** `m2-protocol` → `m2-core` → `m2-net` → `m2-cli`, `m2-formats` → `m2-assets` → `m2-cli`, `m2-formats`, `m2-ui` → `m2-render` → `m2-cli`, `m2-formats` → `m2-audio` → `m2-cli`, `m2-protocol` → `m2-server-core` → `m2-server`, `m2-content` → `m2-server-core`, `m2-server` and `m2-cli` (the import), `m2-update` → `m2-launcher` and `m2-cli` (`release`), and `m2-ui`, `m2-render` → `m2-launcher` (its window). Tests may use more (`ALLOWED_DEV_DEPS`): the server's tests run the client's session and host a save as the launcher does, the CLI's tests start the server. `just check-deps` enforces it. A new crate goes into `ALLOWED_DEPS` in `xtask/src/checks.rs` and into `docs/architecture.md`.
+- **Dependencies point one way:** `m2-protocol` → `m2-core` → `m2-net` → `m2-cli`, `m2-formats` → `m2-assets` → `m2-cli`, `m2-formats`, `m2-ui` → `m2-render` → `m2-cli`, `m2-formats` → `m2-audio` → `m2-cli`, `m2-protocol` → `m2-server-core` → `m2-server`, `m2-content` → `m2-server-core`, `m2-server` and `m2-cli` (the import), `m2-update` → `m2-launcher` and `m2-cli` (`release`), and `m2-ui`, `m2-render` → `m2-launcher` (its window), and `m2-formats`, `m2-assets`, `m2-render` → `m2-web` (the browser). Tests may use more (`ALLOWED_DEV_DEPS`): the server's tests run the client's session and host a save as the launcher does, the CLI's tests start the server. `just check-deps` enforces it. A new crate goes into `ALLOWED_DEPS` in `xtask/src/checks.rs` and into `docs/architecture.md`.
 - **Messages are data.** Declare them in `crates/m2-protocol/packets/openm2.toml` and run `just gen`. Never edit `generated.rs` or `docs/specs/protocol/openm2/messages.md` by hand; `just drift` fails otherwise.
 - **Messages are keyed by direction and id.** The same id means different things client→server and server→client. `Hello`, `Welcome` and `Refused` never change.
 - **Bytes from the network or a game file are untrusted** (the server's from clients, the client's from servers).
