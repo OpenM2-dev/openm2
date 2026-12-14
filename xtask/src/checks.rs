@@ -13,8 +13,9 @@ use crate::util::{output, repo_root};
 /// formats → render → client, ui and audio → client, protocol →
 /// server-core → server, content → server-core, server, client and cli (the
 /// import), update → launcher and cli (`release`), ui and render → launcher
-/// (its window), and formats, assets and render → scene → client, cli and
-/// web. A new crate must be added here and to docs/architecture.md.
+/// (its window), formats, assets and render → scene → client, cli and web,
+/// and core and net → web (a session in the page). A new crate must be added
+/// here and to docs/architecture.md.
 const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("m2-protocol", &[]),
     ("m2-core", &["m2-protocol"]),
@@ -65,18 +66,23 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("m2-update", &[]),
     ("m2-launcher", &["m2-update", "m2-ui", "m2-render"]),
     ("m2-scene", &["m2-formats", "m2-assets", "m2-render"]),
-    ("m2-web", &["m2-assets", "m2-render", "m2-scene"]),
+    (
+        "m2-web",
+        &["m2-assets", "m2-render", "m2-scene", "m2-core", "m2-net"],
+    ),
     ("xtask", &[]),
 ];
 
 /// Workspace crates a crate's tests may use on top of `ALLOWED_DEPS`: the
 /// server's tests run the client's session as real clients, the client's
-/// tests check servers against it, and the CLI's tests start the server and
+/// tests check servers against it, the page's driver in `m2-net` is tested
+/// against the server's WebSocket, and the CLI's tests start the server and
 /// import a client as the launcher does. The client never depends on the
 /// server outside tests, nor the server on the client.
 const ALLOWED_DEV_DEPS: &[(&str, &[&str])] = &[
     ("m2-server", &["m2-core", "m2-net", "m2-launcher"]),
     ("m2-client", &["m2-server"]),
+    ("m2-net", &["m2-server"]),
     ("m2-cli", &["m2-server", "m2-server-core", "m2-launcher"]),
 ];
 

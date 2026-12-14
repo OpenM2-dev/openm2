@@ -2084,8 +2084,11 @@ version = "0.21.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
+ "futures-util",
+ "js-sys",
  "m2-core",
  "m2-protocol",
+ "m2-server",
  "rcgen",
  "rustls",
  "rustls-platform-verifier",
@@ -2094,8 +2097,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
  "tracing",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -2216,6 +2225,8 @@ dependencies = [
  "anyhow",
  "js-sys",
  "m2-assets",
+ "m2-core",
+ "m2-net",
  "m2-render",
  "m2-scene",
  "wasm-bindgen",

@@ -4,7 +4,7 @@
 
 **Checked by:**
 - the unit tests of `m2-client`'s `config.rs`, `cli.rs` and `servers.rs` (the last against openm2's own server in the process);
-- `crates/m2-net/tests/driver.rs` (the probes, a key read);
+- `crates/m2-net/tests/driver.rs` (the probes, a key read), and `tests/web.rs` (asking the server's WebSocket how to sign in, as a page does);
 - `crates/m2-cli/tests/own_server.rs` (`status` against the server, from a settings file).
 
 The rules here are openm2's own.

@@ -11,12 +11,18 @@ fn ask(query: &[(&str, &str)]) -> Result<Option<Request>, String> {
 }
 
 #[test]
-fn a_model_or_a_map_or_nothing() {
+fn a_model_a_map_a_server_or_nothing() {
     assert_eq!(
         ask(&[("model", "/npc/a.glb")]),
         Ok(Some(Request::Model("npc/a.glb".to_owned())))
     );
     assert_eq!(ask(&[]), Ok(None));
+    assert_eq!(
+        ask(&[("server", "wss://play.example.org:11443")]),
+        Ok(Some(Request::Server(
+            "wss://play.example.org:11443".to_owned()
+        )))
+    );
     assert_eq!(
         ask(&[("map", "metin2_map_a1/")]),
         Ok(Some(Request::Map(MapRequest {

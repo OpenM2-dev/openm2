@@ -60,7 +60,7 @@ changelog *args:
 notices *args:
     cargo xtask notices {{args}}
 
-# The browser spike (crates/m2-web), built and served on 127.0.0.1 with an asset folder (`just web --assets DIR [--port 8080]`); open the address it prints with ?model=PATH, a .glb file's path in DIR, or ?map=NAME, a map's folder there. Needs wasm-bindgen-cli
+# The browser spike (crates/m2-web), built and served on 127.0.0.1 with an asset folder (`just web --assets DIR [--port 8080]`); open the address it prints with ?model=PATH, a .glb file's path in DIR, ?map=NAME, a map's folder there, or ?server=ADDRESS, a server's WebSocket to ask how to sign in. Needs wasm-bindgen-cli
 web *args:
     cargo xtask web {{args}}
 

@@ -50,10 +50,12 @@ async fn run() -> Result<()> {
     match query::request(|name| params.get(name)).map_err(anyhow::Error::msg)? {
         Some(Request::Model(path)) => crate::model_page::show(window, canvas, path).await,
         Some(Request::Map(request)) => crate::map_page::show(window, canvas, request).await,
+        Some(Request::Server(address)) => crate::server_page::show(address).await,
         None => {
             status(
                 "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
-                 or ?map=NAME, a map's folder.",
+                 or ?map=NAME, a map's folder. Or a server to ask how to sign in: \
+                 ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine).",
             );
             Ok(())
         }

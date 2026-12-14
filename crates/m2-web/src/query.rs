@@ -1,5 +1,6 @@
-//! What the page's address asks for: `?model=PATH`, or `?map=NAME` with
-//! where to look from, in the words and units of `openm2 view map`.
+//! What the page's address asks for: `?model=PATH`, `?map=NAME` with where
+//! to look from, in the words and units of `openm2 view map`, or
+//! `?server=ADDRESS`.
 
 use m2_assets::folder::resolve;
 use m2_scene::{MapParts, Viewpoint};
@@ -13,6 +14,9 @@ pub enum Request {
     Model(String),
     /// A map.
     Map(MapRequest),
+    /// A server, asked how to sign in: its WebSocket's address, as given
+    /// (the page checks it, `m2_net::web::WebAddress`).
+    Server(String),
 }
 
 /// A map to show, and how.
@@ -30,7 +34,7 @@ pub struct MapRequest {
 }
 
 /// What the query asks for, `param` giving each parameter's value by
-/// name; `None` when it names neither a model nor a map.
+/// name; `None` when it names no model, map or server.
 ///
 /// A map takes `at=X,Y` (metres east and south of its top left corner),
 /// `above`, `distance` and `radius` (metres), `yaw` and `pitch` (degrees),
@@ -40,6 +44,9 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
     if let Some(model) = param("model") {
         let path = model_path(&model).map_err(|why| format!("?model={why}"))?;
         return Ok(Some(Request::Model(path)));
+    }
+    if let Some(server) = param("server") {
+        return Ok(Some(Request::Server(server)));
     }
     let Some(map) = param("map") else {
         return Ok(None);

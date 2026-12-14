@@ -198,7 +198,7 @@ For clients in a browser the server can listen on one more port: a WebSocket to 
 - **The certificate:** a browser takes only one from an authority it trusts, for the name the page connects to. A pin is no use to it.
   - By default the WebSocket uses the server's own certificate ([TLS](#tls)), which is right when that one is yours (`--tls-cert`).
   - `--websocket-cert` and `--websocket-key` (`OPENM2_WEBSOCKET_CERT`, `OPENM2_WEBSOCKET_KEY`) give it one of its own, PEM files as for `--tls-cert`. The two ports keep the server's, a self-signed key desktop clients pin. Restart the server when you renew it.
-  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop. It works only with `--listen` on a loopback address: the server refuses to start otherwise.
+  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop: `just web`'s `?server=ws://127.0.0.1:PORT`, with `--websocket-origins http://127.0.0.1:8080`, asks the server how to sign in. It works only with `--listen` on a loopback address: the server refuses to start otherwise.
 - **The same rules as the two ports:**
   - the TLS handshake and the upgrade within 10 s, among the same handshakes under way;
   - then the same limits ([`specs/server/session.md`](specs/server/session.md), "Connections"), with WebSocket messages counting against the 100 a second too;

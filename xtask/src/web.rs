@@ -98,7 +98,7 @@ fn serve(site: &Path, assets: &Path, port: u16) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
     println!(
-        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in {}) or ?map=NAME (a map's folder there); Ctrl+C stops",
+        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in {}), ?map=NAME (a map's folder there) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}); Ctrl+C stops",
         assets.display()
     );
     for stream in listener.incoming() {
