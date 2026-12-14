@@ -5,58 +5,26 @@
 //! `just openm2 --help`). Set `RUST_LOG=m2_net=debug` to see every message
 //! the bot sends and receives. Game file commands read keys from `--keys` or
 //! `OPENM2_KEYS`.
+//!
+//! The game itself (`play`, `view ui`, `key`) is `m2-client`'s.
 
-mod actors;
-mod affects;
 mod assets;
 mod bot;
-mod character;
-mod choose_skill;
-mod clipboard;
-mod config;
 mod content;
 mod effects;
-mod fight;
 mod files;
-mod glows;
-mod ground;
 mod inspect;
-mod interface;
-mod inventory;
-mod key;
-mod map_folder;
 mod maps;
 mod mapview;
-mod menu;
-mod messenger;
-mod minimap;
 mod models;
-mod nametags;
-mod play;
 mod release;
-mod screens;
 mod scripts;
-mod server_list;
-mod servers;
-mod settings;
-mod shop;
-mod skills;
 mod sounds;
-mod source;
-mod stable;
 mod status;
-mod steer;
-mod teacher;
 mod textures;
 mod trees;
-mod uiview;
-mod upgrade;
 mod view;
-mod walls;
-mod whisper;
 mod window;
-mod world_effects;
-mod world_sounds;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -96,7 +64,7 @@ enum Command {
     Bot(bot::BotArgs),
     /// Play in a window: the map around your character, the monsters near
     /// it; click to walk (or --screenshot for one picture)
-    Play(play::PlayArgs),
+    Play(m2_client::play::PlayArgs),
     /// Whether a server is up: its version and providers, and the game
     /// server's TLS handshake (exit code 0 when both answer)
     Status(status::StatusArgs),
@@ -104,7 +72,7 @@ enum Command {
     /// keys (`--provider key`)
     Key {
         #[command(subcommand)]
-        command: key::KeyCommand,
+        command: m2_client::key::KeyCommand,
     },
     /// Update channels: make a key, write and sign a version's manifest,
     /// check a signed one
@@ -248,9 +216,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             command: CapCommand::Decode { file },
         } => print!("{}", inspect::decode_capture(&file)?),
         Command::Bot(args) => return bot::run(args),
-        Command::Play(args) => return play::run(args),
+        Command::Play(args) => return m2_client::play::run(args),
         Command::Status(args) => return status::run(args),
-        Command::Key { command } => return key::key(command),
+        Command::Key { command } => return m2_client::key::key(command),
         Command::Release { command } => return release::release(command),
         Command::Pack { command } => return files::pack(command),
         Command::Vfs { command } => return files::vfs(command),

@@ -1,9 +1,9 @@
 # The client's settings, the player's servers and `openm2 status`
 
-**Code:** `crates/m2-cli/src/config.rs` (the file), `bot.rs` (`ServerArgs`: the server, for `bot`, `play` and `status`), `play.rs` (the asset folder and provider), `source.rs` (the asset folder), `servers.rs` (addresses, the player's servers file, asking and checking a server), `status.rs`, `key.rs` (the device's key), `m2_net::probe`, `m2_net::server_key` and `m2_net::DeviceKey`.
+**Code:** `crates/m2-client/src/config.rs` (the file), `cli.rs` (`ServerArgs`: the server, for `bot`, `play` and `status`), `play.rs` (the asset folder and provider), `source.rs` (the asset folder), `servers.rs` (addresses, the player's servers file, asking and checking a server), `key.rs` (the device's key), `crates/m2-cli/src/status.rs`, `m2_net::probe`, `m2_net::server_key` and `m2_net::DeviceKey`.
 
 **Checked by:**
-- the unit tests of `config.rs`, `bot.rs` and `servers.rs` (the last against openm2's own server in the process);
+- the unit tests of `m2-client`'s `config.rs`, `cli.rs` and `servers.rs` (the last against openm2's own server in the process);
 - `crates/m2-net/tests/driver.rs` (the probes, a key read);
 - `crates/m2-cli/tests/own_server.rs` (`status` against the server, from a settings file).
 

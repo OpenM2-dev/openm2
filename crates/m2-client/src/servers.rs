@@ -28,7 +28,7 @@ use m2_net::{Controller, NetConfig, ProbeError, Trust};
 use m2_protocol::tls::KeyPin;
 use serde::{Deserialize, Serialize};
 
-use crate::bot::{AUTH_PORT, GAME_PORT};
+use crate::cli::{AUTH_PORT, GAME_PORT};
 
 /// The file's name beside the player's settings.
 pub const FILE_NAME: &str = "servers.toml";

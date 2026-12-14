@@ -6,7 +6,6 @@
 //! motion scripts are drawn once `openm2 assets import` has made actors of
 //! them.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -15,26 +14,18 @@ use clap::{Args, Subcommand};
 use glam::Mat4;
 use m2_assets::actor_file::{ACTOR_SUFFIX, ActorFile, MOTION_SUFFIX, MotionFile};
 use m2_assets::folder::{AssetFolder, resolve};
+use m2_client::cli::{MAX_SIDE, parse_size};
+use m2_client::parts::{Files, LoadedPart, PartSpec, load_parts, read_animation};
 use m2_formats::RgbaImage;
-use m2_formats::dds::Dds;
-use m2_formats::gltf::Gltf;
-use m2_formats::gr2::Gr2;
-use m2_formats::gr2::model::Gr2File;
-use m2_formats::model::{Animation, Model, Texture};
+use m2_formats::model::Animation;
 use m2_formats::script::race::{PartEntry, PartList};
-use m2_formats::tga::Tga;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{
-    AnimationBinding, Bounds, Camera, Gpu, GpuOptions, Offscreen, Part, Pose, Renderer, Scene,
-    TextureData,
+    AnimationBinding, Bounds, Camera, Gpu, GpuOptions, Offscreen, Pose, Renderer, Scene,
 };
-
-use crate::files::name_bytes;
 
 /// Most poses one screenshot may hold.
 const MAX_FRAMES: u32 = 64;
-/// Largest screenshot side, in pixels.
-pub(crate) const MAX_SIDE: u32 = 4096;
 
 /// `openm2 view …`
 #[derive(Debug, Subcommand)]
@@ -50,7 +41,7 @@ pub enum ViewCommand {
     /// Draw interface layouts (the built-in in-game one by default) over a
     /// plain background, with an asset folder's skin: in a window, or with
     /// --screenshot into a PNG
-    Ui(Box<crate::uiview::UiArgs>),
+    Ui(Box<m2_client::uiview::UiArgs>),
     /// Play an asset folder's effect file and draw moments of it into a PNG
     /// (--screenshot)
     Effect(crate::effects::EffectArgs),
@@ -130,146 +121,21 @@ pub struct ModelArgs {
     seat_height: f32,
 }
 
-pub(crate) fn parse_size(text: &str) -> Result<(u32, u32), String> {
-    let (w, h) = text
-        .split_once(['x', 'X'])
-        .ok_or_else(|| format!("`{text}` is not WIDTHxHEIGHT"))?;
-    let side = |s: &str| {
-        s.trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|n| (1..=MAX_SIDE).contains(n))
-            .ok_or_else(|| format!("`{s}` is not a side from 1 to {MAX_SIDE}"))
-    };
-    Ok((side(w)?, side(h)?))
-}
-
 /// Runs a `view` command.
 pub fn view(command: ViewCommand) -> Result<ExitCode> {
     match command {
         ViewCommand::Model(args) => model(args),
         ViewCommand::Map(args) => crate::mapview::view_map(args),
-        ViewCommand::Ui(args) => crate::uiview::run(*args),
+        ViewCommand::Ui(args) => m2_client::uiview::run(*args),
         ViewCommand::Effect(args) => crate::effects::view_effect(args),
         ViewCommand::Tree(args) => crate::trees::view_tree(args),
     }
-}
-
-/// Where model and texture paths are read from.
-pub(crate) enum Files<'a> {
-    /// Paths on disk (`view model`'s loose files).
-    Disk,
-    /// Paths in an asset folder.
-    Assets(&'a AssetFolder),
-}
-
-/// Effects are read from an asset folder only.
-impl m2_scene::ReadAsset for Files<'_> {
-    fn read_asset(&self, path: &str) -> std::result::Result<std::borrow::Cow<'_, [u8]>, String> {
-        match self {
-            Files::Disk => Err("effects are read from an asset folder".to_owned()),
-            Files::Assets(folder) => folder.read_asset(path),
-        }
-    }
-}
-
-impl Files<'_> {
-    pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>> {
-        match self {
-            Files::Disk => std::fs::read(path).with_context(|| format!("reading {path}")),
-            Files::Assets(folder) => folder
-                .read(&asset_path(path)?)
-                .with_context(|| format!("reading {path}")),
-        }
-    }
-
-    /// Reads the file at a path as bytes: a path of an asset folder
-    /// (UTF-8), a path on disk.
-    pub(crate) fn read_bytes(&self, path: &[u8]) -> Result<Vec<u8>> {
-        let shown = || path.escape_ascii().to_string();
-        match self {
-            Files::Disk => {
-                let path = String::from_utf8_lossy(path).into_owned();
-                std::fs::read(&path).with_context(|| format!("reading {path}"))
-            }
-            Files::Assets(folder) => {
-                let path = std::str::from_utf8(path)
-                    .with_context(|| format!("{} is not UTF-8", shown()))?;
-                folder.read(path).with_context(|| format!("reading {path}"))
-            }
-        }
-    }
-
-    /// True if there is a file at a path ([`Self::read_bytes`]).
-    pub(crate) fn has(&self, path: &[u8]) -> bool {
-        match self {
-            Files::Disk => Path::new(String::from_utf8_lossy(path).as_ref()).is_file(),
-            Files::Assets(folder) => std::str::from_utf8(path).is_ok_and(|p| folder.exists(p)),
-        }
-    }
-
-    /// The paths to try for a texture that the model at `model` names.
-    fn texture_candidates(&self, model: &str, texture: &[u8]) -> Vec<String> {
-        let gltf = model.to_ascii_lowercase().ends_with(".glb");
-        match self {
-            // A glTF file's images are paths relative to it.
-            Files::Assets(_) => asset_path(model)
-                .ok()
-                .and_then(|model| resolve(&model, &String::from_utf8_lossy(texture)).ok())
-                .into_iter()
-                .collect(),
-            Files::Disk if gltf => {
-                let folder = Path::new(model).parent().unwrap_or(Path::new(""));
-                vec![
-                    folder
-                        .join(String::from_utf8_lossy(texture).as_ref())
-                        .to_string_lossy()
-                        .into_owned(),
-                ]
-            }
-            Files::Disk => {
-                let name = String::from_utf8_lossy(texture);
-                let file = name.rsplit(['\\', '/']).next().unwrap_or(&name).to_owned();
-                let folder = Path::new(model).parent().unwrap_or(Path::new(""));
-                let lower = file.to_ascii_lowercase();
-                let mut paths = vec![folder.join(&file).to_string_lossy().into_owned()];
-                if lower != file {
-                    paths.push(folder.join(lower).to_string_lossy().into_owned());
-                }
-                paths
-            }
-        }
-    }
-
-    fn exists(&self, path: &str) -> bool {
-        match self {
-            Files::Disk => Path::new(path).is_file(),
-            Files::Assets(folder) => asset_path(path).is_ok_and(|p| folder.exists(&p)),
-        }
-    }
-
-    /// A text file of an asset folder.
-    fn read_text(&self, path: &str) -> Result<String> {
-        String::from_utf8(self.read(path)?).with_context(|| format!("{path} is not UTF-8 text"))
-    }
-}
-
-/// A path of an asset folder, from text that may escape bytes as `\xNN`
-/// (as game paths are shown).
-fn asset_path(text: &str) -> Result<String> {
-    String::from_utf8(name_bytes(text)?).with_context(|| format!("`{text}` is not UTF-8"))
 }
 
 /// A file's references as paths of the asset folder (relative to the file,
 /// or from the root with `/`).
 fn resolver(file: &str) -> impl Fn(&str) -> Result<String, String> + '_ {
     move |reference| resolve(file, reference)
-}
-
-/// A part with its textures, read and decoded.
-pub(crate) struct LoadedPart {
-    pub part: Part,
-    pub textures: Vec<Option<TextureData>>,
 }
 
 /// Everything a view draws.
@@ -344,41 +210,6 @@ impl Loaded {
     /// The animation's length in seconds, 0 without one.
     pub fn duration(&self) -> f32 {
         self.animation.as_ref().map_or(0.0, |(a, _)| a.duration)
-    }
-}
-
-/// A model to draw, and the textures it uses instead of its own.
-pub(crate) struct PartSpec {
-    pub path: String,
-    /// Texture file name (lowercase) and the texture drawn instead.
-    pub skins: Vec<(String, String)>,
-}
-
-impl PartSpec {
-    pub fn plain(path: &str) -> Self {
-        Self {
-            path: path.to_owned(),
-            skins: Vec::new(),
-        }
-    }
-
-    /// A shape or hair style of a model script.
-    pub fn from_script(list: &PartList, entry: &PartEntry) -> Self {
-        let skins = entry
-            .skins
-            .iter()
-            .filter_map(|skin| {
-                let target = skin.target.as_ref()?;
-                Some((
-                    file_name(&skin.source.to_string()),
-                    list.resolve(entry, target).escape_ascii().to_string(),
-                ))
-            })
-            .collect();
-        Self {
-            path: list.resolve(entry, &entry.model).escape_ascii().to_string(),
-            skins,
-        }
     }
 }
 
@@ -527,14 +358,6 @@ fn find_part<'a>(
     })
 }
 
-/// The file name of a path, lowercase.
-pub(crate) fn file_name(path: &str) -> String {
-    path.rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(path)
-        .to_ascii_lowercase()
-}
-
 /// Reads the models, their textures and the animation, and the rider's.
 pub(crate) fn load(args: &ModelArgs) -> Result<Loaded> {
     let mut loaded = load_one(args)?;
@@ -646,136 +469,6 @@ fn load_one(args: &ModelArgs) -> Result<Loaded> {
         notes,
         rider: None,
     })
-}
-
-/// Reads models and their textures: `overrides` first, then each part's
-/// skins, then the textures the model names.
-pub(crate) fn load_parts(
-    files: &Files<'_>,
-    specs: &[PartSpec],
-    overrides: &[(String, String)],
-    notes: &mut Vec<String>,
-) -> Result<Vec<LoadedPart>> {
-    let mut parts = Vec::new();
-    for spec in specs {
-        let path = &spec.path;
-        let (model, embedded) = read_model(files, path)?;
-        let part = Part::from_model(&model).with_context(|| format!("drawing {path}"))?;
-        let mut textures = Vec::new();
-        for texture in &part.textures {
-            let shown = texture.file.to_string();
-            // --texture first, then the script's skins, then the model's own.
-            let replacement = overrides
-                .iter()
-                .chain(&spec.skins)
-                .find(|(n, _)| *n == file_name(&shown))
-                .map(|(_, replacement)| replacement);
-            let stored = texture.embedded.and_then(|image| embedded.get(&image));
-            if let (Some(bytes), None) = (stored, replacement) {
-                match TextureData::from_png(bytes) {
-                    Ok(data) => textures.push(Some(data.with_alpha(texture.alpha))),
-                    Err(error) => {
-                        notes.push(format!("{path}: image {shown}: {error:#}"));
-                        textures.push(None);
-                    }
-                }
-                continue;
-            }
-            let candidates = files.texture_candidates(path, texture.file.as_bytes());
-            let own = || candidates.iter().find(|c| files.exists(c));
-            let found = match replacement {
-                Some(replacement) if files.exists(replacement) => Some(replacement),
-                Some(replacement) => {
-                    notes.push(format!(
-                        "texture not found: {replacement} (instead of {shown}); using the model's own"
-                    ));
-                    own()
-                }
-                None => own(),
-            };
-            let Some(found) = found else {
-                notes.push(format!(
-                    "texture not found: {shown} (tried {})",
-                    candidates.join(", ")
-                ));
-                textures.push(None);
-                continue;
-            };
-            match read_texture(files, found) {
-                Ok(data) => textures.push(Some(data.with_alpha(texture.alpha))),
-                Err(error) => {
-                    notes.push(format!("texture {found}: {error:#}"));
-                    textures.push(None);
-                }
-            }
-        }
-        parts.push(LoadedPart { part, textures });
-    }
-    Ok(parts)
-}
-
-pub(crate) fn read_gr2(files: &Files<'_>, path: &str) -> Result<Gr2File> {
-    let bytes = files.read(path)?;
-    let gr2 = Gr2::parse(&bytes).with_context(|| format!("reading {path}"))?;
-    Gr2File::read(&gr2).with_context(|| format!("reading {path}"))
-}
-
-/// The first model of a GR2 or glTF file, with the images a glTF file holds
-/// for it (by their index in the file).
-pub(crate) fn read_model(
-    files: &Files<'_>,
-    path: &str,
-) -> Result<(Model, BTreeMap<usize, Vec<u8>>)> {
-    if path.to_ascii_lowercase().ends_with(".glb") {
-        let bytes = files.read(path)?;
-        let gltf = Gltf::parse(&bytes).with_context(|| format!("reading {path}"))?;
-        let model = gltf.model(0).with_context(|| format!("reading {path}"))?;
-        let mut images = BTreeMap::new();
-        for image in model.textures.iter().filter_map(|t: &Texture| t.embedded) {
-            let png = gltf
-                .embedded_image(image)
-                .with_context(|| format!("reading {path}"))?;
-            images.insert(image, png.to_vec());
-        }
-        return Ok((model, images));
-    }
-    let file = read_gr2(files, path)?;
-    let model = file
-        .model(0)
-        .with_context(|| format!("{path} has no model"))?;
-    Ok((model, BTreeMap::new()))
-}
-
-/// The first animation of a GR2 or glTF file.
-pub(crate) fn read_animation(files: &Files<'_>, path: &str) -> Result<Animation> {
-    let animation = if path.to_ascii_lowercase().ends_with(".glb") {
-        let bytes = files.read(path)?;
-        let gltf = Gltf::parse(&bytes).with_context(|| format!("reading {path}"))?;
-        gltf.animations()
-            .with_context(|| format!("reading {path}"))?
-            .into_iter()
-            .next()
-    } else {
-        read_gr2(files, path)?
-            .animations
-            .first()
-            .map(|a| a.to_animation())
-    };
-    animation.with_context(|| format!("{path} holds no animation"))
-}
-
-fn read_texture(files: &Files<'_>, path: &str) -> Result<TextureData> {
-    let bytes = files.read(path)?;
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".dds") {
-        Ok(TextureData::from_dds(&Dds::parse(&bytes)?)?)
-    } else if lower.ends_with(".tga") {
-        Ok(TextureData::from_tga(&Tga::parse(&bytes)?)?)
-    } else if lower.ends_with(".png") {
-        Ok(TextureData::from_png(&bytes)?)
-    } else {
-        bail!("only .dds, .tga and .png textures are read")
-    }
 }
 
 fn model(args: ModelArgs) -> Result<ExitCode> {

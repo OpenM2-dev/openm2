@@ -39,10 +39,10 @@ use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
 use crate::source::Source;
 use crate::stable::StableWindow;
+use crate::surface::Surface;
 use crate::teacher::TeacherWindow;
 use crate::upgrade::UpgradeWindow;
 use crate::whisper::WhisperWindows;
-use crate::window::Surface;
 
 /// The background behind the windows.
 const BACKGROUND: [f64; 4] = [0.18, 0.21, 0.24, 1.0];
@@ -176,7 +176,7 @@ pub struct UiArgs {
     friend_request: Option<String>,
     /// Size of the window (before the display's scaling) or picture,
     /// WIDTHxHEIGHT
-    #[arg(long, default_value = "1280x800", value_parser = crate::view::parse_size)]
+    #[arg(long, default_value = "1280x800", value_parser = crate::cli::parse_size)]
     size: (u32, u32),
     #[command(flatten)]
     scale: ScaleArgs,

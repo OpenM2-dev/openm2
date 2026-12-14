@@ -60,6 +60,7 @@ use m2_assets::skills_file::SkillsFile;
 use m2_assets::skin_file::{ImageRef, SkinFile};
 use m2_assets::sound::read_sounds_of;
 use m2_assets::{Vfs, find_texture, safe_relative_path, texture_paths};
+use m2_client::map_folder::{AssetMap, grey_png, heights_png};
 use m2_formats::dds::{Dds, DdsFormat};
 use m2_formats::gltf::{Glb, Gltf, MeshEffectGlb, write_glb, write_mesh_effect};
 use m2_formats::gr2::Gr2;
@@ -79,7 +80,6 @@ use m2_render::{Season, TreeBook};
 use m2_scene::rasters::read_attributes as read_attributes_png;
 
 use crate::files::{KeysArg, open_vfs};
-use crate::map_folder::{AssetMap, grey_png, heights_png};
 
 mod play;
 
@@ -1768,7 +1768,7 @@ fn import(args: &ImportArgs) -> Result<ExitCode> {
     let everything = args.actors.is_empty() && args.maps.is_empty() && args.effects.is_empty();
     // The effect scripts --effect names.
     for effect in &args.effects {
-        let game = normalize_name(&crate::files::name_bytes(effect)?);
+        let game = normalize_name(&m2_client::parts::name_bytes(effect)?);
         if vfs.source(&game).is_none() {
             bail!("{} is not in the client", game.escape_ascii());
         }
@@ -1802,7 +1802,7 @@ fn import(args: &ImportArgs) -> Result<ExitCode> {
     let wanted: Option<BTreeSet<Vec<u8>>> = (!args.actors.is_empty()).then(|| {
         args.actors
             .iter()
-            .filter_map(|a| crate::files::name_bytes(a).ok())
+            .filter_map(|a| m2_client::parts::name_bytes(a).ok())
             .map(|a| normalize_name(&a))
             .collect()
     });
@@ -1872,7 +1872,7 @@ fn import(args: &ImportArgs) -> Result<ExitCode> {
     } else {
         args.maps
             .iter()
-            .map(|m| crate::files::name_bytes(m).map(|m| normalize_name(&m)))
+            .map(|m| m2_client::parts::name_bytes(m).map(|m| normalize_name(&m)))
             .collect::<Result<_>>()?
     };
     for map in &maps {

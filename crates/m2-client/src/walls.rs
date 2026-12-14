@@ -2,7 +2,7 @@
 //! `attr.atr` flags made into a walk mask, a square a metre. The import
 //! writes these masks into the content folder, so the server blocks the
 //! same squares as the client's files do; `play` walks paths around them
-//! ([`Walls`]).
+//! (`Walls`).
 
 use anyhow::Result;
 use m2_assets::Vfs;
@@ -28,13 +28,13 @@ const STEP: f64 = 25.0;
 pub(crate) const NOWHERE: f64 = 10.0;
 
 /// The walk mask of the client's map in `folder`, a square a metre: blocked
-/// where the attributes under the square's centre have [`BLOCKED`], or where
+/// where the attributes under the square's centre have `BLOCKED`, or where
 /// no area or attribute file covers it; and its water mask: set where they
-/// have [`WATER`], `None` for a map without any. `size` is
+/// have `WATER`, `None` for a map without any. `size` is
 /// the map's width and height in metres (as `maps.toml` gives it), or `None`
 /// for its own areas. `None` when the map has no settings or no attribute
 /// files at all, or is too large for a mask.
-pub(crate) fn walk_and_water(
+pub fn walk_and_water(
     vfs: &Vfs,
     folder: &[u8],
     size: Option<[f64; 2]>,

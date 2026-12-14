@@ -1,0 +1,485 @@
+//! What `play` shares with `openm2 bot`, `status` and the viewers on the
+//! command line: the server's flags over the settings file, window and
+//! picture sizes, walks, captures, and the session's events printed as log
+//! lines.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::Args;
+use m2_core::{Event, Millis, SessionError, ShopRefusal, WhisperKind, WhisperRefusal};
+use m2_net::{Capture, NetConfig, Trust};
+use m2_protocol::tls::KeyPin;
+
+use crate::config::ClientConfig;
+
+/// Largest screenshot side, in pixels.
+pub const MAX_SIDE: u32 = 4096;
+
+/// A size given as `WIDTHxHEIGHT`, each side from 1 to [`MAX_SIDE`].
+pub fn parse_size(text: &str) -> Result<(u32, u32), String> {
+    let (w, h) = text
+        .split_once(['x', 'X'])
+        .ok_or_else(|| format!("`{text}` is not WIDTHxHEIGHT"))?;
+    let side = |s: &str| {
+        s.trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (1..=MAX_SIDE).contains(n))
+            .ok_or_else(|| format!("`{s}` is not a side from 1 to {MAX_SIDE}"))
+    };
+    Ok((side(w)?, side(h)?))
+}
+
+/// The auth server's port when neither a flag nor the settings file says.
+pub const AUTH_PORT: u16 = 11002;
+
+/// The game server's port when neither a flag nor the settings file says.
+pub const GAME_PORT: u16 = 13001;
+
+/// Where the server is and how the client trusts it (`bot`, `play` and
+/// `status`), from the flags over the settings file (`config.rs`).
+/// [`ServerArgs::resolve`] fills in `host`, `auth_port` and `game_port`.
+#[derive(Debug, Args)]
+pub struct ServerArgs {
+    /// The server's name or IP address (default: the settings file's). The
+    /// client only ever connects to this host.
+    #[arg(long = "host", value_name = "HOST")]
+    host_arg: Option<String>,
+    /// Auth server port (default: the settings file's, else 11002)
+    #[arg(long = "auth-port", value_name = "PORT")]
+    auth_port_arg: Option<u16>,
+    /// Game server port (default: the settings file's, else 13001)
+    #[arg(long = "game-port", value_name = "PORT")]
+    game_port_arg: Option<u16>,
+    /// The server's key, for a server with a self-signed certificate: its
+    /// log prints it, and `openm2-server tls key` (default: the settings
+    /// file's). Without it the server needs a certificate for --host from
+    /// an authority the system trusts
+    #[arg(long, env = "OPENM2_SERVER_KEY", value_name = "sha256:…")]
+    pub server_key: Option<KeyPin>,
+    /// The settings file (default: openm2.toml beside the program, when
+    /// there is one)
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
+    /// The server's host, once resolved.
+    #[arg(skip)]
+    pub host: String,
+    /// The auth server's port, once resolved.
+    #[arg(skip)]
+    pub auth_port: u16,
+    /// The game server's port, once resolved.
+    #[arg(skip)]
+    pub game_port: u16,
+    /// What the provider shows at every sign-in, once resolved (the
+    /// settings file's `sign_in_prompt`).
+    #[arg(skip)]
+    pub sign_in_prompt: Option<m2_net::signin::SignInPrompt>,
+}
+
+impl ServerArgs {
+    /// Reads the settings file and fills in the server's host, ports and
+    /// key from it where the flags (and `OPENM2_SERVER_KEY`) say nothing,
+    /// and what the provider shows at a sign-in.
+    /// Returns the file's settings, for the rest of the command.
+    pub fn resolve(&mut self) -> Result<ClientConfig> {
+        let config = self.for_flags(ClientConfig::load(self.config.as_deref())?);
+        self.apply(&config)?;
+        Ok(config)
+    }
+
+    /// The settings file as it goes with the flags: a `--host` naming
+    /// another server than the file's takes nothing of the file's server,
+    /// whose name, ports and key aren't its own.
+    fn for_flags(&self, config: ClientConfig) -> ClientConfig {
+        match (&self.host_arg, &config.host) {
+            (Some(flag), Some(file)) if !flag.eq_ignore_ascii_case(file) => config.without_server(),
+            _ => config,
+        }
+    }
+
+    /// As [`ServerArgs::resolve`], for `play`, whose login screen lists the
+    /// player's own servers too: without a host anywhere there is no game's
+    /// server, `host` stays empty and the second value is false.
+    pub fn resolve_for_list(&mut self) -> Result<(ClientConfig, bool)> {
+        let config = self.for_flags(ClientConfig::load(self.config.as_deref())?);
+        let named = self.host_arg.is_some() || config.host.is_some();
+        if named {
+            self.apply(&config)?;
+        } else {
+            self.fill(&config);
+        }
+        Ok((config, named))
+    }
+
+    /// Fills in the server from `config` under the flags.
+    fn apply(&mut self, config: &ClientConfig) -> Result<()> {
+        self.host = self
+            .host_arg
+            .clone()
+            .or_else(|| config.host.clone())
+            .context("which server? Give --host, or `host` in the settings file (openm2.toml)")?;
+        self.fill(config);
+        Ok(())
+    }
+
+    /// Fills in all but the host from `config` under the flags.
+    fn fill(&mut self, config: &ClientConfig) {
+        self.auth_port = self.auth_port_arg.or(config.auth_port).unwrap_or(AUTH_PORT);
+        self.game_port = self.game_port_arg.or(config.game_port).unwrap_or(GAME_PORT);
+        self.server_key = self.server_key.or(config.server_key);
+        self.sign_in_prompt = config.sign_in_prompt;
+    }
+
+    /// Where the server is, with the key it holds, once resolved.
+    pub fn address(&self) -> crate::servers::ServerAddress {
+        crate::servers::ServerAddress {
+            host: self.host.clone(),
+            auth_port: self.auth_port,
+            game_port: self.game_port,
+            key: self.server_key,
+        }
+    }
+
+    /// The network driver's settings.
+    pub fn net_config(&self) -> NetConfig {
+        let trust = self.server_key.map_or(Trust::System, Trust::Pinned);
+        let mut config = NetConfig::new(self.host.clone(), self.auth_port, self.game_port, trust);
+        config.sign_in_prompt = self.sign_in_prompt;
+        config
+    }
+}
+
+/// `--walk` values: whole metres east and south.
+pub fn parse_walk(text: &str) -> Result<(i32, i32), String> {
+    let (x, y) = text
+        .split_once(',')
+        .ok_or_else(|| format!("`{text}` is not DX,DY"))?;
+    let metres = |s: &str| {
+        s.trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|m| m.abs() <= 10_000)
+            .ok_or_else(|| format!("`{s}` is not a whole number of metres from -10000 to 10000"))
+    };
+    Ok((metres(x)?, metres(y)?))
+}
+
+/// A skill's level as words (`skills.md`): `not learned`, `level 5`,
+/// `master M3`, `grand master G1`, `perfect master`.
+pub fn skill_level_text(level: u8) -> String {
+    match level {
+        0 => "not learned".to_owned(),
+        1..=19 => format!("level {level}"),
+        20..=29 => format!("master M{}", level - 19),
+        30..=39 => format!("grand master G{}", level - 29),
+        _ => "perfect master".to_owned(),
+    }
+}
+
+/// Server text, made safe to print: control characters are escaped, so a
+/// server cannot send terminal escape sequences.
+pub fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// The session's time as a log line starts with it: `[  12.345s]`.
+pub fn stamp(now: Millis) -> String {
+    format!("[{:>4}.{:03}s]", now.0 / 1000, now.0 % 1000)
+}
+
+/// Prints an event as a log line, the way `bot` and `play` show the session.
+pub fn print_event(now: Millis, event: &Event) {
+    let at = stamp(now);
+    match event {
+        Event::Welcomed {
+            server,
+            protocol,
+            name,
+        } => println!("{at} {server}: {} speaks protocol {protocol}", shown(name)),
+        Event::Phase { server, phase } => println!("{at} {server}: phase {phase:?}"),
+        Event::SignInOptions(offer) => println!(
+            "{at} auth: {} provider(s){}{}",
+            offer.providers.len(),
+            offer
+                .providers
+                .iter()
+                .map(|p| format!(" {} ({})", shown(&p.id), shown(&p.name)))
+                .collect::<String>(),
+            if offer.key { ", and devices' keys" } else { "" }
+        ),
+        Event::LoggedIn => println!("{at} auth: logged in"),
+        Event::CharacterList(list) => {
+            println!("{at} game: {} character(s)", list.len());
+            for c in list {
+                println!(
+                    "{at}   slot {}: {} (level {})",
+                    c.slot,
+                    shown(&c.name),
+                    c.level
+                );
+            }
+        }
+        Event::Creating {
+            name,
+            class,
+            empire,
+        } => {
+            let empire = match empire {
+                Some(empire) => format!(" in {empire:?}"),
+                None => String::new(),
+            };
+            println!("{at} game: creating {} ({class:?}){empire}", shown(name));
+        }
+        Event::Created(c) => println!("{at} game: created {} in slot {}", shown(&c.name), c.slot),
+        Event::CreateRefused { error } => {
+            println!(
+                "{at} game: {}",
+                SessionError::CreateRefused { error: *error }
+            );
+        }
+        Event::Selected { slot, name } => {
+            println!("{at} game: playing slot {slot}: {}", shown(name));
+        }
+        Event::EnteredGame(me) => match me {
+            Some(me) => println!("{at} game: entered as {} (vid {})", shown(&me.name), me.vid),
+            None => println!("{at} game: entered"),
+        },
+        Event::LeftGame => println!("{at} game: left the game for the character list"),
+        Event::EntityAppeared {
+            vid,
+            kind,
+            race,
+            at: point,
+        } => println!(
+            "{at} {kind:?} {race} (vid {vid}) appeared at ({}, {})",
+            point.x, point.y
+        ),
+        Event::EntityLeft { vid } => println!("{at} vid {vid} left"),
+        Event::GroundItemAppeared {
+            vid,
+            vnum,
+            at: point,
+        } => println!(
+            "{at} item {vnum} (vid {vid}) lies at ({}, {})",
+            point.x, point.y
+        ),
+        Event::GroundItemLeft { vid } => println!("{at} item vid {vid} is gone from the ground"),
+        Event::ShopOpened { vid } => println!("{at} the shop of vid {vid} opened"),
+        Event::ShopClosed => println!("{at} the shop closed"),
+        Event::ShopRefused(ShopRefusal::NotEnoughGold) => {
+            println!("{at} shop: not enough gold");
+        }
+        Event::ShopRefused(ShopRefusal::BagFull) => println!("{at} shop: no room in the bag"),
+        Event::ShopRefused(ShopRefusal::Other(reason)) => {
+            println!("{at} shop: refused (reason {reason})");
+        }
+        Event::TeacherOpened { vid } => println!("{at} the teacher vid {vid} opened"),
+        Event::TeacherClosed => println!("{at} the teacher closed"),
+        Event::SkillChoiceOpened { slot } => {
+            println!("{at} the item in slot {slot} offers skills to train");
+        }
+        Event::SkillChoiceClosed => println!("{at} the skill choice closed"),
+        Event::StableOpened { vid } => println!("{at} the stable of vid {vid} opened"),
+        Event::StableClosed => println!("{at} the stable closed"),
+        Event::UpgradeOffered { slot } => println!("{at} an upgrade of slot {slot} offered"),
+        Event::UpgradeClosed => println!("{at} the upgrade offer closed"),
+        Event::MountChanged { vid, look: 0 } => println!("{at} vid {vid} is on foot"),
+        Event::MountChanged { vid, look } => println!("{at} vid {vid} rides a {look}"),
+        Event::MountStateChanged => println!("{at} our mount changed"),
+        Event::RunSpeedChanged { run_speed } => println!("{at} run speed {run_speed} cm/s"),
+        Event::AffectsChanged => println!("{at} what our skills raise changed"),
+        Event::SkillGroupChanged { group } => println!("{at} skill group {group}"),
+        Event::SkillChanged { skill, level, .. } => {
+            println!("{at} skill {skill}: {}", skill_level_text(*level));
+        }
+        Event::Arrived(point) => println!("{at} arrived at ({}, {})", point.x, point.y),
+        Event::MoveRefused(point) => {
+            println!("{at} move refused: back at ({}, {})", point.x, point.y);
+        }
+        Event::Damaged { vid, amount, flags } => {
+            println!("{at} vid {vid} took {amount} damage (flags {flags:#04x})");
+        }
+        Event::Died { vid } => println!("{at} vid {vid} died"),
+        Event::Shot {
+            shooter,
+            target,
+            at: aim,
+        } => println!(
+            "{at} vid {shooter} shot at vid {target} at ({}, {})",
+            aim.x, aim.y
+        ),
+        Event::Flight { kind, from, to } => {
+            println!("{at} {kind:?} flies from vid {from} to vid {to}");
+        }
+        Event::EntityEffect { kind, vid } => println!("{at} vid {vid} shows {kind:?}"),
+        Event::Fishing { vid, step, float } => {
+            println!(
+                "{at} vid {vid} fishing {step:?}, float at ({}, {})",
+                float.x, float.y
+            );
+        }
+        Event::Chat(line) => println!(
+            "{at} chat {:?}{}: {}",
+            line.kind,
+            if line.mine { " (mine)" } else { "" },
+            shown(&line.text)
+        ),
+        // Never what was whispered: `play`'s lines go to the launcher's
+        // game.log.
+        Event::Whisper { name, line } => match line.kind {
+            WhisperKind::Sent => println!("{at} whispered to {}", shown(name)),
+            WhisperKind::Received => println!("{at} a whisper from {}", shown(name)),
+            WhisperKind::Refused(_) => {}
+        },
+        Event::WhisperRefused { name, reason } => {
+            let why = match reason {
+                WhisperRefusal::NotOnline => "nobody of that name is in the game".to_owned(),
+                WhisperRefusal::TooMany => "too many whispers".to_owned(),
+                WhisperRefusal::Other(reason) => format!("reason {reason}"),
+            };
+            println!("{at} the whisper to {} did not go out: {why}", shown(name));
+        }
+        Event::Friends => println!("{at} friends listed"),
+        Event::FriendChanged { name, change } => {
+            println!("{at} friend {}: {change:?}", shown(name));
+        }
+        Event::FriendAsked { name } => println!("{at} {} asks to be our friend", shown(name)),
+        Event::FriendNotice { name, notice } => {
+            println!("{at} friend request, {}: {notice:?}", shown(name));
+        }
+        Event::LoggedOut => println!("{at} logged out"),
+        // Printed once at the end from `Session::error`.
+        Event::Failed(_) => {}
+        Event::Ignored { what, why } => tracing::debug!(what, why, "ignored"),
+    }
+}
+
+/// Creates a capture file (and its folder).
+pub fn open_capture(path: &std::path::Path) -> Result<Capture> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    Capture::create(path).with_context(|| format!("creating {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        server: ServerArgs,
+    }
+
+    /// The server's settings from `args` over `config`.
+    fn server(args: &[&str], config: &ClientConfig) -> Result<ServerArgs> {
+        let mut cli = Cli::try_parse_from(std::iter::once("openm2").chain(args.iter().copied()))?;
+        let config = cli.server.for_flags(config.clone());
+        cli.server.apply(&config)?;
+        Ok(cli.server)
+    }
+
+    #[test]
+    fn flags_win_over_the_settings_file_which_wins_over_the_defaults() {
+        let pin: KeyPin = "sha256:5e1f0a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7"
+            .parse()
+            .unwrap();
+        let config = ClientConfig {
+            host: Some("play.example.net".to_owned()),
+            auth_port: Some(21002),
+            server_key: Some(pin),
+            sign_in_prompt: Some(m2_net::signin::SignInPrompt::Login),
+            ..ClientConfig::default()
+        };
+        let from_file = server(&[], &config).unwrap();
+        assert_eq!(
+            (
+                from_file.host.as_str(),
+                from_file.auth_port,
+                from_file.game_port
+            ),
+            ("play.example.net", 21002, GAME_PORT)
+        );
+        assert_eq!(from_file.server_key, Some(pin));
+        assert_eq!(
+            from_file.net_config().sign_in_prompt,
+            Some(m2_net::signin::SignInPrompt::Login)
+        );
+
+        let flags = server(
+            &[
+                "--host",
+                "127.0.0.1",
+                "--auth-port",
+                "1",
+                "--game-port",
+                "2",
+            ],
+            &config,
+        )
+        .unwrap();
+        assert_eq!(
+            (flags.host.as_str(), flags.auth_port, flags.game_port),
+            ("127.0.0.1", 1, 2)
+        );
+
+        // Another server than the file's takes nothing of the file's server:
+        // not its ports, not its key (a local save the launcher runs).
+        let other = server(&["--host", "127.0.0.1"], &config).unwrap();
+        assert_eq!(
+            (other.host.as_str(), other.auth_port, other.game_port),
+            ("127.0.0.1", AUTH_PORT, GAME_PORT)
+        );
+        assert_eq!(other.server_key, None);
+        assert_eq!(
+            other.net_config().sign_in_prompt,
+            Some(m2_net::signin::SignInPrompt::Login),
+            "what the provider shows is the player's, for every server"
+        );
+        // The file's own server, by its host in any case, takes it all.
+        let same = server(&["--host", "PLAY.example.net"], &config).unwrap();
+        assert_eq!((same.auth_port, same.server_key), (21002, Some(pin)));
+
+        let defaults = server(&["--host", "127.0.0.1"], &ClientConfig::default()).unwrap();
+        assert_eq!(
+            (defaults.auth_port, defaults.game_port),
+            (AUTH_PORT, GAME_PORT)
+        );
+        assert_eq!(defaults.net_config().sign_in_prompt, None);
+    }
+
+    #[test]
+    fn without_a_host_anywhere_the_server_is_asked_for() {
+        let error = server(&[], &ClientConfig::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("--host"), "{error}");
+        // `play`'s list needs none: the rest is filled in all the same.
+        let mut cli = Cli::try_parse_from(["openm2", "--auth-port", "5"]).unwrap();
+        cli.server.fill(&ClientConfig::default());
+        assert_eq!(
+            (
+                cli.server.host.as_str(),
+                cli.server.auth_port,
+                cli.server.game_port
+            ),
+            ("", 5, GAME_PORT)
+        );
+        let address = server(&["--host", "a.example"], &ClientConfig::default())
+            .unwrap()
+            .address();
+        assert_eq!(address.place(), "a.example");
+    }
+}

@@ -1963,13 +1963,13 @@ name = "m2-cli"
 version = "0.21.0"
 dependencies = [
  "anyhow",
- "arboard",
  "aws-lc-rs",
  "base64 0.22.1",
  "clap",
  "glam",
  "m2-assets",
  "m2-audio",
+ "m2-client",
  "m2-content",
  "m2-core",
  "m2-formats",
@@ -1988,9 +1988,33 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
- "tracing",
  "tracing-subscriber",
  "url",
+ "winit",
+]
+
+[[package]]
+name = "m2-client"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "clap",
+ "glam",
+ "m2-assets",
+ "m2-audio",
+ "m2-content",
+ "m2-core",
+ "m2-formats",
+ "m2-net",
+ "m2-protocol",
+ "m2-render",
+ "m2-scene",
+ "m2-server",
+ "m2-ui",
+ "serde",
+ "toml",
+ "tracing",
  "wgpu",
  "winit",
 ]

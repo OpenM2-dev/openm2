@@ -1,5 +1,5 @@
 //! The interface of openm2's windows (`play`, `view ui`): the built-in skin
-//! and layouts (`crates/m2-cli/ui/`), an asset folder's skin and art, the
+//! and layouts (`crates/m2-client/ui/`), an asset folder's skin and art, the
 //! game's values written into the status, chat, target, restart and drop windows,
 //! and drawing over a target (`docs/specs/ui.md`). `play`'s screens are in
 //! `screens.rs`.
@@ -17,7 +17,7 @@ use m2_render::{Gpu, UiFilter, UiRenderer};
 use m2_ui::{Colour, Fonts, ImageId, Layout, Rect, Skin, Skins, Sprite, Ui};
 
 use crate::inventory::grouped;
-use crate::view::Files;
+use crate::parts::Files;
 
 /// The skin file.
 pub(crate) const SKIN: &str = include_str!("../ui/skin.ron");
@@ -914,7 +914,7 @@ const FRAME_MS: u64 = 100;
 /// The built-in skin: openm2's looks, naming the client's art (game paths,
 /// `.sub` files), which `assets import` converts into an asset folder's
 /// skin.
-pub(crate) fn built_in_skin() -> Result<Skins> {
+pub fn built_in_skin() -> Result<Skins> {
     Skins::parse(SKIN).context("the built-in skin")
 }
 
@@ -1386,8 +1386,8 @@ pub(crate) fn text(bytes: &[u8]) -> String {
 
 /// Text from the client's files (item names) in their locale's codepage,
 /// for the import: codepage 1252 is decoded; others are shown like bytes
-/// that may not be text ([`readable`]).
-pub(crate) fn decode(bytes: &[u8], codepage: u32) -> String {
+/// that may not be text (`readable`).
+pub fn decode(bytes: &[u8], codepage: u32) -> String {
     if codepage != 1252 {
         return readable(bytes);
     }

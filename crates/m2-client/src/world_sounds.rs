@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use m2_audio::{Audio, Backend, DefaultBackend, Falloff, Listener, LoopId, MusicStream, Pcm};
+use m2_scene::MapSound;
 
 use crate::actors::{Motion, MotionSound};
+use crate::parts::Files;
 use crate::source::{Music, Source};
-use crate::view::Files;
 use crate::world_effects::{MotionClock, due};
 
 /// Most sounds of effects waiting for their time.
@@ -291,6 +292,18 @@ impl<B: Backend> WorldSounds<B> {
             }
         }
     }
+}
+
+/// A map's sound spots, to play.
+pub(crate) fn sound_spots(sounds: &[MapSound]) -> Vec<SoundSpot> {
+    sounds
+        .iter()
+        .map(|spot| SoundSpot {
+            position: spot.position,
+            sound: spot.sound.clone(),
+            falloff: m2_audio::Falloff::spot(spot.range, spot.full),
+        })
+        .collect()
 }
 
 #[cfg(test)]

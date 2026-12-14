@@ -1,0 +1,90 @@
+//! A window and what draws into it: the GPU, the renderer and the frame's
+//! attachments. `openm2 play` draws into one, and so do the viewers'
+//! windows.
+
+use std::sync::Arc;
+
+use anyhow::{Result, anyhow};
+use m2_render::renderer::Attachments;
+use m2_render::{Gpu, GpuOptions, Renderer, WindowSurface};
+use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::event_loop::ActiveEventLoop;
+use winit::window::Window;
+
+/// A window and what draws into it.
+pub struct Surface {
+    /// The window.
+    pub window: Arc<Window>,
+    surface: WindowSurface,
+    /// The GPU that draws into it.
+    pub gpu: Gpu,
+    /// The renderer, for the surface's format.
+    pub renderer: Renderer,
+    /// The frame's depth and multisampled targets, at the surface's size.
+    pub attachments: Attachments,
+}
+
+impl Surface {
+    /// Opens a window titled `title`, `size` logical pixels inside, and
+    /// the GPU that draws into it.
+    pub fn open(
+        event_loop: &ActiveEventLoop,
+        title: &str,
+        size: (u32, u32),
+        options: GpuOptions,
+    ) -> Result<Self> {
+        let attributes = Window::default_attributes()
+            .with_title(title.to_owned())
+            .with_inner_size(LogicalSize::new(size.0, size.1));
+        let window = Arc::new(event_loop.create_window(attributes)?);
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(
+                Box::new(event_loop.owned_display_handle()),
+            ));
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .map_err(|e| anyhow!("creating the window surface: {e}"))?;
+        let gpu = Gpu::for_surface(instance, &surface, options)?;
+        let PhysicalSize { width, height } = window.inner_size();
+        // Drawn in gamma space like offscreen targets.
+        let surface = WindowSurface::new(&gpu, surface, (width, height))?;
+        let format = surface.format();
+        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;
+        let (width, height) = surface.size();
+        let attachments = Attachments::new(&gpu, &renderer, width, height);
+        eprintln!("drawing with {}", gpu.adapter_name());
+        Ok(Self {
+            window,
+            surface,
+            gpu,
+            renderer,
+            attachments,
+        })
+    }
+
+    /// Follows the window to a new size.
+    pub fn resize(&mut self, size: PhysicalSize<u32>) {
+        if !self.surface.resize(&self.gpu, (size.width, size.height)) {
+            return;
+        }
+        self.attachments = Attachments::new(&self.gpu, &self.renderer, size.width, size.height);
+    }
+
+    /// The frame's width over its height.
+    pub fn aspect(&self) -> f32 {
+        let (width, height) = self.attachments.size();
+        width as f32 / height.max(1) as f32
+    }
+
+    /// The next frame to draw into and a view of it; `None` when there is
+    /// nothing to draw this time.
+    pub fn frame(&mut self) -> Result<Option<(wgpu::SurfaceTexture, wgpu::TextureView)>> {
+        Ok(self.surface.frame(&self.gpu)?)
+    }
+
+    /// Shows a frame drawn into [`Self::frame`]'s texture.
+    pub fn present(&self, frame: wgpu::SurfaceTexture) {
+        self.window.pre_present_notify();
+        self.surface.present(&self.gpu, frame);
+    }
+}

@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use glam::Vec3;
+use m2_client::cli::{MAX_SIDE, parse_size};
 use m2_formats::RgbaImage;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::tree_texture::textures;
@@ -15,8 +16,6 @@ use m2_render::{
     Bounds, Camera, Gpu, GpuOptions, Offscreen, Part, Renderer, Scene, Season, TreeBook, grow,
 };
 use m2_scene::trees::{built_in, seed_of};
-
-use crate::view::{MAX_SIDE, parse_size};
 
 /// Most trees one `view tree` picture may hold.
 const MAX_VARIANTS: u32 = 16;

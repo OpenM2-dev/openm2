@@ -26,8 +26,8 @@ use m2_formats::{RawStr, normalize_name};
 use m2_render::{AnimationBinding, Bounds, Pose};
 
 use crate::fight::{HitSphere, Strike};
+use crate::parts::{Files, LoadedPart, PartSpec, file_name, load_parts, read_animation};
 use crate::source::Source;
-use crate::view::{Files, LoadedPart, PartSpec, file_name, load_parts, read_animation};
 
 /// The set of players' skill motions.
 const SKILL_MOTIONS: &[u8] = b"skill";

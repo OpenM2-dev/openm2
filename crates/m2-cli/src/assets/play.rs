@@ -22,14 +22,14 @@ use m2_assets::skills_file::{
 use m2_assets::skin_file::{CornersFile, EdgesFile, FontFile, ImageRef, LookFile, SkinFile};
 use m2_assets::sound::read_music;
 use m2_assets::sub_image_path;
+use m2_client::interface::{built_in_skin, decode};
+use m2_client::source::{GameEffect, Music};
 use m2_formats::script::skill_table::SkillTableLine;
 use m2_formats::script::sub::SubImage;
 use m2_formats::{Keys, RawStr, normalize_name};
 use m2_ui::Skin;
 
 use super::{FORMAT, Import, Refs};
-use crate::interface::{built_in_skin, decode};
-use crate::source::{GameEffect, Music};
 
 /// The client's model of an item on the ground that has none of its own
 /// (the item table's bag).

@@ -2,7 +2,7 @@
 
 How openm2 plays an asset folder's sounds and music ([`assets.md`](assets.md), "Monsters, music and sounds"): the client's, once `assets import` has copied them. The files are described in [`formats/sound.md`](formats/sound.md); why these libraries: [`../architecture.md`](../architecture.md#design-choices).
 
-**Code:** `m2_audio` (`decode`: sounds into frames, `MusicStream`; `spatial`: `Falloff`, `Listener`; `output`: `Audio` on kira), `crates/m2-cli/src/world_sounds.rs` (what `play` plays when), `actors.rs` (`MotionSound`: a motion's or effect's sounds), `world_effects.rs` (`due`: the events a motion's time passed; `take_started`: the effects that started). Commands: `openm2 play` (sounds and music), `openm2 sound play` (one sound).
+**Code:** `m2_audio` (`decode`: sounds into frames, `MusicStream`; `spatial`: `Falloff`, `Listener`; `output`: `Audio` on kira), `crates/m2-client/src/world_sounds.rs` (what `play` plays when), `actors.rs` (`MotionSound`: a motion's or effect's sounds), `world_effects.rs` (`due`: the events a motion's time passed; `take_started`: the effects that started). Commands: `openm2 play` (sounds and music), `openm2 sound play` (one sound).
 
 **Status:** the rules below are openm2's. The original client's sound settings (how far a sound is heard, where from, which music plays where) are not known. Agents cannot hear: the tests check what is decoded, scheduled and started (kira's mock backend), and people check the rest by listening in `play`'s window.
 

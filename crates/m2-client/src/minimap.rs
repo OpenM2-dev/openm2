@@ -18,8 +18,8 @@ use m2_ui::{Skin, Skins};
 
 use crate::interface::read_art;
 use crate::map_folder::{area_minimap, atlas_of};
+use crate::parts::Files;
 use crate::source::Source;
-use crate::view::Files;
 
 /// Picture pixels per metre at each zoom step of the minimap, at interface
 /// scale 1 (the areas' pictures have a texel a metre).

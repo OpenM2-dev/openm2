@@ -18,7 +18,7 @@ use m2_render::effect::EffectVertex;
 use m2_render::{EffectGeometry, EffectInstance, EffectModel, Pose, View};
 
 use crate::actors::{Motion, Timed};
-use crate::view::Files;
+use crate::parts::Files;
 use m2_scene::effects::{EffectLibrary, PlacedEffects};
 
 /// An effect playing somewhere.
@@ -328,7 +328,7 @@ pub(crate) struct MotionClock {
 
 /// The effects of the game.
 #[derive(Default)]
-pub(crate) struct WorldEffects {
+pub struct WorldEffects {
     /// Effects read from the asset folder.
     pub library: EffectLibrary,
     map: PlacedEffects,
@@ -473,13 +473,13 @@ impl WorldEffects {
 
     /// Moves the flying effects on by `seconds` as the original client
     /// moves them (the original client's source): on its
-    /// first step one leaves as [`launch_turn`] says, its velocity
+    /// first step one leaves as `launch_turn` says, its velocity
     /// (`InitialVelocity` along its forward -Y) and acceleration turned
     /// towards its target (`targets`: where each one we see is to be hit,
     /// by vid); a homing one then turns both towards it as fast as
-    /// [`homing_rate`] lets it, from `HomingStartTime`; its acceleration
+    /// `homing_rate` lets it, from `HomingStartTime`; its acceleration
     /// and `Gravity` (up) change its velocity; its attached effects are
-    /// placed by [`attached_place`] and leave their tails. One that comes
+    /// placed by `attached_place` and leave their tails. One that comes
     /// within its bomb range of its target ends there with its bomb effect
     /// (unturned, its origin there), one past its range ends with none.
     pub fn fly(&mut self, files: &Files<'_>, seconds: f32, targets: &[(u32, Vec3)]) {
@@ -616,7 +616,7 @@ impl WorldEffects {
     /// whose time came since `before` (the clock of the last frame, if the
     /// same motion) start; those on it follow it.
     #[allow(clippy::too_many_arguments)]
-    pub fn actor(
+    pub(crate) fn actor(
         &mut self,
         files: &Files<'_>,
         vid: u32,
@@ -730,7 +730,7 @@ impl WorldEffects {
     /// The loops actor `vid`, standing at `place` in `pose`, shows: each
     /// plays on it round and round, starting when it comes into `loops`
     /// and ending when it leaves (a state's, a glow's). Call it after [`Self::actor`] in the frame.
-    pub fn loops(
+    pub(crate) fn loops(
         &mut self,
         files: &Files<'_>,
         vid: u32,
@@ -770,7 +770,7 @@ impl WorldEffects {
     /// from its feet, moving and turning with it until it is played out, as
     /// the original client attaches an effect to a character without a
     /// bone (a potion's, a level's). Its sounds start
-    /// ([`Self::take_started`]). Call it after [`Self::actor`] in the
+    /// ([`Self::take_started`]). Call it after `actor` in the
     /// frame.
     pub fn once(&mut self, files: &Files<'_>, vid: u32, place: Mat4, path: &[u8]) {
         self.once_over(files, vid, place, path, 0.0);
@@ -808,7 +808,7 @@ impl WorldEffects {
     }
 
     /// Forgets actor `vid`'s effects (a hidden player's); they start again
-    /// with its next [`Self::actor`].
+    /// with its next `actor`.
     pub fn forget(&mut self, vid: u32) {
         self.actors.remove(&vid);
     }

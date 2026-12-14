@@ -1,7 +1,7 @@
 //! Where `play` and `view ui` read the game from: an asset folder
 //! (`docs/specs/assets.md`), openm2's own formats. A player's
 //! client is read only by `openm2 assets import`, which converts it into
-//! one. They read everything through a [`Source`]: the world's maps, the
+//! one. They read everything through a `Source`: the world's maps, the
 //! tables of items, monsters and skills, the interface's skin, the music
 //! and the sounds of a hit; models, textures and sounds through its
 //! [`Files`].
@@ -25,19 +25,22 @@ use m2_ui::Skins;
 
 use crate::actors::Shining;
 use crate::glows::UpgradeGlow;
-use crate::view::Files;
+use crate::parts::Files;
 
 /// The music of `play`'s screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Music {
+pub enum Music {
+    /// The login screen's.
     Login,
+    /// The select and create screens'.
     Select,
+    /// The game's, on every map.
     Game,
 }
 
 /// The effects `play` shows of itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GameEffect {
+pub enum GameEffect {
     /// On what a hit strikes.
     Hit,
     /// On what a critical hit strikes.
@@ -68,7 +71,7 @@ pub(crate) enum GameEffect {
 
 impl GameEffect {
     /// Each of them.
-    pub(crate) const ALL: [GameEffect; 13] = [
+    pub const ALL: [GameEffect; 13] = [
         GameEffect::Hit,
         GameEffect::Critical,
         GameEffect::Item,

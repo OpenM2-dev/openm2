@@ -33,6 +33,7 @@ use crate::inventory::Inventory;
 use crate::menu::GameMenu;
 use crate::messenger::{FriendAction, FriendsWindow, friend_line};
 use crate::minimap::{START_ZOOM, ZOOMS};
+use crate::parts::Files;
 use crate::server_list::{ServerAction, ServerList, ServerRow};
 use crate::settings::Settings;
 use crate::shop::ShopWindow;
@@ -40,7 +41,6 @@ use crate::skills::SkillWindow;
 use crate::stable::StableWindow;
 use crate::teacher::TeacherWindow;
 use crate::upgrade::UpgradeWindow;
-use crate::view::Files;
 use crate::whisper::{ChatWhisper, WhisperWindows, parse_whisper, refusal};
 
 /// The number the character's picture has among the interface's images.

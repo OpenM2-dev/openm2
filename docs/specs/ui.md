@@ -2,7 +2,7 @@
 
 How openm2 describes, lays out, drives and draws its interface: windows written as RON layout files, drawn with the user's own interface art, turned into a draw list that the renderer draws over the world.
 
-**Code:** `crates/m2-ui` (layouts, skins, state, input, text, draw lists; no GPU, no window, no clock), `m2_render::ui` (the pipeline), `crates/m2-cli/src/interface.rs` (an asset folder's art loaded for a layout, the in-game values), `crates/m2-cli/src/screens.rs` (`play`'s screens), `crates/m2-cli/src/inventory.rs` (the inventory and the quickslots), `crates/m2-cli/src/shop.rs` (talking to NPCs and their shops), `crates/m2-cli/src/character.rs` (the character window), `crates/m2-cli/src/skills.rs` (its Skills tab), `crates/m2-cli/src/affects.rs` (the affects bar), `crates/m2-cli/src/menu.rs` (the game menu and the Settings window; `settings.rs`, the player's settings file), `crates/m2-cli/src/minimap.rs` (the minimap's and the atlas's pictures), `crates/m2-cli/ui/` (the skin file and layouts). Decision 009 explains the choices.
+**Code:** `crates/m2-ui` (layouts, skins, state, input, text, draw lists; no GPU, no window, no clock), `m2_render::ui` (the pipeline), `crates/m2-client/src/interface.rs` (an asset folder's art loaded for a layout, the in-game values), `crates/m2-client/src/screens.rs` (`play`'s screens), `crates/m2-client/src/inventory.rs` (the inventory and the quickslots), `crates/m2-client/src/shop.rs` (talking to NPCs and their shops), `crates/m2-client/src/character.rs` (the character window), `crates/m2-client/src/skills.rs` (its Skills tab), `crates/m2-client/src/affects.rs` (the affects bar), `crates/m2-client/src/menu.rs` (the game menu and the Settings window; `settings.rs`, the player's settings file), `crates/m2-client/src/minimap.rs` (the minimap's and the atlas's pictures), `crates/m2-client/ui/` (the skin file and layouts). Decision 009 explains the choices.
 
 **Sources:** openm2's own design. The art is the user's client's: TGA files ([`formats/tga.md`](formats/tga.md)), DDS files ([`formats/dds.md`](formats/dds.md)) and sub-images ([`formats/script.md`](formats/script.md), "Sub-images"), named by game path; or an asset folder's PNG files and regions of them, named by its own skin ([`assets.md`](assets.md), "The interface's skin"). The original client's own window scripts are not read or copied; openm2's layouts are its own.
 
@@ -83,7 +83,7 @@ A slot grid shows items the application puts in its cells (`set_slot(id, cell, i
 - **Tooltips:** `set_tooltip(lines)` draws lines of coloured text in a box below right of the pointer, over every window, moved left or up to stay on the screen; not while an item is carried. `hovered_slot` tells the application which cell the pointer is over.
 
 ## The skin file
-One file names the looks and the font (`crates/m2-cli/ui/skin.ron`, the built-in skin, naming the client's art, which `assets import` converts into an asset folder's skin in TOML, [`assets.md`](assets.md), "The interface's skin"; drawn without an asset folder, it shows its fallback colours):
+One file names the looks and the font (`crates/m2-client/ui/skin.ron`, the built-in skin, naming the client's art, which `assets import` converts into an asset folder's skin in TOML, [`assets.md`](assets.md), "The interface's skin"; drawn without an asset folder, it shows its fallback colours):
 
 | Field | Meaning |
 |---|---|
@@ -181,7 +181,7 @@ Layouts are written in layout pixels. `Ui::set_scale` draws them that many times
 - A session that ends (an error, or the server let us go) returns to the login screen, on the Sign in board of the server joined, with why. `--slot N` skips the select screen; `--provider ID` signs in at once to the settings' server, without the Servers board.
 
 ## The in-game interface
-`openm2 play` draws `crates/m2-cli/ui/game.ron` over the world:
+`openm2 play` draws `crates/m2-client/ui/game.ron` over the world:
 
 - **Taskbar** (`taskbar`, bottom centre, 699 × 48): its base (the look `taskbar_base`, `gauge.sub`: a glass globe and three troughs) standing above a thin board, then the experience, the quickslots with their page buttons, the messenger button ([below](#friends)), the character button ([below](#the-character-window)), the inventory button ([below](#the-inventory)) and the client's gears (`game/taskbar/system_button_01.sub` to `03`, the look `system_button`, 32 × 32), which open and close the game menu ([below](#the-game-menu)).
   - **The globe** (`taskbar.globe`): always glowing, the client's 17 red frames (`rampage_01/00.sub` to `16.sub`, the looks `globe_1` to `globe_17`) in turn, 100 ms each, by `play`'s clock (`Ui::set_look`). Clicking it does nothing.
@@ -224,7 +224,7 @@ Layouts are written in layout pixels. `Ui::set_scale` draws them that many times
 - A map without an atlas picture (most dungeons) shows an empty box.
 
 ## The inventory
-`crates/m2-cli/ui/inventory.ron`, filled in by `inventory.rs` from the session's items and quickslots ([`protocol/openm2/inventory.md`](protocol/openm2/inventory.md)). The server has the last word: a click sends a request, and the windows change when the server's answer changes the world.
+`crates/m2-client/ui/inventory.ron`, filled in by `inventory.rs` from the session's items and quickslots ([`protocol/openm2/inventory.md`](protocol/openm2/inventory.md)). The server has the last word: a click sends a request, and the windows change when the server's answer changes the world.
 
 - **Quickslot bar** (on the `taskbar`, "The in-game interface"): 8 slots for keys 1 to 4 and F1 to F4 (their labels from the client's taskbar art), and a button that opens the inventory. **Four pages** of them (quickslots 0 to 7, 8 to 15, 16 to 23, 24 to 31), as the original's taskbar: right of the slots a button for the page before (`taskbar.page_up`, the up arrow) over the page's number (`taskbar.page`, the client's digits 1 to 4 on their board) over one for the page after (`taskbar.page_down`), going round from the last page to the first and back; Shift and a digit key 1 to 4 (by its place on the keyboard) choose a page; while Alt is held the bar shows the page after the chosen one (the original's, which shows names with it). The keys, the slots, what is put on them and their tooltips are the page's shown. Every game starts on the first page, after a warp to another map too (the original's game window starts again). Not as the original: no tooltips on the page buttons (no button of `play` has one). A quickslot holding an item shows the item in its bag slot, with its count; one whose item moved away (the server does not follow it, [`protocol/openm2/inventory.md`](protocol/openm2/inventory.md), "Quickslots") shows nothing. One holding a skill shows the skill's icon at our grade, and its name over it ([below](#skills)).
 - **Inventory** (`inventory`, right, opened with I or the taskbar's button, closed with I, its X or Escape): the client's equipment backdrop (`equipment_bg_without_ring.tga`) with a slot over each place drawn for an item, the bag's two pages of 5 × 9 behind tabs I and II, and our gold (point 11) with commas.
@@ -247,7 +247,7 @@ Layouts are written in layout pixels. `Ui::set_scale` draws them that many times
 Letting go on the cell it was picked up from keeps it on the pointer (click, then click where it goes). Right click while carrying puts it back. Leaving the game closes the inventory and forgets what was carried.
 
 ## The shop
-`crates/m2-cli/ui/shop.ron`, filled in by `shop.rs` from `World::shop` ([`protocol/openm2/shops.md`](protocol/openm2/shops.md)). As with the inventory, the server has the last word: the bag and our gold change when its answer comes.
+`crates/m2-client/ui/shop.ron`, filled in by `shop.rs` from `World::shop` ([`protocol/openm2/shops.md`](protocol/openm2/shops.md)). As with the inventory, the server has the last word: the bag and our gold change when its answer comes.
 
 - **Talking:** a left press on an NPC walks up to 2.5 m of it (a little short of where it stands, around walls, as for items on the ground, `render.md`) and talks to it (`Command::Talk`); a click elsewhere, a monster or an item gives up. An NPC with a shop opens it, a teacher its window ([below](#teachers)); others say nothing yet (quests are not handled).
 - **The shop** (`shop`, left of the inventory, their tops level; the inventory opens with it): the NPC's name in the title bar (as the target window names it), the shop's 40 places as a grid 5 wide and 8 high, each item at its place, tall ones covering the places under them, with their counts. Over an item: its name, how many when more than one, and `Price: 1,000 gold` (the server's price, for the whole stack).
@@ -257,7 +257,7 @@ Letting go on the cell it was picked up from keeps it on the pointer (click, the
 - The distances are openm2's choices, inside the server's: it talks within 5 m and trades within 12 m ([`protocol/openm2/shops.md`](protocol/openm2/shops.md)).
 
 ## Teachers
-`crates/m2-cli/ui/teacher.ron`, filled in by `teacher.rs` from `World::teacher` ([`protocol/openm2/skills.md`](protocol/openm2/skills.md), "Teachers"). The server has the last word: the group comes with its answer.
+`crates/m2-client/ui/teacher.ron`, filled in by `teacher.rs` from `World::teacher` ([`protocol/openm2/skills.md`](protocol/openm2/skills.md), "Teachers"). The server has the last word: the group comes with its answer.
 
 - **The window** (`teacher`, centre, clear of the character window and the inventory): the NPC's name in the title bar, a line of what it says, and the six skills of the group it teaches, a row each with the icon and the name (a skill the client's descriptions leave out is an empty row). Over an icon: the name, the description and its lines. It uses looks every import has (the board, the title bar, slots, the large button).
 - **What it says:** `I teach only shamans.` for another class, `You have learned these skills.` for our group, `You have chosen other skills already.` for the other, `Come back at level 5.` below the server's level, else `I can teach you these skills.` and **Learn** (`Command::LearnSkillGroup`), which shows only then. The group learned opens the character window on its Skills tab, and the line says so.
@@ -266,13 +266,13 @@ Letting go on the cell it was picked up from keeps it on the pointer (click, the
 
 ## Training
 Decision 039 ([`protocol/openm2/skills.md`](protocol/openm2/skills.md), "Training"). Books and the items that help need nothing of their own: a right click on them (or their quickslot) sends UseItem, and the server answers with a line.
-- **A soul stone's window** (`crates/m2-cli/ui/choose_skill.ron`, filled in by `choose_skill.rs` from `World::skill_choice`; centre, where the teacher's stands): the item's name in the title bar, `Which skill do you train?`, and a row for each skill it offers (at most six): the icon at our grade, the name, the level, and Train (`Command::TrainSkill`). Over an icon: the name, the level, the description and its lines. Its X or Escape (after the teacher) closes it (`Command::CloseSkillChoice`); so do training, the item's place changing and leaving the game. It uses looks every import has (the board, the title bar, slots, the large button), so the import's number stays 5.
+- **A soul stone's window** (`crates/m2-client/ui/choose_skill.ron`, filled in by `choose_skill.rs` from `World::skill_choice`; centre, where the teacher's stands): the item's name in the title bar, `Which skill do you train?`, and a row for each skill it offers (at most six): the icon at our grade, the name, the level, and Train (`Command::TrainSkill`). Over an icon: the name, the level, the description and its lines. Its X or Escape (after the teacher) closes it (`Command::CloseSkillChoice`); so do training, the item's place changing and leaving the game. It uses looks every import has (the board, the title bar, slots, the large button), so the import's number stays 5.
 - **Before forgetting:** a book that forgets (the item table's kind 22) used from the bag or a quickslot asks `Forget every skill and choose again?` (`forget`, where the drop question stands): Forget sends UseItem, Cancel or Escape nothing; the question goes with its book.
 - **The wait:** the Skills tab's tooltip over a master's skill says `Ready for a book` or `Next book in 1 h 5 min`, a grand master's `Ready for a soul stone` or `Next soul stone in 42 min`: `next_read` against the computer's clock (a clock that is off shows another wait; the server's answer holds).
 - Checked by `choose_skill.rs`'s tests (the rows, Train, closing), `inventory.rs`'s (the question, from the bag and a quickslot, Cancel, Escape, the book gone), `skills.rs`'s (the waits) and `screens.rs`'s (Train, the X, Escape); the looks with `view ui --screen game --choose-skill 1,2 --skill 1=30 --skill 2=39` and `--show forget`.
 
 ## Stables
-`crates/m2-cli/ui/stable.ron`, filled in by `stable.rs` from `World::stable` and `World::mount` ([`protocol/openm2/mounts.md`](protocol/openm2/mounts.md)).
+`crates/m2-client/ui/stable.ron`, filled in by `stable.rs` from `World::stable` and `World::mount` ([`protocol/openm2/mounts.md`](protocol/openm2/mounts.md)).
 
 - **The window** (`stable`, where a teacher's goes): the NPC's name in the title bar; our mount (`Your mount: level N, stamina A/B` or `You have no mount yet.`); the next level (`Level N: speed S, stamina T`), what it needs (`Needs level R, G gold.`, or `Free of charge.`) and up to four lines of the items it costs (`2 × NAME`); **Get a mount** (the first) or **Train** (`Command::TrainMount`), not past the last level (`It cannot be trained any further.`).
 - **Closing:** its X or Escape (after the teacher) closes it (`Command::CloseStable`); so do the NPC leaving, a shop or teacher opening, and leaving the game.
@@ -281,7 +281,7 @@ Decision 039 ([`protocol/openm2/skills.md`](protocol/openm2/skills.md), "Trainin
 - Checked by `stable.rs`'s tests (every line, Train's text) and with `view ui --screen game --stable 2 --mount 18/30 --item 0=VNUM` on a client's art.
 
 ## Upgrades
-`crates/m2-cli/ui/upgrade.ron`, filled in by `upgrade.rs` from `World::upgrade` ([`protocol/openm2/upgrades.md`](protocol/openm2/upgrades.md)). The server has the last word: the item changes with its answer.
+`crates/m2-client/ui/upgrade.ron`, filled in by `upgrade.rs` from `World::upgrade` ([`protocol/openm2/upgrades.md`](protocol/openm2/upgrades.md)). The server has the last word: the item changes with its answer.
 
 - **At a smith:** an item of the bag let go over a living NPC (put down on it, or dragged and let go over it) goes back to its place, and our character walks up to 2.5 m of the NPC as for talking and asks it (`Command::GiveItem`); a smith offers, another NPC says so in a line.
 - **With a scroll:** an item of the bag put onto a different item of the bag (on any of the places a tall item covers) asks the server (`Command::UseItemOnItem`): a scroll offers. Onto the same item it still stacks, onto an empty place it moves.
@@ -302,14 +302,14 @@ Decision 048 ([`protocol/openm2/fishing.md`](protocol/openm2/fishing.md); the se
 - Checked by `play.rs`'s tests (the search for water, `ahead`), `inventory.rs`'s (the tooltip), the assets' grip test, and in the window on a local server.
 
 ## Whispers
-`crates/m2-cli/ui/whisper.ron`, filled in by `whisper.rs` ([`protocol/openm2/chat.md`](protocol/openm2/chat.md), "Whispers").
+`crates/m2-client/ui/whisper.ron`, filled in by `whisper.rs` ([`protocol/openm2/chat.md`](protocol/openm2/chat.md), "Whispers").
 - **Envelopes** (`whispers`, left edge, click-through but for them): one for each conversation the session keeps, eight at most, in the order they began; the client's `game/windows/btn_mail_up.sub` (the look `envelope`, 32 × 32; the client has one picture for it). A conversation with lines not seen yet has a red mark on its envelope (`whisper.unread0..7`, the look `unread`), shown and hidden every half second. The open conversation's envelope stays pressed.
 - **The window** (`whisper`, beside the envelopes): one, showing the conversation picked: its player's name as the title, its lines (theirs in pink, ours lighter, the server's refusals in the info colour: `Bob is not in the game.`, `Too many whispers: wait a little.`), our line, End and the X. An envelope opens its conversation, or closes it when it is the one shown; `/w NAME` opens one before it has a line, and the name takes the server's spelling with the first. Enter in its line whispers (`Command::Whisper`) and keeps the keyboard; Escape in the line only gives the keyboard back; End forgets the conversation (`Command::ForgetWhispers`: its envelope goes); the X or Escape closes the window, the conversation stays.
 - A refusal of a whisper whose conversation is not shown is a line in the chat too.
 - Leaving the game forgets them all (they were the character's).
 
 ## Friends
-`crates/m2-cli/ui/messenger.ron`, filled in by `messenger.rs` ([`protocol/openm2/friends.md`](protocol/openm2/friends.md)).
+`crates/m2-client/ui/messenger.ron`, filled in by `messenger.rs` ([`protocol/openm2/friends.md`](protocol/openm2/friends.md)).
 - **Opening it:** the taskbar's messenger button (`taskbar.messenger`, the client's `game/taskbar/community_button_01.sub` to `03`, the look `messenger_button`, 32 × 32, left of the character button) opens and closes it; so do its X and Escape.
 - **The list** (`messenger`, left of the inventory): a friend a row, ten a page (the client's wide button, `xlarge_button`), by name; a mark for whether it is in the game (`game/windows/messenger_list_online.sub` and `messenger_list_offline.sub`, the looks `friend_online` and `friend_offline`, 15 × 16); `No friends yet.` without any; the arrows and `1 / 2` with more than a page. A click picks a row, which stays pressed.
 - **Its buttons** (the client's `messenger_whisper`, `messenger_delete` and `messenger_add_friend` pictures, 21 × 18): Whisper opens the conversation with the friend picked; Remove asks `End your friendship with Bob?` first; Add shows a field for a name, and Enter asks that player (`Command::AskFriend`); Escape takes the field away.
@@ -318,7 +318,7 @@ Decision 048 ([`protocol/openm2/fishing.md`](protocol/openm2/fishing.md); the se
 - Checked by `whisper.rs`'s, `messenger.rs`'s and `screens.rs`'s tests (`/w`, the envelopes and their marks, the window's lines, End, the rows and pages, the buttons, the question, Escape); the looks with `view ui --screen game --whisper NAME=TEXT --whisper-to NAME=TEXT --open-whisper NAME --friend NAME[:online] --friend-request NAME --show messenger`.
 
 ## The character window
-`crates/m2-cli/ui/character.ron` (`character`, left, 253 × 376, the original's width), filled in by `character.rs` (the window and its Character tab) and `skills.rs` (its Skills tab, [below](#skills)). Its words and keys are openm2's; the original has a character window with tabs, by what is known, and its client has art for it, which `play` uses.
+`crates/m2-client/ui/character.ron` (`character`, left, 253 × 376, the original's width), filled in by `character.rs` (the window and its Character tab) and `skills.rs` (its Skills tab, [below](#skills)). Its words and keys are openm2's; the original has a character window with tabs, by what is known, and its client has art for it, which `play` uses.
 
 - **Opening it:** C opens it on the Character tab and K on the Skills tab; the same key again closes it, the other switches tabs. The taskbar's character button (`taskbar.character`, the client's `game/taskbar/character_button_01.sub` to `03`, the look `character_button`, 32 × 32, left of the inventory button) opens it on the tab shown last, or closes it; so do its X and Escape (after the inventory, before the atlas). Leaving the game closes it and goes back to the Character tab.
 - **The tabs** at its bottom (`character.tab_status` `Character` and `character.tab_skills` `Skills`, the client's `game/windows/tab_button_large_01.sub` to `03`, the look `tab_large`, 78 × 19): the open one's is held down (`set_latched`), and the title says which it is.
@@ -331,7 +331,7 @@ Decision 048 ([`protocol/openm2/fishing.md`](protocol/openm2/fishing.md); the se
 - `play --screenshot --character` and `--skills` open it on either tab; `view ui --screen game --show character` (or `--show skills`) draws it, with `--point POINT=VALUE` for our points.
 
 ## Skills
-The character window's Skills tab (`skills` in `crates/m2-cli/ui/character.ron`), filled in by `skills.rs` from `World::skill_group`, `World::skills` and our skill points (point 28) ([`protocol/openm2/skills.md`](protocol/openm2/skills.md)), with the names and icons of the locale's skill descriptions ([`formats/script.md`](formats/script.md), "Skill descriptions") or an asset folder's skills file ([`assets.md`](assets.md), "Skills"). The server has the last word: a point spent changes the level when its answer comes.
+The character window's Skills tab (`skills` in `crates/m2-client/ui/character.ron`), filled in by `skills.rs` from `World::skill_group`, `World::skills` and our skill points (point 28) ([`protocol/openm2/skills.md`](protocol/openm2/skills.md)), with the names and icons of the locale's skill descriptions ([`formats/script.md`](formats/script.md), "Skill descriptions") or an asset folder's skills file ([`assets.md`](assets.md), "Skills"). The server has the last word: a point spent changes the level when its answer comes.
 
 - **The tab** (`skills`; K opens the character window on it), laid out as the original client's skill page (its scripts), with its art (looks `horizontal_bar`, `skill_board`, `skill_points`, `skill_cover`, `skill_group`):
   - **The bar** (`horizontal_bar`, 223 wide, its node 32 tall: the client's pictures are 32 × 32 with the bar in their top 17 rows, drawn at their own height as the original draws them): our group's name in the original's gold (`skills.group`, the skills file's `[[group]]` name, else `Group 1`), or, before a group is chosen, a button for each group (`skills.group1`, `skills.group2`, the look `skill_group`) that shows its skills, the one shown held down; and the skill points left in the client's label (`skills.points`, `available` in the English client's art).
@@ -354,7 +354,7 @@ The character window's Skills tab (`skills` in `crates/m2-cli/ui/character.ron`)
 - **Not checked:** what the client can't work out of a mana cost (`atk`, the weapon's roll: 0 here, so the server may still refuse with its line), passive skills.
 
 ## The affects bar
-`affects` in `crates/m2-cli/ui/game.ron` (top left, 8 px in), filled in by `affects.rs` from `World::affects` (`Affects`, [`protocol/openm2/skills.md`](protocol/openm2/skills.md), "What skills raise"): what skills raise on our character for now, ours and others' on us.
+`affects` in `crates/m2-client/ui/game.ron` (top left, 8 px in), filled in by `affects.rs` from `World::affects` (`Affects`, [`protocol/openm2/skills.md`](protocol/openm2/skills.md), "What skills raise"): what skills raise on our character for now, ours and others' on us.
 - **Icons:** a slot grid of 12 (`affects.icons`, the look `affect_slot`: nothing under them), a skill each in the server's order: its icon at our grade of it (normal for another's), with the seconds left on it, the longest of its points', in white over a shadow (a slot's cooldown with nothing darkened, `Cooldown { left: 0, .. }`); a skill that stays on shows none.
 - **Tooltip:** the skill's name, a line for each point (`Attack speed +25%`, `Movement speed -10%`, `Attack +40`, `Defence +52`, `Damage taken -20%`, `Reflects 30% of melee damage`, `Critical hits 15%`, `Dodges 30% of shots`, `10% of damage dealt back as health`, `Mana shield: 25% mana a health point`, `Cooldowns -36%`, `Hidden from monsters`, `Strength +10`, `Dexterity +10`), then `42 s left` or `On until used again`.
 - **Items** (`World::item_boosts` from ItemBoosts): after the skills, each item used that raises a point for a while, its icon with its seconds left; its tooltip the item's name, what it raises and `600 s left`.
@@ -362,7 +362,7 @@ The character window's Skills tab (`skills` in `crates/m2-cli/ui/character.ron`)
 - The tab's key and its rules are openm2's; its layout is the original's. What the original checks before using one is open (`docs/roadmap.md`, "Skills in the original").
 
 ## The game menu
-`crates/m2-cli/ui/menu.ron`, filled in by `menu.rs`: openm2's own windows, with the client's art (its boards, title bars, buttons, the taskbar's gears and the slider). In the game, Escape with nothing else to close opens the menu, as do the taskbar's gears; Escape, its X, the gears or Back to the game close it. Leaving the game closes it.
+`crates/m2-client/ui/menu.ron`, filled in by `menu.rs`: openm2's own windows, with the client's art (its boards, title bars, buttons, the taskbar's gears and the slider). In the game, Escape with nothing else to close opens the menu, as do the taskbar's gears; Escape, its X, the gears or Back to the game close it. Leaving the game closes it.
 
 - **The menu** (`menu`, centre): five wide buttons.
   - **Settings** opens the Settings window in its place.

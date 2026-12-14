@@ -1,8 +1,10 @@
 //! An asset folder's maps (`docs/specs/assets.md`, "Maps"): a map file and
 //! its areas' files and rasters, read from disk for `assets check`, the
-//! walls, the minimap and the atlas (`view map` and `play` draw a map read
-//! with `m2_scene::MapLoad`, `mapview.rs`); and the rasters written from
-//! the client's, for `assets import`.
+//! walls, the minimap and the atlas; the map `view map` and `play` draw, read
+//! from disk with `m2_scene::MapLoad` ([`read_map`]); and the rasters
+//! written from the client's, for `assets import`.
+
+use std::mem;
 
 use anyhow::{Context, Result};
 use m2_assets::AssetFolder;
@@ -14,17 +16,21 @@ use m2_formats::RgbaImage;
 use m2_formats::map::grid::{AttrMap, Grid, HeightMap};
 use m2_formats::map::points::MapPoint;
 use m2_render::png::{decode_any, encode_grey8, encode_grey16};
+use m2_scene::effects::EffectLibrary;
 use m2_scene::map::map_file_path;
 use m2_scene::rasters::{read_attributes, read_heights, read_tiles, read_water};
+use m2_scene::{LoadedMap, MapLoad, MapParts, Step};
 
+use crate::parts::Files;
 use crate::source::Source;
-use crate::view::Files;
 
 /// A map of an asset folder.
-pub(crate) struct AssetMap<'a> {
+pub struct AssetMap<'a> {
+    /// The asset folder the map is in.
     pub folder: &'a AssetFolder,
     /// The map file's path in the folder.
     pub path: String,
+    /// The map file, read.
     pub file: MapFile,
 }
 
@@ -182,7 +188,7 @@ pub(crate) fn atlas_of(
 }
 
 /// [`HEIGHTS`] of the client's heights, marked as imported.
-pub(crate) fn heights_png(heights: &HeightMap) -> Result<Vec<u8>> {
+pub fn heights_png(heights: &HeightMap) -> Result<Vec<u8>> {
     let grid = &heights.grid;
     Ok(encode_grey16(
         grid.width(),
@@ -193,11 +199,46 @@ pub(crate) fn heights_png(heights: &HeightMap) -> Result<Vec<u8>> {
 }
 
 /// An 8-bit grey raster of a grid, marked as imported.
-pub(crate) fn grey_png(grid: &Grid<u8>) -> Result<Vec<u8>> {
+pub fn grey_png(grid: &Grid<u8>) -> Result<Vec<u8>> {
     Ok(encode_grey8(
         grid.width(),
         grid.height(),
         grid.values(),
         Some(IMPORT_TEXT),
     )?)
+}
+
+/// Reads the map `name` of `folder` (`parts` of it), its files from disk,
+/// its effects into `library`.
+pub fn read_map(
+    folder: &AssetFolder,
+    name: &str,
+    parts: MapParts,
+    library: &mut EffectLibrary,
+) -> Result<LoadedMap> {
+    let mut load = MapLoad::new(name, parts).with_library(mem::take(library));
+    let map = read_steps(&mut load, folder);
+    // Kept when the map fails too: it holds the effects read before.
+    *library = load.into_library();
+    map
+}
+
+/// Steps `load` to its end, reading the files it asks for from `folder`.
+fn read_steps(load: &mut MapLoad, folder: &AssetFolder) -> Result<LoadedMap> {
+    loop {
+        match load.step()? {
+            Step::Read(paths) => {
+                for path in paths {
+                    let bytes = if folder.exists(&path) {
+                        Some(folder.read(&path)?)
+                    } else {
+                        None
+                    };
+                    load.give(&path, bytes);
+                }
+            }
+            Step::Busy => {}
+            Step::Done(map) => return Ok(*map),
+        }
+    }
 }

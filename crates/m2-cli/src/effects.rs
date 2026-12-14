@@ -8,6 +8,10 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use glam::{Mat4, Vec3};
 use m2_assets::AssetFolder;
+use m2_assets::fly_file::FLY_SUFFIX;
+use m2_client::cli::parse_size;
+use m2_client::parts::{Files, name_bytes};
+use m2_client::world_effects::WorldEffects;
 use m2_formats::RgbaImage;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{
@@ -15,11 +19,6 @@ use m2_render::{
     Renderer, Scene, World,
 };
 use m2_scene::effects::{EffectLibrary, upload_pending};
-
-use crate::files::name_bytes;
-use crate::view::{Files, parse_size};
-use crate::world_effects::WorldEffects;
-use m2_assets::fly_file::FLY_SUFFIX;
 
 /// Seconds per step when an effect is played for a picture.
 pub(crate) const STEP: f32 = 1.0 / 60.0;

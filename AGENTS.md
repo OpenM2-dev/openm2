@@ -83,8 +83,9 @@ crates/
   m2-ui/         interface toolkit: RON layouts and skins, widget state, item slots, input, text (cosmic-text, own glyph atlas), draw lists. No GPU
   m2-render/     wgpu renderer: poses, skinned model pipeline, terrain and water, the sky, trees grown from recipes (with textures drawn by code), effects (played on the CPU, their own pipeline), the interface pipeline, offscreen targets, PNG. Owns no window
   m2-audio/      sound: WAV and MP3 decoded into frames, loudness and side by distance, kira output (sounds, loops, streamed music). Owns no clock
-  m2-cli/        the `openm2` binary: inspection tools, game file and model tools, the headless bot, the game window (`play`)
+  m2-client/     the game's client, a library: `play`'s screens, the world drawn and heard around our character, the interface's windows, the session on a network thread; the settings files and the device's key; what the tools share with it (`cli.rs`, `parts.rs`, `surface.rs`, `map_folder.rs`)
     ui/            the skin file and layouts of openm2's windows (RON)
+  m2-cli/        the `openm2` binary: inspection tools, game file and model tools, the viewers, the headless bot, and `play`, `view ui` and `key` run from m2-client
     tests/         end-to-end tests against a scripted server (tests/support/) and synthetic clients; own_server.rs runs the bot on m2-server
   m2-content/    openm2's own game content format: maps, monsters, items, skills, races, levels, drops, starting items, shops, packs and spawns as TOML files, walk masks as PNG; parsing, rules and writing; skills' formulas; straight walks and paths across walk masks. No I/O
   m2-server-core/ openm2's own server as a deterministic state machine: connections' messages, the time and storage answers in; messages, storage requests and events out; the world's monsters and NPCs, fights, deaths and levels, items and the ground, shops, skills, whispers and friends. No I/O, no clock
@@ -115,7 +116,7 @@ docs/
 ```
 
 ## Conventions
-- **Dependencies point one way:** `m2-protocol` → `m2-core` → `m2-net` → `m2-cli`, `m2-formats` → `m2-assets` → `m2-cli`, `m2-formats`, `m2-ui` → `m2-render` → `m2-cli`, `m2-formats` → `m2-audio` → `m2-cli`, `m2-protocol` → `m2-server-core` → `m2-server`, `m2-content` → `m2-server-core`, `m2-server` and `m2-cli` (the import), `m2-update` → `m2-launcher` and `m2-cli` (`release`), and `m2-ui`, `m2-render` → `m2-launcher` (its window), and `m2-formats`, `m2-assets`, `m2-render` → `m2-scene` → `m2-cli` and `m2-web` (the browser). Tests may use more (`ALLOWED_DEV_DEPS`): the server's tests run the client's session and host a save as the launcher does, the CLI's tests start the server. `just check-deps` enforces it. A new crate goes into `ALLOWED_DEPS` in `xtask/src/checks.rs` and into `docs/architecture.md`.
+- **Dependencies point one way:** `m2-protocol` → `m2-core` → `m2-net` → `m2-client` → `m2-cli`, `m2-formats` → `m2-assets` → `m2-client`, `m2-formats`, `m2-ui` → `m2-render` → `m2-client`, `m2-formats` → `m2-audio` → `m2-client`, `m2-content` → `m2-client`, `m2-protocol` → `m2-server-core` → `m2-server`, `m2-content` → `m2-server-core`, `m2-server` and `m2-cli` (the import), `m2-update` → `m2-launcher` and `m2-cli` (`release`), and `m2-ui`, `m2-render` → `m2-launcher` (its window), and `m2-formats`, `m2-assets`, `m2-render` → `m2-scene` → `m2-client`, `m2-cli` and `m2-web` (the browser). Tests may use more (`ALLOWED_DEV_DEPS`): the server's tests run the client's session and host a save as the launcher does, the client's and the CLI's tests start the server. `just check-deps` enforces it. A new crate goes into `ALLOWED_DEPS` in `xtask/src/checks.rs` and into `docs/architecture.md`.
 - **Messages are data.** Declare them in `crates/m2-protocol/packets/openm2.toml` and run `just gen`. Never edit `generated.rs` or `docs/specs/protocol/openm2/messages.md` by hand; `just drift` fails otherwise.
 - **Messages are keyed by direction and id.** The same id means different things client→server and server→client. `Hello`, `Welcome` and `Refused` never change.
 - **Bytes from the network or a game file are untrusted** (the server's from clients, the client's from servers).
@@ -125,7 +126,7 @@ docs/
 - **Game files:**
   - Every parser has a writer.
   - Tests build their data with the writers and our own test keys; no binary fixtures.
-  - Tests that need the human's real client read `OPENM2_CLIENT_DIR` (`m2-assets`' `tests/real_client.rs`), or `OPENM2_ASSETS_DIR` for an import of it (`play`'s, `m2-cli`'s), and skip when it is unset.
+  - Tests that need the human's real client read `OPENM2_CLIENT_DIR` (`m2-assets`' `tests/real_client.rs`), or `OPENM2_ASSETS_DIR` for an import of it (`m2-client`'s, `m2-cli`'s), and skip when it is unset.
 - **Core is deterministic.**
   - Time comes in as `Millis`; nothing in `m2-core` or `m2-server-core` reads a clock, sleeps, or iterates a `HashMap` (their `clippy.toml` forbid them).
   - Match on message enums without a `_ =>` arm, so the compiler lists every place a new message needs handling.

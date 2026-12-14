@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use m2_assets::{Archive, Source, Vfs, extract, load_keys};
+use m2_client::parts::name_bytes;
 use m2_formats::crc32::crc32;
 use m2_formats::{Entry, EntryKind, Keys, Proto};
 
@@ -156,36 +157,6 @@ pub enum ProtoCommand {
         #[command(flatten)]
         keys: KeysArg,
     },
-}
-
-/// Bytes from a name typed on the command line: `\xNN` and `\\` are
-/// unescaped, as `ls` prints them.
-pub(crate) fn name_bytes(name: &str) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut rest = name.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        rest = tail;
-        if byte != b'\\' {
-            out.push(byte);
-            continue;
-        }
-        match rest {
-            [b'x', high, low, tail @ ..] => {
-                let hex = [*high, *low];
-                let text = std::str::from_utf8(&hex).ok();
-                let value = text.and_then(|t| u8::from_str_radix(t, 16).ok());
-                out.push(value.with_context(|| format!("bad escape in `{name}`"))?);
-                rest = tail;
-            }
-            [b'\\', tail @ ..] => {
-                out.push(b'\\');
-                rest = tail;
-            }
-            // A lone backslash is a path separator.
-            _ => out.push(b'\\'),
-        }
-    }
-    Ok(out)
 }
 
 fn shown(bytes: &[u8]) -> String {

@@ -3,7 +3,6 @@
 //! asset folder's map, read with `m2_scene::MapLoad` from disk. `play`
 //! reads its maps here too ([`read_map`]).
 
-use std::mem;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -11,15 +10,14 @@ use anyhow::{Context, Result};
 use clap::Args;
 use glam::Mat4;
 use m2_assets::AssetFolder;
+use m2_client::map_folder::read_map;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::terrain::TEXTURE_SPAN;
 use m2_render::{
     Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, Offscreen, Renderer, World,
 };
 use m2_scene::effects::{EffectLibrary, PlacedEffects, upload_pending};
-use m2_scene::{GpuMap, LoadedMap, LoadedModel, MapLoad, MapParts, MapSound, Step, Viewpoint};
-
-use crate::world_sounds::SoundSpot;
+use m2_scene::{GpuMap, LoadedMap, LoadedModel, MapParts, Viewpoint};
 
 /// `openm2 view map`
 #[derive(Debug, Args)]
@@ -79,7 +77,7 @@ pub struct MapArgs {
     #[arg(long, value_name = "FILE")]
     pub(crate) screenshot: Option<PathBuf>,
     /// Size of the picture, WIDTHxHEIGHT
-    #[arg(long, default_value = "1024x768", value_parser = crate::view::parse_size)]
+    #[arg(long, default_value = "1024x768", value_parser = m2_client::cli::parse_size)]
     pub(crate) size: (u32, u32),
     /// Use a software adapter (no GPU needed; slower)
     #[arg(long)]
@@ -98,53 +96,6 @@ fn parse_point(text: &str) -> Result<(f32, f32), String> {
             .ok_or_else(|| format!("`{s}` is not a number"))
     };
     Ok((number(x)?, number(y)?))
-}
-
-/// Reads the map `name` of `folder` (`parts` of it), its files from disk,
-/// its effects into `library`.
-pub(crate) fn read_map(
-    folder: &AssetFolder,
-    name: &str,
-    parts: MapParts,
-    library: &mut EffectLibrary,
-) -> Result<LoadedMap> {
-    let mut load = MapLoad::new(name, parts).with_library(mem::take(library));
-    let map = read_steps(&mut load, folder);
-    // Kept when the map fails too: it holds the effects read before.
-    *library = load.into_library();
-    map
-}
-
-/// Steps `load` to its end, reading the files it asks for from `folder`.
-fn read_steps(load: &mut MapLoad, folder: &AssetFolder) -> Result<LoadedMap> {
-    loop {
-        match load.step()? {
-            Step::Read(paths) => {
-                for path in paths {
-                    let bytes = if folder.exists(&path) {
-                        Some(folder.read(&path)?)
-                    } else {
-                        None
-                    };
-                    load.give(&path, bytes);
-                }
-            }
-            Step::Busy => {}
-            Step::Done(map) => return Ok(*map),
-        }
-    }
-}
-
-/// A map's sound spots, to play.
-pub(crate) fn sound_spots(sounds: &[MapSound]) -> Vec<SoundSpot> {
-    sounds
-        .iter()
-        .map(|spot| SoundSpot {
-            position: spot.position,
-            sound: spot.sound.clone(),
-            falloff: m2_audio::Falloff::spot(spot.range, spot.full),
-        })
-        .collect()
 }
 
 /// Reads the map the arguments name: its areas (within `--radius` of

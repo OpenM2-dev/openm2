@@ -1,28 +1,26 @@
 //! The viewer windows: `openm2 view model` and `view map` without
-//! `--screenshot`, and the [`Surface`] that `openm2 play` draws into too.
+//! `--screenshot`, drawn into `m2-client`'s [`Surface`] as `play` is.
 //!
 //! Drag with the left mouse button to turn the camera, scroll to zoom, R
 //! resets the camera, Escape closes the window. Models: Space pauses the
 //! animation, the arrow keys step it while paused. Maps: WASD or the arrow
 //! keys move over the ground (Shift for faster), F switches the fog.
 
-use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context, Result, anyhow};
-use m2_render::renderer::Attachments;
+use anyhow::{Context, Result};
+use m2_client::surface::Surface;
 use m2_render::{
-    Bounds, Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, GpuTexture, Renderer, Scene,
-    WindowSurface, World,
+    Bounds, Camera, EffectGeometry, GpuArea, GpuOptions, GpuPart, GpuTexture, Scene, World,
 };
 use m2_scene::effects::{EFFECT_REACH, EffectLibrary, PlacedEffects, upload_pending};
 use m2_scene::{GpuMap, LoadedMap};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::WindowId;
 
 use crate::mapview::{self, MapArgs};
 use crate::view::{Loaded, ModelArgs, angles};
@@ -73,76 +71,6 @@ pub(crate) fn run(args: &ModelArgs, loaded: Loaded, options: GpuOptions) -> Resu
     }
 }
 
-/// A window and what draws into it.
-pub(crate) struct Surface {
-    pub window: Arc<Window>,
-    surface: WindowSurface,
-    pub gpu: Gpu,
-    pub renderer: Renderer,
-    pub attachments: Attachments,
-}
-
-impl Surface {
-    pub fn open(
-        event_loop: &ActiveEventLoop,
-        title: &str,
-        size: (u32, u32),
-        options: GpuOptions,
-    ) -> Result<Self> {
-        let attributes = Window::default_attributes()
-            .with_title(title.to_owned())
-            .with_inner_size(LogicalSize::new(size.0, size.1));
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(
-                Box::new(event_loop.owned_display_handle()),
-            ));
-        let surface = instance
-            .create_surface(Arc::clone(&window))
-            .map_err(|e| anyhow!("creating the window surface: {e}"))?;
-        let gpu = Gpu::for_surface(instance, &surface, options)?;
-        let PhysicalSize { width, height } = window.inner_size();
-        // Drawn in gamma space like offscreen targets.
-        let surface = WindowSurface::new(&gpu, surface, (width, height))?;
-        let format = surface.format();
-        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;
-        let (width, height) = surface.size();
-        let attachments = Attachments::new(&gpu, &renderer, width, height);
-        eprintln!("drawing with {}", gpu.adapter_name());
-        Ok(Self {
-            window,
-            surface,
-            gpu,
-            renderer,
-            attachments,
-        })
-    }
-
-    pub fn resize(&mut self, size: PhysicalSize<u32>) {
-        if !self.surface.resize(&self.gpu, (size.width, size.height)) {
-            return;
-        }
-        self.attachments = Attachments::new(&self.gpu, &self.renderer, size.width, size.height);
-    }
-
-    pub fn aspect(&self) -> f32 {
-        let (width, height) = self.attachments.size();
-        width as f32 / height.max(1) as f32
-    }
-
-    /// The next frame to draw into and a view of it; `None` when there is
-    /// nothing to draw this time.
-    pub fn frame(&mut self) -> Result<Option<(wgpu::SurfaceTexture, wgpu::TextureView)>> {
-        Ok(self.surface.frame(&self.gpu)?)
-    }
-
-    pub fn present(&self, frame: wgpu::SurfaceTexture) {
-        self.window.pre_present_notify();
-        self.surface.present(&self.gpu, frame);
-    }
-}
-
-/// What exists once the model window is open.
 struct State {
     surface: Surface,
     parts: Vec<GpuPart>,

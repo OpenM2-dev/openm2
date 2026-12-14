@@ -23,6 +23,8 @@ use m2_assets::map::{
     PropertyIndex, read_area_objects, read_atlas, read_parsed, read_setting, read_spawn_list,
 };
 use m2_assets::skills::read_skills;
+use m2_client::interface::decode;
+use m2_client::walls::walk_and_water;
 use m2_content::{
     Content, Formula, Group, Header, IMPORT_MARKER, IMPORTED_FILES, IMPORTED_SPAWNS, Item,
     ItemBonus, MAX_CALLS, MAX_GROUP_COUNT, MAX_ITEM_SIZE, MAX_MONSTER_VNUM, MAX_NAME, MAX_RADIUS,
@@ -38,8 +40,6 @@ use m2_formats::script::spawn_list::{SpawnKind, SpawnLine};
 use m2_formats::{ItemProto, ItemRecord, MobProto, MobRecord};
 
 use crate::files::{KeysArg, open_vfs};
-use crate::interface::decode;
-use crate::walls::walk_and_water;
 
 /// `content` subcommands.
 #[derive(Debug, Subcommand)]

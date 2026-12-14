@@ -74,17 +74,17 @@ use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{UserAttentionType, WindowId};
 
 use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, Shining};
-use crate::bot::{RUN_SPEED, open_capture, parse_walk, print_event, shown};
 use crate::character::Tab;
+use crate::cli::{open_capture, parse_walk, print_event, shown};
 use crate::clipboard::{Clipboard, Shortcut};
 use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
 use crate::interface::{ScaleArgs, readable, wheel_lines};
 use crate::map_folder::AssetMap;
-use crate::mapview;
 use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
+use crate::parts::Files;
 use crate::screens::{Action, PlayInterface, Progress, Screen, failure_text};
 use crate::server_list::{ServerAction, ServerRow};
 use crate::servers::{AskError, Check, Reach, SavedServer, ServerAddress, ServersFile};
@@ -93,12 +93,15 @@ use crate::shop::{self, Talker};
 use crate::skills;
 use crate::source::{GameEffect, Music, NumberPaths, SkillLookPaths, Source, WorldMap};
 use crate::steer::{Steering, Way};
-use crate::view::Files;
+use crate::surface::Surface;
 use crate::walls::{self, Walls};
-use crate::window::Surface;
 use crate::world_effects::{Loop, MotionClock, WorldEffects};
 use crate::world_sounds::WorldSounds;
 use m2_scene::effects::upload_pending;
+
+/// Centimetres a second a warrior's run animation covers (300 cm in 0.667 s):
+/// how fast `play` draws an actor without a run motion running.
+const RUN_SPEED: u32 = 450;
 
 /// Radians the camera turns per pixel dragged.
 /// How far out `play` looks for water to cast at, in centimetres (the
@@ -224,7 +227,7 @@ enum Shot {
 #[derive(Debug, Args)]
 pub struct PlayArgs {
     #[command(flatten)]
-    server: crate::bot::ServerArgs,
+    server: crate::cli::ServerArgs,
     /// Sign in at once with the server's provider of this id, in the
     /// system's browser (the login screen has a button per provider);
     /// --screenshot signs in with it (default: the settings file's)
@@ -268,7 +271,7 @@ pub struct PlayArgs {
     no_interface: bool,
     /// Size of the window (before the display's scaling) or picture,
     /// WIDTHxHEIGHT
-    #[arg(long, default_value = "1280x800", value_parser = crate::view::parse_size)]
+    #[arg(long, default_value = "1280x800", value_parser = crate::cli::parse_size)]
     size: (u32, u32),
     #[command(flatten)]
     scale: ScaleArgs,
@@ -451,7 +454,7 @@ impl Controller for Publisher {
     }
 
     fn sign_in(&mut self, provider: &str, url: &str) -> bool {
-        println!("to sign in ({}), open: {url}", crate::bot::shown(provider));
+        println!("to sign in ({}), open: {url}", crate::cli::shown(provider));
         if self.browser
             && let Err(error) = open_browser(url)
         {
@@ -1425,7 +1428,7 @@ impl Game {
             objects: true,
             effects: self.play_effects,
         };
-        let loaded = mapview::read_map(
+        let loaded = crate::map_folder::read_map(
             &self.source.folder,
             &entry.map,
             parts,
@@ -1441,7 +1444,8 @@ impl Game {
             loaded.floored
         );
         self.effects.set_map(&loaded.effects);
-        self.sounds.set_map(mapview::sound_spots(&loaded.sounds));
+        self.sounds
+            .set_map(crate::world_sounds::sound_spots(&loaded.sounds));
         if self.walls.as_ref().is_none_or(|(read, _)| *read != folder) {
             let walls = self.read_walls(&entry);
             self.walls = Some((folder, walls));
