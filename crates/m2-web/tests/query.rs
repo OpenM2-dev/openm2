@@ -21,10 +21,7 @@ fn a_model_or_a_map_or_nothing() {
         ask(&[("map", "metin2_map_a1/")]),
         Ok(Some(Request::Map(MapRequest {
             name: "metin2_map_a1".to_owned(),
-            parts: MapParts {
-                effects: false,
-                ..MapParts::default()
-            },
+            parts: MapParts::default(),
             viewpoint: Viewpoint::default(),
             fog: false,
         })))
@@ -42,6 +39,7 @@ fn a_map_is_looked_at_as_view_map_looks() {
         ("pitch", "90"),
         ("above", "2"),
         ("objects", "0"),
+        ("effects", "0"),
         ("fog", "1"),
     ]) else {
         panic!("a map");

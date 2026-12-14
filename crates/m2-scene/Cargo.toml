@@ -1,6 +1,6 @@
 [package]
 name = "m2-scene"
-description = "What openm2 draws of an asset folder, read without I/O: a map's terrain, water, buildings and their floors, trees and sky, in steps that ask for the files they need; glTF models; and a map on the GPU."
+description = "What openm2 draws of an asset folder, read without I/O: a map's terrain, water, buildings and their floors, trees, sky and effects, in steps that ask for the files they need; effect files read once; glTF models; and a map on the GPU."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

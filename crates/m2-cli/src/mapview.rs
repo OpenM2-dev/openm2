@@ -3,9 +3,9 @@
 //! asset folder's map, read with `m2_scene::MapLoad` from disk. `play`
 //! reads its maps here too ([`read_map`]).
 
+use std::mem;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::Args;
@@ -14,13 +14,11 @@ use m2_assets::AssetFolder;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::terrain::TEXTURE_SPAN;
 use m2_render::{
-    Camera, EffectGeometry, EffectModel, Gpu, GpuArea, GpuOptions, GpuPart, Offscreen, Renderer,
-    World,
+    Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, Offscreen, Renderer, World,
 };
+use m2_scene::effects::{EffectLibrary, PlacedEffects, upload_pending};
 use m2_scene::{GpuMap, LoadedMap, LoadedModel, MapLoad, MapParts, MapSound, Step, Viewpoint};
 
-use crate::effects::{EffectLibrary, PlacedEffects, upload_pending};
-use crate::view::Files;
 use crate::world_sounds::SoundSpot;
 
 /// `openm2 view map`
@@ -102,19 +100,24 @@ fn parse_point(text: &str) -> Result<(f32, f32), String> {
     Ok((number(x)?, number(y)?))
 }
 
-/// The effects placed on a map, read.
-pub(crate) type MapEffects = Vec<(Arc<EffectModel>, Mat4)>;
-
 /// Reads the map `name` of `folder` (`parts` of it), its files from disk,
-/// and the effect files it places through `library`.
+/// its effects into `library`.
 pub(crate) fn read_map(
     folder: &AssetFolder,
     name: &str,
     parts: MapParts,
     library: &mut EffectLibrary,
-) -> Result<(LoadedMap, MapEffects)> {
-    let mut load = MapLoad::new(name, parts);
-    let mut map = loop {
+) -> Result<LoadedMap> {
+    let mut load = MapLoad::new(name, parts).with_library(mem::take(library));
+    let map = read_steps(&mut load, folder);
+    // Kept when the map fails too: it holds the effects read before.
+    *library = load.into_library();
+    map
+}
+
+/// Steps `load` to its end, reading the files it asks for from `folder`.
+fn read_steps(load: &mut MapLoad, folder: &AssetFolder) -> Result<LoadedMap> {
+    loop {
         match load.step()? {
             Step::Read(paths) => {
                 for path in paths {
@@ -127,17 +130,9 @@ pub(crate) fn read_map(
                 }
             }
             Step::Busy => {}
-            Step::Done(map) => break *map,
+            Step::Done(map) => return Ok(*map),
         }
-    };
-    let files = Files::Assets(folder);
-    let effects = map
-        .effects
-        .iter()
-        .filter_map(|(path, place)| Some((library.get(&files, path)?, *place)))
-        .collect();
-    map.notes.append(&mut library.notes);
-    Ok((map, effects))
+    }
 }
 
 /// A map's sound spots, to play.
@@ -154,9 +149,9 @@ pub(crate) fn sound_spots(sounds: &[MapSound]) -> Vec<SoundSpot> {
 
 /// Reads the map the arguments name: its areas (within `--radius` of
 /// `--at`, if given), its texture set, its environment, the models of its
-/// buildings and its effects (read into the library returned with it); with
-/// `--floors`, the floors as a model of their own.
-pub(crate) fn load(args: &MapArgs) -> Result<(LoadedMap, MapEffects, EffectLibrary)> {
+/// buildings and its effects (read into the library returned with it, their
+/// textures to upload); with `--floors`, the floors as a model of their own.
+pub(crate) fn load(args: &MapArgs) -> Result<(LoadedMap, EffectLibrary)> {
     let to_cm = |metres: f32| metres * 100.0;
     let parts = MapParts {
         focus: args.at.map(|(x, y)| (to_cm(x), to_cm(y))),
@@ -166,7 +161,7 @@ pub(crate) fn load(args: &MapArgs) -> Result<(LoadedMap, MapEffects, EffectLibra
     };
     let mut library = EffectLibrary::default();
     let folder = AssetFolder::new(&args.assets);
-    let (mut map, effects) = read_map(&folder, &args.map, parts, &mut library)?;
+    let mut map = read_map(&folder, &args.map, parts, &mut library)?;
     if args.floors {
         let (part, textures) = map.floors.part(FLOOR_COLOUR)?;
         map.models.push(LoadedModel {
@@ -179,7 +174,7 @@ pub(crate) fn load(args: &MapArgs) -> Result<(LoadedMap, MapEffects, EffectLibra
             map.floored
         );
     }
-    Ok((map, effects, library))
+    Ok((map, library))
 }
 
 /// The colour `--floors` draws floors in.
@@ -200,7 +195,7 @@ pub(crate) fn camera(args: &MapArgs, map: &LoadedMap, aspect: f32) -> Result<Cam
 
 /// Runs `view map`.
 pub fn view_map(args: MapArgs) -> Result<ExitCode> {
-    let (map, effects, mut library) = load(&args)?;
+    let (map, mut library) = load(&args)?;
     for note in &map.notes {
         eprintln!("note: {note}");
     }
@@ -222,7 +217,7 @@ pub fn view_map(args: MapArgs) -> Result<ExitCode> {
             let scene = m2_scene::scene(&map, camera, args.fog);
             let areas: Vec<&GpuArea> = uploaded.areas.iter().collect();
             let parts: Vec<&GpuPart> = uploaded.parts.iter().collect();
-            let placed = PlacedEffects::new(&effects, args.effect_time.max(0.0));
+            let placed = PlacedEffects::new(&map.effects, args.effect_time.max(0.0));
             let mut geometry = EffectGeometry::default();
             placed.draw(&camera.view(), camera.target, f32::INFINITY, &mut geometry);
             let gpu_effects = renderer.upload_effects(&gpu, &geometry)?;
@@ -245,7 +240,7 @@ pub fn view_map(args: MapArgs) -> Result<ExitCode> {
                 gpu.adapter_name()
             );
         }
-        None => crate::window::run_map(&args, map, effects, library, options)?,
+        None => crate::window::run_map(&args, map, library, options)?,
     }
     Ok(ExitCode::SUCCESS)
 }

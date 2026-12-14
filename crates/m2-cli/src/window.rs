@@ -15,6 +15,7 @@ use m2_render::{
     Bounds, Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, GpuTexture, Renderer, Scene,
     WindowSurface, World,
 };
+use m2_scene::effects::{EFFECT_REACH, EffectLibrary, PlacedEffects, upload_pending};
 use m2_scene::{GpuMap, LoadedMap};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -23,8 +24,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
-use crate::effects::{EffectLibrary, PlacedEffects, upload_pending};
-use crate::mapview::{self, MapArgs, MapEffects};
+use crate::mapview::{self, MapArgs};
 use crate::view::{Loaded, ModelArgs, angles};
 
 /// Animation step for the arrow keys, in seconds.
@@ -313,13 +313,12 @@ impl ApplicationHandler for Viewer {
 pub(crate) fn run_map(
     args: &MapArgs,
     map: LoadedMap,
-    effects: MapEffects,
     library: EffectLibrary,
     options: GpuOptions,
 ) -> Result<()> {
     let aspect = args.size.0 as f32 / args.size.1.max(1) as f32;
     let camera = mapview::camera(args, &map, aspect)?;
-    let effects = PlacedEffects::new(&effects, 1.0);
+    let effects = PlacedEffects::new(&map.effects, 1.0);
     let mut viewer = MapViewer {
         library,
         effects,
@@ -366,9 +365,6 @@ struct MapState {
     map: GpuMap,
     textures: Vec<GpuTexture>,
 }
-
-/// How far from the point looked at effects play, in centimetres.
-const EFFECT_REACH: f32 = 10_000.0;
 
 struct MapViewer {
     library: EffectLibrary,

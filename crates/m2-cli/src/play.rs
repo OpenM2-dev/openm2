@@ -77,7 +77,6 @@ use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, S
 use crate::bot::{RUN_SPEED, open_capture, parse_walk, print_event, shown};
 use crate::character::Tab;
 use crate::clipboard::{Clipboard, Shortcut};
-use crate::effects::upload_pending;
 use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
@@ -99,6 +98,7 @@ use crate::walls::{self, Walls};
 use crate::window::Surface;
 use crate::world_effects::{Loop, MotionClock, WorldEffects};
 use crate::world_sounds::WorldSounds;
+use m2_scene::effects::upload_pending;
 
 /// Radians the camera turns per pixel dragged.
 /// How far out `play` looks for water to cast at, in centimetres (the
@@ -1425,7 +1425,7 @@ impl Game {
             objects: true,
             effects: self.play_effects,
         };
-        let (loaded, effects) = mapview::read_map(
+        let loaded = mapview::read_map(
             &self.source.folder,
             &entry.map,
             parts,
@@ -1440,7 +1440,7 @@ impl Game {
             loaded.floors.len(),
             loaded.floored
         );
-        self.effects.set_map(&effects);
+        self.effects.set_map(&loaded.effects);
         self.sounds.set_map(mapview::sound_spots(&loaded.sounds));
         if self.walls.as_ref().is_none_or(|(read, _)| *read != folder) {
             let walls = self.read_walls(&entry);

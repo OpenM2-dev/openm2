@@ -3,12 +3,15 @@
 //! The caller reads the files (from disk, or fetched by a page, many at
 //! once) and gives them back; a page draws and answers its input between
 //! steps. `docs/specs/assets.md`, "Maps", says what a map's files are.
+//! The map's effects are read last, into an [`EffectLibrary`]: their files,
+//! then the meshes those name, then the pictures.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem;
 
 use anyhow::{Context, Result, anyhow, bail};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use m2_assets::actor_file::centimetres;
 use m2_assets::folder::resolve;
 use m2_assets::map_file::{
@@ -19,6 +22,7 @@ use m2_formats::{RawStr, RgbaImage, normalize_name};
 use m2_render::terrain::TEXTURE_SPAN;
 use m2_render::{AreaInput, AreaMesh, Clouds, MapScale, Season, Sky, TerrainLayer, TextureData};
 
+use crate::effects::{EffectLibrary, ReadAsset, effect_files, mesh_pictures};
 use crate::map::{LoadedMap, MapParts, MapSound, map_file_path, object_transform};
 use crate::model::{ModelFile, TextureSource};
 use crate::rasters::{read_heights, read_tiles, read_water};
@@ -88,6 +92,12 @@ enum Stage {
     Models,
     /// Their textures' files.
     Textures,
+    /// The effect files of the effects placed.
+    Effects,
+    /// The mesh effects they name.
+    EffectMeshes,
+    /// The pictures the effects and their meshes name.
+    EffectPictures,
     /// The map is made, or reading it failed.
     Over,
 }
@@ -110,6 +120,8 @@ enum Job {
     Build(String),
     /// Place the next objects, growing a tree recipe at most.
     Place,
+    /// Read an effect file, with its meshes and pictures.
+    Effect(Vec<u8>),
 }
 
 /// A triangle of a floor, its corners in a model's space.
@@ -152,6 +164,10 @@ pub struct MapLoad {
     /// The sky's pictures read, by number ([`SKY_PICTURES`]).
     sky_pictures: HashMap<usize, RgbaImage>,
     forest: Option<Forest>,
+    /// (effect file's path, transform) per effect placed, until the
+    /// effects are read.
+    effect_places: Vec<(Vec<u8>, Mat4)>,
+    library: EffectLibrary,
     map: LoadedMap,
 }
 
@@ -176,8 +192,25 @@ impl MapLoad {
             layers: HashMap::new(),
             sky_pictures: HashMap::new(),
             forest: None,
+            effect_places: Vec::new(),
+            library: EffectLibrary::default(),
             map: LoadedMap::default(),
         }
+    }
+
+    /// Reads the map's effects into `library`, which may hold effects read
+    /// before: those aren't read again, and the map's textures are numbered
+    /// after theirs.
+    #[must_use]
+    pub fn with_library(mut self, library: EffectLibrary) -> Self {
+        self.library = library;
+        self
+    }
+
+    /// The library the map's effects were read into, with their textures
+    /// to upload ([`EffectLibrary::take_pending`]).
+    pub fn into_library(self) -> EffectLibrary {
+        self.library
     }
 
     /// The map file's path in the asset folder.
@@ -205,7 +238,10 @@ impl MapLoad {
             Stage::Start | Stage::MapFile => "the map file",
             Stage::Heights | Stage::Ground => "the ground",
             Stage::Models => "the buildings",
-            Stage::Textures | Stage::Over => "their textures",
+            Stage::Textures => "their textures",
+            Stage::Effects | Stage::EffectMeshes | Stage::EffectPictures | Stage::Over => {
+                "the effects"
+            }
         };
         Progress {
             what,
@@ -239,11 +275,11 @@ impl MapLoad {
             Stage::Heights => self.ask_ground(),
             Stage::Ground => Ok(self.ask_models()),
             Stage::Models => Ok(self.ask_textures()),
-            Stage::Textures => {
-                self.stage = Stage::Over;
-                self.textures.clear();
-                Ok(Step::Done(Box::new(mem::take(&mut self.map))))
-            }
+            Stage::Textures if self.effect_places.is_empty() => Ok(self.finish()),
+            Stage::Textures => Ok(self.ask_effects()),
+            Stage::Effects => Ok(self.ask_effect_meshes()),
+            Stage::EffectMeshes => Ok(self.ask_effect_pictures()),
+            Stage::EffectPictures => Ok(self.finish()),
             Stage::Over => bail!("the map is read, or reading it failed"),
         }
     }
@@ -435,6 +471,88 @@ impl MapLoad {
         self.ask(Stage::Textures, files, jobs)
     }
 
+    /// The effect files the map places, each once, in the order they are
+    /// first placed: those whose paths are text (the library notes the
+    /// others).
+    fn effect_paths(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.effect_places
+            .iter()
+            .filter_map(|(path, _)| std::str::from_utf8(path).ok())
+            .filter(|path| seen.insert(*path))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Asks for the effect files the map places, but those the library has
+    /// read before.
+    fn ask_effects(&mut self) -> Step {
+        self.given.clear();
+        self.textures.clear();
+        let files = self
+            .effect_paths()
+            .into_iter()
+            .filter(|path| !self.library.has_effect(path.as_bytes()))
+            .collect();
+        self.ask(Stage::Effects, files, VecDeque::new())
+    }
+
+    /// Asks for the mesh effects the effect files name.
+    fn ask_effect_meshes(&mut self) -> Step {
+        let mut meshes = Vec::new();
+        for path in self.effect_paths() {
+            if let Some(Ok(Some(bytes))) = self.given.get(&path) {
+                meshes.extend(effect_files(&path, bytes).1);
+            }
+        }
+        meshes.sort();
+        meshes.dedup();
+        self.ask(Stage::EffectMeshes, meshes, VecDeque::new())
+    }
+
+    /// Asks for the pictures the effect files and their meshes name, but
+    /// those the library has; then reads each effect.
+    fn ask_effect_pictures(&mut self) -> Step {
+        let mut pictures = Vec::new();
+        for path in self.effect_paths() {
+            let Some(Ok(Some(bytes))) = self.given.get(&path) else {
+                continue;
+            };
+            let (named, meshes) = effect_files(&path, bytes);
+            pictures.extend(named);
+            for glb in meshes {
+                if let Some(Ok(Some(bytes))) = self.given.get(&glb) {
+                    pictures.extend(mesh_pictures(&glb, bytes));
+                }
+            }
+        }
+        pictures.retain(|picture| !self.library.has_picture(picture));
+        pictures.sort();
+        pictures.dedup();
+        let mut seen = HashSet::new();
+        let jobs = self
+            .effect_places
+            .iter()
+            .filter(|(path, _)| seen.insert(path.as_slice()))
+            .map(|(path, _)| Job::Effect(path.clone()))
+            .collect();
+        self.ask(Stage::EffectPictures, pictures, jobs)
+    }
+
+    /// Places the effects read, and hands over the map.
+    fn finish(&mut self) -> Step {
+        for (path, place) in mem::take(&mut self.effect_places) {
+            if let Some(effect) = self.library.get(&Given(&self.given), &path) {
+                self.map.effects.push((effect, place));
+            }
+        }
+        self.map.notes.append(&mut self.library.notes);
+        self.given.clear();
+        self.textures.clear();
+        self.stage = Stage::Over;
+        Step::Done(Box::new(mem::take(&mut self.map)))
+    }
+
     fn run(&mut self, job: Job) -> Result<()> {
         match job {
             Job::Area(x, y) => self.read_area(x, y),
@@ -457,6 +575,10 @@ impl MapLoad {
                 Ok(())
             }
             Job::Place => self.place(),
+            Job::Effect(path) => {
+                self.library.get(&Given(&self.given), &path);
+                Ok(())
+            }
         }
     }
 
@@ -745,7 +867,7 @@ impl MapLoad {
             match &object.thing {
                 Thing::Effect(path) => {
                     if self.parts.effects {
-                        self.map.effects.push((path.clone(), place));
+                        self.effect_places.push((path.clone(), place));
                     }
                 }
                 Thing::Model(path) => {
@@ -780,6 +902,20 @@ impl MapLoad {
             self.jobs.push_front(Job::Place);
         }
         Ok(())
+    }
+}
+
+/// The files given to a load, read as the asset folder's.
+struct Given<'a>(&'a HashMap<String, Result<Option<Vec<u8>>, String>>);
+
+impl ReadAsset for Given<'_> {
+    fn read_asset(&self, path: &str) -> Result<Cow<'_, [u8]>, String> {
+        match self.0.get(path) {
+            Some(Ok(Some(bytes))) => Ok(Cow::Borrowed(bytes)),
+            Some(Ok(None)) => Err(format!("{path}: no such file in the asset folder")),
+            Some(Err(why)) => Err(format!("{path}: {why}")),
+            None => Err(format!("{path} was not asked for")),
+        }
     }
 }
 

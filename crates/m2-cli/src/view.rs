@@ -163,6 +163,16 @@ pub(crate) enum Files<'a> {
     Assets(&'a AssetFolder),
 }
 
+/// Effects are read from an asset folder only.
+impl m2_scene::ReadAsset for Files<'_> {
+    fn read_asset(&self, path: &str) -> std::result::Result<std::borrow::Cow<'_, [u8]>, String> {
+        match self {
+            Files::Disk => Err("effects are read from an asset folder".to_owned()),
+            Files::Assets(folder) => folder.read_asset(path),
+        }
+    }
+}
+
 impl Files<'_> {
     pub(crate) fn read(&self, path: &str) -> Result<Vec<u8>> {
         match self {

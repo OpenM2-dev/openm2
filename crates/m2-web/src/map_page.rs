@@ -1,14 +1,16 @@
 //! `?map=NAME`: a map of the asset folder, read in steps
 //! (`m2_scene::MapLoad`) while the page stays responsive, its files fetched
-//! many at once, then drawn with the desktop map window's controls. Its
-//! effects and sounds are left out for now.
+//! many at once, then drawn with the desktop map window's controls, its
+//! effects playing near the point looked at. Its sounds are left out for
+//! now.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use anyhow::{Result, anyhow};
 use m2_render::terrain::TEXTURE_SPAN;
-use m2_render::{Camera, GpuArea, GpuPart, World};
+use m2_render::{Camera, EffectGeometry, GpuArea, GpuPart, GpuTexture, World};
+use m2_scene::effects::{EFFECT_REACH, EffectLibrary, PlacedEffects};
 use m2_scene::{GpuMap, LoadedMap, MapLoad, MapUpload, Step};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -33,7 +35,7 @@ pub(crate) async fn show(
     request: MapRequest,
 ) -> Result<()> {
     let started = now(&window);
-    let mut map = read(&window, &request).await?;
+    let (mut map, mut library) = read(&window, &request).await?;
     let seconds = (now(&window) - started) / 1000.0;
     for note in &map.notes {
         web_sys::console::warn_1(&JsValue::from_str(note));
@@ -42,19 +44,22 @@ pub(crate) async fn show(
     status(&format!("{}: starting the GPU…", request.name));
     let screen = Screen::open(window.clone(), canvas.clone()).await?;
     let started = now(&window);
-    let uploaded = upload(&window, &screen, &map, &request.name).await?;
+    let (uploaded, effect_textures) =
+        upload(&window, &screen, &map, &mut library, &request.name).await?;
     let upload_seconds = (now(&window) - started) / 1000.0;
     // From here on only the ground is read: where the camera walks.
     map.models = Vec::new();
     map.layers = Vec::new();
     map.sky = None;
+    let effects = PlacedEffects::new(&map.effects, 1.0);
     let camera = request.viewpoint.camera(&map, screen.aspect())?;
 
     let mut lines = vec![format!(
-        "{}: {} areas, {} objects, read in {seconds:.1} s, uploaded in {upload_seconds:.1} s, drawn with {}",
+        "{}: {} areas, {} objects, {} effects, read in {seconds:.1} s, uploaded in {upload_seconds:.1} s, drawn with {}",
         request.name,
         map.areas.len(),
         map.objects.len(),
+        effects.len(),
         screen.gpu.adapter_name()
     )];
     if !map.notes.is_empty() {
@@ -67,6 +72,9 @@ pub(crate) async fn show(
         screen,
         map,
         uploaded,
+        effects,
+        geometry: EffectGeometry::default(),
+        effect_textures,
         start: camera,
         camera,
         fog: request.fog,
@@ -81,8 +89,9 @@ pub(crate) async fn show(
 }
 
 /// Reads the map, fetching what each step asks for, and giving the browser
-/// its event loop back every [`BUDGET`] milliseconds of work.
-async fn read(window: &Window, request: &MapRequest) -> Result<LoadedMap> {
+/// its event loop back every [`BUDGET`] milliseconds of work; its effects
+/// into the library returned with it.
+async fn read(window: &Window, request: &MapRequest) -> Result<(LoadedMap, EffectLibrary)> {
     let mut load = MapLoad::new(&request.name, request.parts);
     let mut since = now(window);
     loop {
@@ -111,14 +120,20 @@ async fn read(window: &Window, request: &MapRequest) -> Result<LoadedMap> {
                     since = now(window);
                 }
             }
-            Step::Done(map) => return Ok(*map),
+            Step::Done(map) => return Ok((*map, load.into_library())),
         }
     }
 }
 
-/// Uploads the map a piece at a time, giving the browser its event loop
-/// back every [`BUDGET`] milliseconds of work.
-async fn upload(window: &Window, screen: &Screen, map: &LoadedMap, name: &str) -> Result<GpuMap> {
+/// Uploads the map a piece at a time, then its effects' textures, giving
+/// the browser its event loop back every [`BUDGET`] milliseconds of work.
+async fn upload(
+    window: &Window,
+    screen: &Screen,
+    map: &LoadedMap,
+    library: &mut EffectLibrary,
+    name: &str,
+) -> Result<(GpuMap, Vec<GpuTexture>)> {
     let mut upload = MapUpload::new(TEXTURE_SPAN);
     let mut since = now(window);
     while upload.step(&screen.gpu, &screen.renderer, map)? {
@@ -129,8 +144,17 @@ async fn upload(window: &Window, screen: &Screen, map: &LoadedMap, name: &str) -
             since = now(window);
         }
     }
+    let mut textures = Vec::new();
+    for texture in library.take_pending() {
+        textures.push(screen.renderer.upload_texture(&screen.gpu, &texture)?);
+        if now(window) - since > BUDGET {
+            status(&format!("{name}: uploading the effects' textures…"));
+            yield_now(window).await?;
+            since = now(window);
+        }
+    }
     screen.gpu.check("uploading the map")?;
-    upload.finish()
+    Ok((upload.finish()?, textures))
 }
 
 /// The movement keys held down.
@@ -148,6 +172,9 @@ struct MapView {
     screen: Screen,
     map: LoadedMap,
     uploaded: GpuMap,
+    effects: PlacedEffects,
+    geometry: EffectGeometry,
+    effect_textures: Vec<GpuTexture>,
     start: Camera,
     camera: Camera,
     fog: bool,
@@ -180,6 +207,18 @@ impl MapView {
         let Some((frame, view)) = screen.surface.frame(&screen.gpu)? else {
             return Ok(());
         };
+        let target = self.camera.target;
+        self.effects.advance(elapsed, target, EFFECT_REACH);
+        self.geometry.clear();
+        self.effects.draw(
+            &self.camera.view(),
+            target,
+            EFFECT_REACH,
+            &mut self.geometry,
+        );
+        let effects = screen
+            .renderer
+            .upload_effects(&screen.gpu, &self.geometry)?;
         let areas: Vec<&GpuArea> = self.uploaded.areas.iter().collect();
         let parts: Vec<&GpuPart> = self.uploaded.parts.iter().collect();
         screen.renderer.draw_world(
@@ -188,6 +227,8 @@ impl MapView {
             &view,
             &scene,
             &World {
+                effects: Some(&effects),
+                effect_textures: &self.effect_textures,
                 seconds: self.seconds,
                 ..self.uploaded.world(&areas, &parts)
             },

@@ -3,12 +3,19 @@
 
 use std::collections::HashMap;
 
+use m2_assets::actor_file::References;
+use m2_assets::effect_file::EffectFile;
 use m2_assets::folder::{FORMAT, to_toml};
 use m2_assets::map_file::{AreaFile, MapFile, ObjectFile, TextureFile};
 use m2_formats::RawStr;
-use m2_formats::gltf::{Glb, write_glb};
+use m2_formats::gltf::{Glb, MeshEffectGlb, write_glb, write_mesh_effect};
+use m2_formats::mde::{EffectMesh, Layout, MeshEffect, MeshFrame};
 use m2_formats::model::{Group, Mesh, Model, Texture, Vertices};
-use m2_scene::{LoadedMap, MapLoad, MapParts, Step};
+use m2_formats::script::effect::{
+    EffectData, Element, Emitter, MeshElement, ParticleElement, ParticleLook,
+};
+use m2_render::ElementParts;
+use m2_scene::{EffectLibrary, LoadedMap, MapLoad, MapParts, Step};
 
 /// A PNG of one colour, `side` pixels a side.
 fn png(side: u32) -> Vec<u8> {
@@ -55,6 +62,70 @@ fn tile(texture: &str) -> Vec<u8> {
     .unwrap()
 }
 
+/// References written as they are given.
+struct AsWritten;
+
+impl References for AsWritten {
+    fn refer(&mut self, game_path: &[u8]) -> String {
+        String::from_utf8_lossy(game_path).into_owned()
+    }
+
+    fn texture_name(&mut self, game_path: &[u8]) -> String {
+        self.refer(game_path)
+    }
+}
+
+/// A fire: sparks drawn with `spark.png`, and the flame mesh effect beside
+/// it.
+fn fire() -> Vec<u8> {
+    let sparks = ParticleElement {
+        emitter: Emitter {
+            max_emission_count: 1,
+            ..Emitter::default()
+        },
+        particle: ParticleLook {
+            textures: vec![RawStr::from("spark.png")],
+            ..ParticleLook::default()
+        },
+        ..ParticleElement::default()
+    };
+    let flame = MeshElement {
+        file: RawStr::from("flame.glb"),
+        ..MeshElement::default()
+    };
+    let data = EffectData {
+        elements: vec![Element::Particle(Box::new(sparks)), Element::Mesh(flame)],
+        ..EffectData::default()
+    };
+    to_toml(&EffectFile::from_effect(&data, None, &mut AsWritten), false)
+        .unwrap()
+        .into_bytes()
+}
+
+/// A mesh effect of one triangle, drawn with `flame.png`.
+fn flame() -> Vec<u8> {
+    let effect = MeshEffect {
+        layout: Layout::EffectData,
+        meshes: vec![EffectMesh {
+            name: RawStr::from("Plane01"),
+            texture: RawStr::default(),
+            frames: vec![MeshFrame {
+                visibility: 1.0,
+                positions: vec![[0.0; 3], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]],
+                indices: vec![0, 1, 2],
+                uvs: vec![[0.0; 2]; 3],
+                uv_indices: vec![0, 1, 2],
+            }],
+        }],
+    };
+    write_mesh_effect(&MeshEffectGlb {
+        generator: "test",
+        effect: &effect,
+        textures: &[Some(RawStr::from("flame.png"))],
+    })
+    .unwrap()
+}
+
 fn object(at: [f64; 3]) -> ObjectFile {
     ObjectFile {
         at,
@@ -64,8 +135,8 @@ fn object(at: [f64; 3]) -> ObjectFile {
 
 /// An asset folder in memory: map `m`, 2 × 1 areas of which only the west
 /// one is there, a terrain texture, and on it two tiles sharing a
-/// texture (one placed twice), a tile whose file is missing, a tree and an
-/// effect.
+/// texture (one placed twice), a tile whose file is missing, a tree, a
+/// fire placed twice and an effect whose file is missing.
 fn folder() -> HashMap<String, Vec<u8>> {
     let map = MapFile {
         format: FORMAT,
@@ -106,6 +177,14 @@ fn folder() -> HashMap<String, Vec<u8>> {
                 effect: Some("/fire.effect.toml".to_owned()),
                 ..object([60.0, -10.0, 0.0])
             },
+            ObjectFile {
+                effect: Some("/smoke.effect.toml".to_owned()),
+                ..object([70.0, -10.0, 0.0])
+            },
+            ObjectFile {
+                effect: Some("/fire.effect.toml".to_owned()),
+                ..object([80.0, -10.0, 0.0])
+            },
         ],
         ..AreaFile::default()
     };
@@ -133,15 +212,29 @@ fn folder() -> HashMap<String, Vec<u8>> {
         ("houses/a.glb".to_owned(), tile("wall.png")),
         ("houses/b.glb".to_owned(), tile("wall.png")),
         ("houses/wall.png".to_owned(), png(4)),
+        ("fire.effect.toml".to_owned(), fire()),
+        ("flame.glb".to_owned(), flame()),
+        ("spark.png".to_owned(), png(2)),
+        ("flame.png".to_owned(), png(2)),
     ])
 }
 
 /// Reads map `m` of `files`, each step's files given at once; the files
 /// each step asked for, in order, and the map.
 fn load(files: &HashMap<String, Vec<u8>>, parts: MapParts) -> (Vec<Vec<String>>, LoadedMap) {
-    let mut load = MapLoad::new("m", parts);
+    let (asked, map, _) = load_into(files, parts, EffectLibrary::default());
+    (asked, map)
+}
+
+/// As [`load`], its effects read into `library`, which it gives back.
+fn load_into(
+    files: &HashMap<String, Vec<u8>>,
+    parts: MapParts,
+    library: EffectLibrary,
+) -> (Vec<Vec<String>>, LoadedMap, EffectLibrary) {
+    let mut load = MapLoad::new("m", parts).with_library(library);
     let mut asked = Vec::new();
-    loop {
+    let map = loop {
         match load.step().unwrap() {
             Step::Read(paths) => {
                 for path in &paths {
@@ -150,9 +243,10 @@ fn load(files: &HashMap<String, Vec<u8>>, parts: MapParts) -> (Vec<Vec<String>>,
                 asked.push(paths);
             }
             Step::Busy => {}
-            Step::Done(map) => return (asked, *map),
+            Step::Done(map) => break *map,
         }
-    }
+    };
+    (asked, map, load.into_library())
 }
 
 #[test]
@@ -178,7 +272,12 @@ fn each_step_asks_for_the_files_the_last_named() {
     );
     // Their texture once, though two models use it.
     assert_eq!(asked[4], ["houses/wall.png"]);
-    assert_eq!(asked.len(), 5);
+    // The effect files, each once; the meshes they name; then the
+    // pictures both name.
+    assert_eq!(asked[5], ["fire.effect.toml", "smoke.effect.toml"]);
+    assert_eq!(asked[6], ["flame.glb"]);
+    assert_eq!(asked[7], ["flame.png", "spark.png"]);
+    assert_eq!(asked.len(), 8);
 }
 
 #[test]
@@ -195,18 +294,63 @@ fn the_map_has_what_its_files_say() {
     // Three tiles and the tree: the missing tile is left out with a note.
     assert_eq!(map.objects.len(), 4);
     assert_eq!(map.objects[0].0, map.objects[1].0);
+    // The missing effect too.
     assert_eq!(
         map.notes,
-        ["houses/gone.glb: houses/gone.glb: no such file in the asset folder"]
+        [
+            "houses/gone.glb: houses/gone.glb: no such file in the asset folder",
+            "smoke.effect.toml: smoke.effect.toml: no such file in the asset folder",
+        ]
     );
     // Each placed tile's floor, 10 cm up.
     assert_eq!(map.floored, 3);
     assert_eq!(map.floors.len(), 3);
     assert_eq!(map.ground_at(1_150.0, -950.0), Some(10.0));
     assert_eq!(map.height_at(1_150.0, -950.0), Some(0.0));
-    // The effect, by its file, for the caller to read.
-    assert_eq!(map.effects.len(), 1);
-    assert_eq!(map.effects[0].0, b"fire.effect.toml");
+    // The fire where it is placed, twice, read once with its pictures.
+    assert_eq!(map.effects.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(&map.effects[0].0, &map.effects[1].0));
+    assert_eq!(map.effects[0].1.w_axis.x, 6_000.0);
+    let parts = &map.effects[0].0.parts;
+    assert_eq!(
+        parts[0],
+        ElementParts::Particle {
+            textures: vec![Some(0)]
+        }
+    );
+    assert!(
+        matches!(&parts[1], ElementParts::Mesh { file: Some(_), textures } if textures == &[Some(1)]),
+        "{parts:?}"
+    );
+}
+
+#[test]
+fn effects_read_before_are_not_asked_for_again() {
+    let files = folder();
+    let (_, _, mut library) = load_into(&files, MapParts::default(), EffectLibrary::default());
+    assert_eq!(library.take_pending().len(), 2);
+    let (asked, map, mut library) = load_into(&files, MapParts::default(), library);
+    assert_eq!(asked.len(), 5);
+    assert_eq!(map.effects.len(), 2);
+    // Nothing new to upload; the missing effect isn't noted again.
+    assert!(library.take_pending().is_empty());
+    assert!(
+        map.notes.iter().all(|n| !n.contains("smoke")),
+        "{:?}",
+        map.notes
+    );
+}
+
+#[test]
+fn without_effects_their_files_are_not_asked_for() {
+    let parts = MapParts {
+        effects: false,
+        ..MapParts::default()
+    };
+    let (asked, map) = load(&folder(), parts);
+    assert_eq!(asked.len(), 5);
+    assert!(map.effects.is_empty());
+    assert_eq!(map.objects.len(), 4);
 }
 
 #[test]

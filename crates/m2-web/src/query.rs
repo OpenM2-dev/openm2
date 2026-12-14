@@ -21,8 +21,7 @@ pub struct MapRequest {
     /// A folder of the asset folder holding its `map.toml`, or a map
     /// file's path.
     pub name: String,
-    /// What of it to read: never its effects, which the page doesn't play
-    /// yet.
+    /// What of it to read.
     pub parts: MapParts,
     /// Where the camera starts.
     pub viewpoint: Viewpoint,
@@ -35,7 +34,8 @@ pub struct MapRequest {
 ///
 /// A map takes `at=X,Y` (metres east and south of its top left corner),
 /// `above`, `distance` and `radius` (metres), `yaw` and `pitch` (degrees),
-/// `objects=0` for the ground alone and `fog=1`.
+/// `objects=0` for the ground alone, `effects=0` for no effects and
+/// `fog=1`.
 pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>, String> {
     if let Some(model) = param("model") {
         let path = model_path(&model).map_err(|why| format!("?model={why}"))?;
@@ -67,7 +67,7 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
         focus: at.map(|(x, y)| (to_cm(x), to_cm(y))),
         radius: number("radius")?.map(to_cm),
         objects: param("objects").is_none_or(|v| v != "0"),
-        effects: false,
+        effects: param("effects").is_none_or(|v| v != "0"),
     };
     Ok(Some(Request::Map(MapRequest {
         name,

@@ -1,10 +1,12 @@
 //! A map read ([`LoadedMap`]): what it draws, where one stands on it, and
 //! where a ray meets it.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 use m2_assets::map_file::MAP_FILE;
 use m2_formats::script::environment::Environment;
-use m2_render::{AreaMesh, Bounds, Sky, TerrainLayer};
+use m2_render::{AreaMesh, Bounds, EffectModel, Sky, TerrainLayer};
 
 use crate::floors::Floors;
 use crate::model::LoadedModel;
@@ -19,7 +21,7 @@ pub struct MapParts {
     pub radius: Option<f32>,
     /// Buildings, trees, effects and sound spots.
     pub objects: bool,
-    /// The effects, with the objects.
+    /// The effects, with the objects, read with their meshes and pictures.
     pub effects: bool,
 }
 
@@ -59,9 +61,9 @@ pub struct LoadedMap {
     pub models: Vec<LoadedModel>,
     /// (model, transform) per placed object.
     pub objects: Vec<(usize, Mat4)>,
-    /// (effect file's path, transform) per placed effect: the caller reads
-    /// the files, which name more files of their own.
-    pub effects: Vec<(Vec<u8>, Mat4)>,
+    /// (effect, transform) per placed effect that could be read; their
+    /// textures are numbered by the load's [`crate::EffectLibrary`].
+    pub effects: Vec<(Arc<EffectModel>, Mat4)>,
     /// The sound spots.
     pub sounds: Vec<MapSound>,
     /// The floors of the buildings and dungeon blocks.

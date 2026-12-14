@@ -18,8 +18,8 @@ use m2_render::effect::EffectVertex;
 use m2_render::{EffectGeometry, EffectInstance, EffectModel, Pose, View};
 
 use crate::actors::{Motion, Timed};
-use crate::effects::{EffectLibrary, PlacedEffects};
 use crate::view::Files;
+use m2_scene::effects::{EffectLibrary, PlacedEffects};
 
 /// An effect playing somewhere.
 struct Playing {
