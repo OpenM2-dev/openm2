@@ -1,7 +1,9 @@
 //! openm2's own server: the edges around `m2-server-core`.
 //!
-//! - [`start`]: binds the auth and game listeners and runs the server on the
-//!   current tokio runtime ([`runtime`] makes one); tests start it on port 0.
+//! - [`start`]: binds the auth and game listeners, and a WebSocket one for
+//!   browsers when [`ServerConfig::websocket`] asks, and runs the server on
+//!   the current tokio runtime ([`runtime`] makes one); tests start it on
+//!   port 0.
 //! - [`store`]: storage in memory or Postgres; no passwords.
 //! - [`content`]: the world's content folder, read from disk.
 //! - [`tls`]: the certificate both listeners prove themselves with (TLS
@@ -23,4 +25,7 @@ pub mod store;
 pub mod telemetry;
 pub mod tls;
 
-pub use runner::{Running, ServerConfig, StartError, runtime, start};
+pub use runner::{
+    Running, ServerConfig, StartError, WebSocketConfig, WebSocketError, WebSocketTls, runtime,
+    start,
+};

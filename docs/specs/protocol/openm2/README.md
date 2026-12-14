@@ -2,7 +2,7 @@
 
 openm2's own protocol, between its client and its server. The client and the server speak only this.
 
-Every connection runs under TLS 1.3 ("TLS" below).
+Every connection runs under TLS 1.3 ("TLS" below). A client in a browser connects through a WebSocket instead ("WebSocket" below), with the same messages and frames.
 
 - [`messages.md`](messages.md): the message tables and layouts, **generated** from `crates/m2-protocol/packets/openm2.toml` by `just gen`. Don't edit it by hand.
 - Behaviour (when each message is sent and what the other side does):
@@ -52,15 +52,32 @@ Every connection runs under TLS 1.3 from its first byte (rustls with aws-lc-rs);
   - the client keeps them in memory for the session, so the game connection resumes the auth connection's TLS session: the server's certificate is not sent again.
 - **Records:** the server writes everything queued for a connection at once, so a burst of messages takes one record (up to 16 KiB of messages). The client writes a record per message. A record adds 22 bytes.
 
+## WebSocket
+A page can't open a TCP connection, offer an ALPN name or pin a key. So a client in a browser reaches the same two servers through a WebSocket (RFC 6455), on a port of its own when the server has one (`docs/server.md`, "WebSocket"). Only what carries the frames changes (`m2_protocol::websocket`):
+- **TLS is the browser's** (`wss://`):
+  - the server's certificate must come from an authority the browser trusts, for the name the page connects to; there is no pin;
+  - TLS 1.3 only, ALPN `http/1.1`;
+  - without TLS (`ws://`) only on a loopback address, for a page on the same machine.
+- **The path names the server:** `/auth` or `/game`, with no query. Another path is refused (404).
+- **The subprotocol `openm2.1` is the major version,** as the ALPN name is under TLS (a subprotocol's name may not hold `/`). The client offers it in `Sec-WebSocket-Protocol`, and the server names it in its answer. A client that doesn't offer it is refused (400).
+- **The page:** the upgrade's `Origin` must be one the server's operator lists, exactly as browsers send it. One missing or not listed is refused (403).
+- **The upgrade comes first,** within the 10 s a TLS handshake has, and the client sends Hello after it.
+- **Binary messages carry the frames:**
+  - the bytes are those a TCP connection carries, cut anywhere, and the reader joins them;
+  - the server sends everything queued for a connection in one message of at most 64 KiB (`MAX_MESSAGE`);
+  - a text message, or a message over 64 KiB, closes the connection;
+  - WebSocket pings are answered, but every WebSocket message counts against the server's limit a second (`server/session.md`, "Connections").
+- **No device keys:** a page can't read the TLS channel binding a device's key signs ("Logins"). So a KeyLogin on a WebSocket is refused (LoginRefused 8), and players in a browser sign in with a provider.
+
 ## Versions
-- **The major version** is the TLS ALPN name, `openm2/1` ("TLS"): a client of another major version cannot finish the TLS handshake with the server.
+- **The major version** is the TLS ALPN name, `openm2/1` ("TLS"), or on a WebSocket the subprotocol `openm2.1` ("WebSocket"): a client of another major version cannot finish the TLS handshake, or the upgrade, with the server.
 - **`Hello`** is the client's first message on each connection: the minor version it speaks (`PROTOCOL`), and its build for the logs.
 - **The minor version** is 4, the only one the server speaks. Client id 3 and server id 5 are reserved: no message uses them, so an older peer's message is never read as another.
 - **The server answers** `Welcome` (its own minor version and build) or `Refused` (`session.md`, "Versions"). After `Refused` it closes the connection.
 - **`Hello` (client 1), `Welcome` (server 1) and `Refused` (server 2) keep their ids and layouts in every version,** so any two versions can tell each other they do not match.
 
 ## Logins
-- **Two connections:** on the auth server a provider's sign-in takes `StartSignIn`, `SignInOptions` and `ProviderLogin`, and is answered with `SignedIn`, the account's name and a 32-byte ticket (`session.md`, "Signing in with a provider"); a device's key takes `KeyLogin` instead of `ProviderLogin`, its signature bound to the connection's TLS channel binding (`session.md`, "Signing in with a device key"); `TicketLogin` presents the ticket on the game server (`session.md`, "Logins"). There is no password login.
+- **Two connections:** on the auth server a provider's sign-in takes `StartSignIn`, `SignInOptions` and `ProviderLogin`, and is answered with `SignedIn`, the account's name and a 32-byte ticket (`session.md`, "Signing in with a provider"); a device's key takes `KeyLogin` instead of `ProviderLogin`, its signature bound to the connection's TLS channel binding (`session.md`, "Signing in with a device key"; not on a WebSocket); `TicketLogin` presents the ticket on the game server (`session.md`, "Logins"). There is no password login.
 - **Secrets:** tickets, providers' codes and PKCE verifiers are marked `secret`. `Debug` prints `<redacted>`, and `redacted()` empties them before a message is written to a capture, so not even their length shows.
 
 ## Size

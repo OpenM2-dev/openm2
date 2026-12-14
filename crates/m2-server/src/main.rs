@@ -10,7 +10,7 @@ use m2_server::content::{LoadError, listing, load_dir, summary};
 use m2_server::oidc::{self, Providers};
 use m2_server::store::{FileStore, OpenError, PgStore, Store, WorldLock};
 use m2_server::tls::{CERT_FILE, Identity, KEY_FILE};
-use m2_server::{ServerConfig, runtime, start, telemetry};
+use m2_server::{ServerConfig, WebSocketConfig, WebSocketTls, runtime, start, telemetry};
 use secrecy::SecretString;
 use sqlx::postgres::PgSslMode;
 
@@ -33,7 +33,7 @@ enum Command {
     /// providers of --providers, or their devices' keys (--key-sign-in).
     /// Storage is Postgres (OPENM2_DATABASE_URL), migrated at start, unless
     /// --memory or --save.
-    Serve(ServeArgs),
+    Serve(Box<ServeArgs>),
     /// Apply the database's migrations (OPENM2_DATABASE_URL) and exit.
     Migrate,
     /// Work with a content folder.
@@ -154,6 +154,90 @@ struct ServeArgs {
     game_masters: String,
     #[command(flatten)]
     tls: TlsArgs,
+    #[command(flatten)]
+    websocket: WebSocketArgs,
+}
+
+/// The WebSocket listener, for clients in a browser (docs/server.md,
+/// "WebSocket").
+#[derive(clap::Args)]
+struct WebSocketArgs {
+    /// The port of a WebSocket listener, for clients in a browser
+    /// (docs/server.md, "WebSocket"); none unless set. Needs
+    /// --websocket-origins.
+    #[arg(long, env = "OPENM2_WEBSOCKET_PORT", value_name = "PORT")]
+    websocket_port: Option<u16>,
+    /// The pages that may connect to the WebSocket listener, by their origin
+    /// as browsers send it (`https://play.example.org`), separated by commas.
+    #[arg(
+        long,
+        env = "OPENM2_WEBSOCKET_ORIGINS",
+        value_name = "ORIGINS",
+        value_delimiter = ','
+    )]
+    websocket_origins: Vec<String>,
+    /// The WebSocket listener's own certificate chain (PEM), from an
+    /// authority, while the two ports keep the server's; with
+    /// --websocket-key. Without it the listener uses the server's.
+    #[arg(long, env = "OPENM2_WEBSOCKET_CERT", value_name = "FILE")]
+    websocket_cert: Option<PathBuf>,
+    /// That certificate's private key (PEM); with --websocket-cert.
+    #[arg(long, env = "OPENM2_WEBSOCKET_KEY", value_name = "FILE")]
+    websocket_key: Option<PathBuf>,
+    /// No TLS on the WebSocket listener, for a page on the same machine:
+    /// only with --listen on a loopback address.
+    #[arg(
+        long,
+        env = "OPENM2_WEBSOCKET_PLAIN",
+        value_parser = clap::builder::BoolishValueParser::new(),
+        num_args = 0..=1,
+        default_missing_value = "true",
+        default_value = "false"
+    )]
+    websocket_plain: bool,
+}
+
+impl WebSocketArgs {
+    /// The WebSocket listener, when --websocket-port asks for one.
+    fn config(&self) -> Result<Option<WebSocketConfig>> {
+        let empty = |path: &Option<PathBuf>| path.clone().filter(|p| !p.as_os_str().is_empty());
+        let (cert, key) = (empty(&self.websocket_cert), empty(&self.websocket_key));
+        let origins: Vec<String> = self
+            .websocket_origins
+            .iter()
+            .filter(|origin| !origin.is_empty())
+            .cloned()
+            .collect();
+        let Some(port) = self.websocket_port else {
+            if !origins.is_empty() || cert.is_some() || key.is_some() || self.websocket_plain {
+                bail!(
+                    "the WebSocket listener's settings need --websocket-port (OPENM2_WEBSOCKET_PORT)"
+                );
+            }
+            return Ok(None);
+        };
+        if origins.is_empty() {
+            bail!(
+                "--websocket-port needs --websocket-origins (OPENM2_WEBSOCKET_ORIGINS): the pages that may connect"
+            );
+        }
+        let tls = match (cert, key, self.websocket_plain) {
+            (Some(_), _, true) | (_, Some(_), true) => {
+                bail!("--websocket-plain or --websocket-cert, not both")
+            }
+            (Some(cert), Some(key), false) => {
+                let identity = Identity::from_pem_files(&cert, &key)?;
+                tracing::info!(target: "m2_server", "the WebSocket's TLS certificate from {}", cert.display());
+                WebSocketTls::Own(identity)
+            }
+            (Some(_), None, false) | (None, Some(_), false) => {
+                bail!("set both --websocket-cert and --websocket-key")
+            }
+            (None, None, true) => WebSocketTls::Plain,
+            (None, None, false) => WebSocketTls::Server,
+        };
+        Ok(Some(WebSocketConfig { port, origins, tls }))
+    }
 }
 
 fn main() -> ExitCode {
@@ -185,7 +269,7 @@ fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Serve(args) => serve(args).await,
+        Command::Serve(args) => serve(*args).await,
         Command::Migrate => {
             let store = postgres().await?;
             store.close().await;
@@ -259,6 +343,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
         );
     }
     let configs = providers_file.map(oidc::load).transpose()?;
+    let websocket = args.websocket.config()?;
     let mut game_masters = m2_server::store::game_masters(&args.game_masters)
         .map_err(|error| anyhow::anyhow!("--game-masters (OPENM2_GAME_MASTERS): {error}"))?;
     // An empty OPENM2_OWNER_KEY counts as unset.
@@ -340,6 +425,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
             key_sign_in: args.key_sign_in,
             ..m2_server_core::Config::default()
         },
+        websocket,
         ..ServerConfig::default()
     };
     let running = start(config, store).await.context("starting the server")?;

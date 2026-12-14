@@ -72,7 +72,7 @@ Game file commands read the user's keys from `--keys <file>` or `OPENM2_KEYS` (`
 ## Folder map
 ```
 crates/
-  m2-protocol/   openm2's protocol: messages, encoding/decoding, frames, the version, the ALPN name and server key pins. No I/O.
+  m2-protocol/   openm2's protocol: messages, encoding/decoding, frames, the version, the ALPN name and server key pins, a browser's WebSocket subprotocol and paths. No I/O.
     packets/       openm2.toml: the message declarations (source of truth)
     src/profile/   the protocol's module; generated.rs is written by `just gen`
   m2-core/       deterministic client state machine: messages/commands in, effects out.
@@ -89,7 +89,7 @@ crates/
     tests/         end-to-end tests against a scripted server (tests/support/) and synthetic clients; own_server.rs runs the bot on m2-server
   m2-content/    openm2's own game content format: maps, monsters, items, skills, races, levels, drops, starting items, shops, packs and spawns as TOML files, walk masks as PNG; parsing, rules and writing; skills' formulas; straight walks and paths across walk masks. No I/O
   m2-server-core/ openm2's own server as a deterministic state machine: connections' messages, the time and storage answers in; messages, storage requests and events out; the world's monsters and NPCs, fights, deaths and levels, items and the ground, shops, skills, whispers and friends. No I/O, no clock
-  m2-server/     the server's edges: tokio listeners, TLS 1.3 (its certificate, the handshakes) and connection tasks, OpenID Connect providers (discovery, the code exchange, ID tokens' checks), storage (Postgres, or memory for tests; no passwords), OpenTelemetry, the content folder from disk, the `openm2-server` binary
+  m2-server/     the server's edges: tokio listeners (and a WebSocket one for browsers), TLS 1.3 (its certificate, the handshakes) and connection tasks, OpenID Connect providers (discovery, the code exchange, ID tokens' checks), storage (Postgres, or memory for tests; no passwords), OpenTelemetry, the content folder from disk, the `openm2-server` binary
     src/store/migrations/  the database's migrations, numbered SQL files (never changed once released)
   m2-update/     updates without I/O: a channel's manifests, their Ed25519 signatures, paths that can't leave the install folder, the checks, the plan of what to reuse and the requests that fetch the rest; bundles of small files
   m2-launcher/   `openm2-launcher`: a channel's signed manifest, files and bundles over HTTPS, 8 requests at once, the install folder's versions (app/, previous/, staging/) and their swap, the launcher's own update, the player's client folder and keys, the client's import into `imported/`, then `openm2 play`; local saves (`saves.rs`, `host.rs`: `openm2-server` run on one, the world imported into `content/`); its window (`src/window/`, `ui/`: the layout and the flat-colour skin)

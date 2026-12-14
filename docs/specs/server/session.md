@@ -13,13 +13,18 @@ Each rule says where it comes from:
 - **TLS first** (openm2; [`../protocol/openm2/README.md`](../protocol/openm2/README.md), "TLS"): every connection starts with a TLS 1.3 handshake with ALPN `openm2/1`, on the server's certificate (`docs/server.md`, "TLS"). The core hears of a connection only once its handshake is done:
   - a handshake that fails, ends without `openm2/1` or takes more than 10 s closes the connection (logged at debug);
   - at most 256 handshakes are under way at once, and 16 from one address; past them a new connection is closed at once, so connections that never finish their handshakes cannot hold the server.
-- Every connection that finished its handshake gets a number; the core handles one input at a time.
+- **A WebSocket listener** (openm2), when the operator sets one (`docs/server.md`, "WebSocket"; [`../protocol/openm2/README.md`](../protocol/openm2/README.md), "WebSocket"): one more port for clients in a browser, reaching either server by its path.
+  - Its TLS handshake (none on a loopback address) and its WebSocket upgrade come first, within the same 10 s and among the same 256 and 16 handshakes as above.
+  - An upgrade to another path, from a page the operator doesn't list, or without the subprotocol `openm2.1` is refused with 404, 403 or 400 (logged at debug).
+  - From there a connection is the same as on the two ports, with the same limits below. Every WebSocket message counts against the 100 a second too, pings included, and a text message or one over 64 KiB closes it.
+  - It has no TLS channel binding, so a device's key cannot sign in on it ("Signing in with a device key").
+- Every connection that finished its handshake (and its upgrade) gets a number; the core handles one input at a time.
 - **Limits** (openm2; QCX has none):
   - at most 1,000 connections, and 16 from one address; past them a connection gets Refused (2 full, 3 too many from the address) and is closed;
   - a client that sends more than 100 messages in a second, a frame over 8,192 bytes, or a message that does not decode, is closed; a message of an id the server does not know is skipped ([`../protocol/openm2/README.md`](../protocol/openm2/README.md), "Frames");
   - a client that does not read what it is sent (2,048 messages queued) is closed;
   - a connection silent for 60 s is closed (the game server's pings keep a live client talking, and the auth server's while a player signs in with a provider).
-- What is queued for a connection goes out in one write: one TLS record.
+- What is queued for a connection goes out in one write: one TLS record, or on a WebSocket one binary message of at most 64 KiB.
 
 ## Hello
 On every connection ([`../protocol/openm2/session.md`](../protocol/openm2/session.md), "Versions"; openm2):
@@ -52,7 +57,7 @@ There are no passwords (openm2; [`../protocol/openm2/session.md`](../protocol/op
 ### Signing in with a device key (auth server)
 openm2's own design ([`../protocol/openm2/session.md`](../protocol/openm2/session.md), "Signing in with a device key"), off unless the operator turns it on (`--key-sign-in`, `OPENM2_KEY_SIGN_IN`; [`../../server.md`](../../server.md), "Sign-in with a device key").
 - **KeyLogin**, after Hello and before a login only, as ProviderLogin. The nonce is used up, whatever follows. Refused at once (LoginRefused **8**, the connection closed, a failure of the address) when the server does not take keys or no nonce was given out; after 5 failures in a minute from the address, **4** unchecked.
-- **The edge checks it** (`m2_server::key_sign_in`): the TLS exporter of the connection the KeyLogin came on (RFC 9266's `tls-exporter`, 32 bytes, taken once its handshake is done) and the nonce make the signed bytes; the signature must be the key's over them (Ed25519, aws-lc-rs). A connection without the binding, a signature of another connection or nonce, a key that is not one: refused.
+- **The edge checks it** (`m2_server::key_sign_in`): the TLS exporter of the connection the KeyLogin came on (RFC 9266's `tls-exporter`, 32 bytes, taken once its handshake is done) and the nonce make the signed bytes; the signature must be the key's over them (Ed25519, aws-lc-rs). A connection without the binding (a WebSocket's, whose client cannot read it), a signature of another connection or nonce, a key that is not one: refused.
 - **Answers:**
   - SignedIn {the account's name, a ticket}, as for a provider: storage finds the account by the issuer `openm2:key` and the key, written `ed25519:` and 64 hex digits, as the subject, or makes it ([`storage.md`](storage.md), "Accounts"). Its name is `key:` and 13 characters. KeyLogin names no account: a key reaches its own and nobody else's.
   - LoginRefused **8**: the signature did not verify (a failure of the address), or could not be checked (not one).

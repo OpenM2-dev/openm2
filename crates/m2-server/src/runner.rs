@@ -1,15 +1,21 @@
-//! The server running: two listeners, a TLS handshake, then a reader and a
+//! The server running: two listeners and, for clients in a browser, a
+//! WebSocket one ([`websocket`]); a TLS handshake, then a reader and a
 //! writer task per connection, and one task that owns the core.
 //!
 //! A connection reaches the core once its TLS handshake is done (TLS 1.3,
-//! ALPN `openm2/1`, at most 10 s, a limited number under way at once). Every
-//! input goes through one channel to the core task, which steps [`Server`]
-//! and carries out its effects: messages are framed and queued on the
+//! ALPN `openm2/1`, at most 10 s, a limited number under way at once), or
+//! on the WebSocket listener its WebSocket's upgrade as well. Every input
+//! goes through one channel to the core task, which steps [`Server`] and
+//! carries out its effects: messages are framed and queued on the
 //! connection's writer, which sends everything queued in one write (one TLS
-//! record); store requests and providers' sign-ins run as their own tasks
-//! and come back as inputs. The core task also ticks every 100 ms.
+//! record, or one WebSocket message); store requests and providers'
+//! sign-ins run as their own tasks and come back as inputs. The core task
+//! also ticks every 100 ms.
+
+mod websocket;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,7 +46,9 @@ use crate::store::Store;
 use crate::telemetry::Metrics;
 use crate::tls::{Identity, TlsError};
 
-/// A client's connection once its TLS handshake is done.
+pub use websocket::{WebSocketConfig, WebSocketError, WebSocketTls};
+
+/// A client's openm2 connection once its TLS handshake is done.
 type Stream = TlsStream<TcpStream>;
 
 /// Inputs waiting for the core task.
@@ -86,6 +94,9 @@ pub struct ServerConfig {
     pub core: m2_server_core::Config,
     /// What the world holds; empty by default.
     pub content: std::sync::Arc<m2_content::Content>,
+    /// A WebSocket listener for clients in a browser, on the same address;
+    /// none by default.
+    pub websocket: Option<WebSocketConfig>,
 }
 
 impl Default for ServerConfig {
@@ -99,6 +110,7 @@ impl Default for ServerConfig {
             providers: Providers::none(),
             core: m2_server_core::Config::default(),
             content: std::sync::Arc::default(),
+            websocket: None,
         }
     }
 }
@@ -119,6 +131,7 @@ pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 pub struct Running {
     auth_port: u16,
     game_port: u16,
+    websocket_port: Option<u16>,
     server_key: KeyPin,
     stop: Option<oneshot::Sender<()>>,
     done: Option<oneshot::Receiver<()>>,
@@ -133,6 +146,11 @@ impl Running {
     /// The port the game server listens on.
     pub fn game_port(&self) -> u16 {
         self.game_port
+    }
+
+    /// The port the WebSocket listener listens on, when there is one.
+    pub fn websocket_port(&self) -> Option<u16> {
+        self.websocket_port
     }
 
     /// The pin of the server's key, which clients pass to `--server-key`.
@@ -169,9 +187,12 @@ pub enum StartError {
     /// No certificate.
     #[error(transparent)]
     Tls(#[from] TlsError),
+    /// The WebSocket listener's settings do not hold.
+    #[error("the WebSocket listener: {0}")]
+    WebSocket(#[from] WebSocketError),
 }
 
-/// Binds both listeners and starts the server on the current tokio runtime.
+/// Binds the listeners and starts the server on the current tokio runtime.
 pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartError> {
     let identity = match config.tls.clone() {
         Some(identity) => identity,
@@ -181,10 +202,32 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
             identity
         }
     };
+    let upgrade = config
+        .websocket
+        .as_ref()
+        .map(|websocket| websocket::Upgrade::new(websocket, config.listen, &identity))
+        .transpose()?;
     let auth = TcpListener::bind(SocketAddr::new(config.listen, config.auth_port)).await?;
     let game = TcpListener::bind(SocketAddr::new(config.listen, config.game_port)).await?;
     let auth_port = auth.local_addr()?.port();
     let game_port = game.local_addr()?.port();
+    let mut doors = vec![
+        (auth, Door::Openm2(Listener::Auth)),
+        (game, Door::Openm2(Listener::Game)),
+    ];
+    let mut websocket_port = None;
+    if let (Some(upgrade), Some(websocket)) = (upgrade, &config.websocket) {
+        let listener = TcpListener::bind(SocketAddr::new(config.listen, websocket.port)).await?;
+        let port = listener.local_addr()?.port();
+        tracing::info!(
+            target: "m2_server",
+            "WebSocket on {port} for pages from {}, {}",
+            websocket.origins.join(", "),
+            upgrade.describe()
+        );
+        websocket_port = Some(port);
+        doors.push((listener, Door::WebSocket(Arc::new(upgrade))));
+    }
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(|e| std::io::Error::other(e.to_string()))?;
     let mut core = config.core.clone();
@@ -209,7 +252,7 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
             Server::with_content(core, content, seed).started_at(epoch),
             store,
             config.providers,
-            [(auth, Listener::Auth), (game, Listener::Game)],
+            doors,
             edge,
             stop_rx,
         )
@@ -225,10 +268,28 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
     Ok(Running {
         auth_port,
         game_port,
+        websocket_port,
         server_key: identity.pin(),
         stop: Some(stop),
         done: Some(done),
     })
+}
+
+/// What a listener's connections speak.
+enum Door {
+    /// openm2 under TLS, to the auth or the game server.
+    Openm2(Listener),
+    /// A WebSocket, to either; its path says which.
+    WebSocket(Arc<websocket::Upgrade>),
+}
+
+impl fmt::Display for Door {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Door::Openm2(listener) => fmt::Display::fmt(listener, f),
+            Door::WebSocket(_) => f.write_str("websocket"),
+        }
+    }
 }
 
 /// What the listeners share: the TLS configuration, the handshakes under
@@ -242,7 +303,8 @@ struct Edge {
     metrics: Metrics,
 }
 
-/// TLS handshakes under way, in all and by address.
+/// TLS handshakes (and WebSocket upgrades) under way, in all and by
+/// address.
 #[derive(Default)]
 struct Handshakes(Mutex<(usize, BTreeMap<IpAddr, usize>)>);
 
@@ -296,15 +358,24 @@ enum Message {
         conn: ConnId,
         listener: Listener,
         peer: IpAddr,
-        stream: Box<Stream>,
+        link: Link,
         /// The connection's TLS channel binding (RFC 9266), which a
-        /// device's key signs.
+        /// device's key signs; none on a WebSocket, whose client cannot
+        /// see it.
         binding: Option<[u8; BINDING_LEN]>,
     },
     Received(ConnId, ClientMessage),
     Closed(ConnId, String),
     Stored(RequestId, StoreAnswer),
     SignInChecked(RequestId, Result<m2_server_core::Identity, SignInRefusal>),
+}
+
+/// A connection ready for the core.
+enum Link {
+    /// openm2 under TLS.
+    Tls(Box<Stream>),
+    /// A WebSocket.
+    WebSocket(Box<websocket::Socket>),
 }
 
 /// The edge's side of one connection.
@@ -331,14 +402,14 @@ async fn serve(
     server: Server,
     store: Store,
     providers: Providers,
-    listeners: [(TcpListener, Listener); 2],
+    doors: Vec<(TcpListener, Door)>,
     edge: Edge,
     mut stop: oneshot::Receiver<()>,
 ) {
     let (inputs, mut messages) = mpsc::channel(INPUT_QUEUE);
     let mut acceptors = JoinSet::new();
-    for (listener, kind) in listeners {
-        acceptors.spawn(accept(listener, kind, edge.clone(), inputs.clone()));
+    for (listener, door) in doors {
+        acceptors.spawn(accept(listener, door, edge.clone(), inputs.clone()));
     }
     let mut core = Core {
         server,
@@ -377,9 +448,10 @@ async fn serve(
     core.store.close().await;
 }
 
-/// Accepts connections and runs their TLS handshakes, each in a task of
-/// its own (dropped with this one when the server stops).
-async fn accept(listener: TcpListener, kind: Listener, edge: Edge, inputs: mpsc::Sender<Message>) {
+/// Accepts connections and runs their TLS handshakes (and WebSocket
+/// upgrades), each in a task of its own (dropped with this one when the
+/// server stops).
+async fn accept(listener: TcpListener, door: Door, edge: Edge, inputs: mpsc::Sender<Message>) {
     let mut handshakes = JoinSet::new();
     loop {
         let accepted = tokio::select! {
@@ -389,24 +461,37 @@ async fn accept(listener: TcpListener, kind: Listener, edge: Edge, inputs: mpsc:
         let (stream, peer) = match accepted {
             Ok(accepted) => accepted,
             Err(error) => {
-                tracing::warn!(target: "m2_server", "{kind}: accepting failed: {error}");
+                tracing::warn!(target: "m2_server", "{door}: accepting failed: {error}");
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
         };
         let Some(slot) = edge.handshakes.enter(peer.ip()) else {
-            edge.metrics.handshake("busy");
-            tracing::debug!(target: "m2_server", "{kind}: closed {peer}: too many TLS handshakes under way");
+            match door {
+                Door::Openm2(_) => edge.metrics.handshake("busy"),
+                Door::WebSocket(_) => edge.metrics.upgrade("busy"),
+            }
+            tracing::debug!(target: "m2_server", "{door}: closed {peer}: too many TLS handshakes under way");
             continue;
         };
-        handshakes.spawn(handshake(
-            stream,
-            peer,
-            kind,
-            edge.clone(),
-            slot,
-            inputs.clone(),
-        ));
+        match &door {
+            Door::Openm2(kind) => handshakes.spawn(handshake(
+                stream,
+                peer,
+                *kind,
+                edge.clone(),
+                slot,
+                inputs.clone(),
+            )),
+            Door::WebSocket(upgrade) => handshakes.spawn(websocket::handshake(
+                stream,
+                peer,
+                upgrade.clone(),
+                edge.clone(),
+                slot,
+                inputs.clone(),
+            )),
+        };
     }
 }
 
@@ -454,7 +539,7 @@ async fn handshake(
         conn,
         listener: kind,
         peer: peer.ip(),
-        stream: Box::new(stream),
+        link: Link::Tls(Box::new(stream)),
         binding,
     };
     let _ = inputs.send(message).await;
@@ -471,14 +556,23 @@ impl Core {
                 conn,
                 listener,
                 peer,
-                stream,
+                link,
                 binding,
             } => {
-                let (read, write) = tokio::io::split(*stream);
                 let (writer, queue) = mpsc::channel(WRITE_QUEUE);
-                tokio::spawn(write_loop(write, queue));
-                let reader =
-                    tokio::spawn(read_loop(conn, read, self.inputs.clone())).abort_handle();
+                let inputs = self.inputs.clone();
+                let reader = match link {
+                    Link::Tls(stream) => {
+                        let (read, write) = tokio::io::split(*stream);
+                        tokio::spawn(write_loop(write, queue));
+                        tokio::spawn(read_loop(conn, read, inputs)).abort_handle()
+                    }
+                    Link::WebSocket(socket) => {
+                        let (write, read) = futures_util::StreamExt::split(*socket);
+                        tokio::spawn(websocket::write_loop(write, queue));
+                        tokio::spawn(websocket::read_loop(conn, read, inputs)).abort_handle()
+                    }
+                };
                 let handle = Handle {
                     writer,
                     reader,
@@ -635,47 +729,118 @@ fn frame(message: &ServerMessage) -> Result<Vec<u8>, String> {
     wire::frame(&bytes, MAX_SERVER_FRAME).map_err(|e| e.to_string())
 }
 
-async fn read_loop(conn: ConnId, mut read: ReadHalf<Stream>, inputs: mpsc::Sender<Message>) {
-    let mut deframer = Deframer::new(MAX_CLIENT_FRAME);
-    let mut buffer = vec![0u8; 4096];
-    let mut second = Instant::now();
-    let mut messages = 0u32;
-    let reason = 'read: loop {
-        let read = match read.read(&mut buffer).await {
-            Ok(0) => break 'read "the client closed the connection".to_owned(),
-            Ok(read) => read,
-            Err(error) => break 'read error.to_string(),
-        };
-        deframer.push(buffer.get(..read).unwrap_or_default());
+/// Why a connection is no longer read.
+enum Stop {
+    /// It closes, for this reason.
+    Close(String),
+    /// The core is gone: the server is stopping.
+    Gone,
+}
+
+/// Counts what a client sends in a second.
+struct Pace {
+    second: Instant,
+    count: u32,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            second: Instant::now(),
+            count: 0,
+        }
+    }
+
+    /// Counts one more; true when that makes more than
+    /// [`MAX_MESSAGES_PER_SECOND`] in this second.
+    fn over(&mut self) -> bool {
+        if self.second.elapsed() >= Duration::from_secs(1) {
+            self.second = Instant::now();
+            self.count = 0;
+        }
+        self.count += 1;
+        self.count > MAX_MESSAGES_PER_SECOND
+    }
+}
+
+/// Cuts what a client sends into messages for the core, within the limits
+/// (`docs/specs/server/session.md`, "Connections"), whatever it came
+/// through.
+struct Reader {
+    conn: ConnId,
+    deframer: Deframer,
+    pace: Pace,
+    inputs: mpsc::Sender<Message>,
+}
+
+impl Reader {
+    fn new(conn: ConnId, inputs: mpsc::Sender<Message>) -> Self {
+        Self {
+            conn,
+            deframer: Deframer::new(MAX_CLIENT_FRAME),
+            pace: Pace::new(),
+            inputs,
+        }
+    }
+
+    /// Takes bytes the client sent and hands the core every message they
+    /// complete.
+    async fn take(&mut self, bytes: &[u8]) -> Result<(), Stop> {
+        self.deframer.push(bytes);
         loop {
-            let frame = match deframer.next_frame() {
+            let frame = match self.deframer.next_frame() {
                 Ok(Some(frame)) => frame,
-                Ok(None) => break,
-                Err(error) => break 'read format!("bytes it cannot read: {error}"),
+                Ok(None) => return Ok(()),
+                Err(error) => return Err(Stop::Close(format!("bytes it cannot read: {error}"))),
             };
-            if second.elapsed() >= Duration::from_secs(1) {
-                second = Instant::now();
-                messages = 0;
-            }
-            messages += 1;
-            if messages > MAX_MESSAGES_PER_SECOND {
-                break 'read "too many messages".to_owned();
+            if self.pace.over() {
+                return Err(Stop::Close("too many messages".to_owned()));
             }
             let message = match ClientMessage::decode(&frame) {
                 Ok(message) => message,
                 // A newer client's message: skipped, as the spec says.
                 Err(DecodeError::UnknownId { id }) => {
+                    let conn = self.conn;
                     tracing::debug!(target: "m2_server", "{conn}: skipped unknown message {id}");
                     continue;
                 }
-                Err(error) => break 'read format!("a message it cannot read: {error}"),
+                Err(error) => {
+                    return Err(Stop::Close(format!("a message it cannot read: {error}")));
+                }
             };
-            if inputs.send(Message::Received(conn, message)).await.is_err() {
-                return;
+            if self
+                .inputs
+                .send(Message::Received(self.conn, message))
+                .await
+                .is_err()
+            {
+                return Err(Stop::Gone);
             }
         }
+    }
+
+    /// Tells the core the connection closed, unless the core is gone.
+    async fn stop(self, stop: Stop) {
+        if let Stop::Close(reason) = stop {
+            let _ = self.inputs.send(Message::Closed(self.conn, reason)).await;
+        }
+    }
+}
+
+async fn read_loop(conn: ConnId, mut read: ReadHalf<Stream>, inputs: mpsc::Sender<Message>) {
+    let mut reader = Reader::new(conn, inputs);
+    let mut buffer = vec![0u8; 4096];
+    let stop = loop {
+        let read = match read.read(&mut buffer).await {
+            Ok(0) => break Stop::Close("the client closed the connection".to_owned()),
+            Ok(read) => read,
+            Err(error) => break Stop::Close(error.to_string()),
+        };
+        if let Err(stop) = reader.take(buffer.get(..read).unwrap_or_default()).await {
+            break stop;
+        }
     };
-    let _ = inputs.send(Message::Closed(conn, reason)).await;
+    reader.stop(stop).await;
 }
 
 /// Writes what is queued for a connection: everything waiting goes out in
