@@ -3,15 +3,16 @@
 
 [graph]
 all-features = true
-# The systems openm2 builds for. Others pull in crates of their own (the
-# platform verifier's root certificates on wasm32, under CDLA-Permissive-2.0);
-# a new system is checked when it is added here.
+# The systems openm2 builds for, the browser's among them (`m2-web`, `just
+# web`). Others pull in crates of their own; a new system is checked when it
+# is added here.
 targets = [
   "x86_64-pc-windows-msvc",
   "x86_64-unknown-linux-gnu",
   "aarch64-unknown-linux-gnu",
   "x86_64-apple-darwin",
   "aarch64-apple-darwin",
+  "wasm32-unknown-unknown",
 ]
 
 [advisories]
@@ -51,6 +52,11 @@ exceptions = [
   # database's TLS against: its text ships in the image, and in the Windows
   # release's notices, which carries the server for local saves.
   { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+  # The same list, as the platform verifier takes it on wasm32. No build has
+  # it: the desktop's verifier doesn't take it, and the browser's build has
+  # no verifier (the browser's TLS). It is here as cargo-deny checks every
+  # target in one graph.
+  { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
   # The system's clipboard on Windows, under arboard: the
   # Boost licence, as permissive as MIT, which asks for nothing in a
   # program's copies.
