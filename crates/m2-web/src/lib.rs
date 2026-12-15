@@ -8,15 +8,17 @@
 //! - [`query`]: what the page's address asks for, `?model=PATH`,
 //!   `?map=NAME` with where to look from, `imported=1`, `?server=ADDRESS`
 //!   or `?import`. Plain Rust, tested on any system, like [`model`] (a
-//!   model's path and box, and the addresses the page fetches files from)
-//!   and [`picked`] (a picked folder's files, found in any case).
+//!   model's path and box, and the addresses the page fetches files from),
+//!   [`picked`] (a picked folder's files, found in any case) and [`frames`]
+//!   (the frames a second the map page shows).
 //! - `page`, in the browser only: the canvas and the GPU, files read many
 //!   at once (served, or the import), a frame whenever the browser asks for
 //!   one; `model_page`, a model turning slowly; `map_page`, a map read in
 //!   steps (`m2_scene::MapLoad`) while the page stays responsive, then
-//!   walked over with the desktop map window's controls; `server_page`, the
-//!   session the login screen runs for a server's ways in, on the page's
-//!   driver (`m2_net::web`).
+//!   walked over with the desktop map window's controls, under a line of
+//!   the interface's text in the built-in font (`caption`); `server_page`,
+//!   the session the login screen runs for a server's ways in, on the
+//!   page's driver (`m2_net::web`).
 //! - `import_page`, `import_worker` and `stored`, in the browser only: the
 //!   client folder and keys file the player picks, imported by `m2_import`
 //!   in a worker (`import.js`), which can read the picked files
@@ -33,6 +35,9 @@
     clippy::panic
 )]
 
+#[cfg(target_arch = "wasm32")]
+mod caption;
+pub mod frames;
 #[cfg(target_arch = "wasm32")]
 mod import_page;
 #[cfg(target_arch = "wasm32")]

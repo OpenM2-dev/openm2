@@ -19,6 +19,8 @@ m2-scene.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
+# The interface's text over the map, in its built-in font.
+m2-ui.workspace = true
 # The player's client imported in the page (`?import`).
 m2-import.workspace = true
 # A session over the server's WebSocket (`?server=`).

@@ -10,3 +10,4 @@ docs/specs/protocol/*/messages.md text eol=lf linguist-generated=true
 fixtures/**/*.bin binary
 *.png binary
 *.ico binary
+*.ttf binary

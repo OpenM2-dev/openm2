@@ -2,7 +2,8 @@
 // with the user's own client art (game paths below). Every skin has a fallback
 // colour for clients without that art. Format: docs/specs/ui.md.
 (
-    // The first family installed is used; openm2 ships no fonts.
+    // The first family installed is used, else Noto Sans, the font openm2
+    // ships (crates/m2-ui/fonts/).
     font: (families: ["Tahoma", "Verdana", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans"], size: 12),
     text_colour: (232, 228, 214, 255),
     // Behind item tooltips.

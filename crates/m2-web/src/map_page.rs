@@ -2,7 +2,9 @@
 //! (`m2_scene::MapLoad`) while the page stays responsive, its files read
 //! many at once (from the served folder, or the browser's import), then
 //! drawn with the desktop map window's controls, its effects playing near
-//! the point looked at. Its sounds are left out for now.
+//! the point looked at, and a line of the interface's text over it: the
+//! map's name and the frames a second (`caption`). Its sounds are left out
+//! for now.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,6 +20,8 @@ use web_sys::{
     AddEventListenerOptions, HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent, Window,
 };
 
+use crate::caption::Caption;
+use crate::frames::FrameRate;
 use crate::page::{Files, Screen, animate, js, now, status, yield_now};
 use crate::query::MapRequest;
 
@@ -44,6 +48,7 @@ pub(crate) async fn show(
 
     status(&format!("{}: starting the GPU…", request.name));
     let screen = Screen::open(window.clone(), canvas.clone()).await?;
+    let caption = Caption::new(&screen)?;
     let started = now(&window);
     let (uploaded, effect_textures) =
         upload(&window, &screen, &map, &mut library, &request.name).await?;
@@ -76,6 +81,9 @@ pub(crate) async fn show(
         effects,
         geometry: EffectGeometry::default(),
         effect_textures,
+        caption,
+        rate: FrameRate::default(),
+        name: request.name.clone(),
         start: camera,
         camera,
         fog: request.fog,
@@ -180,6 +188,10 @@ struct MapView {
     effects: PlacedEffects,
     geometry: EffectGeometry,
     effect_textures: Vec<GpuTexture>,
+    caption: Caption,
+    rate: FrameRate,
+    /// The map's name, for the caption.
+    name: String,
     start: Camera,
     camera: Camera,
     fog: bool,
@@ -200,6 +212,7 @@ impl MapView {
             self.last
                 .map_or(0.0, |last| ((now - last) / 1000.0).clamp(0.0, 0.1)) as f32;
         self.last = Some(now);
+        self.rate.frame(now);
         self.seconds += elapsed;
         let held = &self.held;
         let ahead = f32::from(u8::from(held.forward)) - f32::from(u8::from(held.back));
@@ -238,6 +251,11 @@ impl MapView {
                 ..self.uploaded.world(&areas, &parts)
             },
         )?;
+        let line = match self.rate.said() {
+            Some(rate) => format!("{}: {rate}", self.name),
+            None => self.name.clone(),
+        };
+        self.caption.draw(screen, &view, &line)?;
         screen.surface.present(&screen.gpu, frame);
         Ok(())
     }

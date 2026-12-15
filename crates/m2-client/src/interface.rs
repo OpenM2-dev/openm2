@@ -1035,16 +1035,12 @@ pub(crate) fn skin_of(file: &SkinFile, path: &str) -> Result<Skins> {
     })
 }
 
-/// An interface with the skin `skins`, the system's fonts and these
-/// layouts.
+/// An interface with the skin `skins`, the system's fonts (else openm2's
+/// own) and these layouts.
 pub(crate) fn new_ui(skins: Skins, layouts: &[&str]) -> Result<Ui> {
     let fonts = Fonts::system(&skins.font.families);
-    match fonts.family() {
-        Some(family) => eprintln!("interface font: {family}"),
-        None if fonts.faces() == 0 => eprintln!("note: no fonts found; the interface has no text"),
-        None => {
-            eprintln!("note: none of the skin's fonts is installed; using the system's sans-serif")
-        }
+    if let Some(family) = fonts.family() {
+        eprintln!("interface font: {family}");
     }
     let mut ui = Ui::new(skins, fonts);
     for layout in layouts {

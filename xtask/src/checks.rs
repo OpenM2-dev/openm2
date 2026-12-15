@@ -78,6 +78,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         &[
             "m2-assets",
             "m2-render",
+            "m2-ui",
             "m2-scene",
             "m2-core",
             "m2-net",
@@ -208,6 +209,14 @@ const ASSETS_MARKER: &[u8] = b"# openm2 assets import";
 /// pictures, `.png` files directly in it, may be committed.
 const BRANDING: &str = "branding/";
 
+/// File extensions of fonts: a client may carry its own, so they are
+/// refused everywhere but in [`FONTS`].
+const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2", "fon", "fnt"];
+
+/// The interface's own font (`crates/m2-ui/fonts/README.md`): the one folder
+/// whose font files, directly in it, may be committed.
+const FONTS: &str = "crates/m2-ui/fonts/";
+
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FIXTURE_BYTES: u64 = 64 * 1024;
 
@@ -245,6 +254,14 @@ pub fn no_assets() -> Result<()> {
         if ASSET_EXTENSIONS.contains(&extension) && !own_logo {
             problems.push(format!(
                 "{file}: game client file or picture type `.{extension}`"
+            ));
+        }
+        let own_font = file
+            .strip_prefix(FONTS)
+            .is_some_and(|name| !name.contains('/'));
+        if FONT_EXTENSIONS.contains(&extension) && !own_font {
+            problems.push(format!(
+                "{file}: font type `.{extension}`; openm2's own font is in {FONTS}"
             ));
         }
         if file_name == "keys.toml" && !in_fixtures {

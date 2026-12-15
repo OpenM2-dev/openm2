@@ -174,7 +174,7 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
 }
 
 /// The interface with every screen's layouts, the skin `skins` and the
-/// system's fonts.
+/// system's fonts (else openm2's own).
 pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
     new_ui(
         skins,
