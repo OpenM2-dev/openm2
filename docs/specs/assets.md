@@ -562,6 +562,16 @@ A character plays, for a skill at a grade, the first of its motions its actor ha
 
 **Pictures:** what the import draws matches the client's own files: an actor's vertices to 0.00005 cm over a whole run, the same texture coordinates, normals and texture pixels; the terrain, water, shadows, sky, effects and the interface's art the same to the pixel. What differs is the mip levels: a DDS texture carries its own (DXT-compressed, and often fewer than a full chain), a PNG has one level and the renderer averages the rest (`TextureData::from_png`); drawn with mip levels made from the DDS's first level the same way, the pictures are the same. With solid textures (the CI test) they are the same.
 
+## The import in a page
+The same import runs in a web page (`m2-web`, `just web`'s `?import`), on the client folder and keys file the player picks there:
+
+- **Where it runs:** in a worker of the page, which can read the picked files synchronously, on one thread, a step at a time (`m2_import::Run::step`). Names are found in any case, as on Windows.
+- **Where it is kept:** in the browser's own storage for the page's origin (its origin private file system), under `imported/`, the asset folder's paths as its folders and files. After each step the worker writes that step's files, `assets.toml` last, so a folder without it is an unfinished import. Import removes what the browser held first; so does the page's Remove.
+- **What it holds:** the same files, byte for byte, as `openm2 assets import` writes from the same client.
+- **Whether it is current:** as `assets current` answers, from `imported/assets.toml`'s `import`. The page asks for the client again when it isn't this build's.
+- **The keys** stay in the worker's memory: neither they nor the client's files are kept or sent anywhere.
+- **Reading it:** `?model=PATH&imported=1` and `?map=NAME&imported=1` read the import instead of the served folder, by the same paths.
+
 ## `openm2 assets current DIR`
 Whether the folder holds this openm2's import, as the launcher asks before it plays ([`update.md`](update.md)): exit code 0 and `this openm2's import (1)` when its `assets.toml` has this build's `import`; else exit code 1 and why not, in one line: `no import yet` (no `assets.toml`), `import 0, not this openm2's (1)`, `not an import, or one from before imports had numbers`, or `it doesn't read: …`. It reads nothing but `assets.toml`, so it is quick: a launcher asks at every start. A whole import is the only kind there is: the import writes `assets.toml` last, and the launcher keeps an import only once `assets check` passes.
 

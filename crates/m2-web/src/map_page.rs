@@ -1,8 +1,8 @@
 //! `?map=NAME`: a map of the asset folder, read in steps
-//! (`m2_scene::MapLoad`) while the page stays responsive, its files fetched
-//! many at once, then drawn with the desktop map window's controls, its
-//! effects playing near the point looked at. Its sounds are left out for
-//! now.
+//! (`m2_scene::MapLoad`) while the page stays responsive, its files read
+//! many at once (from the served folder, or the browser's import), then
+//! drawn with the desktop map window's controls, its effects playing near
+//! the point looked at. Its sounds are left out for now.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use web_sys::{
     AddEventListenerOptions, HtmlCanvasElement, KeyboardEvent, PointerEvent, WheelEvent, Window,
 };
 
-use crate::page::{Screen, animate, fetch_files, js, now, status, yield_now};
+use crate::page::{Files, Screen, animate, js, now, status, yield_now};
 use crate::query::MapRequest;
 
 /// Milliseconds of reading between giving the browser its event loop back.
@@ -28,14 +28,15 @@ const BUDGET: f64 = 12.0;
 const CONTROLS: &str = "Drag to turn, scroll to zoom, WASD or the arrow keys to move \
                         (Shift faster), F for the fog, R to start again.";
 
-/// Shows the map `request` names.
+/// Shows the map `request` names, its files read from `files`.
 pub(crate) async fn show(
     window: Window,
     canvas: HtmlCanvasElement,
+    files: Files,
     request: MapRequest,
 ) -> Result<()> {
     let started = now(&window);
-    let (mut map, mut library) = read(&window, &request).await?;
+    let (mut map, mut library) = read(&window, &files, &request).await?;
     let seconds = (now(&window) - started) / 1000.0;
     for note in &map.notes {
         web_sys::console::warn_1(&JsValue::from_str(note));
@@ -88,10 +89,14 @@ pub(crate) async fn show(
     Ok(())
 }
 
-/// Reads the map, fetching what each step asks for, and giving the browser
-/// its event loop back every [`BUDGET`] milliseconds of work; its effects
-/// into the library returned with it.
-async fn read(window: &Window, request: &MapRequest) -> Result<(LoadedMap, EffectLibrary)> {
+/// Reads the map, reading from `files` what each step asks for, and giving
+/// the browser its event loop back every [`BUDGET`] milliseconds of work;
+/// its effects into the library returned with it.
+async fn read(
+    window: &Window,
+    files: &Files,
+    request: &MapRequest,
+) -> Result<(LoadedMap, EffectLibrary)> {
     let mut load = MapLoad::new(&request.name, request.parts);
     let mut since = now(window);
     loop {
@@ -99,12 +104,12 @@ async fn read(window: &Window, request: &MapRequest) -> Result<(LoadedMap, Effec
             Step::Read(paths) => {
                 let progress = load.progress();
                 status(&format!(
-                    "Reading {}: fetching {} files of {}…",
+                    "Reading {}: {} files of {}…",
                     request.name,
                     paths.len(),
                     progress.what
                 ));
-                for (path, bytes) in paths.iter().zip(fetch_files(window, &paths).await?) {
+                for (path, bytes) in paths.iter().zip(files.read_all(&paths).await?) {
                     load.give(path, bytes);
                 }
                 since = now(window);

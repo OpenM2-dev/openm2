@@ -2240,6 +2240,7 @@ dependencies = [
  "js-sys",
  "m2-assets",
  "m2-core",
+ "m2-import",
  "m2-net",
  "m2-render",
  "m2-scene",

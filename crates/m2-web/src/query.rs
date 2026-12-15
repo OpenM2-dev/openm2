@@ -1,6 +1,7 @@
 //! What the page's address asks for: `?model=PATH`, `?map=NAME` with where
-//! to look from, in the words and units of `openm2 view map`, or
-//! `?server=ADDRESS`.
+//! to look from, in the words and units of `openm2 view map`, read from
+//! the served asset folder or, with `imported=1`, the browser's import of
+//! the player's client; `?server=ADDRESS`; or `?import`, which imports it.
 
 use m2_assets::folder::resolve;
 use m2_scene::{MapParts, Viewpoint};
@@ -17,6 +18,8 @@ pub enum Request {
     /// A server, asked how to sign in and signed in to: its WebSocket's
     /// address, as given (the page checks it, `m2_net::web::WebAddress`).
     Server(String),
+    /// The player's own client imported into the browser's storage.
+    Import,
 }
 
 /// A map to show, and how.
@@ -34,7 +37,7 @@ pub struct MapRequest {
 }
 
 /// What the query asks for, `param` giving each parameter's value by
-/// name; `None` when it names no model, map or server.
+/// name; `None` when it names no model, map, server or import.
 ///
 /// A map takes `at=X,Y` (metres east and south of its top left corner),
 /// `above`, `distance` and `radius` (metres), `yaw` and `pitch` (degrees),
@@ -47,6 +50,9 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
     }
     if let Some(server) = param("server") {
         return Ok(Some(Request::Server(server)));
+    }
+    if param("import").is_some() {
+        return Ok(Some(Request::Import));
     }
     let Some(map) = param("map") else {
         return Ok(None);
@@ -82,6 +88,12 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
         viewpoint,
         fog: param("fog").is_some_and(|v| v != "0"),
     })))
+}
+
+/// True if a model or map is read from the browser's import (`imported=1`)
+/// rather than the served asset folder.
+pub fn imported(param: impl Fn(&str) -> Option<String>) -> bool {
+    param("imported").is_some_and(|v| v != "0")
 }
 
 /// A finite number.

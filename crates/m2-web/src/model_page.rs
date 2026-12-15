@@ -9,24 +9,29 @@ use m2_scene::{ModelFile, TextureSource};
 use web_sys::{HtmlCanvasElement, Window};
 
 use crate::model::rest_bounds;
-use crate::page::{Screen, animate, fetch, fetch_files, status};
+use crate::page::{Files, Screen, animate, status};
 
 /// How fast the model turns, in radians a second.
 const TURN: f32 = 0.4;
 /// The camera's height angle, in radians.
 const PITCH: f32 = 0.25;
 
-/// Shows the model at `path`.
-pub(crate) async fn show(window: Window, canvas: HtmlCanvasElement, path: String) -> Result<()> {
+/// Shows the model at `path`, its files read from `files`.
+pub(crate) async fn show(
+    window: Window,
+    canvas: HtmlCanvasElement,
+    files: Files,
+    path: String,
+) -> Result<()> {
     status(&format!("Loading {path}…"));
-    let file = ModelFile::read(&path, &fetch(&window, &path).await?)?;
-    let mut files: Vec<String> = file.texture_files().map(str::to_owned).collect();
-    files.sort();
-    files.dedup();
-    let fetched: HashMap<String, Option<Vec<u8>>> = files
+    let file = ModelFile::read(&path, &files.read(&path).await?)?;
+    let mut textures: Vec<String> = file.texture_files().map(str::to_owned).collect();
+    textures.sort();
+    textures.dedup();
+    let fetched: HashMap<String, Option<Vec<u8>>> = textures
         .iter()
         .cloned()
-        .zip(fetch_files(&window, &files).await?)
+        .zip(files.read_all(&textures).await?)
         .collect();
     let mut notes = Vec::new();
     let model = file.build(&path, &mut notes, |source| match source {

@@ -1,6 +1,6 @@
 [package]
 name = "m2-web"
-description = "openm2 in a browser, its first steps: a model or a map of an asset folder, fetched over HTTP and drawn with m2-render on WebGPU in a canvas; and a server asked how to sign in, over its WebSocket."
+description = "openm2 in a browser, its first steps: a model or a map of an asset folder, fetched over HTTP or read from the browser's import of the player's client, and drawn with m2-render on WebGPU in a canvas; the player's client imported in the page; and a server asked how to sign in, over its WebSocket."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,8 @@ m2-scene.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
+# The player's client imported in the page (`?import`).
+m2-import.workspace = true
 # A session over the server's WebSocket (`?server=`).
 m2-core.workspace = true
 m2-net.workspace = true
@@ -26,20 +28,45 @@ wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions",
+    "Blob",
+    "DedicatedWorkerGlobalScope",
     "Document",
+    "DomException",
     "Element",
+    "ErrorEvent",
     "Event",
     "EventTarget",
+    "File",
+    "FileList",
+    "FileReaderSync",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemRemoveOptions",
+    "FileSystemSyncAccessHandle",
+    "HtmlButtonElement",
     "HtmlCanvasElement",
+    "HtmlInputElement",
     "KeyboardEvent",
     "Location",
+    "MessageEvent",
     "MouseEvent",
+    "Navigator",
     "Performance",
     "PointerEvent",
     "Response",
+    "StorageEstimate",
+    "StorageManager",
     "UrlSearchParams",
     "WheelEvent",
     "Window",
+    "Worker",
+    "WorkerGlobalScope",
+    "WorkerNavigator",
+    "WorkerOptions",
+    "WorkerType",
     "console",
 ] }
 # The browser's WebGPU, for m2-render's wgpu too.

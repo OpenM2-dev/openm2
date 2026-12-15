@@ -16,6 +16,7 @@ use web_sys::{HtmlCanvasElement, Response, UrlSearchParams, Window};
 
 use crate::model::asset_url;
 use crate::query::{self, Request};
+use crate::stored::{self, Reader};
 
 /// Most files fetched at once.
 const AT_ONCE: usize = 32;
@@ -30,6 +31,10 @@ pub fn start() {
     std::panic::set_hook(Box::new(|info| {
         web_sys::console::error_1(&info.to_string().into());
     }));
+    // In the import's worker, which has no window, `import.js` starts it.
+    if web_sys::window().is_none() {
+        return;
+    }
     wasm_bindgen_futures::spawn_local(async {
         if let Err(error) = run().await {
             status(&format!("{error:#}"));
@@ -47,15 +52,25 @@ async fn run() -> Result<()> {
         .map_err(|_| anyhow!("`view` is not a canvas"))?;
     let search = window.location().search().map_err(js)?;
     let params = UrlSearchParams::new_with_str(&search).map_err(js)?;
+    let imported = query::imported(|name| params.get(name));
     match query::request(|name| params.get(name)).map_err(anyhow::Error::msg)? {
-        Some(Request::Model(path)) => crate::model_page::show(window, canvas, path).await,
-        Some(Request::Map(request)) => crate::map_page::show(window, canvas, request).await,
+        Some(Request::Model(path)) => {
+            let files = Files::asked(&window, imported).await?;
+            crate::model_page::show(window, canvas, files, path).await
+        }
+        Some(Request::Map(request)) => {
+            let files = Files::asked(&window, imported).await?;
+            crate::map_page::show(window, canvas, files, request).await
+        }
         Some(Request::Server(address)) => crate::server_page::show(address).await,
+        Some(Request::Import) => crate::import_page::show(window).await,
         None => {
             status(
                 "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
                  or ?map=NAME, a map's folder. Or a server to sign in to: \
-                 ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine).",
+                 ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine). Or \
+                 ?import, to import your own client into this browser; with imported=1, \
+                 a model or a map is read from that import.",
             );
             Ok(())
         }
@@ -154,43 +169,88 @@ fn pixel_size(window: &Window, canvas: &HtmlCanvasElement) -> (u32, u32) {
     )
 }
 
-/// A file of the asset folder, by its path there.
-pub(crate) async fn fetch(window: &Window, path: &str) -> Result<Vec<u8>> {
-    let buffer = JsFuture::from(fetch_buffer(window.clone(), path.to_owned()))
-        .await
-        .map_err(js)?;
-    if buffer.is_null() {
-        bail!("fetching {path}: HTTP 404");
-    }
-    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+/// Where the page reads an asset folder's files from: the folder `just web`
+/// serves under `assets/`, or the browser's import of the player's client
+/// (`imported=1`, [`stored`](crate::stored)).
+pub(crate) enum Files {
+    Served(Window),
+    Imported(Reader),
 }
 
-/// Files of the asset folder, by their paths there, fetched up to
-/// [`AT_ONCE`] at a time: each one's bytes, or `None` where the folder has
-/// none.
-pub(crate) async fn fetch_files(window: &Window, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>> {
-    let mut files = Vec::with_capacity(paths.len());
-    for chunk in paths.chunks(AT_ONCE) {
-        let fetches: js_sys::Array = chunk
-            .iter()
-            .map(|path| fetch_buffer(window.clone(), path.clone()))
-            .collect();
-        let buffers: js_sys::Array = JsFuture::from(js_sys::Promise::all(&fetches))
+impl Files {
+    /// The browser's import with `imported`, if it holds a current one;
+    /// else the served folder.
+    async fn asked(window: &Window, imported: bool) -> Result<Self> {
+        if !imported {
+            return Ok(Self::Served(window.clone()));
+        }
+        let again = "?import imports your client again";
+        match stored::held().await? {
+            None => bail!("This browser holds no import of your client: ?import imports it."),
+            Some(None) => bail!("This browser's import is unfinished: {again}."),
+            Some(Some(read)) => m2_import::current(Some(read))
+                .map_err(|why| anyhow!("This browser's import can't be used ({why}): {again}."))?,
+        }
+        let folder = stored::imported(false)
+            .await?
+            .context("This browser holds no import of your client: ?import imports it.")?;
+        Ok(Self::Imported(Reader::new(folder)))
+    }
+
+    /// A file of the asset folder, by its path there.
+    pub(crate) async fn read(&self, path: &str) -> Result<Vec<u8>> {
+        let buffer = JsFuture::from(self.buffer(path.to_owned()))
             .await
-            .map_err(js)?
-            .dyn_into()
-            .map_err(|_| anyhow!("fetching: not a list"))?;
-        files.extend(
-            buffers.iter().map(|buffer| {
-                (!buffer.is_null()).then(|| js_sys::Uint8Array::new(&buffer).to_vec())
-            }),
-        );
+            .map_err(js)?;
+        if buffer.is_null() {
+            match self {
+                Self::Served(_) => bail!("fetching {path}: HTTP 404"),
+                Self::Imported(_) => bail!("{path}: no such file in the import"),
+            }
+        }
+        Ok(js_sys::Uint8Array::new(&buffer).to_vec())
     }
-    Ok(files)
+
+    /// Files of the asset folder, by their paths there, read up to
+    /// [`AT_ONCE`] at a time: each one's bytes, or `None` where the folder
+    /// has none.
+    pub(crate) async fn read_all(&self, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>> {
+        let mut files = Vec::with_capacity(paths.len());
+        for chunk in paths.chunks(AT_ONCE) {
+            let reads: js_sys::Array = chunk.iter().map(|path| self.buffer(path.clone())).collect();
+            let buffers: js_sys::Array = JsFuture::from(js_sys::Promise::all(&reads))
+                .await
+                .map_err(js)?
+                .dyn_into()
+                .map_err(|_| anyhow!("reading: not a list"))?;
+            files.extend(buffers.iter().map(|buffer| {
+                (!buffer.is_null()).then(|| js_sys::Uint8Array::new(&buffer).to_vec())
+            }));
+        }
+        Ok(files)
+    }
+
+    /// A promise of a file's bytes (an `ArrayBuffer`), `null` where the
+    /// folder has no such file.
+    fn buffer(&self, path: String) -> js_sys::Promise {
+        match self {
+            Self::Served(window) => fetch_buffer(window.clone(), path),
+            Self::Imported(reader) => {
+                let reader = reader.clone();
+                wasm_bindgen_futures::future_to_promise(async move {
+                    match reader.buffer(&path).await {
+                        Ok(Some(buffer)) => Ok(buffer),
+                        Ok(None) => Ok(JsValue::NULL),
+                        Err(error) => Err(JsValue::from_str(&format!("{error:#}"))),
+                    }
+                })
+            }
+        }
+    }
 }
 
-/// A promise of a file's bytes (an `ArrayBuffer`), `null` where the folder
-/// has no such file; it fails on any other answer.
+/// A promise of a file's bytes (an `ArrayBuffer`) fetched from the served
+/// folder, `null` where it has no such file; it fails on any other answer.
 fn fetch_buffer(window: Window, path: String) -> js_sys::Promise {
     wasm_bindgen_futures::future_to_promise(async move {
         let failed = |why: String| JsValue::from_str(&format!("fetching {path}: {why}"));

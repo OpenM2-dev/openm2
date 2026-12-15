@@ -72,6 +72,10 @@ const WEB_PACKAGES: &[&str] = &[
     "m2-formats",
     "m2-assets",
     "m2-ui",
+    "m2-import",
+    "m2-protocol",
+    "m2-core",
+    "m2-net",
 ];
 const WEB_CLIPPY: &str =
     "cargo clippy --package m2-web --target wasm32-unknown-unknown --locked -- -D warnings";

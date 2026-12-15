@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use m2_scene::{MapParts, Viewpoint};
-use m2_web::query::{MapRequest, Request, request};
+use m2_web::query::{MapRequest, Request, imported, request};
 
 fn ask(query: &[(&str, &str)]) -> Result<Option<Request>, String> {
     let params: HashMap<&str, &str> = query.iter().copied().collect();
@@ -79,4 +79,20 @@ fn what_is_not_a_place_or_a_number_is_refused() {
         ask(&[("map", "a1"), ("yaw", "NaN")]),
         Err("?yaw=`NaN` is not a number".to_owned())
     );
+}
+
+#[test]
+fn the_import_and_what_reads_from_it() {
+    assert_eq!(ask(&[("import", "")]), Ok(Some(Request::Import)));
+    let param = |query: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            query
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    };
+    assert!(imported(param(&[("map", "a1"), ("imported", "1")])));
+    assert!(!imported(param(&[("map", "a1"), ("imported", "0")])));
+    assert!(!imported(param(&[("map", "a1")])));
 }

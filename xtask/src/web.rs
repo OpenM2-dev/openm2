@@ -1,7 +1,7 @@
 //! `just web`: builds the browser spike (`crates/m2-web`) with wasm-bindgen
-//! into `target/web/`, then serves it on 127.0.0.1 with an asset folder
-//! under `assets/`, until stopped. A development server: GET and HEAD of
-//! files only, nothing cached, never on another address.
+//! into `target/web/`, then serves it on 127.0.0.1, with an asset folder
+//! under `assets/` if given one, until stopped. A development server: GET
+//! and HEAD of files only, nothing cached, never on another address.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -15,12 +15,15 @@ use crate::util::{display_path, output, repo_root, run};
 
 const TARGET: &str = "wasm32-unknown-unknown";
 
-/// The site's own files, from `crates/m2-web`.
-const PAGES: [&str; 3] = ["index.html", "signin.html", "signin.js"];
+/// The site's own files, from `crates/m2-web`: the page, the sign-in
+/// window's, and the import's worker.
+const PAGES: [&str; 4] = ["index.html", "signin.html", "signin.js", "import.js"];
 
-/// `just web --assets DIR [--port N]`
-pub fn web(assets: &Path, port: u16) -> Result<()> {
-    if !assets.is_dir() {
+/// `just web [--assets DIR] [--port N]`
+pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
+    if let Some(assets) = assets
+        && !assets.is_dir()
+    {
         bail!("{} is not a folder", assets.display());
     }
     let root = repo_root();
@@ -97,18 +100,24 @@ fn check_wasm_bindgen() -> Result<()> {
     }
 }
 
-fn serve(site: &Path, assets: &Path, port: u16) -> Result<()> {
+fn serve(site: &Path, assets: Option<&Path>, port: u16) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .with_context(|| format!("listening on 127.0.0.1:{port}"))?;
+    let folder = assets.map_or_else(
+        || {
+            "no folder: give --assets DIR, or add imported=1 to read the browser's import"
+                .to_owned()
+        },
+        |assets| assets.display().to_string(),
+    );
     println!(
-        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in {}), ?map=NAME (a map's folder there) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html); Ctrl+C stops",
-        assets.display()
+        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in the asset folder: {folder}), ?map=NAME (a map's folder there), ?import (your own client imported into the browser, read with imported=1) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html); Ctrl+C stops"
     );
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let (site, assets) = (site.to_owned(), assets.to_owned());
+        let (site, assets) = (site.to_owned(), assets.map(Path::to_owned));
         thread::spawn(move || {
-            if let Err(error) = answer(stream, &site, &assets) {
+            if let Err(error) = answer(stream, &site, assets.as_deref()) {
                 eprintln!("{error:#}");
             }
         });
@@ -117,7 +126,7 @@ fn serve(site: &Path, assets: &Path, port: u16) -> Result<()> {
 }
 
 /// Answers one request, then closes the connection.
-fn answer(mut stream: TcpStream, site: &Path, assets: &Path) -> Result<()> {
+fn answer(mut stream: TcpStream, site: &Path, assets: Option<&Path>) -> Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request = String::new();
     reader.read_line(&mut request)?;
@@ -157,11 +166,11 @@ fn answer(mut stream: TcpStream, site: &Path, assets: &Path) -> Result<()> {
 
 /// The file a request's target names: `/assets/…` in the asset folder,
 /// anything else in the built site; `None` for a name that could leave
-/// them.
-fn local_file(target: &str, site: &Path, assets: &Path) -> Option<PathBuf> {
+/// them, or `/assets/…` with no folder.
+fn local_file(target: &str, site: &Path, assets: Option<&Path>) -> Option<PathBuf> {
     let path = percent_decode(target.split(['?', '#']).next()?)?;
     let (root, rest) = match path.strip_prefix("/assets/") {
-        Some(rest) => (assets, rest),
+        Some(rest) => (assets?, rest),
         None => (site, path.strip_prefix('/')?),
     };
     let rest = if rest.is_empty() { "index.html" } else { rest };
@@ -224,7 +233,7 @@ mod tests {
         fs::write(assets.join("ymir work/a.png"), "").unwrap();
         fs::write(dir.join("secret.txt"), "").unwrap();
 
-        let get = |target: &str| local_file(target, &site, &assets);
+        let get = |target: &str| local_file(target, &site, Some(&assets));
         assert_eq!(get("/"), Some(site.join("index.html")));
         assert_eq!(get("/?model=x.glb"), Some(site.join("index.html")));
         assert_eq!(get("/pkg/m.js"), Some(site.join("pkg/m.js")));
@@ -238,6 +247,10 @@ mod tests {
         assert_eq!(get("/assets/ymir%20work%5C..%5C..%5Csecret.txt"), None);
         assert_eq!(get("/pkg"), None);
         assert_eq!(get("/%zz"), None);
+        // Without an asset folder, the site only.
+        let bare = |target: &str| local_file(target, &site, None);
+        assert_eq!(bare("/assets/ymir%20work/a.png"), None);
+        assert_eq!(bare("/pkg/m.js"), Some(site.join("pkg/m.js")));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
