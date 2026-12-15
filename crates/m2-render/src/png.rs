@@ -10,6 +10,12 @@ use crate::RenderError;
 /// textures are far smaller).
 pub const MAX_SIDE: u32 = 8192;
 
+/// How hard the encoders compress: deflate's level 1. Level 6, `png`'s
+/// default, makes files about a tenth smaller, but a client's import (twelve
+/// thousand PNGs) takes twice as long on one thread with it, and nearly three
+/// times as long in a web page. The pixels are the same at any level.
+const DEFLATE: ::png::DeflateCompression = ::png::DeflateCompression::Level(1);
+
 /// Encodes an image as an 8-bit RGBA PNG.
 pub fn encode(image: &RgbaImage) -> Result<Vec<u8>, RenderError> {
     encode_with_text(image, None)
@@ -23,6 +29,7 @@ pub fn encode_with_text(image: &RgbaImage, comment: Option<&str>) -> Result<Vec<
     let mut encoder = ::png::Encoder::new(&mut out, image.width(), image.height());
     encoder.set_color(::png::ColorType::Rgba);
     encoder.set_depth(::png::BitDepth::Eight);
+    encoder.set_deflate_compression(DEFLATE);
     if let Some(comment) = comment {
         encoder
             .add_text_chunk("Comment".to_owned(), comment.to_owned())
@@ -159,6 +166,7 @@ fn encode_grey(
     let mut encoder = ::png::Encoder::new(&mut out, width, height);
     encoder.set_color(::png::ColorType::Grayscale);
     encoder.set_depth(depth);
+    encoder.set_deflate_compression(DEFLATE);
     if let Some(comment) = comment {
         encoder
             .add_text_chunk("Comment".to_owned(), comment.to_owned())
