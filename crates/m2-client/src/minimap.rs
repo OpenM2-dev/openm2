@@ -644,7 +644,7 @@ impl MapPictures {
             return;
         }
         for note in notes {
-            eprintln!("note: minimap: {note}");
+            say!("note: minimap: {note}");
         }
         self.art = Some(art);
     }
@@ -683,7 +683,7 @@ impl MapPictures {
         let half = f64::from(size) / 2.0 * cm_per_pixel;
         let late = files.late();
         for note in pictures.load_around(files, view.centre, half) {
-            eprintln!("note: minimap: {note}");
+            say!("note: minimap: {note}");
         }
         let image = draw_minimap(&view, pixels_per_metre, size, scale, pictures, art)?;
         // Drawn again at the next frame while an area's picture comes late.
@@ -716,7 +716,7 @@ impl MapPictures {
                 return None;
             }
             for note in notes {
-                eprintln!("note: {}: {note}", map.escape_ascii());
+                say!("note: {}: {note}", map.escape_ascii());
             }
             self.atlas = Some(atlas);
         }

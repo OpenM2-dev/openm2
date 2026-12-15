@@ -570,7 +570,7 @@ The same import runs in a web page (`m2-web`, `just web`'s `?import`), on the cl
 - **What it holds:** the same files, byte for byte, as `openm2 assets import` writes from the same client.
 - **Whether it is current:** as `assets current` answers, from `imported/assets.toml`'s `import`. The page asks for the client again when it isn't this build's.
 - **The keys** stay in the worker's memory: neither they nor the client's files are kept or sent anywhere.
-- **Reading it:** `?model=PATH&imported=1` and `?map=NAME&imported=1` read the import instead of the served folder, by the same paths.
+- **Reading it:** `?model=PATH&imported=1` and `?map=NAME&imported=1` read the import instead of the served folder, by the same paths. `?play` plays the game from it: the page lists the import's files first, then reads each file the game asks for in the background, the game getting it at a later frame ([Files that come late](#files-that-come-late)).
 
 ## Files that come late
 A page can't wait for a file, so a store of an asset folder (`m2_assets::AssetStore`) may answer a read *not yet* (`AssetError::NotYet`) and read the file meanwhile; it knows at once which files it has. It counts those answers (`AssetStore::late`). On disk none is ever late.

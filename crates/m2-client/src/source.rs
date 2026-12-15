@@ -181,7 +181,7 @@ impl Source {
             .to_items(&|reference| resolve(&path, reference))
             .map_err(anyhow::Error::msg)
             .with_context(|| format!("reading {path}"))?;
-        eprintln!("items: {} from {path}", items.len());
+        say!("items: {} from {path}", items.len());
         Ok(items)
     }
 
@@ -197,7 +197,7 @@ impl Source {
                 },
             ))
         }));
-        eprintln!("monsters: {} named in {FOLDER_FILE}", monsters.len());
+        say!("monsters: {} named in {FOLDER_FILE}", monsters.len());
         monsters
     }
 
@@ -208,7 +208,7 @@ impl Source {
             .to_skills(&|reference| resolve(&path, reference))
             .map_err(anyhow::Error::msg)
             .with_context(|| format!("reading {path}"))?;
-        eprintln!("skills: {} from {path}", skills.len());
+        say!("skills: {} from {path}", skills.len());
         Ok(skills)
     }
 
@@ -276,7 +276,7 @@ impl Source {
         match read {
             Ok(numbers) => Some(numbers),
             Err(error) => {
-                eprintln!("note: {FOLDER_FILE}: numbers: {error}");
+                say!("note: {FOLDER_FILE}: numbers: {error}");
                 None
             }
         }
@@ -287,7 +287,7 @@ impl Source {
     pub fn skin(&self) -> Result<Skins> {
         match &self.index.skin {
             None => {
-                eprintln!("note: {FOLDER_FILE} names no skin: the interface has no art");
+                say!("note: {FOLDER_FILE} names no skin: the interface has no art");
                 crate::interface::bare_skin()
             }
             Some(reference) => {
@@ -299,7 +299,7 @@ impl Source {
                     .with_context(|| format!("reading {path}"))?;
                 let added = crate::interface::with_missing_looks(&mut skins)?;
                 if added > 0 {
-                    eprintln!(
+                    say!(
                         "note: {path} lacks {added} of the interface's looks (an older import): they show plain colours until the client is imported again"
                     );
                 }
@@ -331,7 +331,7 @@ impl Source {
             .filter_map(|reference| match Self::named(reference) {
                 Ok(path) => Some(path.into_bytes()),
                 Err(error) => {
-                    eprintln!("note: {FOLDER_FILE}: hit sound: {error}");
+                    say!("note: {FOLDER_FILE}: hit sound: {error}");
                     None
                 }
             })
@@ -345,7 +345,7 @@ impl Source {
         match Self::named(reference) {
             Ok(path) => Some(path.into_bytes()),
             Err(error) => {
-                eprintln!("note: {FOLDER_FILE}: potion sound: {error}");
+                say!("note: {FOLDER_FILE}: potion sound: {error}");
                 None
             }
         }
@@ -369,7 +369,7 @@ impl Source {
             Ok(data) => Some(data),
             Err(error) => {
                 if self.folder.late() == late {
-                    eprintln!("note: {FOLDER_FILE}: shine: {error:#}");
+                    say!("note: {FOLDER_FILE}: shine: {error:#}");
                 }
                 None
             }
@@ -387,7 +387,7 @@ impl Source {
             match Self::named(reference) {
                 Ok(path) => Some(path.into_bytes()),
                 Err(error) => {
-                    eprintln!("note: {FOLDER_FILE}: glow: {error}");
+                    say!("note: {FOLDER_FILE}: glow: {error}");
                     None
                 }
             }
@@ -415,7 +415,7 @@ impl Source {
         match Self::named(reference) {
             Ok(path) => Some(path.into_bytes()),
             Err(error) => {
-                eprintln!("note: {FOLDER_FILE}: flies: {error}");
+                say!("note: {FOLDER_FILE}: flies: {error}");
                 None
             }
         }
@@ -443,7 +443,7 @@ impl Source {
         match Self::named(reference) {
             Ok(path) => Some(path.into_bytes()),
             Err(error) => {
-                eprintln!("note: {FOLDER_FILE}: effect: {error}");
+                say!("note: {FOLDER_FILE}: effect: {error}");
                 None
             }
         }

@@ -1,7 +1,9 @@
 //! What the page's address asks for: `?model=PATH`, `?map=NAME` with where
 //! to look from, in the words and units of `openm2 view map`, read from
 //! the served asset folder or, with `imported=1`, the browser's import of
-//! the player's client; `?server=ADDRESS`; or `?import`, which imports it.
+//! the player's client; `?server=ADDRESS`; `?import`, which imports it;
+//! or `?play`, the game read from that import, with the game's own server
+//! at `?play=ADDRESS`.
 
 use m2_assets::folder::resolve;
 use m2_scene::{MapParts, Viewpoint};
@@ -20,6 +22,10 @@ pub enum Request {
     Server(String),
     /// The player's own client imported into the browser's storage.
     Import,
+    /// The game, read from that import, from the Servers board: with the
+    /// game's own server, its first row, at this WebSocket's address, as
+    /// given (the game checks it).
+    Play(Option<String>),
 }
 
 /// A map to show, and how.
@@ -37,7 +43,7 @@ pub struct MapRequest {
 }
 
 /// What the query asks for, `param` giving each parameter's value by
-/// name; `None` when it names no model, map, server or import.
+/// name; `None` when it names no model, map, server, import or game.
 ///
 /// A map takes `at=X,Y` (metres east and south of its top left corner),
 /// `above`, `distance` and `radius` (metres), `yaw` and `pitch` (degrees),
@@ -47,6 +53,12 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
     if let Some(model) = param("model") {
         let path = model_path(&model).map_err(|why| format!("?model={why}"))?;
         return Ok(Some(Request::Model(path)));
+    }
+    if let Some(server) = param("play") {
+        let server = server.trim();
+        return Ok(Some(Request::Play(
+            (!server.is_empty()).then(|| server.to_owned()),
+        )));
     }
     if let Some(server) = param("server") {
         return Ok(Some(Request::Server(server)));

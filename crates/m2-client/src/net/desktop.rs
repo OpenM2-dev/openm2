@@ -158,7 +158,7 @@ impl Asking {
                 let _ = tx.send(providers_of(crate::servers::ask(&net), true));
             });
         if let Err(error) = asked {
-            eprintln!("note: cannot ask the server for its providers: {error}");
+            say!("note: cannot ask the server for its providers: {error}");
         }
         Self(rx)
     }
@@ -195,7 +195,7 @@ impl Pings {
                     }
                 });
             if let Err(error) = started {
-                eprintln!("note: cannot ask the servers how they answer: {error}");
+                say!("note: cannot ask the servers how they answer: {error}");
                 break;
             }
         }

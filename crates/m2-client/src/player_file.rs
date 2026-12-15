@@ -11,8 +11,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
-/// The largest file on disk read, in bytes.
-pub(crate) const MAX_SIZE: u64 = 64 * 1024;
+/// The largest player's file read, in bytes, wherever it is kept.
+pub const MAX_SIZE: u64 = 64 * 1024;
 
 /// One of the player's files: a short text, kept between games. Shown, it
 /// says where it is kept.
@@ -22,6 +22,16 @@ pub trait PlayerFile: fmt::Display {
 
     /// Keeps `text` as its text, in place of what was there.
     fn write(&self, text: &str) -> Result<()>;
+}
+
+/// The player's files a game keeps; without one, what it would keep lasts
+/// for the game.
+#[derive(Default)]
+pub struct PlayerFiles {
+    /// Their settings.
+    pub settings: Option<Box<dyn PlayerFile>>,
+    /// Their servers, the Servers board's list.
+    pub servers: Option<Box<dyn PlayerFile>>,
 }
 
 /// A file on disk.

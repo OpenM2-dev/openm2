@@ -27,6 +27,11 @@
 //! game's own world, or a player's client imported by `openm2 assets
 //! import`, as the launcher does.
 //!
+//! In a web page (`run_in_page`) the game plays in the page's canvas, on
+//! its one thread, from the Servers board: its files come from the page's
+//! store as it reads them, the player's files from the browser's storage,
+//! and its sound starts at the player's first click or key.
+//!
 //! With `--screenshot` no window opens: it signs in with `--provider` and draws
 //! one picture of a screen (`--screen`), for the game after `--stay`
 //! seconds in it (and after any `--walk`, with the inventory open for
@@ -86,7 +91,7 @@ use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
 use crate::net::{Asking, Checking, Connection, Pings, Remote, ServerNet, Trust};
 use crate::parts::Assets;
-use crate::player_file::{DiskFile, PlayerFile};
+use crate::player_file::{DiskFile, PlayerFile, PlayerFiles};
 use crate::screens::{Action, PlayInterface, Progress, Screen};
 use crate::server_list::{ServerAction, ServerRow};
 use crate::servers::{Check, SavedServer, ServerAddress, ServersFile};
@@ -540,7 +545,7 @@ fn read_walls(source: &Source, entry: &WorldMap) -> Option<Option<Walls>> {
     }
     Some(match walk {
         Ok(Some(walk)) => {
-            eprintln!(
+            say!(
                 "walls of {name}: {} of {} × {} squares blocked",
                 walk.blocked_squares(),
                 walk.width(),
@@ -549,11 +554,11 @@ fn read_walls(source: &Source, entry: &WorldMap) -> Option<Option<Walls>> {
             Some(Walls::new(walk, Point::new(east, south)).with_water(water))
         }
         Ok(None) => {
-            eprintln!("note: {name} has no attributes: walks go straight");
+            say!("note: {name} has no attributes: walks go straight");
             None
         }
         Err(error) => {
-            eprintln!("note: cannot read the walls of {name} ({error:#}): walks go straight");
+            say!("note: cannot read the walls of {name} ({error:#}): walks go straight");
             None
         }
     })
@@ -583,7 +588,7 @@ fn instances(
         templates.shine = Some(read.map(|data| {
             renderer
                 .upload_shine_map(gpu, &data?)
-                .inspect_err(|error| eprintln!("note: a shine map: {error}"))
+                .inspect_err(|error| say!("note: a shine map: {error}"))
                 .ok()
         }));
     }
@@ -1226,9 +1231,9 @@ impl Game {
                 }
             };
             for note in &loaded.notes {
-                eprintln!("note: {note}");
+                say!("note: {note}");
             }
-            eprintln!(
+            say!(
                 "floors: {} triangles of {} objects",
                 loaded.floors.len(),
                 loaded.floored
@@ -1274,7 +1279,7 @@ impl Game {
             .cloned()
             .with_context(|| format!("no map of the world holds ({x}, {y})"))?;
         let local = ((x - entry.base[0]) as f32, (y - entry.base[1]) as f32);
-        eprintln!(
+        say!(
             "loading {} around ({:.0} m, {:.0} m)",
             entry.name(),
             local.0 / 100.0,
@@ -1348,13 +1353,13 @@ impl Game {
         let index = match loaded {
             Ok(model) => {
                 for note in &model.notes {
-                    eprintln!("note: {key:?}: {note}");
+                    say!("note: {key:?}: {note}");
                 }
                 self.models.push(model);
                 Some(self.models.len() - 1)
             }
             Err(error) => {
-                eprintln!("note: {key:?} is not drawn: {error:#}");
+                say!("note: {key:?} is not drawn: {error:#}");
                 None
             }
         };
@@ -1381,7 +1386,7 @@ impl Game {
         let shape = match loaded {
             Ok(model) => {
                 for note in &model.notes {
-                    eprintln!("note: {}: {note}", key.0);
+                    say!("note: {}: {note}", key.0);
                 }
                 let bounds = model.bounds;
                 self.models.push(model);
@@ -1392,7 +1397,7 @@ impl Game {
                 })
             }
             Err(error) => {
-                eprintln!("note: item {vnum} is not drawn: {error:#}");
+                say!("note: item {vnum} is not drawn: {error:#}");
                 None
             }
         };
@@ -2956,8 +2961,8 @@ fn load_skill_numbers(source: &Source) -> Result<SkillNumbers> {
         .iter()
         .filter_map(|(vnum, metres)| Some((u8::try_from(*vnum).ok()?, *metres)))
         .collect();
-    eprintln!("skill cooldowns: {} from {from}", cooldowns.len());
-    eprintln!("skill mana costs: {} from {from}", costs.len());
+    say!("skill cooldowns: {} from {from}", cooldowns.len());
+    say!("skill mana costs: {} from {from}", costs.len());
     Ok((cooldowns, costs, ranges))
 }
 
@@ -2970,33 +2975,86 @@ fn effect_files(source: &Source, on: bool) -> Option<Assets<'_>> {
 impl<'a> Client<'a> {
     /// The client, its game read from the asset folder `store` keeps (each
     /// call a store of the same files: a clone of one), made again while a
-    /// file it reads comes late. A store whose files are there makes it at
-    /// once.
-    fn new(args: &'a PlayArgs, store: &dyn Fn() -> Box<dyn AssetStore>) -> Result<Self> {
+    /// file it reads comes late; the player's own files from `player`. A
+    /// store whose files are there makes it at once.
+    fn new(
+        args: &'a PlayArgs,
+        store: &dyn Fn() -> Box<dyn AssetStore>,
+        player: PlayerFiles,
+    ) -> Result<Self> {
         let files = store();
         for _ in 0..STARTUP_TRIES {
             let late = files.late();
-            let mut notes = Vec::new();
-            let made = Self::read(args, store(), &mut notes);
-            if files.late() == late {
-                for note in notes {
-                    eprintln!("note: {note}");
-                }
-                return made;
+            if let Some(made) = Self::made(args, store(), &player, late, files.as_ref()) {
+                return made.map(|client| client.keeping(player));
             }
         }
         bail!("the asset folder's files kept coming late")
     }
 
-    /// The client, its game read from `store`; notes go to `notes`.
+    /// As [`Client::new`], in a page, which can't wait for a file: after a
+    /// try whose files came late, it awaits `settled`, the store's reads
+    /// of them.
+    #[cfg(target_arch = "wasm32")]
+    async fn new_in_page<S: Future<Output = ()>>(
+        args: &'a PlayArgs,
+        store: &dyn Fn() -> Box<dyn AssetStore>,
+        settled: impl Fn() -> S,
+        player: PlayerFiles,
+    ) -> Result<Self> {
+        let files = store();
+        for _ in 0..STARTUP_TRIES {
+            let late = files.late();
+            if let Some(made) = Self::made(args, store(), &player, late, files.as_ref()) {
+                return made.map(|client| client.keeping(player));
+            }
+            settled().await;
+        }
+        bail!("the asset folder's files kept coming late")
+    }
+
+    /// The client read from `store`, with the player's files read, its
+    /// notes said; none when a file came late after `files` counted
+    /// `late`.
+    fn made(
+        args: &'a PlayArgs,
+        store: Box<dyn AssetStore>,
+        player: &PlayerFiles,
+        late: u64,
+        files: &dyn AssetStore,
+    ) -> Option<Result<Self>> {
+        let mut notes = Vec::new();
+        let made = Self::read(args, store, player, &mut notes);
+        if files.late() != late {
+            return None;
+        }
+        for note in notes {
+            say!("note: {note}");
+        }
+        Some(made)
+    }
+
+    /// The client, keeping the player's files: it writes them when the
+    /// player changes what they hold.
+    fn keeping(mut self, player: PlayerFiles) -> Self {
+        self.settings_file = player.settings;
+        self.book_file = player.servers;
+        self
+    }
+
+    /// The client, its game read from `store` and the player's settings
+    /// and servers from `player`, without keeping their files; notes go to
+    /// `notes`.
     fn read(
         args: &'a PlayArgs,
         store: Box<dyn AssetStore>,
+        player: &PlayerFiles,
         notes: &mut Vec<String>,
     ) -> Result<Self> {
-        let source = Source::from_store(store).with_context(|| {
-            let root = args.assets.as_deref().unwrap_or(Path::new(""));
-            format!("reading the asset folder {}", root.display())
+        // A page's store has no folder on disk.
+        let source = Source::from_store(store).with_context(|| match &args.assets {
+            Some(root) => format!("reading the asset folder {}", root.display()),
+            None => "reading the asset folder".to_owned(),
         })?;
         let mut game = Game::new(args, source, notes)?;
         let mut interface = PlayInterface::new(game.source.skin()?, !args.no_interface)?;
@@ -3006,8 +3064,7 @@ impl<'a> Client<'a> {
                 Err(error) => notes.push(format!("the client's logo shows: {error:#}")),
             }
         }
-        let settings_file = args.settings.clone().map(on_disk);
-        let settings = player_settings(args, settings_file.as_deref());
+        let settings = player_settings(args, player.settings.as_deref());
         interface.set_settings(settings);
         interface
             .ui
@@ -3057,10 +3114,8 @@ impl<'a> Client<'a> {
             Some(name) => Some((name, args.server.address().map_err(anyhow::Error::msg)?)),
             None => None,
         };
-        let book_file =
-            crate::servers::file_path(args.servers.as_deref(), args.settings.as_deref())
-                .map(on_disk);
-        let book = book_file
+        let book = player
+            .servers
             .as_deref()
             .map(ServersFile::load)
             .unwrap_or_default();
@@ -3080,12 +3135,12 @@ impl<'a> Client<'a> {
             signing_in: false,
             come_back: false,
             settings,
-            settings_file,
+            settings_file: None,
             display: None,
             unsaved: None,
             official,
             book,
-            book_file,
+            book_file: None,
             server: None,
             pings: None,
             checking: None,
@@ -3123,7 +3178,7 @@ impl<'a> Client<'a> {
         if let Some(file) = &self.settings_file
             && let Err(error) = self.settings.write(file.as_ref())
         {
-            eprintln!("note: the settings were not saved: {error:#}");
+            say!("note: the settings were not saved: {error:#}");
         }
     }
 
@@ -3151,7 +3206,7 @@ impl<'a> Client<'a> {
             Ok(connection) => self.connection = Some(connection),
             Err(error) => {
                 let text = format!("{error:#}");
-                eprintln!("error: {text}");
+                say!("error: {text}");
                 self.interface.fail(&text);
                 self.last_failure = Some(text);
             }
@@ -3244,7 +3299,7 @@ impl<'a> Client<'a> {
                 self.interface.ask_trust(at, key);
             }
             Check::KeyChanged(why) => {
-                eprintln!("note: {name}: {why}");
+                say!("note: {name}: {why}");
                 self.interface.server_status(&format!(
                     "The key of {name} changed. If its owner says so, remove it and add it again."
                 ));
@@ -3374,7 +3429,7 @@ impl<'a> Client<'a> {
         if let Some(file) = &self.book_file
             && let Err(error) = self.book.write(file.as_ref())
         {
-            eprintln!("note: the servers were not saved: {error:#}");
+            say!("note: the servers were not saved: {error:#}");
         }
     }
 
@@ -3397,7 +3452,7 @@ impl<'a> Client<'a> {
         if let Some(mut connection) = self.connection.take()
             && let Some(text) = connection.finish()
         {
-            eprintln!("error: {text}");
+            say!("error: {text}");
             self.interface.fail(&text);
             self.last_failure = Some(text);
         }
@@ -3805,10 +3860,15 @@ pub fn run(mut args: PlayArgs) -> Result<ExitCode> {
     }
     let folder = AssetFolder::new(args.assets.clone().context("no asset folder")?);
     let late = LateOnce::new(folder.clone());
+    let player = PlayerFiles {
+        settings: args.settings.clone().map(on_disk),
+        servers: crate::servers::file_path(args.servers.as_deref(), args.settings.as_deref())
+            .map(on_disk),
+    };
     let mut client = if args.late_files {
-        Client::new(&args, &|| Box::new(late.clone()))?
+        Client::new(&args, &|| Box::new(late.clone()), player)?
     } else {
-        Client::new(&args, &|| Box::new(folder.clone()))?
+        Client::new(&args, &|| Box::new(folder.clone()), player)?
     };
     let options = GpuOptions {
         software: args.software,
@@ -3823,7 +3883,7 @@ pub fn run(mut args: PlayArgs) -> Result<ExitCode> {
     result?;
     match (&args.screenshot, client.last_failure) {
         (Some(_), Some(error)) => {
-            eprintln!("error: {error}");
+            say!("error: {error}");
             Ok(ExitCode::FAILURE)
         }
         _ => Ok(ExitCode::SUCCESS),
@@ -3964,32 +4024,37 @@ fn player_settings(args: &PlayArgs, file: Option<&dyn PlayerFile>) -> Settings {
     settings
 }
 
-/// The sounds of the window: on the system's audio device, at the player's
-/// volumes (none while muted, the device open all the same so the Settings
-/// window can unmute); silent with `--mute` or without a device.
-fn open_sounds(args: &PlayArgs, source: &Source, settings: Settings) -> WorldSounds {
+/// The window's audio: the system's audio device, at the player's volumes
+/// (none while muted, the device open all the same so the Settings window
+/// can unmute); none with `--mute` or without a device.
+fn open_audio(args: &PlayArgs, settings: Settings) -> Option<Audio> {
     if args.mute {
-        return WorldSounds::silent();
+        return None;
     }
     let volumes = settings.volumes();
     match Audio::open(volumes) {
         Ok(audio) => {
-            eprintln!(
+            say!(
                 "sound: music at {:.2}, sounds at {:.2}",
-                volumes.music, volumes.sounds
+                volumes.music,
+                volumes.sounds
             );
-            WorldSounds::new(Some(audio), source.hit_sounds())
+            Some(audio)
         }
         Err(error) => {
-            eprintln!("note: {error}; playing without sound");
-            WorldSounds::silent()
+            say!("note: {error}; playing without sound");
+            None
         }
     }
 }
 
 /// Plays in a window until it is closed.
 fn window(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
-    client.game.sounds = open_sounds(client.args, &client.game.source, client.settings);
+    let audio = open_audio(client.args, client.settings);
+    client.game.sounds = match audio {
+        Some(audio) => WorldSounds::new(Some(audio), client.game.source.hit_sounds()),
+        None => WorldSounds::silent(),
+    };
     // With a provider given, sign in at once. Either way the login screen
     // asks the server which providers it has: their buttons start a sign-in
     // over (its browser closed) or again (cancelled, or failed).
@@ -4005,27 +4070,72 @@ fn window(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
     } else {
         client.show_servers(None);
     }
-    let mut app = PlayWindow {
-        size: client.args.size,
-        options,
-        client,
-        surface: None,
-        opening: None,
-        title: String::new(),
-        cursor: None,
-        pressed_at: None,
-        turning: false,
-        held: ModifiersState::empty(),
-        clipboard: crate::clipboard::clipboard(),
-        last_frame: None,
-        error: None,
-    };
+    let mut app = PlayWindow::new(client, options);
     let event_loop = EventLoop::new().context("opening a window")?;
     event_loop.run_app(&mut app).context("running the window")?;
     match app.error {
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// What a web page gives `play`: the canvas it plays in, and what the
+/// page does once the game ends.
+#[cfg(target_arch = "wasm32")]
+pub struct Page {
+    /// The canvas the game draws in, and takes the keys and the pointer
+    /// of.
+    pub canvas: web_sys::HtmlCanvasElement,
+    /// Called once, when the game ended: with why if it failed, none when
+    /// the player quit.
+    pub ended: Box<dyn FnOnce(Option<anyhow::Error>)>,
+}
+
+/// `play` in a web page, from the Servers board: the game read from the
+/// asset folder `store` keeps, as [`Client::new_in_page`] does (`settled`
+/// is the store's reads of the files that came late), the player's files
+/// from `player`. It plays on the page's one thread, in the page's event
+/// loop, for as long as the page is open; this returns once it started.
+/// Its sound starts at the player's first click or key, as browsers want.
+#[cfg(target_arch = "wasm32")]
+pub async fn run_in_page<S: Future<Output = ()>>(
+    args: PlayArgs,
+    store: &dyn Fn() -> Box<dyn AssetStore>,
+    settled: impl Fn() -> S,
+    player: PlayerFiles,
+    page: Page,
+) -> Result<()> {
+    use winit::platform::web::EventLoopExtWebSys as _;
+    // The page's event loop wants a window that lives as long as it does:
+    // the page's.
+    let args: &'static PlayArgs = Box::leak(Box::new(args));
+    let client = Client::new_in_page(args, store, settled, player).await?;
+    let client: &'static mut Client<'static> = Box::leak(Box::new(client));
+    client.game.sounds = WorldSounds::new(None, client.game.source.hit_sounds());
+    client.show_servers(None);
+    let mut app = PlayWindow::new(client, GpuOptions::default());
+    app.audio_waits = !args.mute;
+    app.page = Some(page);
+    EventLoop::new()
+        .context("starting the game in the page")?
+        .spawn_app(app);
+    Ok(())
+}
+
+/// `play`'s settings for a web page: its defaults, with the game's own
+/// server, the Servers board's first row, at `official`: its name and its
+/// WebSocket (`wss://HOST[:PORT]`).
+#[cfg(target_arch = "wasm32")]
+pub fn page_args(official: Option<(String, String)>) -> Result<PlayArgs> {
+    use clap::FromArgMatches as _;
+    let command = PlayArgs::augment_args(clap::Command::new("play"));
+    let matches = command.try_get_matches_from(["play"])?;
+    let mut args = PlayArgs::from_arg_matches(&matches)?;
+    if let Some((name, address)) = official {
+        args.server.host = address;
+        args.official = Some(name);
+    }
+    Ok(args)
 }
 
 /// The digit of a digit key of the main rows, 1 to 9, by its place on the
@@ -4069,9 +4179,107 @@ struct PlayWindow<'c, 'a> {
     clipboard: Box<dyn Clipboard>,
     last_frame: Option<Instant>,
     error: Option<anyhow::Error>,
+    /// The audio opens at the player's first click or key, as a browser
+    /// lets a page start its sound.
+    audio_waits: bool,
+    /// The page played in.
+    #[cfg(target_arch = "wasm32")]
+    page: Option<Page>,
+}
+
+impl<'c, 'a> PlayWindow<'c, 'a> {
+    /// The window `client` plays in, before it opens.
+    fn new(client: &'c mut Client<'a>, options: GpuOptions) -> Self {
+        Self {
+            size: client.args.size,
+            options,
+            client,
+            surface: None,
+            opening: None,
+            title: String::new(),
+            cursor: None,
+            pressed_at: None,
+            turning: false,
+            held: ModifiersState::empty(),
+            clipboard: crate::clipboard::clipboard(),
+            last_frame: None,
+            error: None,
+            audio_waits: false,
+            #[cfg(target_arch = "wasm32")]
+            page: None,
+        }
+    }
 }
 
 impl PlayWindow<'_, '_> {
+    /// A mouse button went down or up.
+    fn mouse_input(&mut self, button: MouseButton, state: ElementState) {
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => {
+                // A click on the interface is not a walk, nor one that
+                // puts back what the pointer carries, nor one on an
+                // entity.
+                let taken = self.client.interface.ui.press();
+                // An item of the bag let go over an NPC asks it about
+                // upgrading the item.
+                let on_npc = !taken && self.in_game() && self.drop_on_npc();
+                let put_back =
+                    !taken && !on_npc && self.in_game() && self.client.interface.world_press();
+                let mut on_entity = false;
+                if !taken
+                    && !on_npc
+                    && !put_back
+                    && self.in_game()
+                    && let Some(at) = self.cursor
+                {
+                    on_entity = self.press_world(at);
+                }
+                self.pressed_at = if taken || on_npc || put_back || on_entity || !self.in_game() {
+                    None
+                } else {
+                    self.cursor
+                };
+            }
+            (MouseButton::Left, ElementState::Released) => {
+                // An item dragged from the bag and let go off the
+                // windows, over an NPC, asks it about upgrading it; over
+                // anything else it stays on the pointer, for a click.
+                let off_windows = self
+                    .cursor
+                    .is_some_and(|at| !self.client.interface.ui.is_over(at.x as f32, at.y as f32));
+                self.client.interface.ui.release();
+                if off_windows && self.in_game() && self.drop_on_npc() {
+                    self.pressed_at = None;
+                }
+                self.client.game.fighter.button_up();
+                if let (Some(down), Some(up)) = (self.pressed_at.take(), self.cursor)
+                    && (down.x - up.x).hypot(down.y - up.y) <= CLICK_SLOP
+                {
+                    self.click(up);
+                }
+            }
+            (MouseButton::Right, ElementState::Pressed) => {
+                // A right click on the interface uses an item; elsewhere
+                // dragging turns the camera.
+                let taken = self.client.interface.ui.press_secondary();
+                self.turning = !taken && self.in_game();
+            }
+            (MouseButton::Right, ElementState::Released) => self.turning = false,
+            _ => {}
+        }
+    }
+
+    /// The player clicked or pressed a key: the audio opens if it waits
+    /// for that.
+    fn first_press(&mut self) {
+        if !std::mem::take(&mut self.audio_waits) {
+            return;
+        }
+        if let Some(audio) = open_audio(self.client.args, self.client.settings) {
+            self.client.game.sounds.start(audio);
+        }
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let now = Instant::now();
         let seconds = self
@@ -4388,13 +4596,32 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
         if self.surface.is_some() || self.opening.is_some() {
             return;
         }
-        match Surface::start(event_loop, "openm2", self.size, self.options) {
+        #[cfg(target_arch = "wasm32")]
+        let started = match &self.page {
+            Some(page) => Surface::start_in_canvas(event_loop, page.canvas.clone(), self.options),
+            None => Surface::start(event_loop, "openm2", self.size, self.options),
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = Surface::start(event_loop, "openm2", self.size, self.options);
+        match started {
             Ok(opening) => {
                 self.opening = Some(opening);
                 self.opened(event_loop);
             }
             Err(error) => self.fail(event_loop, error),
         }
+    }
+
+    /// In a page, the game ended: the settings are written, the session
+    /// logs out, and the page hears why.
+    #[cfg(target_arch = "wasm32")]
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        let Some(page) = self.page.take() else {
+            return;
+        };
+        self.client.save_settings(true);
+        self.client.end_session();
+        (page.ended)(self.error.take());
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -4435,6 +4662,10 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                     },
                 ..
             } => {
+                // Browsers don't count Escape as the player's start.
+                if logical_key != Key::Named(NamedKey::Escape) {
+                    self.first_press();
+                }
                 // A field's paste and copy.
                 if self.client.interface.ui.focused().is_some()
                     && let Some(shortcut) = Shortcut::of(&logical_key, physical_key, self.held)
@@ -4443,7 +4674,7 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                         .clipboard
                         .apply(shortcut, &mut self.client.interface.ui)
                     {
-                        eprintln!("note: {note}");
+                        say!("note: {note}");
                     }
                     return;
                 }
@@ -4494,60 +4725,12 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                 self.client.game.fighter.button_up();
                 self.client.game.steering.release_all();
             }
-            WindowEvent::MouseInput { state, button, .. } => match (button, state) {
-                (MouseButton::Left, ElementState::Pressed) => {
-                    // A click on the interface is not a walk, nor one that
-                    // puts back what the pointer carries, nor one on an
-                    // entity.
-                    let taken = self.client.interface.ui.press();
-                    // An item of the bag let go over an NPC asks it about
-                    // upgrading the item.
-                    let on_npc = !taken && self.in_game() && self.drop_on_npc();
-                    let put_back =
-                        !taken && !on_npc && self.in_game() && self.client.interface.world_press();
-                    let mut on_entity = false;
-                    if !taken
-                        && !on_npc
-                        && !put_back
-                        && self.in_game()
-                        && let Some(at) = self.cursor
-                    {
-                        on_entity = self.press_world(at);
-                    }
-                    self.pressed_at = if taken || on_npc || put_back || on_entity || !self.in_game()
-                    {
-                        None
-                    } else {
-                        self.cursor
-                    };
+            WindowEvent::MouseInput { state, button, .. } => {
+                if state == ElementState::Pressed {
+                    self.first_press();
                 }
-                (MouseButton::Left, ElementState::Released) => {
-                    // An item dragged from the bag and let go off the
-                    // windows, over an NPC, asks it about upgrading it; over
-                    // anything else it stays on the pointer, for a click.
-                    let off_windows = self.cursor.is_some_and(|at| {
-                        !self.client.interface.ui.is_over(at.x as f32, at.y as f32)
-                    });
-                    self.client.interface.ui.release();
-                    if off_windows && self.in_game() && self.drop_on_npc() {
-                        self.pressed_at = None;
-                    }
-                    self.client.game.fighter.button_up();
-                    if let (Some(down), Some(up)) = (self.pressed_at.take(), self.cursor)
-                        && (down.x - up.x).hypot(down.y - up.y) <= CLICK_SLOP
-                    {
-                        self.click(up);
-                    }
-                }
-                (MouseButton::Right, ElementState::Pressed) => {
-                    // A right click on the interface uses an item; elsewhere
-                    // dragging turns the camera.
-                    let taken = self.client.interface.ui.press_secondary();
-                    self.turning = !taken && self.in_game();
-                }
-                (MouseButton::Right, ElementState::Released) => self.turning = false,
-                _ => {}
-            },
+                self.mouse_input(button, state);
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.turning
                     && let Some(last) = self.cursor

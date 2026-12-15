@@ -72,7 +72,7 @@ impl Settings {
         {
             Ok(settings) => settings.unwrap_or_default(),
             Err(error) => {
-                eprintln!("note: {file}: {error:#}; playing with the default settings");
+                say!("note: {file}: {error:#}; playing with the default settings");
                 Self::default()
             }
         }

@@ -56,7 +56,7 @@ assets = "imported"
 ## The player's settings
 What the player chooses in the game's Settings window ([`ui.md`](ui.md), "The game menu"): the volumes, muting, the interface's size and the names over characters. Unlike `openm2.toml`, which is the game's and comes with each version, this file is the player's, and the game writes it.
 
-- **Where it is:** `--settings FILE`, else `OPENM2_SETTINGS`; the launcher sets that to `settings.toml` in its install folder, which updates never touch ([`update.md`](update.md), "The install folder"). Without either, the settings last for the session.
+- **Where it is:** `--settings FILE`, else `OPENM2_SETTINGS`; the launcher sets that to `settings.toml` in its install folder, which updates never touch ([`update.md`](update.md), "The install folder"). Without either, the settings last for the session. In a browser's page (`m2-web`'s `?play`) it is kept in the browser's storage for the page (`localStorage`, `openm2/settings.toml`), the same text.
 - **What it is:** TOML, at most 64 KiB; `format = 1` is required.
   ```toml
   format = 1
@@ -88,7 +88,7 @@ The servers a player added on `play`'s Servers board ([`ui.md`](ui.md), "The Ser
   Spaces around it are left out. A host is letters, digits, `-` and `.` (an IPv4 address too), at most 253 of them.
 
   In a browser's page an address is the server's WebSocket instead ([`protocol/openm2/README.md`](protocol/openm2/README.md), "WebSocket"): `wss://HOST[:PORT]`, or `ws://` only to this machine, with no path. It holds no key.
-- **Where the file is:** `--servers FILE`, else `servers.toml` beside the player's settings file (`--settings` or `OPENM2_SETTINGS`, above), so the launcher's install folder holds it ([`update.md`](update.md), "The install folder"). Without either, the list lasts for the session.
+- **Where the file is:** `--servers FILE`, else `servers.toml` beside the player's settings file (`--settings` or `OPENM2_SETTINGS`, above), so the launcher's install folder holds it ([`update.md`](update.md), "The install folder"). Without either, the list lasts for the session. In a browser's page it is kept in the browser's storage for the page (`localStorage`, `openm2/servers.toml`), the same text.
 - **What it is:** TOML, at most 64 KiB; `format = 1` is required.
   ```toml
   format = 1

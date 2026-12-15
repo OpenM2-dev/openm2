@@ -96,3 +96,18 @@ fn the_import_and_what_reads_from_it() {
     assert!(!imported(param(&[("map", "a1"), ("imported", "0")])));
     assert!(!imported(param(&[("map", "a1")])));
 }
+
+/// `?play` plays from the Servers board; `?play=ADDRESS` puts the game's
+/// own server first on it, its address as given, without the spaces
+/// around it.
+#[test]
+fn the_game_with_its_own_server_or_without() {
+    assert_eq!(ask(&[("play", "")]), Ok(Some(Request::Play(None))));
+    assert_eq!(ask(&[("play", "  ")]), Ok(Some(Request::Play(None))));
+    assert_eq!(
+        ask(&[("play", " wss://play.example.org ")]),
+        Ok(Some(Request::Play(Some(
+            "wss://play.example.org".to_owned()
+        ))))
+    );
+}

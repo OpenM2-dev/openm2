@@ -1,15 +1,17 @@
 //! The import in this browser's own storage (the origin private file
 //! system): the asset folder under `imported/`, its files by their paths
 //! there. The import's worker writes it (`import_worker`), the import page
-//! says what it holds and removes it, and the model and map pages read it
-//! with `imported=1`. A folder whose `assets.toml` is missing is an
-//! unfinished import: the import writes that file last.
+//! says what it holds and removes it, the model and map pages read it with
+//! `imported=1`, and the game reads it (`play_page`). A folder whose
+//! `assets.toml` is missing is an unfinished import: the import writes that
+//! file last.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
+use js_sys::IteratorNext;
 use m2_assets::AssetError;
 use m2_assets::folder::{FOLDER_FILE, FolderFile, check_path};
 use wasm_bindgen::JsCast;
@@ -17,7 +19,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     DomException, File, FileSystemDirectoryHandle, FileSystemFileHandle,
-    FileSystemGetDirectoryOptions, FileSystemRemoveOptions, StorageManager, WorkerGlobalScope,
+    FileSystemGetDirectoryOptions, FileSystemHandle, FileSystemHandleKind, FileSystemRemoveOptions,
+    StorageManager, WorkerGlobalScope,
 };
 
 use crate::page::js;
@@ -85,6 +88,85 @@ pub(crate) async fn remove() -> Result<()> {
         Ok(_) => Ok(()),
         Err(error) if missing(&error) => Ok(()),
         Err(error) => Err(anyhow!("removing the import: {:#}", js(error))),
+    }
+}
+
+/// The import's folder, when the browser holds a finished import that this
+/// openm2 reads; else why not, in words for the player.
+pub(crate) async fn current() -> Result<FileSystemDirectoryHandle> {
+    let none = "This browser holds no import of your client: ?import imports it.";
+    let again = "?import imports your client again";
+    match held().await? {
+        None => bail!("{none}"),
+        Some(None) => bail!("This browser's import is unfinished: {again}."),
+        Some(Some(read)) => m2_import::current(Some(read))
+            .map_err(|why| anyhow!("This browser's import can't be used ({why}): {again}."))?,
+    }
+    imported(false).await?.context(none)
+}
+
+/// Every file of the folder `top`, by its path there. The folders as deep
+/// in it are listed at once.
+pub(crate) async fn list(top: &FileSystemDirectoryHandle) -> Result<Vec<String>> {
+    let files: Listed = Rc::default();
+    let mut folders = vec![(top.clone(), String::new())];
+    while !folders.is_empty() {
+        let deeper: Rc<RefCell<Vec<(FileSystemDirectoryHandle, String)>>> = Rc::default();
+        let lists: js_sys::Array = folders
+            .into_iter()
+            .map(|(folder, path)| {
+                let (files, deeper) = (Rc::clone(&files), Rc::clone(&deeper));
+                wasm_bindgen_futures::future_to_promise(async move {
+                    list_one(&folder, &path, &files, &deeper)
+                        .await
+                        .map_err(|error| JsValue::from_str(&format!("{error:#}")))?;
+                    Ok(JsValue::UNDEFINED)
+                })
+            })
+            .collect();
+        JsFuture::from(js_sys::Promise::all(&lists))
+            .await
+            .map_err(js)?;
+        folders = deeper.take();
+    }
+    Ok(files.take())
+}
+
+/// The paths listed so far.
+type Listed = Rc<RefCell<Vec<String>>>;
+
+/// Lists the folder at `path`: its files into `files`, its folders into
+/// `deeper`.
+async fn list_one(
+    folder: &FileSystemDirectoryHandle,
+    path: &str,
+    files: &Listed,
+    deeper: &RefCell<Vec<(FileSystemDirectoryHandle, String)>>,
+) -> Result<()> {
+    let entries = folder.values();
+    loop {
+        let next: IteratorNext = JsFuture::from(entries.next().map_err(js)?)
+            .await
+            .map_err(|e| anyhow!("listing {path}/: {:#}", js(e)))?
+            .unchecked_into();
+        if next.done() {
+            return Ok(());
+        }
+        let handle: FileSystemHandle = next
+            .value()
+            .dyn_into()
+            .map_err(|_| anyhow!("listing {path}/: not a file or folder"))?;
+        let inside = match path {
+            "" => handle.name(),
+            _ => format!("{path}/{}", handle.name()),
+        };
+        match handle.kind() {
+            FileSystemHandleKind::File => files.borrow_mut().push(inside),
+            FileSystemHandleKind::Directory => {
+                deeper.borrow_mut().push((handle.unchecked_into(), inside))
+            }
+            _ => {}
+        }
     }
 }
 

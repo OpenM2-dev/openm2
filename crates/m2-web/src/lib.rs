@@ -2,15 +2,17 @@
 //! browser"): a model or a map of an asset folder, fetched over HTTP or
 //! read from the browser's import of the player's own client, and drawn
 //! with `m2-render` on WebGPU in the page's canvas; the player's client
-//! imported into the browser's own storage; and a server asked how to sign
-//! in and signed in to at its providers, over its WebSocket.
+//! imported into the browser's own storage; a server asked how to sign in
+//! and signed in to at its providers, over its WebSocket; and the game,
+//! played from that import.
 //!
 //! - [`query`]: what the page's address asks for, `?model=PATH`,
-//!   `?map=NAME` with where to look from, `imported=1`, `?server=ADDRESS`
-//!   or `?import`. Plain Rust, tested on any system, like [`model`] (a
-//!   model's path and box, and the addresses the page fetches files from),
-//!   [`picked`] (a picked folder's files, found in any case) and [`frames`]
-//!   (the frames a second the map page shows).
+//!   `?map=NAME` with where to look from, `imported=1`, `?server=ADDRESS`,
+//!   `?import` or `?play`. Plain Rust, tested on any system, like [`model`]
+//!   (a model's path and box, and the addresses the page fetches files
+//!   from), [`picked`] (a picked folder's files, found in any case),
+//!   [`frames`] (the frames a second the map page shows) and [`kept`] (the
+//!   files the game's store keeps).
 //! - `page`, in the browser only: the canvas and the GPU, files read many
 //!   at once (served, or the import), a frame whenever the browser asks for
 //!   one; `model_page`, a model turning slowly; `map_page`, a map read in
@@ -25,6 +27,10 @@
 //!   in a worker (`import.js`), which can read the picked files
 //!   synchronously, a step at a time, each step's files kept in the
 //!   browser's own storage under `imported/`.
+//! - `play_page` and `late_store`, in the browser only: the game
+//!   (`m2_client::play`) in the page's canvas, its files read from the
+//!   import in the background as it asks for them, the player's settings
+//!   and servers kept in the browser's storage.
 //!
 //! `just web` builds it and serves the page on 127.0.0.1, with an asset
 //! folder if given one (`--assets DIR`).
@@ -43,6 +49,9 @@ pub mod frames;
 mod import_page;
 #[cfg(target_arch = "wasm32")]
 mod import_worker;
+pub mod kept;
+#[cfg(target_arch = "wasm32")]
+mod late_store;
 #[cfg(target_arch = "wasm32")]
 mod map_page;
 pub mod model;
@@ -51,6 +60,8 @@ mod model_page;
 #[cfg(target_arch = "wasm32")]
 mod page;
 pub mod picked;
+#[cfg(target_arch = "wasm32")]
+mod play_page;
 pub mod query;
 #[cfg(target_arch = "wasm32")]
 mod server_page;

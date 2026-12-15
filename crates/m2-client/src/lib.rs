@@ -22,6 +22,8 @@
 //! desktop's threads or, built for wasm32, a page's driver, behind the same
 //! calls; the device's key (`key`) is the desktop's only.
 
+#[macro_use]
+mod say;
 mod actors;
 mod affects;
 mod character;

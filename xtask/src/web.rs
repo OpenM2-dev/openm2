@@ -111,7 +111,7 @@ fn serve(site: &Path, assets: Option<&Path>, port: u16) -> Result<()> {
         |assets| assets.display().to_string(),
     );
     println!(
-        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in the asset folder: {folder}), ?map=NAME (a map's folder there), ?import (your own client imported into the browser, read with imported=1) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html); Ctrl+C stops"
+        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in the asset folder: {folder}), ?map=NAME (a map's folder there), ?import (your own client imported into the browser, read with imported=1), ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html) or ?play (the game, played from the import; ?play=ADDRESS puts a server first); Ctrl+C stops"
     );
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };

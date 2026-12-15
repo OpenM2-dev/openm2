@@ -186,7 +186,7 @@ impl Controller for Publisher {
         if self.browser
             && let Err(error) = desktop::open_browser(url)
         {
-            eprintln!("note: cannot open the browser ({error}); open the address above");
+            say!("note: cannot open the browser ({error}); open the address above");
         }
         true
     }

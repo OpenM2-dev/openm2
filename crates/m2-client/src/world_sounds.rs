@@ -68,6 +68,17 @@ impl<B: Backend> WorldSounds<B> {
         }
     }
 
+    /// Plays on `audio` from now on, when it had none: a page's sound
+    /// starts at the player's first click or key. The map's sound spots
+    /// start at the next frame, and so does the screen's music.
+    pub fn start(&mut self, audio: Audio<B>) {
+        if self.audio.is_some() {
+            return;
+        }
+        self.audio = Some(audio);
+        self.music = None;
+    }
+
     /// Plays at these volumes from now on (the Settings window).
     pub fn set_volumes(&mut self, volumes: m2_audio::Volumes) {
         if let Some(audio) = &mut self.audio {
@@ -202,7 +213,7 @@ impl<B: Backend> WorldSounds<B> {
                 .advance(audio, &self.listener, |path| cached(sounds, files, path));
         }
         if let Some(error) = self.audio.as_mut().and_then(Audio::music_error) {
-            eprintln!("note: music {}: {error}", self.music_name);
+            say!("note: music {}: {error}", self.music_name);
         }
     }
 
@@ -230,10 +241,10 @@ impl<B: Backend> WorldSounds<B> {
         self.music_name.clone_from(&name);
         let stream = bytes.and_then(|bytes| Ok(MusicStream::new(Arc::from(bytes))?));
         match stream.and_then(|stream| Ok(audio.play_music(stream)?)) {
-            Ok(()) => eprintln!("music: {name}"),
+            Ok(()) => say!("music: {name}"),
             Err(error) => {
                 audio.stop_music();
-                eprintln!("note: music {name}: {error:#}");
+                say!("note: music {name}: {error:#}");
             }
         }
     }
@@ -260,7 +271,7 @@ fn cached(
     let sound = match decoded {
         Ok(sound) => Some(sound),
         Err(error) => {
-            eprintln!("note: sound {}: {error:#}", path.escape_ascii());
+            say!("note: sound {}: {error:#}", path.escape_ascii());
             None
         }
     };

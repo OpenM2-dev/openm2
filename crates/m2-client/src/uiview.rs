@@ -459,7 +459,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
                 upgrade.set_items(read.clone());
                 items = Some(read);
             }
-            Err(error) => eprintln!("note: items: {error:#}; the items show no names or icons"),
+            Err(error) => say!("note: items: {error:#}; the items show no names or icons"),
         }
         match source.skills() {
             Ok(read) => {
@@ -468,7 +468,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
                 affects.set_skills(read.clone());
                 skills.set_skills(read);
             }
-            Err(error) => eprintln!("note: skills: {error:#}; the skills window shows numbers"),
+            Err(error) => say!("note: skills: {error:#}; the skills window shows numbers"),
         }
     }
     let mut world = items_world(args, items.as_ref())?;

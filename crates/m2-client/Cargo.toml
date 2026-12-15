@@ -36,9 +36,11 @@ winit.workspace = true
 arboard.workspace = true
 
 # In a browser's page: the GPU, which comes later, and a logout, which ends
-# later, awaited on the page's one thread.
+# later, awaited on the page's one thread; the window, the page's canvas;
+# the game's lines, in the page's console.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["HtmlCanvasElement", "console"] }
 
 [dev-dependencies]
 # The Servers board's checks reach openm2's own server.

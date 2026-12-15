@@ -104,7 +104,7 @@ impl MotionSound {
         Some(match read {
             Ok(script) => Self::of_script(&script),
             Err(error) => {
-                eprintln!("note: {}: {error}", effect.escape_ascii());
+                say!("note: {}: {error}", effect.escape_ascii());
                 Vec::new()
             }
         })
@@ -1183,7 +1183,7 @@ pub(crate) mod tests {
     /// `OPENM2_ASSETS_DIR`; `None`, and a note, without it.
     pub(crate) fn imported() -> Option<Source> {
         let Some(dir) = std::env::var_os("OPENM2_ASSETS_DIR") else {
-            eprintln!("skipped: set OPENM2_ASSETS_DIR to an import of a real client");
+            say!("skipped: set OPENM2_ASSETS_DIR to an import of a real client");
             return None;
         };
         Some(Source::open(dir.as_ref()).unwrap())

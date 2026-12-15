@@ -1040,7 +1040,7 @@ pub(crate) fn skin_of(file: &SkinFile, path: &str) -> Result<Skins> {
 pub(crate) fn new_ui(skins: Skins, layouts: &[&str]) -> Result<Ui> {
     let fonts = Fonts::system(&skins.font.families);
     if let Some(family) = fonts.family() {
-        eprintln!("interface font: {family}");
+        say!("interface font: {family}");
     }
     let mut ui = Ui::new(skins, fonts);
     for layout in layouts {
@@ -1163,7 +1163,7 @@ impl GpuInterface {
     ) -> Result<()> {
         let (notes, late) = load_art(gpu, &mut self.renderer, &mut self.images, ui, files, &paths)?;
         for note in &notes {
-            eprintln!("note: interface: {note}");
+            say!("note: interface: {note}");
         }
         // Those that came late are asked for again at the next frame.
         paths.retain(|path| !late.contains(path));

@@ -352,13 +352,13 @@ impl ServersFile {
         {
             Ok(Some((servers, notes))) => {
                 for note in notes {
-                    eprintln!("note: {file}: {note}");
+                    say!("note: {file}: {note}");
                 }
                 servers
             }
             Ok(None) => Self::default(),
             Err(error) => {
-                eprintln!("note: {file}: {error:#}; the servers list starts empty");
+                say!("note: {file}: {error:#}; the servers list starts empty");
                 Self::default()
             }
         }

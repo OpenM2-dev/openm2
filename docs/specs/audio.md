@@ -54,6 +54,8 @@ The map page (`?map=NAME`, [`../roadmap.md`](../roadmap.md), "In a browser") pla
 - **kira on the browser's Web Audio** (cpal). kira streams music by decoding it on a thread of its own, which a page doesn't have, so there the music is decoded where kira mixes it, an MP3 frame at a time, resampled to the output's rate, with the same fades (`Audio::play_music_in_place`).
 - At the default volumes: the page has no Settings window or mute yet.
 
+The game in a page (`?play`) plays what `play` plays, its music the screen's, and from the player's first click or key (but Escape) too: its audio opens then, at the volumes of the player's settings, which the page keeps in the browser's storage ([`client.md`](client.md), "The player's settings").
+
 ## Not yet
 - Interface sounds (`sound/ui/`: clicks, windows, picking up items, wearing): which action plays which is in the original's interface scripts. The potion's is played (above).
 - Music by map, the spots' `playinterval`. (Skills play their motions' sound scripts like any motion.)

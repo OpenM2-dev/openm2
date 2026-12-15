@@ -64,13 +64,15 @@ async fn run() -> Result<()> {
         }
         Some(Request::Server(address)) => crate::server_page::show(address).await,
         Some(Request::Import) => crate::import_page::show(window).await,
+        Some(Request::Play(server)) => crate::play_page::show(window, canvas, server).await,
         None => {
             status(
                 "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
                  or ?map=NAME, a map's folder. Or a server to sign in to: \
                  ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine). Or \
                  ?import, to import your own client into this browser; with imported=1, \
-                 a model or a map is read from that import.",
+                 a model or a map is read from that import. Or ?play, to play the game \
+                 from that import (?play=wss://HOST:PORT puts a server first).",
             );
             Ok(())
         }
@@ -184,17 +186,7 @@ impl Files {
         if !imported {
             return Ok(Self::Served(window.clone()));
         }
-        let again = "?import imports your client again";
-        match stored::held().await? {
-            None => bail!("This browser holds no import of your client: ?import imports it."),
-            Some(None) => bail!("This browser's import is unfinished: {again}."),
-            Some(Some(read)) => m2_import::current(Some(read))
-                .map_err(|why| anyhow!("This browser's import can't be used ({why}): {again}."))?,
-        }
-        let folder = stored::imported(false)
-            .await?
-            .context("This browser holds no import of your client: ?import imports it.")?;
-        Ok(Self::Imported(Reader::new(folder)))
+        Ok(Self::Imported(Reader::new(stored::current().await?)))
     }
 
     /// A file of the asset folder, by its path there.
