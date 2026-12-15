@@ -48,6 +48,7 @@ use glam::{Mat4, Vec3};
 use m2_assets::actor::{ROD, body_shape, weapon_grip};
 use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::{Skills, weapon_allows};
+use m2_assets::{AssetFolder, AssetStore, LateOnce};
 use m2_audio::Audio;
 use m2_content::Formula;
 use m2_core::{
@@ -63,7 +64,7 @@ use m2_render::{
     Bounds, Camera, EffectGeometry, Gpu, GpuArea, GpuEffects, GpuOptions, GpuPart, GpuShineMap,
     GpuTexture, Offscreen, Renderer, Scene, World as WorldDraw,
 };
-use m2_scene::{GpuMap, LoadedMap, MapParts};
+use m2_scene::{GpuMap, LoadedMap, MapParts, MapReading};
 use m2_ui::Cooldown;
 use m2_ui::Label;
 use web_time::Instant;
@@ -155,6 +156,9 @@ const REACH: f32 = 100_000.0;
 const EYE_HEIGHT: f32 = 120.0;
 /// `--screenshot` gives up if its screen has not come after this long.
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(120);
+/// How many times, at most, the client is made while the files its start
+/// reads come late: each time reads those the last one asked for.
+const STARTUP_TRIES: usize = 64;
 /// Height angle of the camera on the character on the select screen.
 const SHOWCASE_PITCH: f32 = 8.0;
 /// How far apart a damage number's digits stand, in centimetres, and the
@@ -332,6 +336,11 @@ pub struct PlayArgs {
     /// after the first damage shown instead (to see hit effects)
     #[arg(long, value_name = "SECONDS", requires = "screenshot", hide = true)]
     after_hit: Option<f64>,
+    /// With --screenshot: each file of the asset folder comes late once,
+    /// as a web page's do while it reads them; the picture waits for a
+    /// frame with none late. For checking that the game waits for them
+    #[arg(long, requires = "screenshot", hide = true)]
+    late_files: bool,
     /// With --screenshot of the game: open the inventory, to see the items
     /// the server sent
     #[arg(long, requires = "screenshot")]
@@ -666,6 +675,17 @@ struct PlacedMap {
     loaded: LoadedMap,
 }
 
+/// A map being read, over frames while its files come late (a web page's
+/// store): the map, then its walls.
+struct ReadingMap {
+    entry: WorldMap,
+    /// Where we stood when its reading began (world centimetres).
+    focus: Point,
+    map: MapReading,
+    /// The map once read, while its walls come late.
+    loaded: Option<LoadedMap>,
+}
+
 /// Which model an entity is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ActorKey {
@@ -781,9 +801,56 @@ struct Templates {
     shine: Option<[Option<GpuShineMap>; 2]>,
 }
 
+/// The walls of the map `entry` names from its attributes (`walls.rs`),
+/// or none: then our walks go straight. `None` while one of its files
+/// comes late.
+fn read_walls(source: &Source, entry: &WorldMap) -> Option<Option<Walls>> {
+    let name = readable(entry.name().as_bytes());
+    let (Ok(east), Ok(south)) = (i32::try_from(entry.base[0]), i32::try_from(entry.base[1])) else {
+        return Some(None);
+    };
+    let late = source.folder.late();
+    let map = AssetMap::open(source.folder.as_ref(), &entry.map);
+    let walk = map
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))
+        .and_then(walls::asset_walk_map);
+    // Its water, where fishing casts.
+    let water = match &walk {
+        Ok(Some(_)) => map
+            .as_ref()
+            .ok()
+            .and_then(|map| walls::asset_water_map(map).ok().flatten()),
+        _ => None,
+    };
+    if source.folder.late() != late {
+        return None;
+    }
+    Some(match walk {
+        Ok(Some(walk)) => {
+            eprintln!(
+                "walls of {name}: {} of {} × {} squares blocked",
+                walk.blocked_squares(),
+                walk.width(),
+                walk.height()
+            );
+            Some(Walls::new(walk, Point::new(east, south)).with_water(water))
+        }
+        Ok(None) => {
+            eprintln!("note: {name} has no attributes: walks go straight");
+            None
+        }
+        Err(error) => {
+            eprintln!("note: cannot read the walls of {name} ({error:#}): walks go straight");
+            None
+        }
+    })
+}
+
 /// Instances of model `index`'s parts, uploading the model the first time:
 /// its shining parts (`ActorModel::shine`) shine with the asset folder's
-/// shine map.
+/// shine map. No instances while a shine map comes late (nothing is kept:
+/// the caller sees the files' late count move).
 fn instances(
     gpu: &Gpu,
     renderer: &Renderer,
@@ -792,6 +859,22 @@ fn instances(
     models: &[ActorModel],
     index: usize,
 ) -> Result<Vec<GpuPart>> {
+    let shines = models
+        .get(index)
+        .is_some_and(|m| m.shine.iter().any(Option::is_some));
+    if shines && templates.shine.is_none() && !templates.models.contains_key(&index) {
+        let late = source.folder.late();
+        let read = [Shining::Armour, Shining::Weapon].map(|what| source.shine_map(what));
+        if source.folder.late() != late {
+            return Ok(Vec::new());
+        }
+        templates.shine = Some(read.map(|data| {
+            renderer
+                .upload_shine_map(gpu, &data?)
+                .inspect_err(|error| eprintln!("note: a shine map: {error}"))
+                .ok()
+        }));
+    }
     let parts = match templates.models.entry(index) {
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => {
@@ -806,16 +889,7 @@ fn instances(
                 .transpose()?
                 .unwrap_or_default();
             let shine = model.map_or(&[][..], |m| &m.shine);
-            if shine.iter().any(Option::is_some) {
-                let maps = templates.shine.get_or_insert_with(|| {
-                    [Shining::Armour, Shining::Weapon].map(|what| {
-                        let data = source.shine_map(what)?;
-                        renderer
-                            .upload_shine_map(gpu, &data)
-                            .inspect_err(|error| eprintln!("note: a shine map: {error}"))
-                            .ok()
-                    })
-                });
+            if shines && let Some(maps) = &templates.shine {
                 for (part, shine) in uploaded.iter_mut().zip(shine) {
                     let Some((what, shine)) = *shine else {
                         continue;
@@ -850,6 +924,9 @@ struct Game {
     names: bool,
     radius: f32,
     map: Option<PlacedMap>,
+    /// The map being read, while its files come late: the one in `map`
+    /// is drawn meanwhile.
+    reading: Option<ReadingMap>,
     /// The map whose walls were read last (its map file), and its walls if
     /// it has attribute files: our walks go around them.
     walls: Option<(Vec<u8>, Option<Walls>)>,
@@ -1201,8 +1278,8 @@ fn has_body(kind: EntityKind) -> bool {
 }
 
 impl Game {
-    fn new(args: &PlayArgs) -> Result<Self> {
-        let source = Source::open(args.assets.as_deref().context("no asset folder")?)?;
+    /// The game read from `source`; notes go to `notes`.
+    fn new(args: &PlayArgs, source: Source, notes: &mut Vec<String>) -> Result<Self> {
         let atlas = source.world()?;
         let game_effects = GameEffect::ALL.map(|effect| source.game_effect(effect));
         let experience_flight = source.flight(FlightKind::Experience);
@@ -1215,7 +1292,7 @@ impl Game {
                 .filter_map(|(vnum, look)| Some((u8::try_from(vnum).ok()?, look)))
                 .collect(),
             Err(error) => {
-                eprintln!("note: no skill looks: {error:#}");
+                notes.push(format!("no skill looks: {error:#}"));
                 BTreeMap::new()
             }
         };
@@ -1240,6 +1317,7 @@ impl Game {
             items: None,
             radius: args.radius * 100.0,
             map: None,
+            reading: None,
             walls: None,
             models: Vec::new(),
             by_key: HashMap::new(),
@@ -1356,6 +1434,7 @@ impl Game {
     /// Forgets the world after a logout; the models stay read.
     fn reset(&mut self) {
         self.map = None;
+        self.reading = None;
         self.effects.clear();
         self.sounds.clear();
         self.maps.clear();
@@ -1398,15 +1477,81 @@ impl Game {
     }
 
     /// Reads the map under `here` if it is not the one loaded, or if we went
-    /// far from where it was read. True if a new map was read.
+    /// far from where it was read: over frames while its files come late,
+    /// the map read before staying meanwhile. True when a new map was read.
     fn ensure_map(&mut self, here: Point) -> Result<bool> {
-        if let Some(map) = &self.map {
-            let inside = u32::try_from(here.x)
-                .is_ok_and(|x| u32::try_from(here.y).is_ok_and(|y| map.entry.contains(x, y)));
-            if inside && f64::from(self.radius) * 0.5 > map.focus.distance(here) {
+        let on = |entry: &WorldMap| {
+            u32::try_from(here.x)
+                .is_ok_and(|x| u32::try_from(here.y).is_ok_and(|y| entry.contains(x, y)))
+        };
+        // A warp away while a map was read: it is not needed any more.
+        if self.reading.as_ref().is_some_and(|r| !on(&r.entry)) {
+            self.reading = None;
+        }
+        if self.reading.is_none() {
+            if let Some(map) = &self.map
+                && on(&map.entry)
+                && f64::from(self.radius) * 0.5 > map.focus.distance(here)
+            {
                 return Ok(false);
             }
+            self.reading = Some(self.start_map(here)?);
         }
+        let Some(reading) = self.reading.as_mut() else {
+            return Ok(false);
+        };
+        if reading.loaded.is_none() {
+            let read = reading
+                .map
+                .advance(self.source.folder.as_ref(), &mut self.effects.library)
+                .with_context(|| format!("reading {}", reading.entry.name()));
+            let loaded = match read {
+                Ok(Some(loaded)) => loaded,
+                Ok(None) => return Ok(false),
+                Err(error) => {
+                    self.reading = None;
+                    return Err(error);
+                }
+            };
+            for note in &loaded.notes {
+                eprintln!("note: {note}");
+            }
+            eprintln!(
+                "floors: {} triangles of {} objects",
+                loaded.floors.len(),
+                loaded.floored
+            );
+            reading.loaded = Some(loaded);
+        }
+        let folder = reading.entry.map.as_bytes().to_vec();
+        if self.walls.as_ref().is_none_or(|(read, _)| *read != folder) {
+            let Some(walls) = read_walls(&self.source, &reading.entry) else {
+                return Ok(false);
+            };
+            self.walls = Some((folder, walls));
+        }
+        let Some(ReadingMap {
+            entry,
+            focus,
+            loaded: Some(loaded),
+            ..
+        }) = self.reading.take()
+        else {
+            return Ok(false);
+        };
+        self.effects.set_map(&loaded.effects);
+        self.sounds
+            .set_map(crate::world_sounds::sound_spots(&loaded.sounds));
+        self.map = Some(PlacedMap {
+            entry,
+            focus,
+            loaded,
+        });
+        Ok(true)
+    }
+
+    /// Starts reading the map under `here`, around it.
+    fn start_map(&self, here: Point) -> Result<ReadingMap> {
         let (Ok(x), Ok(y)) = (u32::try_from(here.x), u32::try_from(here.y)) else {
             bail!("no map of the world holds ({}, {})", here.x, here.y);
         };
@@ -1416,7 +1561,6 @@ impl Game {
             .find(|e| e.contains(x, y))
             .cloned()
             .with_context(|| format!("no map of the world holds ({x}, {y})"))?;
-        let folder = entry.map.as_bytes().to_vec();
         let local = ((x - entry.base[0]) as f32, (y - entry.base[1]) as f32);
         eprintln!(
             "loading {} around ({:.0} m, {:.0} m)",
@@ -1430,73 +1574,12 @@ impl Game {
             objects: true,
             effects: self.play_effects,
         };
-        let loaded = crate::map_folder::read_map(
-            self.source.folder.as_ref(),
-            &entry.map,
-            parts,
-            &mut self.effects.library,
-        )
-        .with_context(|| format!("reading {}", entry.name()))?;
-        for note in &loaded.notes {
-            eprintln!("note: {note}");
-        }
-        eprintln!(
-            "floors: {} triangles of {} objects",
-            loaded.floors.len(),
-            loaded.floored
-        );
-        self.effects.set_map(&loaded.effects);
-        self.sounds
-            .set_map(crate::world_sounds::sound_spots(&loaded.sounds));
-        if self.walls.as_ref().is_none_or(|(read, _)| *read != folder) {
-            let walls = self.read_walls(&entry);
-            self.walls = Some((folder, walls));
-        }
-        self.map = Some(PlacedMap {
+        Ok(ReadingMap {
+            map: MapReading::new(&entry.map, parts),
             entry,
             focus: here,
-            loaded,
-        });
-        Ok(true)
-    }
-
-    /// The walls of the map `entry` names from its attributes (`walls.rs`),
-    /// or none: then our walks go straight.
-    fn read_walls(&self, entry: &WorldMap) -> Option<Walls> {
-        let name = readable(entry.name().as_bytes());
-        let base = Point::new(
-            i32::try_from(entry.base[0]).ok()?,
-            i32::try_from(entry.base[1]).ok()?,
-        );
-        let map = AssetMap::open(self.source.folder.as_ref(), &entry.map);
-        let walk = map
-            .as_ref()
-            .map_err(|error| anyhow::anyhow!("{error:#}"))
-            .and_then(walls::asset_walk_map);
-        match walk {
-            Ok(Some(walk)) => {
-                eprintln!(
-                    "walls of {name}: {} of {} × {} squares blocked",
-                    walk.blocked_squares(),
-                    walk.width(),
-                    walk.height()
-                );
-                // Its water, where fishing casts.
-                let water = map
-                    .as_ref()
-                    .ok()
-                    .and_then(|map| walls::asset_water_map(map).ok().flatten());
-                Some(Walls::new(walk, base).with_water(water))
-            }
-            Ok(None) => {
-                eprintln!("note: {name} has no attributes: walks go straight");
-                None
-            }
-            Err(error) => {
-                eprintln!("note: cannot read the walls of {name} ({error:#}): walks go straight");
-                None
-            }
-        }
+            loaded: None,
+        })
     }
 
     /// The walls of the map we are on, if it has any.
@@ -1520,11 +1603,14 @@ impl Game {
         water_way(self.walls()?, from, facing)
     }
 
-    /// The model for a key, read the first time it is needed.
+    /// The model for a key, read the first time it is needed; none while
+    /// one of its files comes late (then it is read again the next time,
+    /// and the files' late count moved).
     fn model_for(&mut self, key: ActorKey) -> Option<usize> {
         if let Some(index) = self.by_key.get(&key) {
             return *index;
         }
+        let late = self.source.folder.late();
         let loaded = match key {
             ActorKey::Player {
                 race,
@@ -1544,6 +1630,9 @@ impl Game {
             ),
             ActorKey::Monster(vnum) => actors::load_monster(&self.source, vnum),
         };
+        if self.source.folder.late() != late {
+            return None;
+        }
         let index = match loaded {
             Ok(model) => {
                 for note in &model.notes {
@@ -1561,7 +1650,8 @@ impl Game {
         index
     }
 
-    /// How item `vnum` lies on the ground: its model, read the first time.
+    /// How item `vnum` lies on the ground: its model, read the first time;
+    /// none while one of its files comes late, as for [`Self::model_for`].
     fn item_shape(&mut self, vnum: u32) -> Option<ItemShape> {
         let key = ground::ground_model(self.items.as_ref(), vnum);
         if let Some(shape) = self.item_models.get(&key) {
@@ -1571,7 +1661,12 @@ impl Game {
             self.item_models.insert(key, None);
             return None;
         }
-        let shape = match actors::load_item(&self.source.files(), &key.0) {
+        let late = self.source.folder.late();
+        let loaded = actors::load_item(&self.source.files(), &key.0);
+        if self.source.folder.late() != late {
+            return None;
+        }
+        let shape = match loaded {
             Ok(model) => {
                 for note in &model.notes {
                     eprintln!("note: {}: {note}", key.0);
@@ -1704,6 +1799,10 @@ impl Game {
                 drawn.map = Some(GpuMap::upload(gpu, renderer, map, TEXTURE_SPAN)?);
             }
         }
+        if self.map.is_none() {
+            // Its files come late: the loading screen stays.
+            return Ok(false);
+        }
         upload_pending(
             gpu,
             renderer,
@@ -1737,6 +1836,7 @@ impl Game {
                     None,
                 ),
             };
+            let late = self.source.folder.late();
             let model = self.model_for(key);
             let parts = match model {
                 Some(index) => instances(
@@ -1772,6 +1872,11 @@ impl Game {
                 }
                 None => None,
             };
+            if self.source.folder.late() != late {
+                // A file came late: drawn from a later frame, in the clothes
+                // it had until then.
+                continue;
+            }
             drawn.entities.insert(
                 *vid,
                 DrawnEntity {
@@ -2335,6 +2440,7 @@ impl Game {
             if drawn.ground.contains_key(vid) {
                 continue;
             }
+            let late = self.source.folder.late();
             let shape = self.item_shape(item.vnum);
             let parts = match shape {
                 Some(shape) => instances(
@@ -2347,6 +2453,9 @@ impl Game {
                 )?,
                 None => Vec::new(),
             };
+            if self.source.folder.late() != late {
+                continue;
+            }
             let vnum = item.vnum;
             drawn.ground.insert(*vid, DrawnItem { vnum, shape, parts });
         }
@@ -3149,13 +3258,42 @@ fn effect_files(source: &Source, on: bool) -> Option<Assets<'_>> {
 }
 
 impl<'a> Client<'a> {
-    fn new(args: &'a PlayArgs) -> Result<Self> {
-        let mut game = Game::new(args)?;
+    /// The client, its game read from the asset folder `store` keeps (each
+    /// call a store of the same files: a clone of one), made again while a
+    /// file it reads comes late. A store whose files are there makes it at
+    /// once.
+    fn new(args: &'a PlayArgs, store: &dyn Fn() -> Box<dyn AssetStore>) -> Result<Self> {
+        let files = store();
+        for _ in 0..STARTUP_TRIES {
+            let late = files.late();
+            let mut notes = Vec::new();
+            let made = Self::read(args, store(), &mut notes);
+            if files.late() == late {
+                for note in notes {
+                    eprintln!("note: {note}");
+                }
+                return made;
+            }
+        }
+        bail!("the asset folder's files kept coming late")
+    }
+
+    /// The client, its game read from `store`; notes go to `notes`.
+    fn read(
+        args: &'a PlayArgs,
+        store: Box<dyn AssetStore>,
+        notes: &mut Vec<String>,
+    ) -> Result<Self> {
+        let source = Source::from_store(store).with_context(|| {
+            let root = args.assets.as_deref().unwrap_or(Path::new(""));
+            format!("reading the asset folder {}", root.display())
+        })?;
+        let mut game = Game::new(args, source, notes)?;
         let mut interface = PlayInterface::new(game.source.skin()?, !args.no_interface)?;
         if let Some(path) = &args.logo {
             match read_logo(path) {
                 Ok(logo) => interface.set_logo(logo),
-                Err(error) => eprintln!("note: the client's logo shows: {error:#}"),
+                Err(error) => notes.push(format!("the client's logo shows: {error:#}")),
             }
         }
         let settings_file = args.settings.clone().map(on_disk);
@@ -3171,9 +3309,9 @@ impl<'a> Client<'a> {
                     interface.set_items(items);
                 }
             }
-            Err(error) => eprintln!(
-                "note: items: {error:#}; worn items are not drawn, items on the ground show as bags, the inventory shows no names or icons"
-            ),
+            Err(error) => notes.push(format!(
+                "items: {error:#}; worn items are not drawn, items on the ground show as bags, the inventory shows no names or icons"
+            )),
         }
         match game.source.skills() {
             Ok(skills) => {
@@ -3182,9 +3320,9 @@ impl<'a> Client<'a> {
                 }
                 game.skills = Some(skills);
             }
-            Err(error) => eprintln!(
-                "note: skills: {error:#}; characters play no skill motions, the skills window shows numbers"
-            ),
+            Err(error) => notes.push(format!(
+                "skills: {error:#}; characters play no skill motions, the skills window shows numbers"
+            )),
         }
         match load_skill_numbers(&game.source) {
             Ok((cooldowns, costs, ranges)) => {
@@ -3195,9 +3333,9 @@ impl<'a> Client<'a> {
                 game.skill_costs = costs;
                 game.skill_ranges = ranges;
             }
-            Err(error) => eprintln!(
-                "note: skill table: {error:#}; skills show no cooldown and cost no mana here"
-            ),
+            Err(error) => notes.push(format!(
+                "skill table: {error:#}; skills show no cooldown and cost no mana here"
+            )),
         }
         let monsters = game.source.monsters();
         game.monsters = Some(monsters.clone());
@@ -3616,7 +3754,7 @@ impl<'a> Client<'a> {
         }
         let wanted = self.interface.model();
         if wanted != showcase.shown {
-            showcase.shown = wanted;
+            let late = self.game.source.folder.late();
             showcase.model = wanted.and_then(|(race, hair, body)| {
                 self.game.model_for(ActorKey::Player {
                     race,
@@ -3637,6 +3775,10 @@ impl<'a> Client<'a> {
                 )?,
                 None => Vec::new(),
             };
+            // Shown once its files are all there: asked for again until then.
+            if self.game.source.folder.late() == late {
+                showcase.shown = wanted;
+            }
             showcase.camera = None;
             showcase.clock = 0.0;
         }
@@ -3985,7 +4127,13 @@ pub fn run(mut args: PlayArgs) -> Result<ExitCode> {
     if !(args.stay.is_finite() && args.stay >= 0.0) {
         bail!("--stay must be a number of seconds, 0 or more");
     }
-    let mut client = Client::new(&args)?;
+    let folder = AssetFolder::new(args.assets.clone().context("no asset folder")?);
+    let late = LateOnce::new(folder.clone());
+    let mut client = if args.late_files {
+        Client::new(&args, &|| Box::new(late.clone()))?
+    } else {
+        Client::new(&args, &|| Box::new(folder.clone()))?
+    };
     let options = GpuOptions {
         software: args.software,
         ..GpuOptions::default()
@@ -4057,6 +4205,7 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
         }
         let seconds = last.elapsed().as_secs_f32();
         last = Instant::now();
+        let late = client.game.source.folder.late();
         client.frame(
             &gpu,
             &renderer,
@@ -4064,6 +4213,8 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
             target.view(),
             seconds,
         )?;
+        // A frame that met a file not read yet drew without it.
+        let whole = client.game.source.folder.late() == late;
         if args.screen != Shot::Login && client.connection.is_none() {
             bail!(
                 "no picture: {}",
@@ -4095,7 +4246,7 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
                 };
                 screen == Screen::Game && waited
             }
-        };
+        } && whole;
         if done {
             let image = target.read(&gpu)?;
             std::fs::write(out, m2_render::png::encode(&image)?)

@@ -51,6 +51,13 @@ pub fn name_bytes(name: &str) -> Result<Vec<u8>> {
 /// folder's files ([`Assets`], the game's), or loose files on disk
 /// (`openm2 view model`'s, in `m2-cli`). Effects are read through
 /// [`ReadAsset`](m2_scene::ReadAsset), from an asset folder only.
+///
+/// An asset folder's files may come late (a web page's store):
+/// [`ReadAsset::late`](m2_scene::ReadAsset::late) counts the reads that
+/// found theirs not read yet. What the game reads and keeps (a model, an
+/// effect, a sound, a picture) is kept only when the count did not move
+/// while it was read; otherwise it is read again at a later frame, and
+/// no note says it failed.
 pub trait Files: m2_scene::ReadAsset {
     /// The file at `path`, as paths are shown: a path of the asset folder
     /// (bytes escaped as `\xNN`), or on disk.
@@ -86,6 +93,10 @@ pub struct Assets<'a>(pub &'a dyn AssetStore);
 impl m2_scene::ReadAsset for Assets<'_> {
     fn read_asset(&self, path: &str) -> std::result::Result<Cow<'_, [u8]>, String> {
         self.0.read(path).map(Cow::Owned).map_err(|e| e.to_string())
+    }
+
+    fn late(&self) -> u64 {
+        self.0.late()
     }
 }
 

@@ -19,7 +19,8 @@
 //! - [`actor`]: the model scripts of player characters and monsters.
 //! - [`folder`]: asset folders, openm2's own formats under its own paths:
 //!   paths and references, reading and writing (an [`AssetSink`] is where
-//!   an import writes), the
+//!   an import writes; an [`AssetStore`] may read in the background, its
+//!   files late, and [`LateOnce`] makes any store's files late), the
 //!   import's markers; [`actor_file`]: their actor and motion files;
 //!   [`map_file`]: their map and area files; [`skin_file`]: their
 //!   interface skin and images; [`items_file`] and [`skills_file`]: their
@@ -70,7 +71,7 @@ pub use archive::Archive;
 pub use client::{ClientFile, ClientFiles, Disk};
 pub use error::AssetError;
 pub use extract::{ExtractReport, extract};
-pub use folder::{AssetFolder, AssetSink, AssetStore, FolderSink};
+pub use folder::{AssetFolder, AssetSink, AssetStore, FolderSink, LateOnce};
 pub use keys::{load_keys, parse_keys};
 pub use path::safe_relative_path;
 pub use texture::{find_texture, sub_image_path, texture_paths};

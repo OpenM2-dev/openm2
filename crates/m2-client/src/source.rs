@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use m2_assets::folder::{FOLDER_FILE, FolderFile, resolve};
+use m2_assets::folder::{FOLDER_FILE, FolderFile, MapEntry, resolve};
 pub use m2_assets::folder::{GameEffect, Music};
 use m2_assets::items::{Items, MonsterInfo, Monsters};
 use m2_assets::items_file::ItemsFile;
@@ -143,12 +143,10 @@ impl Source {
     }
 
     /// The maps of the world: the maps of `assets.toml` that have a place.
+    /// Each map file is read before an error is told, so that a store
+    /// whose files come late is asked for all of them at once.
     pub fn world(&self) -> Result<Vec<WorldMap>> {
-        let mut world = Vec::new();
-        for entry in &self.index.maps {
-            let Some([east, south]) = entry.at else {
-                continue;
-            };
+        let read = |entry: &MapEntry, [east, south]: [f64; 2]| -> Result<WorldMap> {
             let path = Self::named(&entry.map)?;
             let file = MapFile::parse(&self.folder.read_text(&path)?)
                 .map_err(anyhow::Error::msg)
@@ -160,14 +158,20 @@ impl Source {
                 }
                 Ok(cm as u32)
             };
-            world.push(WorldMap {
+            Ok(WorldMap {
                 base: [cm(east)?, cm(south)?],
                 size: entry.size.unwrap_or(file.size),
                 area: (file.cell_cm() * AREA_CELLS as f32).round() as u32,
                 map: path,
-            });
-        }
-        Ok(world)
+            })
+        };
+        let maps: Vec<Result<WorldMap>> = self
+            .index
+            .maps
+            .iter()
+            .filter_map(|entry| Some(read(entry, entry.at?)))
+            .collect();
+        maps.into_iter().collect()
     }
 
     /// The item table.
@@ -348,13 +352,15 @@ impl Source {
     }
 
     /// The picture `what` reflects when it shines; none
-    /// without, or when it can't be read (a note says why).
+    /// without, or when it can't be read (a note says why, unless it came
+    /// late).
     pub fn shine_map(&self, what: Shining) -> Option<TextureData> {
         let maps = self.index.shine.as_ref()?;
         let reference = match what {
             Shining::Armour => maps.armour.as_ref(),
             Shining::Weapon => maps.weapon.as_ref(),
         }?;
+        let late = self.folder.late();
         let read = Self::named(reference).and_then(|path| {
             let bytes = self.folder.read(&path)?;
             Ok(TextureData::from_png(&bytes)?)
@@ -362,7 +368,9 @@ impl Source {
         match read {
             Ok(data) => Some(data),
             Err(error) => {
-                eprintln!("note: {FOLDER_FILE}: shine: {error:#}");
+                if self.folder.late() == late {
+                    eprintln!("note: {FOLDER_FILE}: shine: {error:#}");
+                }
                 None
             }
         }

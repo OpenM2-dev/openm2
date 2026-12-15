@@ -168,8 +168,8 @@ impl AreaPictures {
     }
 
     /// Reads the pictures of the areas that a square `half` centimetres
-    /// out from `centre` covers, those not read yet. Notes say which could
-    /// not be read.
+    /// out from `centre` covers, those not read yet (nor while they come
+    /// late: a later call reads them). Notes say which could not be read.
     fn load_around(&mut self, files: &dyn Files, centre: (f64, f64), half: f64) -> Vec<String> {
         let mut notes = Vec::new();
         let range = |c: f64, areas: u32| {
@@ -184,15 +184,19 @@ impl AreaPictures {
         }
         for y in y0..=y1 {
             for x in x0..=x1 {
-                self.pictures.entry((x, y)).or_insert_with(|| {
-                    match area_minimap(files, &self.map, x, y) {
-                        Ok(picture) => picture,
-                        Err(error) => {
-                            notes.push(format!("area ({x}, {y}): {error:#}"));
-                            None
-                        }
-                    }
+                if self.pictures.contains_key(&(x, y)) {
+                    continue;
+                }
+                let late = files.late();
+                let read = area_minimap(files, &self.map, x, y);
+                if files.late() != late {
+                    continue;
+                }
+                let picture = read.unwrap_or_else(|error| {
+                    notes.push(format!("area ({x}, {y}): {error:#}"));
+                    None
                 });
+                self.pictures.insert((x, y), picture);
             }
         }
         notes
@@ -628,14 +632,21 @@ impl MapPictures {
         self.atlas_drawn = None;
     }
 
-    fn art(&mut self, files: &dyn Files, skins: &Skins) -> &MinimapArt {
-        self.art.get_or_insert_with(|| {
-            let (art, notes) = MinimapArt::load(files, skins);
-            for note in notes {
-                eprintln!("note: minimap: {note}");
-            }
-            art
-        })
+    /// Reads the art the first time: again at the next call while a
+    /// picture of it comes late.
+    fn art(&mut self, files: &dyn Files, skins: &Skins) {
+        if self.art.is_some() {
+            return;
+        }
+        let late = files.late();
+        let (art, notes) = MinimapArt::load(files, skins);
+        if files.late() != late {
+            return;
+        }
+        for note in notes {
+            eprintln!("note: minimap: {note}");
+        }
+        self.art = Some(art);
     }
 
     /// The minimap of `view` on map `map` (`areas` areas), `size` pixels
@@ -670,11 +681,15 @@ impl MapPictures {
             return None;
         };
         let half = f64::from(size) / 2.0 * cm_per_pixel;
+        let late = files.late();
         for note in pictures.load_around(files, view.centre, half) {
             eprintln!("note: minimap: {note}");
         }
         let image = draw_minimap(&view, pixels_per_metre, size, scale, pictures, art)?;
-        self.minimap_drawn = Some(key);
+        // Drawn again at the next frame while an area's picture comes late.
+        if files.late() == late {
+            self.minimap_drawn = Some(key);
+        }
         Some(image)
     }
 
@@ -693,7 +708,13 @@ impl MapPictures {
         scale: f32,
     ) -> Option<RgbaImage> {
         if self.atlas.as_ref().is_none_or(|a| a.map() != map) {
+            let late = source.folder.late();
             let (atlas, notes) = Atlas::load(source, map);
+            if source.folder.late() != late {
+                // Read again at the next call.
+                self.atlas = None;
+                return None;
+            }
             for note in notes {
                 eprintln!("note: {}: {note}", map.escape_ascii());
             }

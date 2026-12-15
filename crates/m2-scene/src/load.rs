@@ -4,7 +4,8 @@
 //! once) and gives them back; a page draws and answers its input between
 //! steps. `docs/specs/assets.md`, "Maps", says what a map's files are.
 //! The map's effects are read last, into an [`EffectLibrary`]: their files,
-//! then the meshes those name, then the pictures.
+//! then the meshes those name, then the pictures. [`MapReading`] steps one
+//! on an [`AssetStore`], over many calls while its files come late.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -17,6 +18,7 @@ use m2_assets::folder::resolve;
 use m2_assets::map_file::{
     AREA_FILE, AreaFile, HEIGHTS, MapFile, ObjectKind, SHADOWS, TILES, WATER, area_folder,
 };
+use m2_assets::{AssetError, AssetStore};
 use m2_formats::script::environment::SkyBox;
 use m2_formats::{RawStr, RgbaImage, normalize_name};
 use m2_render::terrain::TEXTURE_SPAN;
@@ -132,6 +134,78 @@ type Triangle = [[f32; 3]; 3];
 struct SharedTexture {
     decoded: Option<Result<TextureData, String>>,
     uses: usize,
+}
+
+/// A map being read from an asset store whose files may come late (a web
+/// page's): each [`MapReading::advance`] goes as far as the files that are
+/// there allow, and asks again for those that are not at the next call. A
+/// store whose files are all there reads it whole in one call.
+pub struct MapReading {
+    load: MapLoad,
+    /// Files the last step asked for that came late.
+    waiting: Vec<String>,
+}
+
+impl MapReading {
+    /// Starts reading the map `name` (`parts` of it).
+    pub fn new(name: &str, parts: MapParts) -> Self {
+        Self {
+            load: MapLoad::new(name, parts),
+            waiting: Vec::new(),
+        }
+    }
+
+    /// The map file's path in the folder.
+    pub fn path(&self) -> &str {
+        self.load.path()
+    }
+
+    /// How far it is.
+    pub fn progress(&self) -> Progress {
+        self.load.progress()
+    }
+
+    /// Reads on from `folder`, the map's effects into `library` (which
+    /// keeps them, read or not; it is the caller's between calls): the map
+    /// once it is read, `None` while a file it needs comes late
+    /// ([`AssetError::NotYet`]). Any other error ends the reading.
+    pub fn advance(
+        &mut self,
+        folder: &dyn AssetStore,
+        library: &mut EffectLibrary,
+    ) -> Result<Option<LoadedMap>> {
+        mem::swap(&mut self.load.library, library);
+        let read = self.steps(folder);
+        mem::swap(&mut self.load.library, library);
+        read
+    }
+
+    /// Steps on while the files the steps ask for are there.
+    fn steps(&mut self, folder: &dyn AssetStore) -> Result<Option<LoadedMap>> {
+        loop {
+            let mut waiting = Vec::new();
+            for path in mem::take(&mut self.waiting) {
+                if !folder.exists(&path) {
+                    self.load.give(&path, None);
+                    continue;
+                }
+                match folder.read(&path) {
+                    Ok(bytes) => self.load.give(&path, Some(bytes)),
+                    Err(AssetError::NotYet(_)) => waiting.push(path),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            if !waiting.is_empty() {
+                self.waiting = waiting;
+                return Ok(None);
+            }
+            match self.load.step()? {
+                Step::Read(paths) => self.waiting = paths,
+                Step::Busy => {}
+                Step::Done(map) => return Ok(Some(*map)),
+            }
+        }
+    }
 }
 
 /// A map of an asset folder being read, in steps.

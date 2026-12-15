@@ -7,6 +7,7 @@ use m2_assets::actor_file::References;
 use m2_assets::effect_file::EffectFile;
 use m2_assets::folder::{FORMAT, to_toml};
 use m2_assets::map_file::{AreaFile, MapFile, ObjectFile, TextureFile};
+use m2_assets::{AssetError, AssetStore, LateOnce};
 use m2_formats::RawStr;
 use m2_formats::gltf::{Glb, MeshEffectGlb, write_glb, write_mesh_effect};
 use m2_formats::mde::{EffectMesh, Layout, MeshEffect, MeshFrame};
@@ -15,7 +16,7 @@ use m2_formats::script::effect::{
     EffectData, Element, Emitter, MeshElement, ParticleElement, ParticleLook,
 };
 use m2_render::ElementParts;
-use m2_scene::{EffectLibrary, LoadedMap, MapLoad, MapParts, Step};
+use m2_scene::{EffectLibrary, LoadedMap, MapLoad, MapParts, MapReading, Step};
 
 /// A PNG of one colour, `side` pixels a side.
 fn png(side: u32) -> Vec<u8> {
@@ -409,6 +410,58 @@ fn a_missing_map_file_is_an_error() {
     assert_eq!(
         format!("{error:#}"),
         "reading the map nowhere/map.toml: no such file in the asset folder"
+    );
+}
+
+/// Files in memory as an asset store.
+struct Store(HashMap<String, Vec<u8>>);
+
+impl AssetStore for Store {
+    fn exists(&self, path: &str) -> bool {
+        self.0.contains_key(path)
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, AssetError> {
+        self.0
+            .get(path)
+            .cloned()
+            .ok_or_else(|| AssetError::NotFound(RawStr::from(path)))
+    }
+}
+
+/// A map whose files come late (a page's) is read over calls, one for each
+/// step that asks for files and a last; it is the map read at once, which
+/// a store whose files are there reads in one call.
+#[test]
+fn a_map_whose_files_come_late_is_read_over_calls_the_same() {
+    let (asked, at_once) = load(&folder(), MapParts::default());
+    let late = LateOnce::new(Store(folder()));
+    let mut reading = MapReading::new("m", MapParts::default());
+    let mut library = EffectLibrary::default();
+    let mut calls = 0;
+    let map = loop {
+        calls += 1;
+        assert!(calls < 50, "never read");
+        if let Some(map) = reading.advance(&late, &mut library).unwrap() {
+            break map;
+        }
+    };
+    assert_eq!(calls, asked.len() + 1);
+    assert_eq!(map.areas.len(), at_once.areas.len());
+    assert_eq!(map.models.len(), at_once.models.len());
+    assert_eq!(map.objects.len(), at_once.objects.len());
+    assert_eq!(map.effects.len(), at_once.effects.len());
+    assert_eq!(map.notes, at_once.notes);
+    // Its effects' pictures are the caller's to upload.
+    assert_eq!(library.take_pending().len(), 2);
+
+    let mut reading = MapReading::new("m", MapParts::default());
+    let mut library = EffectLibrary::default();
+    assert!(
+        reading
+            .advance(&Store(folder()), &mut library)
+            .unwrap()
+            .is_some()
     );
 }
 

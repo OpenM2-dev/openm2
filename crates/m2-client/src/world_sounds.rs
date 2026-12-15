@@ -135,16 +135,21 @@ impl<B: Backend> WorldSounds<B> {
     }
 
     /// An effect started at `at` (its path in the asset folder): its
-    /// sounds, each at its time.
+    /// sounds, each at its time. None while its file comes late.
     pub fn effect(&mut self, files: &dyn Files, effect: &[u8], at: Vec3) {
         if self.audio.is_none() {
             return;
         }
-        let sounds = self
-            .scripts
-            .entry(effect.to_vec())
-            .or_insert_with(|| MotionSound::of_effect(files, effect))
-            .clone();
+        let sounds = match self.scripts.get(effect) {
+            Some(sounds) => sounds.clone(),
+            None => {
+                let Some(sounds) = MotionSound::of_effect(files, effect) else {
+                    return;
+                };
+                self.scripts.insert(effect.to_vec(), sounds.clone());
+                sounds
+            }
+        };
         for sound in sounds {
             if sound.time <= 0.0 {
                 self.play_at(files, &sound.file, at);
@@ -202,16 +207,23 @@ impl<B: Backend> WorldSounds<B> {
     }
 
     /// Plays the music of a screen from `source`, or none; nothing changes
-    /// when it is already playing.
+    /// when it is already playing. Music whose file comes late starts at
+    /// a later call, once it is read.
     pub fn music(&mut self, source: &Source, music: Option<Music>) {
         if self.music == music {
             return;
         }
-        self.music = music;
         let Some(audio) = &mut self.audio else {
+            self.music = music;
             return;
         };
-        let Some((name, bytes)) = music.and_then(|music| source.music(music)) else {
+        let late = source.folder.late();
+        let found = music.and_then(|music| source.music(music));
+        if source.folder.late() != late {
+            return;
+        }
+        self.music = music;
+        let Some((name, bytes)) = found else {
             audio.stop_music();
             return;
         };
@@ -228,7 +240,8 @@ impl<B: Backend> WorldSounds<B> {
 }
 
 /// The decoded sound at `path` in `sounds`, read from `files` the first
-/// time; `None` for one that is missing or does not decode (said once).
+/// time; `None` for one that is missing or does not decode (said once),
+/// or while it comes late (not kept: a later call reads it).
 fn cached(
     sounds: &mut HashMap<Vec<u8>, Option<Pcm>>,
     files: &dyn Files,
@@ -237,9 +250,13 @@ fn cached(
     if let Some(sound) = sounds.get(path) {
         return sound.clone();
     }
+    let late = files.late();
     let decoded = files
         .read_bytes(path)
         .and_then(|bytes| Ok(m2_audio::decode(&bytes)?));
+    if files.late() != late {
+        return None;
+    }
     let sound = match decoded {
         Ok(sound) => Some(sound),
         Err(error) => {
@@ -267,7 +284,7 @@ pub(crate) fn sound_spots(sounds: &[MapSound]) -> Vec<SoundSpot> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use m2_assets::AssetFolder;
+    use m2_assets::{AssetFolder, LateOnce};
     use m2_audio::{MockBackend, Volumes};
     use m2_formats::wav::{self, Wave};
 
@@ -432,5 +449,41 @@ mod tests {
         silent.effect(&files, b"effect/test/boom.effect.toml", Vec3::ZERO);
         silent.advance(&files, 1.0);
         assert!(silent.sounds.is_empty() && silent.pending.is_empty());
+    }
+
+    /// Files that come late (a web page's): an effect's sounds and a sound
+    /// spot's are not kept as missing, and play from a later call.
+    #[test]
+    fn sounds_whose_files_come_late_play_once_they_are_read() {
+        let (_folder, assets) = assets("late");
+        let late = LateOnce::new(assets);
+        let files = Assets(&late);
+        let mut sounds = sounds();
+        let boom = b"effect/test/boom.effect.toml";
+        sounds.effect(&files, boom, Vec3::ZERO);
+        assert!(sounds.scripts.is_empty() && sounds.pending.is_empty());
+        // The effect file is there; its first sound comes late.
+        sounds.effect(&files, boom, Vec3::ZERO);
+        assert_eq!(sounds.scripts.len(), 1);
+        assert!(sounds.sounds.is_empty());
+        assert_eq!(sounds.pending.len(), 1);
+        sounds.effect(&files, boom, Vec3::ZERO);
+        assert!(matches!(
+            sounds
+                .sounds
+                .get(b"sound/common/hit/hit_sword_1.wav".as_slice()),
+            Some(Some(_))
+        ));
+
+        sounds.set_map(vec![SoundSpot {
+            position: Vec3::ZERO,
+            sound: b"sound/ambience/waterfall.wav".to_vec(),
+            falloff: Falloff::spot(2_000.0, 0.5),
+        }]);
+        sounds.pending.clear();
+        sounds.advance(&files, 0.1);
+        assert_eq!(loops(&sounds), 0);
+        sounds.advance(&files, 0.1);
+        assert_eq!(loops(&sounds), 1);
     }
 }

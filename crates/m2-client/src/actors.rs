@@ -85,11 +85,12 @@ impl Timed for MotionSound {
 
 impl MotionSound {
     /// The sounds an asset folder's effect file plays; none if they can't
-    /// be read (a note says why).
-    pub(crate) fn of_effect(files: &dyn Files, effect: &[u8]) -> Vec<Self> {
+    /// be read (a note says why). `None` while the file comes late.
+    pub(crate) fn of_effect(files: &dyn Files, effect: &[u8]) -> Option<Vec<Self>> {
         let Some(folder) = files.store() else {
-            return Vec::new();
+            return Some(Vec::new());
         };
+        let late = folder.late();
         let read = std::str::from_utf8(effect)
             .map_err(|_| "not UTF-8".to_owned())
             .and_then(|path| {
@@ -97,13 +98,16 @@ impl MotionSound {
                 let file = EffectFile::parse(&text)?;
                 Ok(file.to_effect(&|r| resolve(path, r))?.1)
             });
-        match read {
+        if folder.late() != late {
+            return None;
+        }
+        Some(match read {
             Ok(script) => Self::of_script(&script),
             Err(error) => {
                 eprintln!("note: {}: {error}", effect.escape_ascii());
                 Vec::new()
             }
-        }
+        })
     }
 
     /// The sounds of a sound script, in time order.

@@ -32,6 +32,13 @@ pub const EFFECT_REACH: f32 = 10_000.0;
 pub trait ReadAsset {
     /// The file at `path` of the asset folder, or why it can't be read.
     fn read_asset(&self, path: &str) -> Result<Cow<'_, [u8]>, String>;
+
+    /// How many reads so far found their file not read yet, as
+    /// [`AssetStore::late`](m2_assets::AssetStore::late) counts them; 0
+    /// for files that are all there.
+    fn late(&self) -> u64 {
+        0
+    }
 }
 
 impl ReadAsset for AssetFolder {
@@ -56,22 +63,43 @@ pub struct EffectLibrary {
 impl EffectLibrary {
     /// The effect file at `path` of an asset folder, read from `files` with
     /// its mesh effects and textures the first time. `None` if it cannot be
-    /// read (a note says why).
+    /// read (a note says why), or while one of its files is not read yet
+    /// ([`ReadAsset::late`]): then nothing of it is kept, and it is read
+    /// again the next time.
     pub fn get(&mut self, files: &dyn ReadAsset, path: &[u8]) -> Option<Arc<EffectModel>> {
         if let Some(found) = self.effects.get(path) {
             return found.clone();
         }
-        let model = self.read_effect(files, path);
+        let model = self.unless_late(files, |library| library.read_effect(files, path))?;
         self.effects.insert(path.to_vec(), model.clone());
         model
     }
 
-    /// Whether the effect file at `path` was read before, or tried.
+    /// What `read` made of `files`, `None` if a file it read came late:
+    /// the notes it took are dropped too. The textures it read are kept,
+    /// whole.
+    fn unless_late<T>(
+        &mut self,
+        files: &dyn ReadAsset,
+        read: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        let (late, notes) = (files.late(), self.notes.len());
+        let made = read(self);
+        if files.late() != late {
+            self.notes.truncate(notes);
+            return None;
+        }
+        Some(made)
+    }
+
+    /// Whether the effect file at `path` was read before, or tried (not
+    /// while its files come late).
     pub fn has_effect(&self, path: &[u8]) -> bool {
         self.effects.contains_key(path)
     }
 
-    /// Whether the picture at `path` was read before, or tried.
+    /// Whether the picture at `path` was read before, or tried (not while
+    /// it comes late).
     pub fn has_picture(&self, path: &str) -> bool {
         self.textures.contains_key(path.as_bytes())
     }
@@ -79,7 +107,8 @@ impl EffectLibrary {
     /// The effect file at `path` with every particle drawn with the PNG
     /// texture at `texture` instead of its own, as the original client
     /// draws a damage number's digit; read the first time.
-    /// `None` if either can't be read (a note says why).
+    /// `None` if either can't be read (a note says why), or while either
+    /// comes late, as for [`Self::get`].
     pub fn retextured(
         &mut self,
         files: &dyn ReadAsset,
@@ -92,16 +121,18 @@ impl EffectLibrary {
         if let Some(found) = self.effects.get(&key) {
             return found.clone();
         }
-        let model = self.get(files, path).and_then(|base| {
-            let number = self.picture(files, &String::from_utf8_lossy(texture))?;
-            let mut model = (*base).clone();
-            for part in &mut model.parts {
-                if let ElementParts::Particle { textures } = part {
-                    *textures = vec![Some(number)];
+        let model = self.unless_late(files, |library| {
+            library.get(files, path).and_then(|base| {
+                let number = library.picture(files, &String::from_utf8_lossy(texture))?;
+                let mut model = (*base).clone();
+                for part in &mut model.parts {
+                    if let ElementParts::Particle { textures } = part {
+                        *textures = vec![Some(number)];
+                    }
                 }
-            }
-            Some(Arc::new(model))
-        });
+                Some(Arc::new(model))
+            })
+        })?;
         self.effects.insert(key, model.clone());
         model
     }
@@ -222,15 +253,20 @@ impl EffectLibrary {
     }
 
     /// The number of the PNG texture at `path`, read the first time;
-    /// `None` if it can't be.
+    /// `None` if it can't be, or while it comes late (not kept, and no
+    /// note).
     fn picture(&mut self, files: &dyn ReadAsset, path: &str) -> Option<u32> {
         if let Some(found) = self.textures.get(path.as_bytes()) {
             return *found;
         }
+        let late = files.late();
         let decoded = files
             .read_asset(path)
             .map_err(anyhow::Error::msg)
             .and_then(|png| Ok(TextureData::from_png(&png)?));
+        if files.late() != late {
+            return None;
+        }
         self.number(path.as_bytes().to_vec(), decoded, path)
     }
 
@@ -417,6 +453,7 @@ impl PlacedEffect {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::HashSet;
 
     use m2_assets::actor_file::References;
     use m2_assets::folder::to_toml;
@@ -517,17 +554,16 @@ mod tests {
         .unwrap()
     }
 
-    #[test]
-    fn an_effect_reads_the_files_it_is_said_to_name() {
+    /// A fire: particles with a picture and none, and a mesh effect whose
+    /// meshes name a picture of their own, none, and the particles' one.
+    fn fire_folder() -> Memory {
         let mut folder = Memory::default();
         let mesh = Element::Mesh(MeshElement {
             file: RawStr::from("flames/flame.glb"),
             ..MeshElement::default()
         });
         let fire = effect(vec![particles(&["spark.png", ""]), mesh]);
-        folder
-            .files
-            .insert("fx/fire.effect.toml".into(), fire.clone());
+        folder.files.insert("fx/fire.effect.toml".into(), fire);
         folder.files.insert(
             "fx/flames/flame.glb".into(),
             mesh_glb(&[Some("flame.png"), None, Some("../spark.png")]),
@@ -538,7 +574,13 @@ mod tests {
         folder
             .files
             .insert("fx/flames/flame.png".into(), png([255, 0, 0, 255]));
+        folder
+    }
 
+    #[test]
+    fn an_effect_reads_the_files_it_is_said_to_name() {
+        let folder = fire_folder();
+        let fire = folder.files["fx/fire.effect.toml"].clone();
         // Its references made paths of the folder, as the library reads
         // them.
         let (pictures, meshes) = effect_files("fx/fire.effect.toml", &fire);
@@ -576,6 +618,73 @@ mod tests {
         assert!(library.has_effect(b"fx/fire.effect.toml"));
         assert!(library.has_picture("fx/spark.png"));
         assert!(!library.has_picture("fx/other.png"));
+    }
+
+    /// An asset folder whose files each come late once, as a web page's.
+    struct Late {
+        folder: Memory,
+        asked: RefCell<HashSet<String>>,
+    }
+
+    impl ReadAsset for Late {
+        fn read_asset(&self, path: &str) -> Result<Cow<'_, [u8]>, String> {
+            if self.asked.borrow_mut().insert(path.to_owned()) {
+                return Err(format!("{path}: not read yet"));
+            }
+            self.folder.read_asset(path)
+        }
+
+        fn late(&self) -> u64 {
+            self.asked.borrow().len() as u64
+        }
+    }
+
+    /// While any of its files comes late, an effect is not kept, and no
+    /// note says it failed; once they are read it is the same as read at
+    /// once, each picture read and numbered once.
+    #[test]
+    fn an_effect_whose_files_come_late_is_read_again_until_they_are_there() {
+        let late = Late {
+            folder: fire_folder(),
+            asked: RefCell::default(),
+        };
+        let mut library = EffectLibrary::default();
+        let mut tries = 0;
+        let model = loop {
+            tries += 1;
+            assert!(tries < 10, "never read");
+            match library.get(&late, b"fx/fire.effect.toml") {
+                Some(model) => break model,
+                None => {
+                    assert!(library.notes.is_empty(), "{:?}", library.notes);
+                    assert!(!library.has_effect(b"fx/fire.effect.toml"));
+                }
+            }
+        };
+        // The effect file; its mesh and the particles' picture; the mesh's
+        // own picture.
+        assert_eq!(tries, 4);
+        let at_once = EffectLibrary::default()
+            .get(&fire_folder(), b"fx/fire.effect.toml")
+            .unwrap();
+        assert_eq!(model.parts, at_once.parts);
+        assert_eq!(library.take_pending().len(), 2);
+        assert!(library.notes.is_empty(), "{:?}", library.notes);
+
+        // A digit's picture that comes late is not kept either.
+        let digit = late.folder.files["fx/spark.png"].clone();
+        let mut late = late;
+        late.folder.files.insert("fx/digit.png".into(), digit);
+        let path = b"fx/fire.effect.toml";
+        assert!(library.retextured(&late, path, b"fx/digit.png").is_none());
+        let model = library.retextured(&late, path, b"fx/digit.png").unwrap();
+        assert_eq!(
+            model.parts[0],
+            ElementParts::Particle {
+                textures: vec![Some(2)]
+            }
+        );
+        assert!(library.notes.is_empty(), "{:?}", library.notes);
     }
 
     #[test]

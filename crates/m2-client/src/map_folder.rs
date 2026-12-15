@@ -1,10 +1,11 @@
 //! An asset folder's maps (`docs/specs/assets.md`, "Maps"): a map file and
 //! its areas' files and rasters, read for `assets check`, the walls, the
-//! minimap and the atlas; the map `view map` and `play` draw, read with
-//! `m2_scene::MapLoad` ([`read_map`]). The folder is read through an
-//! [`AssetStore`]: on disk for the desktop's client and the tools.
-
-use std::mem;
+//! minimap and the atlas; the map `view map` draws, read with
+//! `m2_scene::MapLoad` ([`read_map`]; `play` reads its maps with
+//! `m2_scene::MapReading`, over frames while their files come late). The
+//! folder is read through an [`AssetStore`]: on disk for the desktop's
+//! client and the tools, or in a web page's storage, whose files may come
+//! late.
 
 use anyhow::{Context, Result};
 use m2_assets::AssetStore;
@@ -19,7 +20,7 @@ use m2_render::png::decode_any;
 use m2_scene::effects::EffectLibrary;
 use m2_scene::map::map_file_path;
 use m2_scene::rasters::{read_attributes, read_heights, read_tiles, read_water};
-use m2_scene::{LoadedMap, MapLoad, MapParts, Step};
+use m2_scene::{LoadedMap, MapParts, MapReading};
 
 use crate::parts::Files;
 use crate::source::Source;
@@ -188,36 +189,16 @@ pub(crate) fn atlas_of(
 }
 
 /// Reads the map `name` of `folder` (`parts` of it), its effects into
-/// `library`.
+/// `library`, all at once: a file that comes late fails it.
 pub fn read_map(
     folder: &dyn AssetStore,
     name: &str,
     parts: MapParts,
     library: &mut EffectLibrary,
 ) -> Result<LoadedMap> {
-    let mut load = MapLoad::new(name, parts).with_library(mem::take(library));
-    let map = read_steps(&mut load, folder);
-    // Kept when the map fails too: it holds the effects read before.
-    *library = load.into_library();
-    map
-}
-
-/// Steps `load` to its end, reading the files it asks for from `folder`.
-fn read_steps(load: &mut MapLoad, folder: &dyn AssetStore) -> Result<LoadedMap> {
-    loop {
-        match load.step()? {
-            Step::Read(paths) => {
-                for path in paths {
-                    let bytes = if folder.exists(&path) {
-                        Some(folder.read(&path)?)
-                    } else {
-                        None
-                    };
-                    load.give(&path, bytes);
-                }
-            }
-            Step::Busy => {}
-            Step::Done(map) => return Ok(*map),
-        }
+    let mut reading = MapReading::new(name, parts);
+    match reading.advance(folder, library)? {
+        Some(map) => Ok(map),
+        None => anyhow::bail!("{}: its files come late", reading.path()),
     }
 }

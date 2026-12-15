@@ -382,11 +382,24 @@ impl WorldEffects {
 
     /// The flying effect at `path` of an asset folder, read with its
     /// effects the first time. `None` if it cannot be read (a note says
-    /// why).
+    /// why), or while one of its files comes late (not kept: read again
+    /// the next time).
     fn fly_model(&mut self, files: &dyn Files, path: &[u8]) -> Option<Arc<FlyModel>> {
         if let Some(found) = self.flies.get(path) {
             return found.clone();
         }
+        let (late, notes) = (files.late(), self.library.notes.len());
+        let model = self.read_fly(files, path);
+        if files.late() != late {
+            self.library.notes.truncate(notes);
+            return None;
+        }
+        self.flies.insert(path.to_vec(), model.clone());
+        model
+    }
+
+    /// [`Self::fly_model`]'s reading.
+    fn read_fly(&mut self, files: &dyn Files, path: &[u8]) -> Option<Arc<FlyModel>> {
         let read = match files.store() {
             Some(folder) => std::str::from_utf8(path)
                 .map_err(|_| "not UTF-8".to_owned())
@@ -396,7 +409,7 @@ impl WorldEffects {
                 }),
             None => Err("flying effects are read from an asset folder".to_owned()),
         };
-        let model = match read {
+        match read {
             Ok(data) => {
                 let attached = data
                     .attached
@@ -423,9 +436,7 @@ impl WorldEffects {
                     .push(format!("{}: {error}", path.escape_ascii()));
                 None
             }
-        };
-        self.flies.insert(path.to_vec(), model.clone());
-        model
+        }
     }
 
     /// Sends the flying effect at `path` off from `from` at the one we see
@@ -629,7 +640,7 @@ impl WorldEffects {
         now: MotionClock,
         float: Option<Vec3>,
     ) {
-        let (made, mut on) = self.actors.remove(&vid).unwrap_or_default();
+        let (mut made, mut on) = self.actors.remove(&vid).unwrap_or_default();
         if let Some((smoke, health)) = smoke {
             let stage = smoke_stage(health, smoke.stages.len());
             let shown = on.iter().find_map(|e| e.smoke);
@@ -654,6 +665,7 @@ impl WorldEffects {
             }
         }
         if !made {
+            let (late, held) = (files.late(), on.len());
             for effect in attached {
                 let Some(model) = self.library.get(files, effect.file.as_bytes()) else {
                     continue;
@@ -672,6 +684,11 @@ impl WorldEffects {
                     smoke: None,
                     looped: None,
                 });
+            }
+            // One that came late: they all start at a later frame.
+            made = files.late() == late;
+            if !made {
+                on.truncate(held);
             }
         }
         if let Some(motion) = motion
@@ -724,7 +741,7 @@ impl WorldEffects {
             let bone = bone_matrix(pose, effect.bone.as_ref(), effect.turns);
             effect.playing.place = place * bone * effect.offset;
         }
-        self.actors.insert(vid, (true, on));
+        self.actors.insert(vid, (made, on));
     }
 
     /// The loops actor `vid`, standing at `place` in `pose`, shows: each

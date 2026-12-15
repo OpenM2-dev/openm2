@@ -16,9 +16,11 @@
 //!   [`IMPORT_TEXT`]); [`import_mark`] finds it, so imported files stay on
 //!   the player's machine (`docs/source-policy.md`).
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -238,6 +240,11 @@ fn png_text(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// Where an asset folder's files are kept: on disk ([`AssetFolder`]), or
 /// in another store of the same paths, such as a web page's. Paths are the
 /// folder's (UTF-8, `/` between folders).
+///
+/// A store may read in the background: a web page's can't wait for a
+/// file, so a read it has not done yet is [`AssetError::NotYet`], and it
+/// reads the file meanwhile. It knows which files there are at once
+/// ([`Self::exists`]).
 pub trait AssetStore {
     /// True if the store has a file at `path`.
     fn exists(&self, path: &str) -> bool;
@@ -252,6 +259,70 @@ pub trait AssetStore {
             path: path.to_owned(),
             detail: "it is not UTF-8 text".to_owned(),
         })
+    }
+
+    /// How many reads so far found their file not read yet
+    /// ([`AssetError::NotYet`]); 0 for a store that reads at once, as on
+    /// disk. What was made while the count moved lacks a file, however it
+    /// got by without it: a caller keeps none of it, and makes it again
+    /// later.
+    fn late(&self) -> u64 {
+        0
+    }
+}
+
+/// A store whose files each come late once, as a web page's do while it
+/// reads them: the first read of a path the store has is
+/// [`AssetError::NotYet`], later ones read it from the store inside. For
+/// checking what is made of files that come late. Its clones share what
+/// was asked.
+#[derive(Debug, Clone)]
+pub struct LateOnce<S> {
+    inner: S,
+    asked: Arc<Mutex<LateAsked>>,
+}
+
+/// The paths a [`LateOnce`] answered late, and how many.
+#[derive(Debug, Default)]
+struct LateAsked {
+    paths: HashSet<String>,
+    late: u64,
+}
+
+impl<S> LateOnce<S> {
+    /// `inner`'s files, each late once.
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            asked: Arc::default(),
+        }
+    }
+
+    fn asked(&self) -> MutexGuard<'_, LateAsked> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<S: AssetStore> AssetStore for LateOnce<S> {
+    fn exists(&self, path: &str) -> bool {
+        self.inner.exists(path)
+    }
+
+    /// A file the store lacks is missing at once, as a page's store knows
+    /// its files.
+    fn read(&self, path: &str) -> Result<Vec<u8>, AssetError> {
+        if self.inner.exists(path) {
+            let mut asked = self.asked();
+            if asked.paths.insert(path.to_owned()) {
+                asked.late += 1;
+                return Err(AssetError::NotYet(path.to_owned()));
+            }
+        }
+        self.inner.read(path)
+    }
+
+    fn late(&self) -> u64 {
+        self.asked().late
     }
 }
 

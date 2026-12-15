@@ -1159,12 +1159,14 @@ impl GpuInterface {
         gpu: &Gpu,
         ui: &mut Ui,
         files: &dyn Files,
-        paths: BTreeSet<String>,
+        mut paths: BTreeSet<String>,
     ) -> Result<()> {
-        let notes = load_art(gpu, &mut self.renderer, &mut self.images, ui, files, &paths)?;
+        let (notes, late) = load_art(gpu, &mut self.renderer, &mut self.images, ui, files, &paths)?;
         for note in &notes {
             eprintln!("note: interface: {note}");
         }
+        // Those that came late are asked for again at the next frame.
+        paths.retain(|path| !late.contains(path));
         self.failed.extend(paths);
         // Those that got a sprite are not failures.
         let still_missing = ui.missing_images();
@@ -1217,8 +1219,9 @@ fn locate(name: &str) -> Result<(Vec<u8>, Option<[u32; 4]>)> {
 
 /// Loads images the interface names ([`locate`]); each image file is
 /// uploaded once (`images` remembers them). Returns notes about what is
-/// missing; an empty name (an item without an icon, a look without that
-/// part) is skipped quietly.
+/// missing, and the names whose image file came late (not remembered: a
+/// later call reads it); an empty name (an item without an icon, a look
+/// without that part) is skipped quietly.
 fn load_art(
     gpu: &Gpu,
     renderer: &mut UiRenderer,
@@ -1226,8 +1229,9 @@ fn load_art(
     ui: &mut Ui,
     files: &dyn Files,
     paths: &BTreeSet<String>,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, BTreeSet<String>)> {
     let mut notes = Vec::new();
+    let mut late = BTreeSet::new();
     for path in paths {
         if path.is_empty() {
             continue;
@@ -1243,7 +1247,13 @@ fn load_art(
         let uploaded = match images.get(&image_path) {
             Some(known) => *known,
             None => {
-                let loaded = match read_image(files, &image_path) {
+                let was = files.late();
+                let read = read_image(files, &image_path);
+                if files.late() != was {
+                    late.insert(path.clone());
+                    continue;
+                }
+                let loaded = match read {
                     Ok(image) => {
                         renderer.set_image(gpu, next, &image)?;
                         Some((next, image.width(), image.height()))
@@ -1288,7 +1298,7 @@ fn load_art(
             },
         );
     }
-    Ok(notes)
+    Ok((notes, late))
 }
 
 /// An image the interface names as pixels ([`locate`]): the part cut out

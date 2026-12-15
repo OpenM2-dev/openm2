@@ -47,7 +47,7 @@ pub mod trees;
 pub use draw::{GpuMap, MapUpload, Viewpoint, scene, turn, walk, zoom};
 pub use effects::{EffectLibrary, PlacedEffects, ReadAsset};
 pub use floors::Floors;
-pub use load::{MapLoad, Progress, Step};
+pub use load::{MapLoad, MapReading, Progress, Step};
 pub use map::{LoadedMap, MapParts, MapSound, object_transform};
 pub use model::{LoadedModel, ModelFile, TextureSource};
 pub use trees::Forest;
