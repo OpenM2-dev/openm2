@@ -4115,6 +4115,7 @@ pub async fn run_in_page<S: Future<Output = ()>>(
     client.show_servers(None);
     let mut app = PlayWindow::new(client, GpuOptions::default());
     app.audio_waits = !args.mute;
+    app.clipboard = Box::new(crate::clipboard::PageClipboard::listening(&page.canvas));
     app.page = Some(page);
     EventLoop::new()
         .context("starting the game in the page")?
@@ -4287,6 +4288,7 @@ impl PlayWindow<'_, '_> {
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
         self.client.game.pointer = self.pointer();
+        self.clipboard.arrived(&mut self.client.interface.ui);
         let Some(surface) = &mut self.surface else {
             return Ok(());
         };

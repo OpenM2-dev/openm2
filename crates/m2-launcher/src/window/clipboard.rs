@@ -1,7 +1,8 @@
 //! The system's clipboard in the window's fields: Ctrl+V or
 //! Shift+Insert pastes at the caret, Ctrl+C or Ctrl+Insert copies the
 //! field's whole text (⌘ in place of Ctrl on macOS). The same as `openm2
-//! play`'s (`m2-cli`'s `clipboard.rs`), which the launcher can't depend on.
+//! play`'s on the desktop (`m2-client`'s `clipboard.rs`), which the launcher
+//! can't depend on.
 
 use m2_ui::Ui;
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
