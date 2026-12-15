@@ -19,9 +19,10 @@
 //! - [`trees`]: the built-in tree recipes, and trees grown for a map
 //!   ([`Forest`]).
 //! - [`draw`]: a map on the GPU ([`GpuMap`]), at once or a piece at a time
-//!   ([`MapUpload`]), its light and fog
-//!   ([`scene`]), a camera looking at it ([`Viewpoint`]) and moved by a
-//!   viewer ([`turn`], [`zoom`], [`walk`]).
+//!   ([`MapUpload`]), each model uploaded once and drawn at all its
+//!   objects' places at once; its light and fog ([`scene`]), a camera
+//!   looking at it ([`Viewpoint`]) and moved by a viewer ([`turn`],
+//!   [`zoom`], [`walk`]).
 //!
 //! Sounds are the caller's: a map names their files
 //! ([`LoadedMap::sounds`]).

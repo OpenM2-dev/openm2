@@ -371,7 +371,6 @@ impl MapViewer {
             .renderer
             .upload_effects(&surface.gpu, &self.geometry)?;
         let areas: Vec<&GpuArea> = state.map.areas.iter().collect();
-        let parts: Vec<&GpuPart> = state.map.parts.iter().collect();
         surface.renderer.draw_world(
             &surface.gpu,
             &surface.attachments,
@@ -381,7 +380,7 @@ impl MapViewer {
                 effects: Some(&effects),
                 effect_textures: &state.textures,
                 seconds: self.seconds,
-                ..state.map.world(&areas, &parts)
+                ..state.map.world(&areas, &[])
             },
         )?;
         surface.present(frame);

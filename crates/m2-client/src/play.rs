@@ -3007,7 +3007,8 @@ fn next_once(
     current
 }
 
-/// Everything drawn this frame.
+/// Everything drawn this frame but the map's objects (the map draws them):
+/// its areas, the characters and the items on the ground.
 fn draw_lists(drawn: &Drawn) -> (Vec<&GpuArea>, Vec<&GpuPart>) {
     let areas = drawn
         .map
@@ -3015,15 +3016,15 @@ fn draw_lists(drawn: &Drawn) -> (Vec<&GpuArea>, Vec<&GpuPart>) {
         .map(|m| m.areas.iter().collect())
         .unwrap_or_default();
     let mut parts: Vec<&GpuPart> = drawn
-        .map
-        .as_ref()
-        .map(|m| m.parts.iter().collect())
-        .unwrap_or_default();
-    parts.extend(drawn.entities.values().filter(|e| !e.hidden).flat_map(|e| {
-        e.parts
-            .iter()
-            .chain(e.mount.iter().flat_map(|mount| mount.parts.iter()))
-    }));
+        .entities
+        .values()
+        .filter(|e| !e.hidden)
+        .flat_map(|e| {
+            e.parts
+                .iter()
+                .chain(e.mount.iter().flat_map(|mount| mount.parts.iter()))
+        })
+        .collect();
     parts.extend(drawn.ground.values().flat_map(|i| i.parts.iter()));
     (areas, parts)
 }

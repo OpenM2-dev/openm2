@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use anyhow::{Result, anyhow};
 use m2_render::terrain::TEXTURE_SPAN;
-use m2_render::{Camera, EffectGeometry, GpuArea, GpuPart, GpuTexture, World};
+use m2_render::{Camera, EffectGeometry, GpuArea, GpuTexture, World};
 use m2_scene::effects::{EFFECT_REACH, EffectLibrary, PlacedEffects};
 use m2_scene::{GpuMap, LoadedMap, MapLoad, MapUpload, Step};
 use wasm_bindgen::JsCast;
@@ -248,7 +248,6 @@ impl MapView {
             .renderer
             .upload_effects(&screen.gpu, &self.geometry)?;
         let areas: Vec<&GpuArea> = self.uploaded.areas.iter().collect();
-        let parts: Vec<&GpuPart> = self.uploaded.parts.iter().collect();
         screen.renderer.draw_world(
             &screen.gpu,
             &screen.attachments,
@@ -258,7 +257,7 @@ impl MapView {
                 effects: Some(&effects),
                 effect_textures: &self.effect_textures,
                 seconds: self.seconds,
-                ..self.uploaded.world(&areas, &parts)
+                ..self.uploaded.world(&areas, &[])
             },
         )?;
         let line = match self.rate.said() {

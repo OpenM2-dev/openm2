@@ -13,9 +13,7 @@ use m2_assets::AssetFolder;
 use m2_client::map_folder::read_map;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::terrain::TEXTURE_SPAN;
-use m2_render::{
-    Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, Offscreen, Renderer, World,
-};
+use m2_render::{Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, Offscreen, Renderer, World};
 use m2_scene::effects::{EffectLibrary, PlacedEffects, upload_pending};
 use m2_scene::{GpuMap, LoadedMap, LoadedModel, MapParts, Viewpoint};
 
@@ -167,7 +165,6 @@ pub fn view_map(args: MapArgs) -> Result<ExitCode> {
             let camera = camera(&args, &map, width as f32 / height as f32)?;
             let scene = m2_scene::scene(&map, camera, args.fog);
             let areas: Vec<&GpuArea> = uploaded.areas.iter().collect();
-            let parts: Vec<&GpuPart> = uploaded.parts.iter().collect();
             let placed = PlacedEffects::new(&map.effects, args.effect_time.max(0.0));
             let mut geometry = EffectGeometry::default();
             placed.draw(&camera.view(), camera.target, f32::INFINITY, &mut geometry);
@@ -177,7 +174,7 @@ pub fn view_map(args: MapArgs) -> Result<ExitCode> {
                 effect_textures: &textures,
                 // The clouds where they are when the effects are drawn.
                 seconds: args.effect_time.max(0.0),
-                ..uploaded.world(&areas, &parts)
+                ..uploaded.world(&areas, &[])
             };
             let image = target.render_world(&gpu, &renderer, &scene, &world)?;
             std::fs::write(out, m2_render::png::encode(&image)?)

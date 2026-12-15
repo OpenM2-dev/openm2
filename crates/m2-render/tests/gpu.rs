@@ -227,6 +227,125 @@ fn the_nearer_part_hides_the_one_behind() {
 }
 
 #[test]
+fn a_part_placed_twice_is_drawn_at_both_places_as_two_copies_would_be() {
+    let gpu = gpu();
+    let setup = setup(gpu);
+    let green = solid([0, 255, 0, 255]);
+    // The quad moved 75 left and 75 right: the inner half of each in the
+    // picture, nothing in the middle.
+    let left = Mat4::from_translation(Vec3::new(-75.0, 0.0, 0.0));
+    let right = Mat4::from_translation(Vec3::new(75.0, 0.0, 0.0));
+    let part = setup.upload(Some(green.clone()));
+    let placed = [setup
+        .renderer
+        .place(&setup.gpu, part, &[left, right])
+        .unwrap()];
+    assert_eq!(placed[0].count(), 2);
+    let world = World {
+        placed: &placed,
+        ..World::default()
+    };
+    let drawn = setup
+        .target
+        .render_world(&setup.gpu, &setup.renderer, &scene(), &world)
+        .unwrap();
+    let (y, centre) = (SIZE / 2, SIZE / 2);
+    assert!(near(
+        drawn.pixel(SIZE * 3 / 16, y).unwrap(),
+        [0, 255, 0, 255]
+    ));
+    assert!(near(
+        drawn.pixel(SIZE * 13 / 16, y).unwrap(),
+        [0, 255, 0, 255]
+    ));
+    assert!(near(drawn.pixel(centre, y).unwrap(), BACKGROUND));
+
+    // Two copies with their own palettes draw the same picture.
+    let one = setup.upload(Some(green.clone()));
+    let other = setup.renderer.instance(&setup.gpu, &one);
+    setup.renderer.set_palette(&setup.gpu, &one, &[left; 3]);
+    setup.renderer.set_palette(&setup.gpu, &other, &[right; 3]);
+    let copies = setup.render(&[&one, &other]);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (a, b) = (drawn.pixel(x, y).unwrap(), copies.pixel(x, y).unwrap());
+            assert!(near(a, b), "({x}, {y}): {a:?} placed, {b:?} copies");
+        }
+    }
+
+    // A part drawn once beside them stays where it is.
+    let middle = setup.upload(Some(green));
+    let drawn = setup
+        .target
+        .render_world(
+            &setup.gpu,
+            &setup.renderer,
+            &scene(),
+            &World {
+                parts: &[&middle],
+                ..world
+            },
+        )
+        .unwrap();
+    assert!(near(drawn.pixel(centre, y).unwrap(), [0, 255, 0, 255]));
+    assert!(near(
+        drawn.pixel(SIZE * 3 / 16, y).unwrap(),
+        [0, 255, 0, 255]
+    ));
+}
+
+#[test]
+fn a_placed_part_moves_by_its_palette_then_by_each_place() {
+    let gpu = gpu();
+    let setup = setup(gpu);
+    // Joint 1 (`arm`) moves 100 right, the place 100 left: back in the
+    // middle.
+    let part = setup.upload(Some(solid([0, 255, 0, 255])));
+    let mut palette = vec![Mat4::IDENTITY; 3];
+    palette[1] = Mat4::from_translation(Vec3::new(100.0, 0.0, 0.0));
+    setup.renderer.set_palette(&setup.gpu, &part, &palette);
+    let back = Mat4::from_translation(Vec3::new(-100.0, 0.0, 0.0));
+    let placed = [setup.renderer.place(&setup.gpu, part, &[back]).unwrap()];
+    let drawn = setup
+        .target
+        .render_world(
+            &setup.gpu,
+            &setup.renderer,
+            &scene(),
+            &World {
+                placed: &placed,
+                ..World::default()
+            },
+        )
+        .unwrap();
+    let centre = drawn.pixel(SIZE / 2, SIZE / 2).unwrap();
+    assert!(near(centre, [0, 255, 0, 255]), "{centre:?}");
+}
+
+#[test]
+fn a_part_placed_nowhere_draws_nothing() {
+    let gpu = gpu();
+    let setup = setup(gpu);
+    let part = setup.upload(Some(solid([0, 255, 0, 255])));
+    let placed = [setup.renderer.place(&setup.gpu, part, &[]).unwrap()];
+    assert_eq!(placed[0].count(), 0);
+    let drawn = setup
+        .target
+        .render_world(
+            &setup.gpu,
+            &setup.renderer,
+            &scene(),
+            &World {
+                placed: &placed,
+                ..World::default()
+            },
+        )
+        .unwrap();
+    let centre = drawn.pixel(SIZE / 2, SIZE / 2).unwrap();
+    assert!(near(centre, BACKGROUND), "{centre:?}");
+}
+
+#[test]
 fn offscreen_targets_refuse_bad_sizes() {
     let gpu = gpu();
     let setup = setup(gpu);

@@ -3,9 +3,9 @@
 //! moved as a viewer drags, scrolls and walks ([`turn`], [`zoom`], [`walk`]).
 
 use anyhow::{Context, Result, bail};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use m2_render::{
-    Camera, Fog, Gpu, GpuArea, GpuPart, GpuSky, GpuTerrainSet, Renderer, Scene, World,
+    Camera, Fog, Gpu, GpuArea, GpuPart, GpuPlaced, GpuSky, GpuTerrainSet, Renderer, Scene, World,
 };
 
 use crate::map::LoadedMap;
@@ -16,8 +16,8 @@ pub struct GpuMap {
     pub set: GpuTerrainSet,
     /// Its areas' terrain and water.
     pub areas: Vec<GpuArea>,
-    /// Every placed object's parts.
-    pub parts: Vec<GpuPart>,
+    /// Each placed model's parts, each drawn at every object placing it.
+    pub placed: Vec<GpuPlaced>,
     /// The sky.
     pub sky: Option<GpuSky>,
 }
@@ -32,12 +32,14 @@ impl GpuMap {
         upload.finish()
     }
 
-    /// What the renderer draws of it: `areas` and `parts` of its own.
+    /// What the renderer draws of it: `areas` of its own, its objects, and
+    /// `parts` drawn once each (characters, items).
     pub fn world<'a>(&'a self, areas: &'a [&'a GpuArea], parts: &'a [&'a GpuPart]) -> World<'a> {
         World {
             terrain: Some(&self.set),
             areas,
             parts,
+            placed: &self.placed,
             sky: self.sky.as_ref(),
             ..World::default()
         }
@@ -46,17 +48,18 @@ impl GpuMap {
 
 /// A map being uploaded a piece at a time, so that a page draws and answers
 /// its input in between: the terrain's textures, then each area, each
-/// model, each placed object and the sky.
+/// model with every place its objects put it, and the sky.
 pub struct MapUpload {
     span: f32,
     set: Option<GpuTerrainSet>,
     areas: Vec<GpuArea>,
-    /// Each model's parts, by its index in the map.
-    models: Vec<Vec<GpuPart>>,
-    /// The placed objects' parts.
-    parts: Vec<GpuPart>,
-    /// The objects placed so far.
-    placed: usize,
+    /// Each model's places, by its index in the map: taken as the model
+    /// goes up.
+    places: Option<Vec<Vec<Mat4>>>,
+    /// The models up so far.
+    models: usize,
+    /// Their parts, at their places.
+    placed: Vec<GpuPlaced>,
     sky: Option<Option<GpuSky>>,
 }
 
@@ -68,9 +71,9 @@ impl MapUpload {
             span,
             set: None,
             areas: Vec::new(),
-            models: Vec::new(),
-            parts: Vec::new(),
-            placed: 0,
+            places: None,
+            models: 0,
+            placed: Vec::new(),
             sky: None,
         }
     }
@@ -82,20 +85,20 @@ impl MapUpload {
             self.set = Some(renderer.upload_layers(gpu, &map.layers, self.span)?);
         } else if let Some(area) = map.areas.get(self.areas.len()) {
             self.areas.push(renderer.upload_area(gpu, area)?);
-        } else if let Some(model) = map.models.get(self.models.len()) {
-            let parts = model
-                .parts
-                .iter()
-                .map(|(part, textures)| renderer.upload(gpu, part, textures))
-                .collect::<Result<Vec<_>, _>>()?;
-            self.models.push(parts);
-        } else if let Some((model, transform)) = map.objects.get(self.placed) {
-            self.placed += 1;
-            for part in self.models.get(*model).into_iter().flatten() {
-                let instance = renderer.instance(gpu, part);
-                let palette = [*transform; m2_render::model::PALETTE_LEN];
-                renderer.set_palette(gpu, &instance, &palette);
-                self.parts.push(instance);
+        } else if let Some(model) = map.models.get(self.models) {
+            let places = self
+                .places
+                .get_or_insert_with(|| places_by_model(map))
+                .get_mut(self.models)
+                .map(std::mem::take)
+                .unwrap_or_default();
+            self.models += 1;
+            // A model no object places is never drawn: it isn't uploaded.
+            if !places.is_empty() {
+                for (part, textures) in &model.parts {
+                    let part = renderer.upload(gpu, part, textures)?;
+                    self.placed.push(renderer.place(gpu, part, &places)?);
+                }
             }
         } else if self.sky.is_none() {
             let sky = map.sky.as_ref().map(|sky| renderer.upload_sky(gpu, sky));
@@ -110,13 +113,9 @@ impl MapUpload {
     pub fn progress(&self, map: &LoadedMap) -> (usize, usize) {
         let done = usize::from(self.set.is_some())
             + self.areas.len()
-            + self.models.len()
-            + self.placed
+            + self.models
             + usize::from(self.sky.is_some());
-        (
-            done,
-            map.areas.len() + map.models.len() + map.objects.len() + 2,
-        )
+        (done, map.areas.len() + map.models.len() + 2)
     }
 
     /// The map on the GPU, once [`Self::step`] says every piece is up.
@@ -127,10 +126,22 @@ impl MapUpload {
         Ok(GpuMap {
             set,
             areas: self.areas,
-            parts: self.parts,
+            placed: self.placed,
             sky,
         })
     }
+}
+
+/// Where `map`'s objects place each of its models, by the model's index;
+/// objects naming no model are left out.
+fn places_by_model(map: &LoadedMap) -> Vec<Vec<Mat4>> {
+    let mut places = vec![Vec::new(); map.models.len()];
+    for (model, transform) in &map.objects {
+        if let Some(list) = places.get_mut(*model) {
+            list.push(*transform);
+        }
+    }
+    places
 }
 
 /// The light, colours and fog of the map's environment, or the defaults;
