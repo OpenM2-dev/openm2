@@ -1945,7 +1945,11 @@ impl Run<'_> {
         match self.phase {
             Phase::Actors => "reading the actors".to_owned(),
             Phase::Play => "reading the interface, items and skills".to_owned(),
-            Phase::Maps => format!("reading map {} of {}", self.maps_done + 1, self.maps.len()),
+            Phase::Maps => format!(
+                "reading map {} of {}",
+                (self.maps_done + 1).min(self.maps.len()),
+                self.maps.len()
+            ),
             Phase::Files => {
                 let left = self.import.queue.len() + self.batch.as_ref().map_or(0, |b| b.1.len());
                 format!("{} files converted, {left} more planned", self.shown)

@@ -1,8 +1,8 @@
 //! The import, in a worker of the page (`import.js`, started by the import
 //! page): the client folder the player picked and their keys come in a
 //! message. A worker can read the picked files synchronously
-//! (`FileReaderSync`), so `m2_import` runs on them as on the desktop's
-//! disk, on this one thread, a step at a time. After each step, the files
+//! (`FileReaderSync`), a block at a time (`blocks`), so `m2_import` runs on
+//! them as on the desktop's disk, on this one thread, a step at a time. After each step, the files
 //! it wrote go into the browser's storage under `imported/`, `assets.toml`
 //! last (`stored`). The keys stay in this worker's memory: never kept,
 //! never sent.
@@ -14,6 +14,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -29,6 +30,7 @@ use web_sys::{
     FileSystemFileHandle, FileSystemGetFileOptions, FileSystemSyncAccessHandle, MessageEvent,
 };
 
+use crate::blocks::Blocks;
 use crate::page::js;
 use crate::picked::Picked;
 use crate::stored;
@@ -38,7 +40,12 @@ thread_local! {
     /// `ClientFiles` holds the numbers, which threads may share, and the
     /// files are read here.
     static PICKED: RefCell<Vec<File>> = const { RefCell::new(Vec::new()) };
+    /// The blocks of the picked files read so far.
+    static BLOCKS: RefCell<Blocks> = RefCell::new(Blocks::new(KEPT_BLOCKS));
 }
+
+/// The most bytes of the picked files kept in blocks between reads.
+const KEPT_BLOCKS: usize = 256 << 20;
 
 /// The worker's start (`import.js`): it listens for the page's message,
 /// imports, and says how it went.
@@ -96,6 +103,7 @@ async fn import(message: JsValue) -> Result<String> {
         picked.push(file);
     }
     PICKED.with(|files| *files.borrow_mut() = picked);
+    BLOCKS.with(|blocks| *blocks.borrow_mut() = Blocks::new(KEPT_BLOCKS));
     let client = PickedFiles(Picked::new(paths));
     let root = client
         .0
@@ -175,7 +183,7 @@ impl ClientFiles for PickedFiles {
     }
 }
 
-/// A picked file, read with `FileReaderSync`.
+/// A picked file, read a block at a time ([`BLOCKS`]).
 struct PickedFile {
     number: usize,
     size: u64,
@@ -187,29 +195,32 @@ impl ClientFile for PickedFile {
     }
 
     fn read_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
-        let end = offset
-            .checked_add(buffer.len() as u64)
-            .filter(|end| *end <= self.size)
-            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
-        let part = PICKED
-            .with(|files| {
-                files
-                    .borrow()
-                    .get(self.number)
-                    .map(|file| file.slice_with_f64_and_f64(offset as f64, end as f64))
-            })
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
-            .map_err(js_io)?;
-        let bytes = FileReaderSync::new()
-            .and_then(|reader| reader.read_as_array_buffer(&part))
-            .map_err(js_io)?;
-        let bytes = js_sys::Uint8Array::new(&bytes);
-        if bytes.length() as usize != buffer.len() {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        bytes.copy_to(buffer);
-        Ok(())
+        BLOCKS.with(|blocks| {
+            blocks
+                .borrow_mut()
+                .read_at(self.number, self.size, offset, buffer, |range| {
+                    read_picked(self.number, range)
+                })
+        })
     }
+}
+
+/// The bytes in `range` of the picked file `number`, read with
+/// `FileReaderSync`.
+fn read_picked(number: usize, range: Range<u64>) -> io::Result<Vec<u8>> {
+    let part = PICKED
+        .with(|files| {
+            files
+                .borrow()
+                .get(number)
+                .map(|file| file.slice_with_f64_and_f64(range.start as f64, range.end as f64))
+        })
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?
+        .map_err(js_io)?;
+    let bytes = FileReaderSync::new()
+        .and_then(|reader| reader.read_as_array_buffer(&part))
+        .map_err(js_io)?;
+    Ok(js_sys::Uint8Array::new(&bytes).to_vec())
 }
 
 /// A JavaScript exception as an I/O error.
@@ -261,7 +272,10 @@ struct Store {
 }
 
 impl Store {
-    /// Writes `bytes` to the file at `path` (checked by [`Written`]).
+    /// Writes `bytes` to the file at `path` (checked by [`Written`]). It
+    /// isn't flushed to the disk by itself, as `openm2 assets import`
+    /// doesn't flush its files: closing the file is enough for the browser
+    /// to read it, and a flush a file costs about 1 ms each.
     async fn write(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
         let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
         let folder = self.folder(folders).await?;
@@ -279,10 +293,8 @@ impl Store {
             .dyn_into()
             .map_err(|_| anyhow!("not a file to write"))?;
         let written = access.write_with_u8_array(bytes).map_err(js);
-        let flushed = access.flush().map_err(js);
         access.close();
         let written = written?;
-        flushed?;
         if written as usize != bytes.len() {
             bail!("{written} of {} bytes written", bytes.len());
         }

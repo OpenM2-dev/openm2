@@ -11,8 +11,9 @@
 //!   `?import` or `?play`. Plain Rust, tested on any system, like [`model`]
 //!   (a model's path and box, and the addresses the page fetches files
 //!   from), [`picked`] (a picked folder's files, found in any case),
-//!   [`frames`] (the frames a second the map page shows) and [`kept`] (the
-//!   files the game's store keeps).
+//!   [`frames`] (the frames a second the map page shows), [`kept`] (the
+//!   files the game's store keeps) and [`blocks`] (the picked files, read
+//!   a block at a time).
 //! - `page`, in the browser only: the canvas and the GPU, files read many
 //!   at once (served, or the import), a frame whenever the browser asks for
 //!   one; `model_page`, a model turning slowly; `map_page`, a map read in
@@ -42,6 +43,7 @@
     clippy::panic
 )]
 
+pub mod blocks;
 #[cfg(target_arch = "wasm32")]
 mod caption;
 pub mod frames;
