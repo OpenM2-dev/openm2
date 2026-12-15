@@ -11,6 +11,7 @@ use std::path::Path;
 use m2_formats::script::item_list;
 use m2_formats::{FormatError, ItemProto, ItemRecord, Keys, MobProto, RawStr, normalize_name};
 
+use crate::client::{ClientFiles, Disk, read_file};
 use crate::error::AssetError;
 use crate::map::read_parsed;
 use crate::vfs::Vfs;
@@ -66,19 +67,55 @@ impl LocaleSetting {
 
 /// Reads `locale.cfg` from the client folder.
 pub fn read_locale(client: &Path) -> Result<LocaleSetting, AssetError> {
+    read_locale_in(&Disk, client)
+}
+
+/// [`read_locale`] of a client folder in `files`.
+pub fn read_locale_in(files: &dyn ClientFiles, client: &Path) -> Result<LocaleSetting, AssetError> {
     let path = client.join(LOCALE_SETTING);
-    let size = std::fs::metadata(&path)
-        .map_err(AssetError::io(&path))?
-        .len();
-    if size > LOCALE_SETTING_LIMIT {
-        return Err(AssetError::TooLarge {
-            path,
-            size,
-            limit: LOCALE_SETTING_LIMIT,
-        });
-    }
-    let bytes = std::fs::read(&path).map_err(AssetError::io(&path))?;
+    let bytes = read_file(files, &path, LOCALE_SETTING_LIMIT)?;
     LocaleSetting::parse(&bytes).map_err(|cause| AssetError::Format { path, cause })
+}
+
+/// The characters of bytes 0x80 to 0x9F in Windows codepage 1252; the
+/// others above 0x9F are Latin-1's. `?` where the codepage has none.
+const CP1252_HIGH: [char; 32] = [
+    '€', '?', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '?', 'Ž', '?', '?', '‘', '’',
+    '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '?', 'ž', 'Ÿ',
+];
+
+/// Text from the client's files (item names) in their locale's codepage,
+/// for the import: codepage 1252 is decoded; others are shown like bytes
+/// that may not be text ([`readable`]).
+pub fn decode(bytes: &[u8], codepage: u32) -> String {
+    if codepage != 1252 {
+        return readable(bytes);
+    }
+    bytes
+        .iter()
+        .map(|b| match b {
+            b' '..=b'~' => char::from(*b),
+            0x80..=0x9F => CP1252_HIGH
+                .get(usize::from(b - 0x80))
+                .copied()
+                .unwrap_or('?'),
+            0xA0..=0xFF => char::from(*b),
+            _ => '?',
+        })
+        .collect()
+}
+
+/// Bytes for the screen that may not be text (a map's path): printable
+/// ASCII as it is, anything else `?`.
+pub fn readable(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| match b {
+            b' '..=b'~' => char::from(*b),
+            b'\t' => ' ',
+            _ => '?',
+        })
+        .collect()
 }
 
 /// One item: its record in the item table, its icon and its model.

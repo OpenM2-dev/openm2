@@ -22,6 +22,7 @@ m2-content.workspace = true
 m2-audio.workspace = true
 m2-core.workspace = true
 m2-formats.workspace = true
+m2-import.workspace = true
 m2-net.workspace = true
 m2-protocol.workspace = true
 m2-render.workspace = true

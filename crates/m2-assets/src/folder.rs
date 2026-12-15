@@ -423,6 +423,30 @@ pub fn write_file(root: &Path, path: &str, data: &[u8], replace: bool) -> Result
     file.write_all(data).map_err(AssetError::io(&target))
 }
 
+/// Where an import writes an asset folder's files: a folder on disk
+/// ([`FolderSink`]), or another store of the same paths, such as a web
+/// page's. Several threads may write at once.
+pub trait AssetSink: Send + Sync {
+    /// Writes `data` to the file at `path`, a path of the folder
+    /// ([`check_path`]).
+    fn write(&self, path: &str, data: &[u8]) -> Result<(), AssetError>;
+}
+
+/// An asset folder on disk, written with [`write_file`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSink {
+    /// The folder.
+    pub root: PathBuf,
+    /// Whether a file already there is replaced, or an error.
+    pub replace: bool,
+}
+
+impl AssetSink for FolderSink {
+    fn write(&self, path: &str, data: &[u8]) -> Result<(), AssetError> {
+        write_file(&self.root, path, data, self.replace)
+    }
+}
+
 /// `assets.toml`: what the folder is, what `play` shows with (the
 /// interface's skin, the items, the skills, the music and the sounds of a
 /// hit), its actors and its maps.
@@ -510,6 +534,67 @@ pub struct MonsterEntry {
     /// The actor file; a monster without one is not drawn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
+}
+
+/// The music of `play`'s screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Music {
+    /// The login screen's.
+    Login,
+    /// The select and create screens'.
+    Select,
+    /// The game's, on every map.
+    Game,
+}
+
+/// The effects `play` shows of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameEffect {
+    /// On what a hit strikes.
+    Hit,
+    /// On what a critical hit strikes.
+    Critical,
+    /// Over each item on the ground.
+    Item,
+    /// On a poisoned entity, looping.
+    Poisoned,
+    /// On a slowed entity, looping.
+    Slowed,
+    /// On a stunned entity, looping.
+    Stunned,
+    /// On a burning entity, looping.
+    Burning,
+    /// At the feet of the living entity under the pointer, looping.
+    Hovered,
+    /// At the feet of our living target, looping.
+    Targeted,
+    /// On a character a potion gave health back, once.
+    HealthPotion,
+    /// On a character a potion gave mana back, once.
+    ManaPotion,
+    /// On a character that gained a level, once.
+    LevelUp,
+    /// Over the head of a fisher a fish bit, once.
+    FishBite,
+}
+
+impl GameEffect {
+    /// Each of them.
+    pub const ALL: [GameEffect; 13] = [
+        GameEffect::Hit,
+        GameEffect::Critical,
+        GameEffect::Item,
+        GameEffect::Poisoned,
+        GameEffect::Slowed,
+        GameEffect::Stunned,
+        GameEffect::Burning,
+        GameEffect::Hovered,
+        GameEffect::Targeted,
+        GameEffect::HealthPotion,
+        GameEffect::ManaPotion,
+        GameEffect::LevelUp,
+        GameEffect::FishBite,
+    ];
 }
 
 /// The music of `play`'s screens (MP3 files, played streamed), each optional.

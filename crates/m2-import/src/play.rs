@@ -7,27 +7,25 @@
 //! numbers among them.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
+use anyhow::Context as _;
 use m2_assets::folder::{
-    FOLDER_FILE, FliesFile, FolderFile, GameEffectsFile, MonsterEntry, MusicFile, NumbersFile,
-    ShineFile, UpgradeGlowFile, reference,
+    FOLDER_FILE, FliesFile, FolderFile, GameEffect, GameEffectsFile, MonsterEntry, Music,
+    MusicFile, NumbersFile, ShineFile, UpgradeGlowFile, reference,
 };
-use m2_assets::items::{LocaleSetting, read_items, read_monsters};
+use m2_assets::items::{LocaleSetting, decode, read_items, read_monsters};
 use m2_assets::items_file::{ItemFile, ItemsFile};
 use m2_assets::skills::{JOB_WORDS, read_group_names, read_skill_table, read_skills};
 use m2_assets::skills_file::{
     MAX_ICONS, SkillFile, SkillGroupFile, SkillLook, SkillsFile, job_word,
 };
 use m2_assets::skin_file::{CornersFile, EdgesFile, FontFile, ImageRef, LookFile, SkinFile};
-use m2_assets::sound::read_music;
+use m2_assets::sound::read_music_in;
 use m2_assets::sub_image_path;
-use m2_client::interface::{built_in_skin, decode};
-use m2_client::source::{GameEffect, Music};
 use m2_formats::script::skill_table::SkillTableLine;
 use m2_formats::script::sub::SubImage;
 use m2_formats::{Keys, RawStr, normalize_name};
-use m2_ui::Skin;
+use m2_ui::{Skin, Skins};
 
 use super::{FORMAT, Import, Refs};
 
@@ -377,15 +375,14 @@ impl Import<'_> {
 
     /// Plans what `play` needs (the files it names queued), from the
     /// client's built-in-skin art, the locale's tables (`locale`), the
-    /// music of `client`'s folder; monsters' names into `folder`.
+    /// music of the client's folder; monsters' names into `folder`.
     pub(super) fn play(
         &mut self,
-        client: &Path,
         keys: &Keys,
         locale: Option<&LocaleSetting>,
         folder: &mut FolderFile,
     ) -> PendingPlay {
-        let skin = match built_in_skin() {
+        let skin = match Skins::parse(m2_ui::skin::BUILT_IN).context("the built-in skin") {
             Ok(skins) => Some(self.skin(&skins)),
             Err(error) => {
                 self.fail(b"the built-in skin", format!("{error:#}"));
@@ -413,7 +410,7 @@ impl Import<'_> {
             (Music::Select, &mut music.select),
             (Music::Game, &mut music.game),
         ] {
-            *slot = self.music(client, which);
+            *slot = self.music(which);
         }
         let hit_sounds = CLIENT_HIT_SOUNDS
             .iter()
@@ -768,9 +765,9 @@ impl Import<'_> {
 
     /// A screen's music, copied into the folder's `bgm`; its reference
     /// from `assets.toml`.
-    fn music(&mut self, client: &Path, music: Music) -> Option<String> {
+    fn music(&mut self, music: Music) -> Option<String> {
         let name = client_music(music);
-        let bytes = match read_music(client, self.vfs, name) {
+        let bytes = match read_music_in(self.files, self.client, self.vfs, name) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.tally

@@ -18,12 +18,12 @@ use anyhow::{Context as _, Result, bail};
 use clap::{Args, Subcommand};
 use m2_assets::Vfs;
 use m2_assets::actor::{monster_run_motion, motion_speed, player_run_motion, read_npc_list};
+use m2_assets::items::decode;
 use m2_assets::items::{locale_file, read_locale};
 use m2_assets::map::{
     PropertyIndex, read_area_objects, read_atlas, read_parsed, read_setting, read_spawn_list,
 };
 use m2_assets::skills::read_skills;
-use m2_client::interface::decode;
 use m2_client::walls::walk_and_water;
 use m2_content::{
     Content, Formula, Group, Header, IMPORT_MARKER, IMPORTED_FILES, IMPORTED_SPAWNS, Item,

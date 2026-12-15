@@ -1,5 +1,6 @@
 //! The interface of openm2's windows (`play`, `view ui`): the built-in skin
-//! and layouts (`crates/m2-client/ui/`), an asset folder's skin and art, the
+//! (`m2_ui::skin::BUILT_IN`) and layouts (`crates/m2-client/ui/`), an asset
+//! folder's skin and art, the
 //! game's values written into the status, chat, target, restart and drop windows,
 //! and drawing over a target (`docs/specs/ui.md`). `play`'s screens are in
 //! `screens.rs`.
@@ -9,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use m2_assets::items::Monsters;
+pub(crate) use m2_assets::items::readable;
 use m2_assets::skin_file::{ImageRef, SkinFile};
 use m2_core::{ChatKind, ChatLine, Entity, Millis, World};
 use m2_formats::RgbaImage;
@@ -20,7 +22,7 @@ use crate::inventory::grouped;
 use crate::parts::Files;
 
 /// The skin file.
-pub(crate) const SKIN: &str = include_str!("../ui/skin.ron");
+pub(crate) const SKIN: &str = m2_ui::skin::BUILT_IN;
 /// The in-game layout: status, chat, the target, the minimap and the atlas,
 /// the restart window, the drop question and the question before
 /// forgetting.
@@ -1358,51 +1360,10 @@ pub(crate) fn printable(text: &str) -> String {
         .collect()
 }
 
-/// Bytes for the screen that may not be text (a map's path): printable
-/// ASCII as it is, anything else `?`.
-pub(crate) fn readable(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|b| match b {
-            b' '..=b'~' => char::from(*b),
-            b'\t' => ' ',
-            _ => '?',
-        })
-        .collect()
-}
-
-/// The characters of bytes 0x80 to 0x9F in Windows codepage 1252; the
-/// others above 0x9F are Latin-1's. `?` where the codepage has none.
-const CP1252_HIGH: [char; 32] = [
-    '€', '?', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '?', 'Ž', '?', '?', '‘', '’',
-    '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '?', 'ž', 'Ÿ',
-];
-
 /// A name of an asset folder's tables (items, monsters, skills) for the
 /// screen: UTF-8, control characters as `?`.
 pub(crate) fn text(bytes: &[u8]) -> String {
     printable(&String::from_utf8_lossy(bytes))
-}
-
-/// Text from the client's files (item names) in their locale's codepage,
-/// for the import: codepage 1252 is decoded; others are shown like bytes
-/// that may not be text (`readable`).
-pub fn decode(bytes: &[u8], codepage: u32) -> String {
-    if codepage != 1252 {
-        return readable(bytes);
-    }
-    bytes
-        .iter()
-        .map(|b| match b {
-            b' '..=b'~' => char::from(*b),
-            0x80..=0x9F => CP1252_HIGH
-                .get(usize::from(b - 0x80))
-                .copied()
-                .unwrap_or('?'),
-            0xA0..=0xFF => char::from(*b),
-            _ => '?',
-        })
-        .collect()
 }
 
 /// The colour of a chat line by its kind.
@@ -1761,12 +1722,6 @@ mod tests {
     fn server_text_keeps_its_letters_but_no_control_characters() {
         assert_eq!(printable("héllo\tworld\u{1b}[2J"), "héllo world?[2J");
         assert_eq!(readable(b"a\tb\x00\xe9"), "a b??");
-    }
-
-    #[test]
-    fn the_clients_names_are_decoded_in_codepage_1252() {
-        assert_eq!(decode(b"Schwert\xfc \x80 \x81\x00", 1252), "Schwertü € ??");
-        assert_eq!(decode(b"Schwert\xfc", 949), "Schwert?");
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! An area's rasters (`docs/specs/assets.md`, "Maps"), read from their PNG
-//! files into the client's grids.
+//! files into the client's grids, and written from them by the import.
 
 use anyhow::{Context, Result, bail};
+use m2_assets::folder::IMPORT_TEXT;
 use m2_assets::map_file::{HEIGHTS_SIDE, TILES_SIDE};
 use m2_formats::map::grid::{AttrMap, Grid, HeightMap, MAX_SIDE, TileMap, WaterMap};
-use m2_render::png::{decode_grey8, decode_grey16};
+use m2_render::png::{decode_grey8, decode_grey16, encode_grey8, encode_grey16};
 
 /// Fails unless a raster is `side` × `side`.
 fn sides(what: &str, width: u32, height: u32, side: u32) -> Result<()> {
@@ -53,4 +54,25 @@ pub fn read_attributes(bytes: &[u8]) -> Result<AttrMap> {
     Ok(AttrMap {
         grid: small_grid("attributes", bytes)?,
     })
+}
+
+/// `heights.png` of the client's heights, marked as imported.
+pub fn heights_png(heights: &HeightMap) -> Result<Vec<u8>> {
+    let grid = &heights.grid;
+    Ok(encode_grey16(
+        grid.width(),
+        grid.height(),
+        grid.values(),
+        Some(IMPORT_TEXT),
+    )?)
+}
+
+/// An 8-bit grey raster of a grid, marked as imported.
+pub fn grey_png(grid: &Grid<u8>) -> Result<Vec<u8>> {
+    Ok(encode_grey8(
+        grid.width(),
+        grid.height(),
+        grid.values(),
+        Some(IMPORT_TEXT),
+    )?)
 }

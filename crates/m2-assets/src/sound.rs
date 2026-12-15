@@ -3,11 +3,12 @@
 //! folder, a few also in the archives), and the volumes the user set in the
 //! original client's settings file (`metin2.cfg`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use m2_formats::script::sound::{self, SoundScript};
 use m2_formats::{FormatError, RawStr};
 
+use crate::client::{ClientFiles, Disk, read_file};
 use crate::error::AssetError;
 use crate::map::read_parsed;
 use crate::vfs::Vfs;
@@ -116,41 +117,41 @@ fn plain_name(name: &str) -> bool {
 /// Reads the music file `name` (`m2bg.mp3`): from the client's `BGM` folder
 /// (any case), else from `bgm/` in the archives.
 pub fn read_music(client: &Path, vfs: &Vfs, name: &str) -> Result<Vec<u8>, AssetError> {
+    read_music_in(&Disk, client, vfs, name)
+}
+
+/// [`read_music`] of a client folder in `files`.
+pub fn read_music_in(
+    files: &dyn ClientFiles,
+    client: &Path,
+    vfs: &Vfs,
+    name: &str,
+) -> Result<Vec<u8>, AssetError> {
     if !plain_name(name) {
         return Err(AssetError::NotFound(RawStr::from(name)));
     }
-    if let Some(path) = loose_music(client)
+    if let Some(path) = loose_music(files, client)
         .into_iter()
         .find(|(file, _)| file.eq_ignore_ascii_case(name))
         .map(|(_, path)| path)
     {
-        let size = std::fs::metadata(&path)
-            .map_err(AssetError::io(&path))?
-            .len();
-        if size > MUSIC_LIMIT {
-            return Err(AssetError::TooLarge {
-                path,
-                size,
-                limit: MUSIC_LIMIT,
-            });
-        }
-        return std::fs::read(&path).map_err(AssetError::io(&path));
+        return read_file(files, &path, MUSIC_LIMIT);
     }
     vfs.read(&[MUSIC_GAME_FOLDER, name.to_ascii_lowercase().as_bytes()].concat())
 }
 
 /// The music files of the client's `BGM` folder: (name, path), sorted by
 /// name.
-fn loose_music(client: &Path) -> Vec<(String, std::path::PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(client.join(MUSIC_FOLDER)) else {
+fn loose_music(files: &dyn ClientFiles, client: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = files.list(&client.join(MUSIC_FOLDER)) else {
         return Vec::new();
     };
     let mut out: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            plain_name(&name).then(|| (name, entry.path()))
+        .into_iter()
+        .filter(|path| files.is_file(path))
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            plain_name(&name).then_some((name, path))
         })
         .collect();
     out.sort();
@@ -160,7 +161,7 @@ fn loose_music(client: &Path) -> Vec<(String, std::path::PathBuf)> {
 /// The names of all music files: the `BGM` folder's and the archives'
 /// `bgm/`, lowercase, sorted, each once.
 pub fn music_names(client: &Path, vfs: &Vfs) -> Vec<String> {
-    let mut names: Vec<String> = loose_music(client)
+    let mut names: Vec<String> = loose_music(&Disk, client)
         .into_iter()
         .map(|(name, _)| name.to_ascii_lowercase())
         .collect();

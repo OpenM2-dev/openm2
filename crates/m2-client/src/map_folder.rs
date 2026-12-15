@@ -1,22 +1,21 @@
 //! An asset folder's maps (`docs/specs/assets.md`, "Maps"): a map file and
 //! its areas' files and rasters, read for `assets check`, the walls, the
 //! minimap and the atlas; the map `view map` and `play` draw, read with
-//! `m2_scene::MapLoad` ([`read_map`]); and the rasters written from the
-//! client's, for `assets import`. The folder is read through an
+//! `m2_scene::MapLoad` ([`read_map`]). The folder is read through an
 //! [`AssetStore`]: on disk for the desktop's client and the tools.
 
 use std::mem;
 
 use anyhow::{Context, Result};
 use m2_assets::AssetStore;
-use m2_assets::folder::{IMPORT_TEXT, resolve};
+use m2_assets::folder::resolve;
 use m2_assets::map_file::{
     AREA_FILE, ATTRIBUTES, AreaFile, HEIGHTS, MINIMAP, MapFile, SHADOWS, TILES, WATER, area_folder,
 };
 use m2_formats::RgbaImage;
-use m2_formats::map::grid::{AttrMap, Grid, HeightMap};
+use m2_formats::map::grid::AttrMap;
 use m2_formats::map::points::MapPoint;
-use m2_render::png::{decode_any, encode_grey8, encode_grey16};
+use m2_render::png::decode_any;
 use m2_scene::effects::EffectLibrary;
 use m2_scene::map::map_file_path;
 use m2_scene::rasters::{read_attributes, read_heights, read_tiles, read_water};
@@ -186,27 +185,6 @@ pub(crate) fn atlas_of(
         None
     });
     (picture, map.file.points(), notes)
-}
-
-/// [`HEIGHTS`] of the client's heights, marked as imported.
-pub fn heights_png(heights: &HeightMap) -> Result<Vec<u8>> {
-    let grid = &heights.grid;
-    Ok(encode_grey16(
-        grid.width(),
-        grid.height(),
-        grid.values(),
-        Some(IMPORT_TEXT),
-    )?)
-}
-
-/// An 8-bit grey raster of a grid, marked as imported.
-pub fn grey_png(grid: &Grid<u8>) -> Result<Vec<u8>> {
-    Ok(encode_grey8(
-        grid.width(),
-        grid.height(),
-        grid.values(),
-        Some(IMPORT_TEXT),
-    )?)
 }
 
 /// Reads the map `name` of `folder` (`parts` of it), its effects into

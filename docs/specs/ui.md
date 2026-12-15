@@ -2,7 +2,7 @@
 
 How openm2 describes, lays out, drives and draws its interface: windows written as RON layout files, drawn with the user's own interface art, turned into a draw list that the renderer draws over the world.
 
-**Code:** `crates/m2-ui` (layouts, skins, state, input, text, draw lists; no GPU, no window, no clock), `m2_render::ui` (the pipeline), `crates/m2-client/src/interface.rs` (an asset folder's art loaded for a layout, the in-game values), `crates/m2-client/src/screens.rs` (`play`'s screens), `crates/m2-client/src/inventory.rs` (the inventory and the quickslots), `crates/m2-client/src/shop.rs` (talking to NPCs and their shops), `crates/m2-client/src/character.rs` (the character window), `crates/m2-client/src/skills.rs` (its Skills tab), `crates/m2-client/src/affects.rs` (the affects bar), `crates/m2-client/src/menu.rs` (the game menu and the Settings window; `settings.rs`, the player's settings file), `crates/m2-client/src/minimap.rs` (the minimap's and the atlas's pictures), `crates/m2-client/ui/` (the skin file and layouts). Decision 009 explains the choices.
+**Code:** `crates/m2-ui` (layouts, skins, state, input, text, draw lists; no GPU, no window, no clock), `m2_render::ui` (the pipeline), `crates/m2-client/src/interface.rs` (an asset folder's art loaded for a layout, the in-game values), `crates/m2-client/src/screens.rs` (`play`'s screens), `crates/m2-client/src/inventory.rs` (the inventory and the quickslots), `crates/m2-client/src/shop.rs` (talking to NPCs and their shops), `crates/m2-client/src/character.rs` (the character window), `crates/m2-client/src/skills.rs` (its Skills tab), `crates/m2-client/src/affects.rs` (the affects bar), `crates/m2-client/src/menu.rs` (the game menu and the Settings window; `settings.rs`, the player's settings file), `crates/m2-client/src/minimap.rs` (the minimap's and the atlas's pictures), `crates/m2-client/ui/` (the layouts), `crates/m2-ui/skin.ron` (the built-in skin). Decision 009 explains the choices.
 
 **Sources:** openm2's own design. The art is the user's client's: TGA files ([`formats/tga.md`](formats/tga.md)), DDS files ([`formats/dds.md`](formats/dds.md)) and sub-images ([`formats/script.md`](formats/script.md), "Sub-images"), named by game path; or an asset folder's PNG files and regions of them, named by its own skin ([`assets.md`](assets.md), "The interface's skin"). The original client's own window scripts are not read or copied; openm2's layouts are its own.
 
@@ -83,7 +83,7 @@ A slot grid shows items the application puts in its cells (`set_slot(id, cell, i
 - **Tooltips:** `set_tooltip(lines)` draws lines of coloured text in a box below right of the pointer, over every window, moved left or up to stay on the screen; not while an item is carried. `hovered_slot` tells the application which cell the pointer is over.
 
 ## The skin file
-One file names the looks and the font (`crates/m2-client/ui/skin.ron`, the built-in skin, naming the client's art, which `assets import` converts into an asset folder's skin in TOML, [`assets.md`](assets.md), "The interface's skin"; drawn without an asset folder, it shows its fallback colours):
+One file names the looks and the font (`crates/m2-ui/skin.ron`, the built-in skin, `m2_ui::skin::BUILT_IN`, naming the client's art, which `assets import` converts into an asset folder's skin in TOML, [`assets.md`](assets.md), "The interface's skin"; drawn without an asset folder, it shows its fallback colours):
 
 | Field | Meaning |
 |---|---|

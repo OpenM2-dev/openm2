@@ -14,7 +14,9 @@ use crate::util::{output, repo_root};
 /// server-core → server, content → server-core, server, client and cli (the
 /// import), update → launcher and cli (`release`), ui and render → launcher
 /// (its window), formats, assets and render → scene → client, cli and web,
-/// and core and net → web (a session in the page). A new crate must be added
+/// formats, assets, render, scene and ui → import → cli and web (the
+/// player's client converted, on the desktop and in a page), and core and
+/// net → web (a session in the page). A new crate must be added
 /// here and to docs/architecture.md.
 const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("m2-protocol", &[]),
@@ -61,11 +63,16 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "m2-audio",
             "m2-content",
             "m2-update",
+            "m2-import",
         ],
     ),
     ("m2-update", &[]),
     ("m2-launcher", &["m2-update", "m2-ui", "m2-render"]),
     ("m2-scene", &["m2-formats", "m2-assets", "m2-render"]),
+    (
+        "m2-import",
+        &["m2-formats", "m2-assets", "m2-render", "m2-scene", "m2-ui"],
+    ),
     (
         "m2-web",
         &["m2-assets", "m2-render", "m2-scene", "m2-core", "m2-net"],

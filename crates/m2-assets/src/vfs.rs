@@ -12,7 +12,9 @@
 //!
 //! [`Vfs::open_client`] adds every `pack/*.eix` of a client folder: first the
 //! archives the client's own list (`pack/Index`) names, in its order, then
-//! the rest by file name. The list puts patches first, so they win.
+//! the rest by file name. The list puts patches first, so they win. The
+//! client folder is on disk, or in other [`ClientFiles`]
+//! ([`Vfs::open_client_in`]); loose folders are on disk.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ use std::path::{Path, PathBuf};
 use m2_formats::{Entry, Keys, RawStr, normalize_name, pack_list};
 
 use crate::archive::{Archive, read_capped};
+use crate::client::{ClientFiles, Disk, read_file};
 use crate::error::AssetError;
 use crate::path::safe_relative_path;
 
@@ -65,18 +68,27 @@ impl Vfs {
     /// client's archive list (`pack/Index`), in its order, then the others by
     /// file name. Earlier archives win, so patches listed first override.
     pub fn open_client(client: &Path, keys: &Keys) -> Result<Self, AssetError> {
+        Self::open_client_in(&Disk, client, keys)
+    }
+
+    /// [`Vfs::open_client`] of a client folder in `files`.
+    pub fn open_client_in(
+        files: &dyn ClientFiles,
+        client: &Path,
+        keys: &Keys,
+    ) -> Result<Self, AssetError> {
         let pack = client.join("pack");
-        let mut indexes: Vec<PathBuf> = std::fs::read_dir(&pack)
+        let mut indexes: Vec<PathBuf> = files
+            .list(&pack)
             .map_err(AssetError::io(&pack))?
-            .filter_map(Result::ok)
-            .map(|item| item.path())
+            .into_iter()
             .filter(|path| {
                 path.extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("eix"))
             })
             .collect();
         indexes.sort();
-        let order = mount_order(&pack)?;
+        let order = mount_order(files, &pack)?;
         // Stable sort: listed archives by list position, the rest after them.
         indexes.sort_by_key(|path| {
             let stem = path
@@ -90,13 +102,13 @@ impl Vfs {
         });
         let mut vfs = Self::new();
         for index in indexes {
-            vfs.add_archive(Archive::open(&index, keys)?);
+            vfs.add_archive(Archive::open_in(files, &index, keys)?);
         }
         Ok(vfs)
     }
 
-    /// Adds a loose folder. Folders added earlier are searched first, and
-    /// all of them before any archive.
+    /// Adds a loose folder on disk. Folders added earlier are searched
+    /// first, and all of them before any archive.
     pub fn add_loose_dir(&mut self, dir: impl Into<PathBuf>) {
         self.loose.push(dir.into());
     }
@@ -169,12 +181,12 @@ impl Vfs {
 
 /// Archive names from `<pack>/Index`, lowercased, in list order; empty if the
 /// client has no list.
-fn mount_order(pack: &Path) -> Result<Vec<String>, AssetError> {
+fn mount_order(files: &dyn ClientFiles, pack: &Path) -> Result<Vec<String>, AssetError> {
     let path = pack.join("Index");
-    if !path.is_file() {
+    if !files.is_file(&path) {
         return Ok(Vec::new());
     }
-    let bytes = read_capped(&path, pack_list::MAX_LEN as u64)?;
+    let bytes = read_file(files, &path, pack_list::MAX_LEN as u64)?;
     let entries = pack_list::parse(&bytes).map_err(|cause| AssetError::Format {
         path: path.clone(),
         cause,

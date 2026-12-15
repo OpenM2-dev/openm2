@@ -1980,6 +1980,7 @@ dependencies = [
  "m2-content",
  "m2-core",
  "m2-formats",
+ "m2-import",
  "m2-launcher",
  "m2-net",
  "m2-protocol",
@@ -2057,6 +2058,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "m2-import"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "m2-assets",
+ "m2-formats",
+ "m2-render",
+ "m2-scene",
+ "m2-ui",
+ "serde",
 ]
 
 [[package]]

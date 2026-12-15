@@ -11,6 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use m2_assets::folder::{FOLDER_FILE, FolderFile, resolve};
+pub use m2_assets::folder::{GameEffect, Music};
 use m2_assets::items::{Items, MonsterInfo, Monsters};
 use m2_assets::items_file::ItemsFile;
 use m2_assets::map_file::MapFile;
@@ -27,67 +28,6 @@ use m2_ui::Skins;
 use crate::actors::Shining;
 use crate::glows::UpgradeGlow;
 use crate::parts::Assets;
-
-/// The music of `play`'s screens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Music {
-    /// The login screen's.
-    Login,
-    /// The select and create screens'.
-    Select,
-    /// The game's, on every map.
-    Game,
-}
-
-/// The effects `play` shows of itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GameEffect {
-    /// On what a hit strikes.
-    Hit,
-    /// On what a critical hit strikes.
-    Critical,
-    /// Over each item on the ground.
-    Item,
-    /// On a poisoned entity, looping.
-    Poisoned,
-    /// On a slowed entity, looping.
-    Slowed,
-    /// On a stunned entity, looping.
-    Stunned,
-    /// On a burning entity, looping.
-    Burning,
-    /// At the feet of the living entity under the pointer, looping.
-    Hovered,
-    /// At the feet of our living target, looping.
-    Targeted,
-    /// On a character a potion gave health back, once.
-    HealthPotion,
-    /// On a character a potion gave mana back, once.
-    ManaPotion,
-    /// On a character that gained a level, once.
-    LevelUp,
-    /// Over the head of a fisher a fish bit, once.
-    FishBite,
-}
-
-impl GameEffect {
-    /// Each of them.
-    pub const ALL: [GameEffect; 13] = [
-        GameEffect::Hit,
-        GameEffect::Critical,
-        GameEffect::Item,
-        GameEffect::Poisoned,
-        GameEffect::Slowed,
-        GameEffect::Stunned,
-        GameEffect::Burning,
-        GameEffect::Hovered,
-        GameEffect::Targeted,
-        GameEffect::HealthPotion,
-        GameEffect::ManaPotion,
-        GameEffect::LevelUp,
-        GameEffect::FishBite,
-    ];
-}
 
 /// What the asset folder's skills file says of the skills' numbers: their
 /// cooldown and mana cost formulas, as written, and their targets' ranges
