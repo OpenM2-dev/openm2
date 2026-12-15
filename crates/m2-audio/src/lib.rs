@@ -1,16 +1,20 @@
 //! Sound for openm2 (`docs/specs/audio.md`):
 //!
 //! - [`decode`]: the client's sounds into frames ready to play: WAV files
-//!   read by `m2_formats::wav`, MP3 files decoded by nanomp3; music streamed
-//!   ([`MusicStream`]).
+//!   read by `m2_formats::wav`, MP3 files decoded by nanomp3; music decoded
+//!   while it plays ([`MusicStream`]).
 //! - [`spatial`]: how loud a sound is, and on which side, from where it is
 //!   and where the listener is.
 //! - [`output`]: the system's audio device, through kira: one-shot sounds,
-//!   loops and music on tracks of their own, each with its volume.
+//!   loops and music on tracks of their own, each with its volume. Music is
+//!   streamed on the desktop, and decoded in place in the browser, which
+//!   has no threads for kira's streaming (`music`).
+//! - [`spots`]: a map's sound spots, started, followed and stopped as the
+//!   listener moves.
 //!
-//! Which sound plays when is the caller's (`openm2 play`). Sound files are
-//! untrusted: decoding returns [`AudioError`] instead of panicking and caps
-//! what it allocates.
+//! Which sound plays when is the caller's (`openm2 play`, the browser's map
+//! page). Sound files are untrusted: decoding returns [`AudioError`] instead
+//! of panicking and caps what it allocates.
 
 #![forbid(unsafe_code)]
 #![deny(
@@ -21,14 +25,17 @@
 )]
 
 pub mod decode;
+mod music;
 pub mod output;
 pub mod spatial;
+pub mod spots;
 
 pub use decode::{MusicStream, Pcm, SoundKind, decode, kind};
 /// kira's backends: the system's audio device, and a mock for tests.
 pub use kira::backend::{Backend, DefaultBackend, mock::MockBackend};
 pub use output::{Audio, LoopId, Volumes};
 pub use spatial::{Falloff, Listener};
+pub use spots::{SoundSpot, SoundSpots};
 
 use thiserror::Error;
 

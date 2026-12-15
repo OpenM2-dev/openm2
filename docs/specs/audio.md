@@ -2,9 +2,9 @@
 
 How openm2 plays an asset folder's sounds and music ([`assets.md`](assets.md), "Monsters, music and sounds"): the client's, once `assets import` has copied them. The files are described in [`formats/sound.md`](formats/sound.md); why these libraries: [`../architecture.md`](../architecture.md#design-choices).
 
-**Code:** `m2_audio` (`decode`: sounds into frames, `MusicStream`; `spatial`: `Falloff`, `Listener`; `output`: `Audio` on kira), `crates/m2-client/src/world_sounds.rs` (what `play` plays when), `actors.rs` (`MotionSound`: a motion's or effect's sounds), `world_effects.rs` (`due`: the events a motion's time passed; `take_started`: the effects that started). Commands: `openm2 play` (sounds and music), `openm2 sound play` (one sound).
+**Code:** `m2_audio` (`decode`: sounds into frames, `MusicStream`; `spatial`: `Falloff`, `Listener`; `output`: `Audio` on kira; `music`: music decoded in place, for the browser; `spots`: `SoundSpots`), `crates/m2-client/src/world_sounds.rs` (what `play` plays when), `crates/m2-web/src/sound.rs` (the browser's map page), `actors.rs` (`MotionSound`: a motion's or effect's sounds), `world_effects.rs` (`due`: the events a motion's time passed; `take_started`: the effects that started). Commands: `openm2 play` (sounds and music), `openm2 sound play` (one sound).
 
-**Status:** the rules below are openm2's. The original client's sound settings (how far a sound is heard, where from, which music plays where) are not known. Agents cannot hear: the tests check what is decoded, scheduled and started (kira's mock backend), and people check the rest by listening in `play`'s window.
+**Status:** the rules below are openm2's. The original client's sound settings (how far a sound is heard, where from, which music plays where) are not known. Agents cannot hear: the tests check what is decoded, scheduled and started (kira's mock backend), and people check the rest by listening in `play`'s window and the browser's map page.
 
 ## Output
 - kira on the system's default audio device (cpal: WASAPI on Windows, ALSA on Linux, Core Audio on macOS). Without a device `play` says so and goes on silent; `--mute` plays nothing, and `--screenshot` never opens the device.
@@ -47,7 +47,14 @@ An asset folder names each screen's in `assets.toml`'s `[music]` ([`assets.md`](
 
 openm2's choice by the files' names: which piece the original plays on which map is chosen by its interface scripts, not by data files. A new piece fades in over 2 s while the last one fades out; music is decoded while it plays and loops.
 
+## In a browser
+The map page (`?map=NAME`, [`../roadmap.md`](../roadmap.md), "In a browser") plays the map's sound spots and the game's music:
+- **Heard from the point the camera looks at,** its right the camera's right; the spots by the rules above.
+- **From the player's first click or key** (but Escape): browsers let a page start its sound only then. The spots' sounds are read and decoded with the map, and the music read with it. Without an audio device the page says so in the console and stays silent.
+- **kira on the browser's Web Audio** (cpal). kira streams music by decoding it on a thread of its own, which a page doesn't have, so there the music is decoded where kira mixes it, an MP3 frame at a time, resampled to the output's rate, with the same fades (`Audio::play_music_in_place`).
+- At the default volumes: the page has no Settings window or mute yet.
+
 ## Not yet
 - Interface sounds (`sound/ui/`: clicks, windows, picking up items, wearing): which action plays which is in the original's interface scripts. The potion's is played (above).
 - Music by map, the spots' `playinterval`. (Skills play their motions' sound scripts like any motion.)
-- Sounds in `view map` and `view model`.
+- Sounds in `view map` and `view model` (the browser's map page plays its spots and music: above).

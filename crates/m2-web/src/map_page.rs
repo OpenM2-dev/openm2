@@ -3,8 +3,8 @@
 //! many at once (from the served folder, or the browser's import), then
 //! drawn with the desktop map window's controls, its effects playing near
 //! the point looked at, and a line of the interface's text over it: the
-//! map's name and the frames a second (`caption`). Its sounds are left out
-//! for now.
+//! map's name and the frames a second (`caption`). Its sound spots and the
+//! game's music play from the player's first click or key (`sound`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,6 +24,7 @@ use crate::caption::Caption;
 use crate::frames::FrameRate;
 use crate::page::{Files, Screen, animate, js, now, status, yield_now};
 use crate::query::MapRequest;
+use crate::sound::PageSound;
 
 /// Milliseconds of reading between giving the browser its event loop back.
 const BUDGET: f64 = 12.0;
@@ -45,6 +46,8 @@ pub(crate) async fn show(
     for note in &map.notes {
         web_sys::console::warn_1(&JsValue::from_str(note));
     }
+    status(&format!("Reading {}: its sounds…", request.name));
+    let sound = PageSound::read(&files, &map).await;
 
     status(&format!("{}: starting the GPU…", request.name));
     let screen = Screen::open(window.clone(), canvas.clone()).await?;
@@ -72,6 +75,9 @@ pub(crate) async fn show(
         lines.push(format!("{} notes in the console", map.notes.len()));
     }
     lines.push(CONTROLS.to_owned());
+    if let Some(what) = sound.said() {
+        lines.push(format!("Sound: {what}, from the first click or key."));
+    }
     status(&lines.join("\n"));
 
     let view = Rc::new(RefCell::new(MapView {
@@ -83,6 +89,7 @@ pub(crate) async fn show(
         effect_textures,
         caption,
         rate: FrameRate::default(),
+        sound,
         name: request.name.clone(),
         start: camera,
         camera,
@@ -190,6 +197,8 @@ struct MapView {
     effect_textures: Vec<GpuTexture>,
     caption: Caption,
     rate: FrameRate,
+    /// The map's sound spots and the game's music.
+    sound: PageSound,
     /// The map's name, for the caption.
     name: String,
     start: Camera,
@@ -218,6 +227,7 @@ impl MapView {
         let ahead = f32::from(u8::from(held.forward)) - f32::from(u8::from(held.back));
         let side = f32::from(u8::from(held.right)) - f32::from(u8::from(held.left));
         m2_scene::walk(&mut self.camera, &self.map, ahead, side, held.fast, elapsed);
+        self.sound.hear(&self.camera);
 
         let screen = &mut self.screen;
         screen.fit();
@@ -302,6 +312,18 @@ fn listen(window: &Window, canvas: &HtmlCanvasElement, view: &Rc<RefCell<MapView
             }
         })?;
     }
+    // Browsers let a page start its sound at a click or a key, not before;
+    // Escape doesn't count.
+    let clicked = Rc::clone(view);
+    on(window, "pointerdown", move |_: PointerEvent| {
+        clicked.borrow_mut().sound.start();
+    })?;
+    let keyed = Rc::clone(view);
+    on(window, "keydown", move |event: KeyboardEvent| {
+        if event.key() != "Escape" {
+            keyed.borrow_mut().sound.start();
+        }
+    })?;
     // Keys let go while the page had no focus stay held otherwise.
     let blurred = Rc::clone(view);
     on(window, "blur", move |_: web_sys::Event| {

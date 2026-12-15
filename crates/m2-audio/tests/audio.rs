@@ -11,7 +11,8 @@ use kira::sound::streaming::Decoder as _;
 use m2_audio::output::decibels;
 use m2_audio::spatial::Heard;
 use m2_audio::{
-    Audio, AudioError, Falloff, Listener, MusicStream, SoundKind, Volumes, decode, kind,
+    Audio, AudioError, Falloff, Listener, MusicStream, SoundKind, SoundSpot, SoundSpots, Volumes,
+    decode, kind,
 };
 use m2_formats::wav::{self, Wave};
 use proptest::prelude::*;
@@ -98,6 +99,29 @@ fn music_streams_frame_by_frame_and_pads_its_end() {
     // Back to the start, then it decodes again.
     assert_eq!(stream.seek(0).unwrap(), 0);
     assert_eq!(stream.decode().unwrap().len(), 1152);
+}
+
+#[test]
+fn music_reads_a_frame_at_a_time_and_starts_again() {
+    let mut stream = MusicStream::new(Arc::from(silent_mp3(30))).unwrap();
+    assert_eq!((stream.sample_rate(), stream.channels()), (44_100, 1));
+    let mut frames = Vec::new();
+    let mut reads = 0;
+    while stream.read_frame(&mut frames).unwrap() {
+        reads += 1;
+        assert_eq!(frames.len(), reads * 1152);
+    }
+    assert!(reads >= 20, "{reads}");
+    assert!(!stream.read_frame(&mut frames).unwrap(), "still at the end");
+    stream.rewind().unwrap();
+    assert!(stream.read_frame(&mut frames).unwrap());
+
+    // Whole, it is as long as the scan found, padded with silence if need be.
+    let stream = MusicStream::new(Arc::from(silent_mp3(30))).unwrap();
+    let length = stream.num_frames();
+    let whole = stream.into_pcm().unwrap();
+    assert_eq!(whole.frames.len(), length);
+    assert_eq!(whole.peak(), 0.0);
 }
 
 #[test]
@@ -212,6 +236,83 @@ fn the_output_plays_sounds_loops_and_music() {
 }
 
 #[test]
+fn music_plays_in_place_without_a_thread() {
+    let mut audio = Audio::<MockBackend>::with_backend(Volumes::default()).unwrap();
+    // kira's mock runs at 1 Hz, which the music leaves silent.
+    audio.backend_mut().set_sample_rate(48_000);
+    audio
+        .play_music_in_place(MusicStream::new(Arc::from(silent_mp3(8))).unwrap())
+        .unwrap();
+    assert!(audio.playing_music());
+    // A third of a second, more than the piece: it starts again.
+    for _ in 0..2 {
+        audio.backend_mut().on_start_processing();
+        for _ in 0..8_000 {
+            audio.backend_mut().process();
+        }
+    }
+    assert!(audio.music_error().is_none());
+    // Another piece in its place, then none.
+    audio
+        .play_music_in_place(MusicStream::new(Arc::from(silent_mp3(10))).unwrap())
+        .unwrap();
+    audio.stop_music();
+    assert!(!audio.playing_music());
+    audio.backend_mut().on_start_processing();
+    for _ in 0..64 {
+        audio.backend_mut().process();
+    }
+}
+
+#[test]
+fn sound_spots_play_while_the_listener_is_in_reach() {
+    let mut audio = Audio::<MockBackend>::with_backend(Volumes::default()).unwrap();
+    let water = decode(&wav_file(1, &[0, 8_000, 0, -8_000])).unwrap();
+    let mut asked = Vec::new();
+    let mut sound = |path: &[u8]| {
+        asked.push(path.to_vec());
+        (path == b"sound/ambience/waterfall.wav").then(|| water.clone())
+    };
+    let mut spots = SoundSpots::new(vec![
+        SoundSpot {
+            position: Vec3::ZERO,
+            sound: b"sound/ambience/waterfall.wav".to_vec(),
+            falloff: Falloff::spot(2_000.0, 0.5),
+        },
+        SoundSpot {
+            position: Vec3::new(0.0, 1_000.0, 0.0),
+            sound: b"sound/missing.wav".to_vec(),
+            falloff: Falloff::spot(2_000.0, 0.5),
+        },
+    ]);
+    assert_eq!((spots.len(), spots.playing()), (2, 0));
+    let at = |x: f32| Listener::new(Vec3::new(x, 0.0, 0.0), Vec3::X);
+
+    spots.advance(&mut audio, &at(5_000.0), &mut sound);
+    assert_eq!(audio.loops(), 0);
+    spots.advance(&mut audio, &at(1_500.0), &mut sound);
+    assert_eq!(
+        (audio.loops(), spots.playing()),
+        (1, 1),
+        "the missing one stays silent"
+    );
+    spots.advance(&mut audio, &at(500.0), &mut sound);
+    assert_eq!(audio.loops(), 1, "followed, not started again");
+    spots.advance(&mut audio, &at(2_500.0), &mut sound);
+    assert_eq!(audio.loops(), 0);
+    spots.advance(&mut audio, &at(0.0), &mut sound);
+    assert_eq!(audio.loops(), 1);
+    spots.stop(&mut audio);
+    assert_eq!((audio.loops(), spots.playing()), (0, 0));
+    // A sound is asked for only when its spot starts.
+    let waterfall = asked
+        .iter()
+        .filter(|path| path.as_slice() == b"sound/ambience/waterfall.wav")
+        .count();
+    assert_eq!(waterfall, 2);
+}
+
+#[test]
 fn loops_are_capped() {
     let mut audio = Audio::<MockBackend>::with_backend(Volumes::default()).unwrap();
     let sound = decode(&wav_file(1, &[1_000; 8])).unwrap();
@@ -249,6 +350,11 @@ proptest! {
             for _ in 0..12 {
                 let _ = stream.decode();
             }
+            let mut frames = Vec::new();
+            for _ in 0..12 {
+                let _ = stream.read_frame(&mut frames);
+            }
+            let _ = stream.rewind();
         }
     }
 }

@@ -21,6 +21,8 @@ m2-scene.workspace = true
 js-sys.workspace = true
 # The interface's text over the map, in its built-in font.
 m2-ui.workspace = true
+# The map's sound spots and the game's music, on the browser's Web Audio.
+m2-audio.workspace = true
 # The player's client imported in the page (`?import`).
 m2-import.workspace = true
 # A session over the server's WebSocket (`?server=`).

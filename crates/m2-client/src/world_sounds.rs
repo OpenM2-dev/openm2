@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec3;
-use m2_audio::{Audio, Backend, DefaultBackend, Falloff, Listener, LoopId, MusicStream, Pcm};
+use m2_audio::{
+    Audio, Backend, DefaultBackend, Falloff, Listener, MusicStream, Pcm, SoundSpot, SoundSpots,
+};
 use m2_scene::MapSound;
 
 use crate::actors::{Motion, MotionSound};
@@ -18,22 +20,6 @@ use crate::world_effects::{MotionClock, due};
 
 /// Most sounds of effects waiting for their time.
 const MAX_PENDING: usize = 256;
-
-/// A map's sound spot, placed in the world.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SoundSpot {
-    /// Where it is, world centimetres.
-    pub position: Vec3,
-    /// The sound's game path, normalized.
-    pub sound: Vec<u8>,
-    /// How far it is heard.
-    pub falloff: Falloff,
-}
-
-struct Spot {
-    spot: SoundSpot,
-    playing: Option<LoopId>,
-}
 
 /// The sounds of the game, on kira's backend `B` (the audio device, or a
 /// mock in tests).
@@ -46,7 +32,7 @@ pub(crate) struct WorldSounds<B: Backend = DefaultBackend> {
     sounds: HashMap<Vec<u8>, Option<Pcm>>,
     /// The sounds of effects, by the effect's path.
     scripts: HashMap<Vec<u8>, Vec<MotionSound>>,
-    spots: Vec<Spot>,
+    spots: SoundSpots,
     /// Sounds of effects still to come: seconds left, game path, where.
     pending: Vec<(f32, Vec<u8>, Vec3)>,
     listener: Listener,
@@ -73,7 +59,7 @@ impl<B: Backend> WorldSounds<B> {
             hit_sounds,
             sounds: HashMap::new(),
             scripts: HashMap::new(),
-            spots: Vec::new(),
+            spots: SoundSpots::default(),
             pending: Vec::new(),
             listener: Listener::new(Vec3::ZERO, Vec3::X),
             music: None,
@@ -96,21 +82,7 @@ impl<B: Backend> WorldSounds<B> {
 
     /// The decoded sound at `path`, read the first time.
     fn sound(&mut self, files: &dyn Files, path: &[u8]) -> Option<Pcm> {
-        if let Some(sound) = self.sounds.get(path) {
-            return sound.clone();
-        }
-        let decoded = files
-            .read_bytes(path)
-            .and_then(|bytes| Ok(m2_audio::decode(&bytes)?));
-        let sound = match decoded {
-            Ok(sound) => Some(sound),
-            Err(error) => {
-                eprintln!("note: sound {}: {error:#}", path.escape_ascii());
-                None
-            }
-        };
-        self.sounds.insert(path.to_vec(), sound.clone());
-        sound
+        cached(&mut self.sounds, files, path)
     }
 
     /// Plays the sound at `path` once, from `at`.
@@ -185,27 +157,19 @@ impl<B: Backend> WorldSounds<B> {
     /// The map's sound spots, instead of the last map's.
     pub fn set_map(&mut self, spots: Vec<SoundSpot>) {
         self.stop_spots();
-        self.spots = spots
-            .into_iter()
-            .map(|spot| Spot {
-                spot,
-                playing: None,
-            })
-            .collect();
+        self.spots = SoundSpots::new(spots);
     }
 
     fn stop_spots(&mut self) {
-        for spot in &mut self.spots {
-            if let (Some(id), Some(audio)) = (spot.playing.take(), &mut self.audio) {
-                audio.stop_loop(id);
-            }
+        if let Some(audio) = &mut self.audio {
+            self.spots.stop(audio);
         }
     }
 
     /// Forgets the world's sounds: a new game. The music goes on.
     pub fn clear(&mut self) {
         self.stop_spots();
-        self.spots.clear();
+        self.spots = SoundSpots::default();
         self.pending.clear();
     }
 
@@ -227,41 +191,10 @@ impl<B: Backend> WorldSounds<B> {
         for (file, at) in due {
             self.play_at(files, &file, at);
         }
-        for n in 0..self.spots.len() {
-            let Some(spot) = self.spots.get(n) else {
-                continue;
-            };
-            let heard = self.listener.hear(spot.spot.position, spot.spot.falloff);
-            let playing = spot.playing;
-            let path = spot.spot.sound.clone();
-            match (heard, playing) {
-                (Some(heard), None) => {
-                    let Some(sound) = self.sound(files, &path) else {
-                        continue;
-                    };
-                    let id = self
-                        .audio
-                        .as_mut()
-                        .and_then(|audio| audio.start_loop(&sound, heard));
-                    if let Some(spot) = self.spots.get_mut(n) {
-                        spot.playing = id;
-                    }
-                }
-                (Some(heard), Some(id)) => {
-                    if let Some(audio) = &mut self.audio {
-                        audio.set_loop(id, heard);
-                    }
-                }
-                (None, Some(id)) => {
-                    if let Some(audio) = &mut self.audio {
-                        audio.stop_loop(id);
-                    }
-                    if let Some(spot) = self.spots.get_mut(n) {
-                        spot.playing = None;
-                    }
-                }
-                (None, None) => {}
-            }
+        if let Some(audio) = &mut self.audio {
+            let sounds = &mut self.sounds;
+            self.spots
+                .advance(audio, &self.listener, |path| cached(sounds, files, path));
         }
         if let Some(error) = self.audio.as_mut().and_then(Audio::music_error) {
             eprintln!("note: music {}: {error}", self.music_name);
@@ -294,6 +227,30 @@ impl<B: Backend> WorldSounds<B> {
     }
 }
 
+/// The decoded sound at `path` in `sounds`, read from `files` the first
+/// time; `None` for one that is missing or does not decode (said once).
+fn cached(
+    sounds: &mut HashMap<Vec<u8>, Option<Pcm>>,
+    files: &dyn Files,
+    path: &[u8],
+) -> Option<Pcm> {
+    if let Some(sound) = sounds.get(path) {
+        return sound.clone();
+    }
+    let decoded = files
+        .read_bytes(path)
+        .and_then(|bytes| Ok(m2_audio::decode(&bytes)?));
+    let sound = match decoded {
+        Ok(sound) => Some(sound),
+        Err(error) => {
+            eprintln!("note: sound {}: {error:#}", path.escape_ascii());
+            None
+        }
+    };
+    sounds.insert(path.to_vec(), sound.clone());
+    sound
+}
+
 /// A map's sound spots, to play.
 pub(crate) fn sound_spots(sounds: &[MapSound]) -> Vec<SoundSpot> {
     sounds
@@ -301,7 +258,7 @@ pub(crate) fn sound_spots(sounds: &[MapSound]) -> Vec<SoundSpot> {
         .map(|spot| SoundSpot {
             position: spot.position,
             sound: spot.sound.clone(),
-            falloff: m2_audio::Falloff::spot(spot.range, spot.full),
+            falloff: Falloff::spot(spot.range, spot.full),
         })
         .collect()
 }

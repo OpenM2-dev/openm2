@@ -173,7 +173,9 @@ pub struct MusicStream {
     frames: usize,
 }
 
-/// Frames of silence a stream gives at a time past the end of its audio.
+/// Frames of silence a stream gives kira at a time past the end of its
+/// audio.
+#[cfg(not(target_arch = "wasm32"))]
 const PADDING: usize = 1152;
 
 impl fmt::Debug for MusicStream {
@@ -215,20 +217,46 @@ impl MusicStream {
         self.frames as f64 / f64::from(self.sample_rate)
     }
 
+    /// Frames per second.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
     /// Channels as stored: 1 or 2.
     pub fn channels(&self) -> u16 {
         self.channels
     }
 
-    /// Decodes the whole piece at once, however long (for tools; music
-    /// plays streamed).
-    pub fn into_pcm(mut self) -> Result<Pcm, AudioError> {
-        use kira::sound::streaming::Decoder as _;
-        let mut frames = Vec::with_capacity(self.frames.min(MAX_SOUND_FRAMES));
-        while frames.len() < self.frames {
-            frames.extend(self.decode()?);
+    /// Appends the next MP3 frame's frames to `out`; false at the end.
+    pub fn read_frame(&mut self, out: &mut Vec<Frame>) -> Result<bool, AudioError> {
+        let channels = self.channels;
+        match self
+            .reader
+            .read_frame()
+            .map_err(|e| AudioError::Mp3(e.to_string()))?
+        {
+            Some(samples) => {
+                push_frames(out, samples, channels);
+                Ok(true)
+            }
+            None => Ok(false),
         }
-        frames.truncate(self.frames);
+    }
+
+    /// Goes back to the start.
+    pub fn rewind(&mut self) -> Result<(), AudioError> {
+        self.reader
+            .seek(0)
+            .map_err(|e| AudioError::Mp3(e.to_string()))
+    }
+
+    /// Decodes the whole piece at once, however long (for tools; music
+    /// plays streamed). Silence makes up for audio shorter than the scan
+    /// found.
+    pub fn into_pcm(mut self) -> Result<Pcm, AudioError> {
+        let mut frames = Vec::with_capacity(self.frames.min(MAX_SOUND_FRAMES));
+        while frames.len() < self.frames && self.read_frame(&mut frames)? {}
+        frames.resize(self.frames, Frame::ZERO);
         Ok(Pcm {
             sample_rate: self.sample_rate,
             channels: self.channels,
@@ -237,6 +265,9 @@ impl MusicStream {
     }
 }
 
+/// kira's streaming, on the desktop: a thread of kira's decodes ahead. The
+/// browser has no threads for it (`crate::music`).
+#[cfg(not(target_arch = "wasm32"))]
 impl kira::sound::streaming::Decoder for MusicStream {
     type Error = AudioError;
 
@@ -253,14 +284,8 @@ impl kira::sound::streaming::Decoder for MusicStream {
     /// would make it ask forever.
     fn decode(&mut self) -> Result<Vec<Frame>, Self::Error> {
         let mut out = Vec::new();
-        let channels = self.channels;
-        match self
-            .reader
-            .read_frame()
-            .map_err(|e| AudioError::Mp3(e.to_string()))?
-        {
-            Some(samples) => push_frames(&mut out, samples, channels),
-            None => out.resize(PADDING, Frame::ZERO),
+        if !self.read_frame(&mut out)? {
+            out.resize(PADDING, Frame::ZERO);
         }
         Ok(out)
     }

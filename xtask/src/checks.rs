@@ -79,6 +79,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "m2-assets",
             "m2-render",
             "m2-ui",
+            "m2-audio",
             "m2-scene",
             "m2-core",
             "m2-net",

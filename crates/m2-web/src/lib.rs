@@ -16,9 +16,10 @@
 //!   one; `model_page`, a model turning slowly; `map_page`, a map read in
 //!   steps (`m2_scene::MapLoad`) while the page stays responsive, then
 //!   walked over with the desktop map window's controls, under a line of
-//!   the interface's text in the built-in font (`caption`); `server_page`,
-//!   the session the login screen runs for a server's ways in, on the
-//!   page's driver (`m2_net::web`).
+//!   the interface's text in the built-in font (`caption`), with its sound
+//!   spots and the game's music from the first click or key (`sound`);
+//!   `server_page`, the session the login screen runs for a server's ways
+//!   in, on the page's driver (`m2_net::web`).
 //! - `import_page`, `import_worker` and `stored`, in the browser only: the
 //!   client folder and keys file the player picks, imported by `m2_import`
 //!   in a worker (`import.js`), which can read the picked files
@@ -53,5 +54,7 @@ pub mod picked;
 pub mod query;
 #[cfg(target_arch = "wasm32")]
 mod server_page;
+#[cfg(target_arch = "wasm32")]
+mod sound;
 #[cfg(target_arch = "wasm32")]
 mod stored;

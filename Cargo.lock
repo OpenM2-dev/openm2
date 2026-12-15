@@ -2239,6 +2239,7 @@ dependencies = [
  "anyhow",
  "js-sys",
  "m2-assets",
+ "m2-audio",
  "m2-core",
  "m2-import",
  "m2-net",
