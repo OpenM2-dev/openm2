@@ -2023,6 +2023,7 @@ dependencies = [
  "serde",
  "toml",
  "tracing",
+ "wasm-bindgen-futures",
  "web-time",
  "wgpu",
  "winit",

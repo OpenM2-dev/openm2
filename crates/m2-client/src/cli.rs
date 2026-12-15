@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Args;
 use m2_core::{Event, Millis, SessionError, ShopRefusal, WhisperKind, WhisperRefusal};
+#[cfg(not(target_arch = "wasm32"))]
 use m2_net::{Capture, NetConfig, Trust};
 use m2_protocol::tls::KeyPin;
 
@@ -74,7 +75,7 @@ pub struct ServerArgs {
     /// What the provider shows at every sign-in, once resolved (the
     /// settings file's `sign_in_prompt`).
     #[arg(skip)]
-    pub sign_in_prompt: Option<m2_net::signin::SignInPrompt>,
+    pub sign_in_prompt: Option<m2_net::authorize::SignInPrompt>,
 }
 
 impl ServerArgs {
@@ -131,17 +132,23 @@ impl ServerArgs {
         self.sign_in_prompt = config.sign_in_prompt;
     }
 
-    /// Where the server is, with the key it holds, once resolved.
-    pub fn address(&self) -> crate::servers::ServerAddress {
-        crate::servers::ServerAddress {
+    /// Where the server is, with the key it holds, once resolved. In a
+    /// browser's page the host is the server's WebSocket instead
+    /// (`wss://HOST[:PORT]`), and the error says why it is not one.
+    pub fn address(&self) -> Result<crate::servers::ServerAddress, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(crate::servers::ServerAddress {
             host: self.host.clone(),
             auth_port: self.auth_port,
             game_port: self.game_port,
             key: self.server_key,
-        }
+        });
+        #[cfg(target_arch = "wasm32")]
+        return crate::servers::ServerAddress::parse(&self.host);
     }
 
     /// The network driver's settings.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn net_config(&self) -> NetConfig {
         let trust = self.server_key.map_or(Trust::System, Trust::Pinned);
         let mut config = NetConfig::new(self.host.clone(), self.auth_port, self.game_port, trust);
@@ -364,6 +371,7 @@ pub fn print_event(now: Millis, event: &Event) {
 }
 
 /// Creates a capture file (and its folder).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open_capture(path: &std::path::Path) -> Result<Capture> {
     if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -400,7 +408,7 @@ mod tests {
             host: Some("play.example.net".to_owned()),
             auth_port: Some(21002),
             server_key: Some(pin),
-            sign_in_prompt: Some(m2_net::signin::SignInPrompt::Login),
+            sign_in_prompt: Some(m2_net::authorize::SignInPrompt::Login),
             ..ClientConfig::default()
         };
         let from_file = server(&[], &config).unwrap();
@@ -415,7 +423,7 @@ mod tests {
         assert_eq!(from_file.server_key, Some(pin));
         assert_eq!(
             from_file.net_config().sign_in_prompt,
-            Some(m2_net::signin::SignInPrompt::Login)
+            Some(m2_net::authorize::SignInPrompt::Login)
         );
 
         let flags = server(
@@ -445,7 +453,7 @@ mod tests {
         assert_eq!(other.server_key, None);
         assert_eq!(
             other.net_config().sign_in_prompt,
-            Some(m2_net::signin::SignInPrompt::Login),
+            Some(m2_net::authorize::SignInPrompt::Login),
             "what the provider shows is the player's, for every server"
         );
         // The file's own server, by its host in any case, takes it all.
@@ -479,7 +487,8 @@ mod tests {
         );
         let address = server(&["--host", "a.example"], &ClientConfig::default())
             .unwrap()
-            .address();
+            .address()
+            .unwrap();
         assert_eq!(address.place(), "a.example");
     }
 }

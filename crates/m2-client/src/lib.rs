@@ -18,7 +18,9 @@
 //! client other than the desktop's can give its own: the asset folder's
 //! files (`m2_assets::AssetStore`, under [`parts::Files`]), the player's
 //! files ([`player_file::PlayerFile`]) and the clipboard. Its clock is
-//! `web-time`'s, the system's on the desktop.
+//! `web-time`'s, the system's on the desktop. Its network ([`net`]) is the
+//! desktop's threads or, built for wasm32, a page's driver, behind the same
+//! calls; the device's key (`key`) is the desktop's only.
 
 mod actors;
 mod affects;
@@ -32,12 +34,14 @@ mod glows;
 mod ground;
 pub mod interface;
 mod inventory;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod key;
 pub mod map_folder;
 mod menu;
 mod messenger;
 mod minimap;
 mod nametags;
+pub mod net;
 pub mod parts;
 pub mod play;
 pub mod player_file;

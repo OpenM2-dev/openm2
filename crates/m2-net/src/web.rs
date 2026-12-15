@@ -70,7 +70,7 @@ use url::{Host, Url};
 use web_time::Instant;
 
 use crate::Controller;
-use crate::authorize::SIGN_IN_TIMEOUT;
+use crate::authorize::{SIGN_IN_TIMEOUT, SignInPrompt};
 
 #[cfg(target_arch = "wasm32")]
 pub use page::PageNet;
@@ -194,17 +194,21 @@ pub struct WebConfig {
     /// How long a provider's sign-in may take, from the window sent to the
     /// provider to its code back.
     pub sign_in_timeout: Duration,
+    /// What the provider shows at a sign-in (OpenID Connect's `prompt`),
+    /// when the settings name it.
+    pub sign_in_prompt: Option<SignInPrompt>,
 }
 
 impl WebConfig {
     /// Defaults: a tick every [`TICK`], at most [`MAX_BUFFERED`] unsent
-    /// bytes, [`SIGN_IN_TIMEOUT`] for a sign-in.
+    /// bytes, [`SIGN_IN_TIMEOUT`] for a sign-in, and no prompt.
     pub fn new(address: WebAddress) -> Self {
         Self {
             address,
             tick: TICK,
             max_buffered: MAX_BUFFERED,
             sign_in_timeout: SIGN_IN_TIMEOUT,
+            sign_in_prompt: None,
         }
     }
 }

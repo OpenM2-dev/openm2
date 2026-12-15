@@ -38,11 +38,10 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use glam::{Mat4, Vec3};
 use m2_assets::actor::{ROD, body_shape, weapon_grip};
@@ -53,11 +52,10 @@ use m2_audio::Audio;
 use m2_content::Formula;
 use m2_core::{
     CharacterChoice, ChatKind, Command, Entity, EntityEffectKind, EntityKind, EntityState, Event,
-    FishingStep, FlightKind, Millis, MoveKind, Point, Session, SessionConfig, SessionError,
-    SignInProvider, Stage, WORN_FROM, Window, World, skill_motion, skill_of_motion,
+    FishingStep, FlightKind, Millis, MoveKind, Point, SessionConfig, Stage, WORN_FROM, Window,
+    World, skill_motion, skill_of_motion,
 };
 use m2_formats::RawStr;
-use m2_net::{Controller, Net, NetConfig, Remote, Trust};
 use m2_render::renderer::{Attachments, OFFSCREEN_FORMAT};
 use m2_render::terrain::TEXTURE_SPAN;
 use m2_render::{
@@ -77,8 +75,8 @@ use winit::window::{UserAttentionType, WindowId};
 
 use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, Shining};
 use crate::character::Tab;
-use crate::cli::{open_capture, parse_walk, print_event, shown};
-use crate::clipboard::{Clipboard, Shortcut, SystemClipboard};
+use crate::cli::{parse_walk, shown};
+use crate::clipboard::{Clipboard, Shortcut};
 use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
@@ -86,17 +84,18 @@ use crate::interface::{ScaleArgs, readable, wheel_lines};
 use crate::map_folder::AssetMap;
 use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
+use crate::net::{Asking, Checking, Connection, Pings, Remote, ServerNet, Trust};
 use crate::parts::Assets;
 use crate::player_file::{DiskFile, PlayerFile};
-use crate::screens::{Action, PlayInterface, Progress, Screen, failure_text};
+use crate::screens::{Action, PlayInterface, Progress, Screen};
 use crate::server_list::{ServerAction, ServerRow};
-use crate::servers::{AskError, Check, Reach, SavedServer, ServerAddress, ServersFile};
+use crate::servers::{Check, SavedServer, ServerAddress, ServersFile};
 use crate::settings::Settings;
 use crate::shop::{self, Talker};
 use crate::skills;
 use crate::source::{GameEffect, Music, NumberPaths, SkillLookPaths, Source, WorldMap};
 use crate::steer::{Steering, Way};
-use crate::surface::Surface;
+use crate::surface::{Opening, Surface};
 use crate::walls::{self, Walls};
 use crate::world_effects::{Loop, MotionClock, WorldEffects};
 use crate::world_sounds::WorldSounds;
@@ -113,10 +112,6 @@ const FISHING_REACH: f64 = 600.0;
 
 /// The shortest time between two reel-ins a move or a click sends.
 const REEL_GAP: Duration = Duration::from_millis(500);
-
-/// How many of the Servers board's servers are asked at once how they
-/// answer.
-const PING_THREADS: usize = 8;
 
 /// The point `distance` centimetres from `from` the way `angle` degrees
 /// points (0 south, 90 east, as moves give them).
@@ -242,11 +237,11 @@ pub struct PlayArgs {
     /// Only print where to sign in, without opening the system's browser
     /// (to open it elsewhere, or on a machine without one)
     #[arg(long)]
-    no_browser: bool,
+    pub(crate) no_browser: bool,
     /// The device's key file, for `--provider key` (default:
     /// device-key.pem beside the settings file); made when there is none
     #[arg(long = "device-key", value_name = "FILE")]
-    device_key: Option<PathBuf>,
+    pub(crate) device_key: Option<PathBuf>,
     /// Character slot to play (0-3), without the select screen
     #[arg(long)]
     slot: Option<u8>,
@@ -288,7 +283,7 @@ pub struct PlayArgs {
     /// blanked); each later login in the window writes its own file, with
     /// -2, -3, ... after the name
     #[arg(long, value_name = "FILE")]
-    capture: Option<PathBuf>,
+    pub(crate) capture: Option<PathBuf>,
     /// Play no effects: the maps', the motions', the hits' and the items'
     /// (to compare pictures without them)
     #[arg(long)]
@@ -308,7 +303,7 @@ pub struct PlayArgs {
     /// read at the start and written when they change in the game's
     /// Settings window; without it they last for the session
     #[arg(long, value_name = "FILE", env = crate::settings::ENV)]
-    settings: Option<PathBuf>,
+    pub(crate) settings: Option<PathBuf>,
     /// The player's servers file, the login screen's Servers board's list
     /// (default: servers.toml beside the settings file; without either,
     /// the list lasts for the session)
@@ -382,289 +377,6 @@ pub struct PlayArgs {
     /// Cut), at the nearest monster if there is one
     #[arg(long, value_name = "SKILL")]
     skill: Option<u8>,
-}
-
-/// What the network thread last saw of the session.
-struct Shared {
-    world: World,
-    stage: Stage,
-    /// The session's clock at the last update, and when that was.
-    clock: Option<(Millis, Instant)>,
-    /// True once the session ended.
-    finished: bool,
-    error: Option<String>,
-    failure: Option<SessionError>,
-    /// Events the screens react to, not yet taken.
-    events: Vec<Event>,
-}
-
-/// A copy of [`Shared`] with the session's clock brought forward to now.
-struct Snapshot {
-    world: World,
-    stage: Stage,
-    now: Millis,
-    finished: bool,
-    events: Vec<Event>,
-}
-
-/// Whether the network thread hands `event` on to the window, which reacts
-/// to it; the others are only printed.
-fn handed_on(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Created(_)
-            | Event::CreateRefused { .. }
-            | Event::LeftGame
-            | Event::Damaged { .. }
-            | Event::ShopRefused(_)
-            | Event::MoveRefused(_)
-            | Event::Shot { .. }
-            | Event::Flight { .. }
-            | Event::EntityEffect { .. }
-            | Event::Fishing { .. }
-            | Event::WhisperRefused { .. }
-            | Event::FriendNotice { .. }
-            | Event::FriendChanged { .. }
-    )
-}
-
-/// The network thread's controller: prints events, publishes the world,
-/// opens the browser for a sign-in (unless `--no-browser`).
-struct Publisher {
-    shared: Arc<Mutex<Shared>>,
-    browser: bool,
-}
-
-impl Controller for Publisher {
-    fn on_event(&mut self, now: Millis, event: &Event) -> Vec<Command> {
-        print_event(now, event);
-        // The screens react to these (whispers refused and friends' news
-        // become chat lines), the world's actors flinch at damage, walks end
-        // where the server put us back, monsters' shots and the experience
-        // of kills fly.
-        if handed_on(event)
-            && let Ok(mut shared) = self.shared.lock()
-        {
-            shared.events.push(event.clone());
-        }
-        Vec::new()
-    }
-
-    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
-        Vec::new()
-    }
-
-    fn on_update(&mut self, now: Millis, session: &Session) {
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.world.clone_from(session.world());
-            shared.stage = session.stage();
-            shared.clock = Some((now, Instant::now()));
-            shared.error = session.error().map(ToString::to_string);
-            shared.failure = session.error().cloned();
-        }
-    }
-
-    fn sign_in(&mut self, provider: &str, url: &str) -> bool {
-        println!("to sign in ({}), open: {url}", crate::cli::shown(provider));
-        if self.browser
-            && let Err(error) = open_browser(url)
-        {
-            eprintln!("note: cannot open the browser ({error}); open the address above");
-        }
-        true
-    }
-}
-
-/// Opens `url` (`https`, or `http` on this machine: `m2_net::signin`
-/// checked it) in the system's browser.
-fn open_browser(url: &str) -> std::io::Result<()> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(std::io::Error::other("not a web address"));
-    }
-    let mut command = if cfg!(windows) {
-        let mut command = std::process::Command::new("rundll32.exe");
-        command.arg("url.dll,FileProtocolHandler");
-        command
-    } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    command
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
-}
-
-/// The login board's buttons: the server's providers and, when it takes
-/// devices' keys, This device, which signs in with this device's key; it
-/// takes the last button there is room for.
-fn with_device(mut providers: Vec<SignInProvider>, key_sign_in: bool) -> Vec<SignInProvider> {
-    if key_sign_in {
-        let at = providers
-            .len()
-            .min(crate::interface::ids::PROVIDER_BUTTONS.len() - 1);
-        providers.insert(
-            at,
-            SignInProvider {
-                id: m2_protocol::key_sign_in::PROVIDER.to_owned(),
-                name: "This device".to_owned(),
-                authorize: String::new(),
-                client_id: String::new(),
-            },
-        );
-    }
-    providers
-}
-
-/// Asks the auth server at `net` for its providers on a thread of its own;
-/// the login screen shows a button each when they come, or why there are
-/// none.
-fn ask_providers(net: NetConfig) -> mpsc::Receiver<Result<Vec<SignInProvider>, String>> {
-    let (tx, rx) = mpsc::channel();
-    let asked = thread::Builder::new()
-        .name("openm2 providers".to_owned())
-        .spawn(move || {
-            let result = match crate::servers::ask(&net) {
-                Ok(answer) => Ok(with_device(answer.providers, answer.key_sign_in)),
-                Err(AskError::Session(error)) => Err(crate::screens::failure_text(&error)),
-                Err(AskError::Silent) => Err("The server did not say how to sign in.".to_owned()),
-                Err(AskError::Net(words)) => Err(crate::screens::sentence(&words)),
-            };
-            if let Err(why) = &result {
-                tracing::debug!("asking for the providers: {why}");
-            }
-            let _ = tx.send(result);
-        });
-    if let Err(error) = asked {
-        eprintln!("note: cannot ask the server for its providers: {error}");
-    }
-    rx
-}
-
-/// The capture file of the window's login number `login`: `path` for the
-/// first, then `name-2.m2cap`, `name-3.m2cap`, ... beside it, so a new
-/// login does not overwrite what the last one recorded.
-fn capture_path(path: &Path, login: u32) -> PathBuf {
-    if login <= 1 {
-        return path.to_owned();
-    }
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let name = match path.extension() {
-        Some(extension) => format!("{stem}-{login}.{}", extension.to_string_lossy()),
-        None => format!("{stem}-{login}"),
-    };
-    path.with_file_name(name)
-}
-
-/// The session, running on its own thread.
-struct Connection {
-    remote: Remote,
-    shared: Arc<Mutex<Shared>>,
-    thread: Option<JoinHandle<()>>,
-    /// It signs in with the device's key: no browser to wait for.
-    key: bool,
-}
-
-impl Connection {
-    /// Logs in on a new thread, like `bot`: the window's login number
-    /// `login`, from 1, which names its capture.
-    fn start(
-        args: &PlayArgs,
-        mut net_config: NetConfig,
-        config: SessionConfig,
-        login: u32,
-    ) -> Result<Self> {
-        let key = config.signs_with_key();
-        if key {
-            net_config.device_key = Some(crate::key::load(
-                args.device_key.as_deref(),
-                args.settings.as_deref(),
-            )?);
-        }
-        let path = args
-            .capture
-            .as_deref()
-            .map(|path| capture_path(path, login));
-        let mut capture = path.as_deref().map(open_capture).transpose()?;
-        let mut session = Session::new(config);
-        let net = Net::new();
-        let remote = net.remote();
-        let shared = Arc::new(Mutex::new(Shared {
-            world: World::default(),
-            stage: Stage::Idle,
-            clock: None,
-            finished: false,
-            error: None,
-            failure: None,
-            events: Vec::new(),
-        }));
-        let mut publisher = Publisher {
-            shared: Arc::clone(&shared),
-            browser: !args.no_browser,
-        };
-        let thread = thread::Builder::new()
-            .name("openm2 net".to_owned())
-            .spawn(move || {
-                let result = net.run(&mut session, &net_config, &mut publisher, capture.as_mut());
-                if let Ok(mut shared) = publisher.shared.lock() {
-                    shared.finished = true;
-                    shared.stage = session.stage();
-                    shared.failure = session.error().cloned();
-                    shared.error = match result {
-                        Err(error) => Some(format!("{error:#}")),
-                        Ok(_) => session.error().map(ToString::to_string),
-                    };
-                }
-            })
-            .context("starting the network thread")?;
-        Ok(Self {
-            remote,
-            shared,
-            thread: Some(thread),
-            key,
-        })
-    }
-
-    /// The session's state; takes the events not taken yet.
-    fn snapshot(&self) -> Result<Snapshot> {
-        let mut shared = self
-            .shared
-            .lock()
-            .map_err(|_| anyhow!("the network thread stopped"))?;
-        let now = shared.clock.map_or(Millis(0), |(at, when)| {
-            at.plus(u64::try_from(when.elapsed().as_millis()).unwrap_or(u64::MAX))
-        });
-        // Our path's corners turned on time, between the session's ticks.
-        let mut world = shared.world.clone();
-        world.follow_path(now);
-        Ok(Snapshot {
-            world,
-            stage: shared.stage,
-            now,
-            finished: shared.finished,
-            events: std::mem::take(&mut shared.events),
-        })
-    }
-
-    /// Logs out and waits for the network thread. Why the session failed,
-    /// if it did, in words for the player.
-    fn finish(&mut self) -> Option<String> {
-        self.remote.send(Command::Logout);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-        let shared = self.shared.lock().ok()?;
-        match (shared.stage, &shared.failure, &shared.error) {
-            (Stage::LoggedOut, _, _) => None,
-            (_, Some(failure), _) => Some(failure_text(failure)),
-            (_, None, Some(error)) => Some(error.clone()),
-            (stage, None, None) => Some(format!("The session stopped while {stage}.")),
-        }
-    }
 }
 
 /// The map we are on, read around where we stood.
@@ -3188,8 +2900,8 @@ struct Client<'a> {
     logins: u32,
     /// A line for the window title.
     title: String,
-    /// The server's providers, once it says ([`ask_providers`]).
-    providers: Option<mpsc::Receiver<Result<Vec<SignInProvider>, String>>>,
+    /// The server's providers, once it says.
+    providers: Option<Asking>,
     /// The last frame waited for the browser of a sign-in.
     signing_in: bool,
     /// The browser came back (or the sign-in ended): the window comes to
@@ -3210,13 +2922,11 @@ struct Client<'a> {
     book: ServersFile,
     book_file: Option<Box<dyn PlayerFile>>,
     /// The server joined: the one a sign-in goes to.
-    server: Option<NetConfig>,
-    /// How the board's servers answer: (round, row, answer), the answers
-    /// of earlier rounds dropped.
-    pings: Option<mpsc::Receiver<(u32, usize, Reach)>>,
-    ping_round: u32,
-    /// The check of a server being joined: its row, what it found.
-    checking: Option<mpsc::Receiver<(usize, Check)>>,
+    server: Option<ServerNet>,
+    /// How the board's servers answer, asked last.
+    pings: Option<Pings>,
+    /// The check of a server being joined.
+    checking: Option<Checking>,
 }
 
 /// The skills' cooldown and mana cost formulas and their targets' ranges
@@ -3343,10 +3053,10 @@ impl<'a> Client<'a> {
             interface.set_monsters(monsters);
         }
         game.names = settings.names;
-        let official = args
-            .official
-            .clone()
-            .map(|name| (name, args.server.address()));
+        let official = match args.official.clone() {
+            Some(name) => Some((name, args.server.address().map_err(anyhow::Error::msg)?)),
+            None => None,
+        };
         let book_file =
             crate::servers::file_path(args.servers.as_deref(), args.settings.as_deref())
                 .map(on_disk);
@@ -3378,7 +3088,6 @@ impl<'a> Client<'a> {
             book_file,
             server: None,
             pings: None,
-            ping_round: 0,
             checking: None,
         })
     }
@@ -3496,56 +3205,28 @@ impl<'a> Client<'a> {
         self.ping_servers();
     }
 
-    /// Asks every server of the board how it answers, at most 8 at once,
-    /// each on its own, the answers coming as they come.
+    /// Asks every server of the board how it answers, a few at once, the
+    /// answers coming as they come; those of an earlier round are dropped.
     fn ping_servers(&mut self) {
-        self.ping_round = self.ping_round.wrapping_add(1);
         self.interface.servers_asking();
-        let round = self.ping_round;
-        let jobs: Vec<(usize, ServerAddress)> = self
+        let rows = self
             .server_rows()
             .into_iter()
             .map(|row| row.address)
             .enumerate()
             .collect();
-        let jobs = Arc::new(Mutex::new(jobs.into_iter()));
-        let (tx, rx) = mpsc::channel();
-        for _ in 0..PING_THREADS {
-            let (jobs, tx) = (Arc::clone(&jobs), tx.clone());
-            let started = thread::Builder::new()
-                .name("openm2 ping".to_owned())
-                .spawn(move || {
-                    loop {
-                        let job = jobs.lock().ok().and_then(|mut jobs| jobs.next());
-                        let Some((at, address)) = job else {
-                            return;
-                        };
-                        let reach = crate::servers::ping(&address, address.trust());
-                        if tx.send((round, at, reach)).is_err() {
-                            return;
-                        }
-                    }
-                });
-            if let Err(error) = started {
-                eprintln!("note: cannot ask the servers how they answer: {error}");
-                break;
-            }
-        }
-        self.pings = Some(rx);
+        self.pings = Some(Pings::start(rows));
     }
 
     /// The board's answers: how its servers answered, and what joining one
     /// found.
     fn follow_servers(&mut self) {
-        if let Some(pings) = &self.pings {
-            let answers: Vec<_> = pings.try_iter().collect();
-            for (round, at, reach) in answers {
-                if round == self.ping_round {
-                    self.interface.set_server_state(at, &reach.text());
-                }
+        if let Some(pings) = &mut self.pings {
+            for (at, reach) in pings.poll() {
+                self.interface.set_server_state(at, &reach.text());
             }
         }
-        let Some(found) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+        let Some(found) = self.checking.as_mut().and_then(Checking::poll) else {
             return;
         };
         self.checking = None;
@@ -3626,18 +3307,19 @@ impl<'a> Client<'a> {
                     return;
                 };
                 if let Some(server) = self.book.servers.get_mut(index) {
-                    server.address.key = Some(key);
+                    server.address.set_key(Some(key));
+                    let trust = server.address.trust();
                     self.save_servers();
                     self.show_servers(Some(at));
-                    self.enter_server(at, Trust::Pinned(key));
+                    self.enter_server(at, trust);
                 }
             }
             ServerAction::Quit => {}
         }
     }
 
-    /// Joins the board's row `at`: checks its server on a thread of its
-    /// own first (`follow_servers` carries on).
+    /// Joins the board's row `at`: checks its server first, without
+    /// waiting (`follow_servers` carries on).
     fn join(&mut self, at: usize) {
         if self.checking.is_some() {
             return;
@@ -3650,17 +3332,11 @@ impl<'a> Client<'a> {
             crate::interface::printable(&row.name)
         ));
         self.interface.set_checking(true);
-        let (tx, rx) = mpsc::channel();
         // The game's own server is never asked about a new key: it is
         // trusted as its settings say, or not at all.
         let may_ask = !row.official;
-        let started = thread::Builder::new()
-            .name("openm2 join".to_owned())
-            .spawn(move || {
-                let _ = tx.send((at, crate::servers::check(&row.address, may_ask)));
-            });
-        match started {
-            Ok(_) => self.checking = Some(rx),
+        match Checking::start(at, row.address, may_ask) {
+            Ok(checking) => self.checking = Some(checking),
             Err(error) => {
                 self.interface.set_checking(false);
                 self.interface
@@ -3676,18 +3352,18 @@ impl<'a> Client<'a> {
             return;
         };
         let net = self.net_of(&row.address, trust);
-        self.server = Some(net.clone());
+        self.providers = Some(Asking::start(&net));
+        self.server = Some(net);
         let place = row.address.place();
         self.book.last = Some(place.clone());
         self.save_servers();
         self.interface.join_server(&row.name, &place);
         self.interface.ask_providers();
-        self.providers = Some(ask_providers(net));
     }
 
     /// Where to connect for a server at `address` trusted by `trust`, with
     /// what the provider shows at a sign-in (the settings file's).
-    fn net_of(&self, address: &ServerAddress, trust: Trust) -> NetConfig {
+    fn net_of(&self, address: &ServerAddress, trust: Trust) -> ServerNet {
         let mut net = address.net_config(trust);
         net.sign_in_prompt = self.args.server.sign_in_prompt;
         net
@@ -3969,8 +3645,8 @@ impl<'a> Client<'a> {
         self.interface.set_time(now);
         self.interface.follow(progress, &world);
         self.follow_servers();
-        if let Some(providers) = &self.providers
-            && let Ok(result) = providers.try_recv()
+        if let Some(providers) = &mut self.providers
+            && let Some(result) = providers.poll()
         {
             match result {
                 Ok(list) => self.interface.set_providers(list),
@@ -4323,8 +3999,8 @@ fn window(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
             Ok(config) => client.connect(config, client.choice()),
             Err(error) => client.interface.fail(&error.to_string()),
         }
-        if let Some(net) = client.server.clone() {
-            client.providers = Some(ask_providers(net));
+        if let Some(net) = &client.server {
+            client.providers = Some(Asking::start(net));
         }
     } else {
         client.show_servers(None);
@@ -4334,12 +4010,13 @@ fn window(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
         options,
         client,
         surface: None,
+        opening: None,
         title: String::new(),
         cursor: None,
         pressed_at: None,
         turning: false,
         held: ModifiersState::empty(),
-        clipboard: Box::new(SystemClipboard::default()),
+        clipboard: crate::clipboard::clipboard(),
         last_frame: None,
         error: None,
     };
@@ -4377,6 +4054,8 @@ struct PlayWindow<'c, 'a> {
     options: GpuOptions,
     client: &'c mut Client<'a>,
     surface: Option<Surface>,
+    /// The window, until its GPU comes (in a browser, later).
+    opening: Option<Opening>,
     title: String,
     cursor: Option<PhysicalPosition<f64>>,
     /// Where the left button went down on the ground, for telling a click
@@ -4679,25 +4358,40 @@ impl PlayWindow<'_, '_> {
         self.error = Some(error);
         event_loop.exit();
     }
+
+    /// Takes the window's surface once its GPU came, with the interface
+    /// ready to draw into it.
+    fn opened(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(came) = self.opening.as_mut().and_then(Opening::take) else {
+            return;
+        };
+        self.opening = None;
+        let attached = came.and_then(|surface| {
+            self.client.display = Some(surface.window.scale_factor());
+            self.client.apply_scale();
+            self.client
+                .attach(&surface.gpu, surface.renderer.format())?;
+            Ok(surface)
+        });
+        match attached {
+            Ok(surface) => {
+                surface.window.request_redraw();
+                self.surface = Some(surface);
+            }
+            Err(error) => self.fail(event_loop, error),
+        }
+    }
 }
 
 impl ApplicationHandler for PlayWindow<'_, '_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.surface.is_some() {
+        if self.surface.is_some() || self.opening.is_some() {
             return;
         }
-        let opened =
-            Surface::open(event_loop, "openm2", self.size, self.options).and_then(|surface| {
-                self.client.display = Some(surface.window.scale_factor());
-                self.client.apply_scale();
-                self.client
-                    .attach(&surface.gpu, surface.renderer.format())?;
-                Ok(surface)
-            });
-        match opened {
-            Ok(surface) => {
-                surface.window.request_redraw();
-                self.surface = Some(surface);
+        match Surface::start(event_loop, "openm2", self.size, self.options) {
+            Ok(opening) => {
+                self.opening = Some(opening);
+                self.opened(event_loop);
             }
             Err(error) => self.fail(event_loop, error),
         }
@@ -4716,6 +4410,8 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                 self.client.apply_scale();
             }
             WindowEvent::RedrawRequested => {
+                // The GPU came: the window asked to redraw.
+                self.opened(event_loop);
                 if let Err(error) = self.redraw(event_loop) {
                     self.fail(event_loop, error);
                     return;
@@ -4905,43 +4601,6 @@ mod tests {
     use super::*;
     use crate::actors::tests::motion;
 
-    #[test]
-    fn a_server_that_takes_devices_keys_has_a_this_device_button() {
-        let provider = |id: &str| SignInProvider {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            authorize: "https://id.example/authorize".to_owned(),
-            client_id: "openm2".to_owned(),
-        };
-        let ids = |list: Vec<SignInProvider>| -> Vec<String> {
-            list.into_iter().map(|provider| provider.id).collect()
-        };
-        assert_eq!(ids(with_device(vec![provider("a")], false)), ["a"]);
-        assert_eq!(ids(with_device(Vec::new(), true)), ["key"]);
-        assert_eq!(ids(with_device(vec![provider("a")], true)), ["a", "key"]);
-        let four = ["a", "b", "c", "d"].map(provider).to_vec();
-        assert_eq!(
-            ids(with_device(four, true)),
-            ["a", "b", "c", "key", "d"],
-            "on the last button there is"
-        );
-        let device = with_device(Vec::new(), true).remove(0);
-        assert_eq!(device.name, "This device");
-        assert!(
-            SessionConfig::provider(&device.id)
-                .unwrap()
-                .signs_with_key()
-        );
-    }
-
-    #[test]
-    fn each_login_in_the_window_has_its_own_capture() {
-        let path = Path::new("local/try.m2cap");
-        assert_eq!(capture_path(path, 1), Path::new("local/try.m2cap"));
-        assert_eq!(capture_path(path, 2), Path::new("local/try-2.m2cap"));
-        assert_eq!(capture_path(Path::new("try"), 3), Path::new("try-3"));
-    }
-
     fn fight() -> FightMotions {
         FightMotions {
             combo: vec![motion(1.0, 1), motion(1.0, 1)],
@@ -4964,28 +4623,6 @@ mod tests {
             attack_seed: 0,
             flinch_seed: 0,
         }
-    }
-
-    #[test]
-    fn what_flies_is_handed_on_to_the_window() {
-        // The window flies them, the experience's flight among them.
-        let flight = Event::Flight {
-            kind: FlightKind::Experience,
-            from: 7,
-            to: 1,
-        };
-        let shot = Event::Shot {
-            shooter: 7,
-            target: 1,
-            at: Point::new(0, 0),
-        };
-        // So are what entities show.
-        let levelled = Event::EntityEffect {
-            kind: EntityEffectKind::LevelUp,
-            vid: 1,
-        };
-        assert!(handed_on(&flight) && handed_on(&shot) && handed_on(&levelled));
-        assert!(!handed_on(&Event::Died { vid: 7 }));
     }
 
     #[test]

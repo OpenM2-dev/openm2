@@ -32,7 +32,7 @@ use web_sys::{BinaryType, BroadcastChannel, CloseEvent, Event, MessageEvent, Web
 
 use super::{SIGN_IN_CHANNEL, SignInRequest, Sockets, WebConfig, WebDriver, WebRemote};
 use crate::Controller;
-use crate::authorize::{self, Answer, STATE_BYTES, VERIFIER_BYTES};
+use crate::authorize::{self, Answer, STATE_BYTES, SignInPrompt, VERIFIER_BYTES};
 
 /// The sign-in window's name: a second sign-in reuses an open one.
 const WINDOW_NAME: &str = "openm2-sign-in";
@@ -238,19 +238,20 @@ impl Shared {
     /// After a step (not generic, so that the sign-in's own steps don't
     /// make the compiler instantiate [`Shared::step`] without end).
     fn stepped(&self) {
-        let (ended, request, signing_in, local) = {
+        let (ended, request, signing_in, local, prompt) = {
             let mut driver = self.driver.borrow_mut();
             (
                 driver.is_finished(),
                 driver.take_sign_in(),
                 driver.is_signing_in(),
                 driver.config().address.is_this_machine(),
+                driver.config().sign_in_prompt,
             )
         };
         if let Some(request) = request {
             let owner = self.owner.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                if let Err(reason) = send_to_provider(&owner, request, local).await {
+                if let Err(reason) = send_to_provider(&owner, request, local, prompt).await {
                     step(&owner, |driver| driver.signed_in(Err(reason)));
                 }
             });
@@ -295,14 +296,15 @@ fn step(owner: &Weak<Shared>, f: impl FnOnce(&mut WebDriver<PageSockets>)) {
 
 /// Sends the sign-in window to the provider for `request`: a PKCE verifier
 /// and a state from the browser's `crypto`, the challenge from its SHA-256,
-/// the page's own `<origin>/signin.html` as the redirect. Listens on
-/// [`SIGN_IN_CHANNEL`] first; the answer with this state goes to the
-/// driver. An error, in words, fails the sign-in; nothing happens when the
-/// sign-in ended meanwhile.
+/// the page's own `<origin>/signin.html` as the redirect, and `prompt`
+/// when the settings name one. Listens on [`SIGN_IN_CHANNEL`] first; the
+/// answer with this state goes to the driver. An error, in words, fails
+/// the sign-in; nothing happens when the sign-in ended meanwhile.
 async fn send_to_provider(
     owner: &Weak<Shared>,
     request: SignInRequest,
     local: bool,
+    prompt: Option<SignInPrompt>,
 ) -> Result<(), String> {
     let SignInRequest { provider, nonce } = request;
     let endpoint = authorize::endpoint(&provider, local).ok_or_else(|| {
@@ -333,7 +335,7 @@ async fn send_to_provider(
         redirect: &redirect,
         state: &state,
         challenge: &challenge,
-        prompt: None,
+        prompt: prompt.map(SignInPrompt::as_str),
     }
     .url(endpoint);
 

@@ -1,7 +1,8 @@
 //! The system's clipboard in the interface's fields: Ctrl+V
 //! or Shift+Insert pastes at the caret, Ctrl+C or Ctrl+Insert copies the
 //! field's whole text (⌘ in place of Ctrl on macOS). The launcher's window
-//! does the same (`m2-launcher`'s `window/clipboard.rs`).
+//! does the same (`m2-launcher`'s `window/clipboard.rs`). In a browser the
+//! fields share a clipboard of the page's own.
 
 use m2_ui::Ui;
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
@@ -66,7 +67,7 @@ fn letter(logical: &Key, physical: PhysicalKey) -> Option<char> {
 }
 
 /// A clipboard the interface's fields paste from and copy to: the
-/// system's on the desktop ([`SystemClipboard`]).
+/// system's on the desktop, the page's own in a browser ([`clipboard`]).
 pub(crate) trait Clipboard {
     /// Its text: none when it is empty or holds no text.
     fn text(&mut self) -> Result<Option<String>, String>;
@@ -96,11 +97,22 @@ pub(crate) trait Clipboard {
     }
 }
 
+/// The clipboard there is: the system's on the desktop, the page's own in
+/// a browser.
+pub(crate) fn clipboard() -> Box<dyn Clipboard> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return Box::new(SystemClipboard::default());
+    #[cfg(target_arch = "wasm32")]
+    return Box::new(PageClipboard::default());
+}
+
 /// The system's clipboard, opened at its first use and kept open: on X11,
 /// what was copied lasts only while it is.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub(crate) struct SystemClipboard(Option<arboard::Clipboard>);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SystemClipboard {
     fn open(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
         let clipboard = match self.0.take() {
@@ -111,6 +123,7 @@ impl SystemClipboard {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Clipboard for SystemClipboard {
     fn text(&mut self) -> Result<Option<String>, String> {
         match self.open().and_then(|c| c.get_text()) {
@@ -125,6 +138,25 @@ impl Clipboard for SystemClipboard {
         self.open()
             .and_then(|c| c.set_text(text))
             .map_err(|error| error.to_string())
+    }
+}
+
+/// A clipboard of the page's own, as a page reaches the system's only
+/// through the player's own paste and copy: what was copied in the game
+/// pastes in the game.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct PageClipboard(Option<String>);
+
+#[cfg(target_arch = "wasm32")]
+impl Clipboard for PageClipboard {
+    fn text(&mut self) -> Result<Option<String>, String> {
+        Ok(self.0.clone())
+    }
+
+    fn set_text(&mut self, text: String) -> Result<(), String> {
+        self.0 = Some(text);
+        Ok(())
     }
 }
 

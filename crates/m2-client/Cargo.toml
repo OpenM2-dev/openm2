@@ -9,8 +9,6 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-# Pasting into the interface's fields and copying from them.
-arboard.workspace = true
 # `play`'s and `view ui`'s flags, which `openm2` parses.
 clap = { workspace = true, features = ["env"] }
 glam.workspace = true
@@ -31,6 +29,16 @@ tracing.workspace = true
 web-time.workspace = true
 wgpu.workspace = true
 winit.workspace = true
+
+# Pasting into the interface's fields and copying from them: the system's
+# clipboard.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard.workspace = true
+
+# In a browser's page: the GPU, which comes later, and a logout, which ends
+# later, awaited on the page's one thread.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures.workspace = true
 
 [dev-dependencies]
 # The Servers board's checks reach openm2's own server.

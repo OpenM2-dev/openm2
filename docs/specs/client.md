@@ -1,6 +1,6 @@
 # The client's settings, the player's servers and `openm2 status`
 
-**Code:** `crates/m2-client/src/config.rs` (the file), `cli.rs` (`ServerArgs`: the server, for `bot`, `play` and `status`), `play.rs` (the asset folder and provider), `source.rs` (the asset folder), `servers.rs` (addresses, the player's servers file, asking and checking a server), `key.rs` (the device's key), `crates/m2-cli/src/status.rs`, `m2_net::probe`, `m2_net::server_key` and `m2_net::DeviceKey`.
+**Code:** `crates/m2-client/src/config.rs` (the file), `cli.rs` (`ServerArgs`: the server, for `bot`, `play` and `status`), `play.rs` (the asset folder and provider), `source.rs` (the asset folder), `servers.rs` (addresses, the player's servers file, asking and checking a server), `net.rs` (asking and checking without waiting, on the desktop and in a page), `key.rs` (the device's key), `crates/m2-cli/src/status.rs`, `m2_net::probe`, `m2_net::server_key` and `m2_net::DeviceKey`.
 
 **Checked by:**
 - the unit tests of `m2-client`'s `config.rs`, `cli.rs` and `servers.rs` (the last against openm2's own server in the process);
@@ -86,6 +86,8 @@ The servers a player added on `play`'s Servers board ([`ui.md`](ui.md), "The Ser
   - optionally followed by `#` and the server's key, `sha256:` and 64 hexadecimal digits: the server's link, which its operator can publish.
 
   Spaces around it are left out. A host is letters, digits, `-` and `.` (an IPv4 address too), at most 253 of them.
+
+  In a browser's page an address is the server's WebSocket instead ([`protocol/openm2/README.md`](protocol/openm2/README.md), "WebSocket"): `wss://HOST[:PORT]`, or `ws://` only to this machine, with no path. It holds no key.
 - **Where the file is:** `--servers FILE`, else `servers.toml` beside the player's settings file (`--settings` or `OPENM2_SETTINGS`, above), so the launcher's install folder holds it ([`update.md`](update.md), "The install folder"). Without either, the list lasts for the session.
 - **What it is:** TOML, at most 64 KiB; `format = 1` is required.
   ```toml
@@ -103,7 +105,8 @@ The servers a player added on `play`'s Servers board ([`ui.md`](ui.md), "The Ser
   - none, and a certificate the system's authorities vouch for: trusted so, nothing kept;
   - none, and a self-signed certificate: the key is read in a TLS handshake of its own, in which the server proves it holds it (`m2_net::server_key`), and the player is asked whether to trust it; trusted, it is kept in the file;
   - a key that differs from the one trusted: refused (`m2_net::ProbeError::OtherKey`);
-  - the settings file's server is trusted as its settings say (`server_key`, else the system's authorities), and never asked about.
+  - the settings file's server is trusted as its settings say (`server_key`, else the system's authorities), and never asked about;
+  - in a browser's page, by the browser: it checks the server's certificate against its own authorities when the session connects (`wss://`), so a join goes on at once and nothing is asked or kept.
 
 ## `openm2 status`
 It checks that a server is up and speaks openm2, without signing in. Scripts and deploys use it.

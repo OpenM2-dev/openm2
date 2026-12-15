@@ -1,7 +1,12 @@
 //! A window and what draws into it: the GPU, the renderer and the frame's
 //! attachments. `openm2 play` draws into one, and so do the viewers'
-//! windows.
+//! windows. In a browser the GPU comes later ([`Surface::start`]): a page
+//! must never wait.
 
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -24,15 +29,75 @@ pub struct Surface {
     pub attachments: Attachments,
 }
 
+/// A window whose GPU is on its way ([`Surface::start`]).
+pub struct Opening {
+    /// The surface, or why it could not be made, once its GPU came.
+    #[cfg(not(target_arch = "wasm32"))]
+    came: Option<Result<Surface>>,
+    #[cfg(target_arch = "wasm32")]
+    came: Rc<RefCell<Option<Result<Surface>>>>,
+}
+
+impl Opening {
+    /// The surface once its GPU came, or why it could not be made; none
+    /// before, and after it was taken.
+    pub fn take(&mut self) -> Option<Result<Surface>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.came.take();
+        #[cfg(target_arch = "wasm32")]
+        return self.came.borrow_mut().take();
+    }
+}
+
+/// A window, the GPU instance for it and its surface, before the GPU.
+type Parts = (Arc<Window>, wgpu::Instance, wgpu::Surface<'static>);
+
 impl Surface {
     /// Opens a window titled `title`, `size` logical pixels inside, and
-    /// the GPU that draws into it.
+    /// the GPU that draws into it, waiting for the GPU: on the desktop
+    /// only.
     pub fn open(
         event_loop: &ActiveEventLoop,
         title: &str,
         size: (u32, u32),
         options: GpuOptions,
     ) -> Result<Self> {
+        let (window, instance, surface) = Self::window(event_loop, title, size)?;
+        m2_render::gpu::block_on(Self::draw_into(window, instance, surface, options))
+    }
+
+    /// Opens a window as [`Surface::open`] does, and the GPU that draws
+    /// into it without waiting: in a browser it comes later, and the
+    /// window is asked to redraw when it has. [`Opening::take`] gives it.
+    pub fn start(
+        event_loop: &ActiveEventLoop,
+        title: &str,
+        size: (u32, u32),
+        options: GpuOptions,
+    ) -> Result<Opening> {
+        let (window, instance, surface) = Self::window(event_loop, title, size)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(Opening {
+            came: Some(m2_render::gpu::block_on(Self::draw_into(
+                window, instance, surface, options,
+            ))),
+        });
+        #[cfg(target_arch = "wasm32")]
+        {
+            let came: Rc<RefCell<Option<Result<Self>>>> = Rc::default();
+            let slot = Rc::clone(&came);
+            wasm_bindgen_futures::spawn_local(async move {
+                let redraw = Arc::clone(&window);
+                let made = Self::draw_into(window, instance, surface, options).await;
+                *slot.borrow_mut() = Some(made);
+                redraw.request_redraw();
+            });
+            Ok(Opening { came })
+        }
+    }
+
+    /// The window and its surface, without a GPU yet.
+    fn window(event_loop: &ActiveEventLoop, title: &str, size: (u32, u32)) -> Result<Parts> {
         let attributes = Window::default_attributes()
             .with_title(title.to_owned())
             .with_inner_size(LogicalSize::new(size.0, size.1));
@@ -44,7 +109,17 @@ impl Surface {
         let surface = instance
             .create_surface(Arc::clone(&window))
             .map_err(|e| anyhow!("creating the window surface: {e}"))?;
-        let gpu = Gpu::for_surface(instance, &surface, options)?;
+        Ok((window, instance, surface))
+    }
+
+    /// The GPU for `surface` in `window`, then the renderer for it.
+    async fn draw_into(
+        window: Arc<Window>,
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        options: GpuOptions,
+    ) -> Result<Self> {
+        let gpu = Gpu::for_surface_async(instance, &surface, options).await?;
         let PhysicalSize { width, height } = window.inner_size();
         // Drawn in gamma space like offscreen targets.
         let surface = WindowSurface::new(&gpu, surface, (width, height))?;

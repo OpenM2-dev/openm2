@@ -4,17 +4,25 @@
 //!
 //! - **An address** is `host` (ports 11002 and 13001), or `host:AUTH:GAME`,
 //!   an IPv6 address in brackets, and optionally `#sha256:…`, the key: a
-//!   server's link, which its owner can publish.
+//!   server's link, which its owner can publish. In a browser's page it is
+//!   the server's WebSocket instead, `wss://HOST[:PORT]` (`ws://` only on
+//!   this machine), and holds no key: the browser checks the server's
+//!   certificate against its own authorities.
 //! - **The player's servers file** ([`PlayerFile`]): the servers added in
 //!   the game's Servers board and the one joined last. On disk it is
 //!   `servers.toml`, beside the player's settings (`--servers FILE` over
 //!   it). As with the settings, nothing in it stops the game.
-//! - **Asking a server** ([`ask`]) runs the session the login screen runs
-//!   for its providers: TLS, `Hello`, `Welcome`, the providers.
+//! - **Asking a server** runs the session the login screen runs for its
+//!   providers: TLS, `Hello`, `Welcome`, the providers ([`Answers`]). On
+//!   the desktop [`ask`], [`ping`] and [`check`] wait for it, on a thread
+//!   of their own (`net.rs`); a page's driver steps it as its socket's
+//!   events come.
 
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -22,12 +30,18 @@ use m2_core::{
     Command, Event, Millis, Refusal, ServerKind, Session, SessionConfig, SessionError,
     SignInProvider, Stage,
 };
-use m2_net::{Controller, NetConfig, ProbeError, Trust};
+use m2_net::Controller;
+#[cfg(not(target_arch = "wasm32"))]
+use m2_net::ProbeError;
+#[cfg(target_arch = "wasm32")]
+use m2_net::web::WebAddress;
 use m2_protocol::tls::KeyPin;
 use serde::{Deserialize, Serialize};
 use web_time::Instant;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::cli::{AUTH_PORT, GAME_PORT};
+use crate::net::{ServerNet, Trust};
 use crate::player_file::PlayerFile;
 
 /// The file's name beside the player's settings.
@@ -43,9 +57,11 @@ pub const MAX_NAME: usize = 32;
 const FORMAT: u32 = 1;
 
 /// The longest host name, in bytes (a DNS name's limit).
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_HOST: usize = 253;
 
 /// Where a server is, and the key it holds when its link names one.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerAddress {
     /// A name or an address (an IPv6 one without its brackets).
@@ -58,6 +74,7 @@ pub struct ServerAddress {
     pub key: Option<KeyPin>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ServerAddress {
     /// Reads an address: `host`, `host:AUTH:GAME` or `[v6]:AUTH:GAME`, then
     /// optionally `#` and the key. The error is a sentence for the player.
@@ -158,6 +175,16 @@ impl ServerAddress {
             && self.game_port == other.game_port
     }
 
+    /// The key its certificate must hold, if one is trusted.
+    pub fn key(&self) -> Option<KeyPin> {
+        self.key
+    }
+
+    /// Trusts `key` for it, or none.
+    pub fn set_key(&mut self, key: Option<KeyPin>) {
+        self.key = key;
+    }
+
     /// How the client trusts it: its key when it has one, else the system's
     /// authorities.
     pub fn trust(&self) -> Trust {
@@ -165,8 +192,63 @@ impl ServerAddress {
     }
 
     /// Where to connect, trusting it by `trust`.
-    pub fn net_config(&self, trust: Trust) -> NetConfig {
-        NetConfig::new(self.host.clone(), self.auth_port, self.game_port, trust)
+    pub fn net_config(&self, trust: Trust) -> ServerNet {
+        ServerNet::new(self.host.clone(), self.auth_port, self.game_port, trust)
+    }
+}
+
+/// Where a server is, as a page reaches it: its WebSocket. It holds no
+/// key, as a page cannot pin one: the browser checks the server's
+/// certificate against its own authorities.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerAddress(WebAddress);
+
+#[cfg(target_arch = "wasm32")]
+impl ServerAddress {
+    /// Reads an address: `wss://HOST[:PORT]`, or `ws://` to this machine.
+    /// The error is a sentence for the player.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Give the server's address.".to_owned());
+        }
+        WebAddress::parse(text)
+            .map(Self)
+            .map_err(|why| crate::screens::sentence(&why.to_string()))
+    }
+
+    /// Where it is: its WebSocket.
+    pub fn place(&self) -> String {
+        self.0.to_string()
+    }
+
+    /// Its link: its place, as it holds no key.
+    pub fn link(&self) -> String {
+        self.place()
+    }
+
+    /// True if `other` is the same WebSocket.
+    pub fn same_place(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+
+    /// None: a page trusts no key of its own.
+    pub fn key(&self) -> Option<KeyPin> {
+        None
+    }
+
+    /// Keeps no key: a page cannot pin one.
+    pub fn set_key(&mut self, _key: Option<KeyPin>) {}
+
+    /// How a page trusts it: by the browser's authorities.
+    pub fn trust(&self) -> Trust {
+        Trust::Browser
+    }
+
+    /// Where to connect.
+    pub fn net_config(&self, _trust: Trust) -> ServerNet {
+        ServerNet::new(self.0.clone())
     }
 }
 
@@ -177,6 +259,7 @@ impl fmt::Display for ServerAddress {
 }
 
 /// A host name or an IPv4 address: letters, digits, `-` and `.`.
+#[cfg(not(target_arch = "wasm32"))]
 fn check_host(host: &str) -> Result<(), String> {
     let fine = !host.is_empty()
         && host.len() <= MAX_HOST
@@ -195,6 +278,7 @@ fn check_host(host: &str) -> Result<(), String> {
 }
 
 /// A port, 1 to 65535.
+#[cfg(not(target_arch = "wasm32"))]
 fn port(text: &str) -> Result<u16, String> {
     match text.trim().parse::<u16>() {
         Ok(port) if port > 0 => Ok(port),
@@ -303,10 +387,10 @@ impl ServersFile {
                 let name = check_name(&entry.name)?;
                 let mut address = ServerAddress::parse(&entry.address)?;
                 if let Some(key) = &entry.key {
-                    address.key = Some(
-                        key.parse()
-                            .map_err(|_| "Its key is not sha256: and 64 digits.".to_owned())?,
-                    );
+                    address
+                        .set_key(Some(key.parse().map_err(|_| {
+                            "Its key is not sha256: and 64 digits.".to_owned()
+                        })?));
                 }
                 Ok(SavedServer { name, address })
             };
@@ -344,7 +428,7 @@ impl ServersFile {
                 .map(|server| EntryText {
                     name: server.name.clone(),
                     address: server.address.place(),
-                    key: server.address.key.map(|key| key.to_string()),
+                    key: server.address.key().map(|key| key.to_string()),
                 })
                 .collect(),
         };
@@ -413,53 +497,92 @@ impl fmt::Display for AskError {
     }
 }
 
-/// Asks the auth server at `net` about itself, without signing in: the
-/// session the login screen runs for the providers (TLS, `Hello`,
-/// `Welcome`, then the providers).
-pub fn ask(net: &NetConfig) -> Result<Answer, AskError> {
-    /// Keeps what the session reports.
-    #[derive(Default)]
-    struct Answers {
-        welcome: Option<(u16, String)>,
-        providers: Vec<SignInProvider>,
-        key: bool,
-    }
-    impl Controller for Answers {
-        fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
-            match event {
-                Event::Welcomed {
-                    server: ServerKind::Auth,
-                    protocol,
-                    name,
-                } => self.welcome = Some((*protocol, name.clone())),
-                Event::SignInOptions(offer) => {
-                    self.providers.clone_from(&offer.providers);
-                    self.key = offer.key;
-                }
-                _ => {}
-            }
-            Vec::new()
+/// The session that asks a server about itself, without signing in: the
+/// one the login screen runs for the providers (TLS, `Hello`, `Welcome`,
+/// then the providers).
+pub(crate) fn asking() -> Session {
+    Session::new(SessionConfig::sign_in_options())
+}
+
+/// Keeps what the session of [`asking`] hears, for its [`Answer`] once it
+/// ends.
+#[derive(Debug, Default)]
+pub(crate) struct Answers {
+    welcome: Option<(u16, String)>,
+    /// When the server's Welcome came.
+    welcomed_at: Option<Instant>,
+    providers: Vec<SignInProvider>,
+    key: bool,
+    stage: Option<Stage>,
+    error: Option<SessionError>,
+}
+
+impl Answers {
+    /// What the server said, once the session has ended: an answer only
+    /// when it logged out.
+    pub(crate) fn answer(&self) -> Result<Answer, AskError> {
+        if self.stage != Some(Stage::LoggedOut) {
+            return Err(self
+                .error
+                .clone()
+                .map_or(AskError::Silent, AskError::Session));
         }
-        fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
-            Vec::new()
-        }
+        let (protocol, name) = self.welcome.clone().unwrap_or_default();
+        Ok(Answer {
+            protocol,
+            name,
+            providers: self.providers.clone(),
+            key_sign_in: self.key,
+        })
     }
-    let mut session = Session::new(SessionConfig::sign_in_options());
-    let mut answers = Answers::default();
-    match m2_net::run(&mut session, net, &mut answers, None) {
-        Ok(_) if session.stage() == Stage::LoggedOut => {
-            let (protocol, name) = answers.welcome.unwrap_or_default();
-            Ok(Answer {
+
+    /// When the server's Welcome came, if it did: a page's pings time it.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn welcomed_at(&self) -> Option<Instant> {
+        self.welcomed_at
+    }
+}
+
+impl Controller for Answers {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::Welcomed {
+                server: ServerKind::Auth,
                 protocol,
                 name,
-                providers: answers.providers,
-                key_sign_in: answers.key,
-            })
+            } => {
+                self.welcome = Some((*protocol, name.clone()));
+                self.welcomed_at = Some(Instant::now());
+            }
+            Event::SignInOptions(offer) => {
+                self.providers.clone_from(&offer.providers);
+                self.key = offer.key;
+            }
+            _ => {}
         }
-        Ok(_) => Err(session
-            .error()
-            .cloned()
-            .map_or(AskError::Silent, AskError::Session)),
+        Vec::new()
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
+    }
+
+    fn on_update(&mut self, _now: Millis, session: &Session) {
+        self.stage = Some(session.stage());
+        self.error = session.error().cloned();
+    }
+}
+
+/// Asks the auth server at `net` about itself, without signing in
+/// ([`asking`]), and waits for its answer.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ask(net: &ServerNet) -> Result<Answer, AskError> {
+    let mut session = asking();
+    let mut answers = Answers::default();
+    let ran = m2_net::run(&mut session, net, &mut answers, None);
+    answers.on_update(Millis(0), &session);
+    match ran {
+        Ok(_) => answers.answer(),
         Err(error) => Err(AskError::Net(format!("{error:#}"))),
     }
 }
@@ -469,7 +592,8 @@ pub fn ask(net: &NetConfig) -> Result<Answer, AskError> {
 pub enum Reach {
     /// It answered, in this long, with its name and version.
     Answered {
-        /// The TCP connection and TLS handshake, in milliseconds.
+        /// The TCP connection and TLS handshake, in milliseconds; in a
+        /// page, the WebSocket opened and the server's Welcome.
         millis: u64,
         /// Its name and version.
         name: String,
@@ -503,10 +627,24 @@ impl Reach {
             Self::NoAnswer => "no answer".to_owned(),
         }
     }
+
+    /// How a server answered that was reached in `millis`, by what asking
+    /// it got.
+    pub(crate) fn of(asked: Result<Answer, AskError>, millis: u64) -> Self {
+        match asked {
+            Ok(answer) => Self::Answered {
+                millis,
+                name: answer.name,
+            },
+            Err(error) if error.other_version() => Self::OtherVersion,
+            Err(_) => Self::NoAnswer,
+        }
+    }
 }
 
 /// Reaches a server for the list, trusting it by `trust`: a TLS handshake
 /// with the auth server (timed), then [`ask`] for its name and version.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn ping(address: &ServerAddress, trust: Trust) -> Reach {
     let mut net = address.net_config(trust);
     net.connect_timeout = Duration::from_secs(5);
@@ -518,14 +656,7 @@ pub fn ping(address: &ServerAddress, trust: Trust) -> Reach {
         Err(ProbeError::Failed(_)) => return Reach::NoAnswer,
     }
     let millis = started.elapsed().as_millis() as u64;
-    match ask(&net) {
-        Ok(answer) => Reach::Answered {
-            millis,
-            name: answer.name,
-        },
-        Err(error) if error.other_version() => Reach::OtherVersion,
-        Err(_) => Reach::NoAnswer,
-    }
+    Reach::of(ask(&net), millis)
 }
 
 /// What joining a server found before signing in.
@@ -546,6 +677,7 @@ pub enum Check {
 /// trusting its key if it has one, else the system's authorities. With
 /// `may_ask`, a self-signed certificate's key is read for the player to
 /// trust; without it (the game's own server), it is a failure.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn check(address: &ServerAddress, may_ask: bool) -> Check {
     let trust = address.trust();
     let net = address.net_config(trust);
@@ -781,6 +913,44 @@ mod tests {
         };
         assert!(matches!(check(&other, true), Check::KeyChanged(_)));
         assert_eq!(ping(&other, other.trust()), Reach::KeyChanged);
+
+        // The window asks the same without waiting (`net.rs`), and looks
+        // each frame for what came.
+        let until = |what: &str, poll: &mut dyn FnMut() -> bool| {
+            let started = Instant::now();
+            while !poll() {
+                assert!(started.elapsed() < Duration::from_secs(10), "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let mut pings = crate::net::Pings::start(vec![(0, trusted.clone()), (1, new.clone())]);
+        let mut reached = Vec::new();
+        until("the pings", &mut || {
+            reached.extend(pings.poll());
+            reached.len() == 2
+        });
+        reached.sort_by_key(|(at, _)| *at);
+        assert!(
+            matches!(
+                &reached[..],
+                [(0, Reach::Answered { .. }), (1, Reach::NewKey)]
+            ),
+            "{reached:?}"
+        );
+        let mut checking = crate::net::Checking::start(1, new.clone(), true).unwrap();
+        let mut checked = None;
+        until("the check", &mut || {
+            checked = checking.poll();
+            checked.is_some()
+        });
+        assert_eq!(checked, Some((1, Check::Ask(key))));
+        let mut asking = crate::net::Asking::start(&trusted.net_config(trusted.trust()));
+        let mut asked = None;
+        until("the providers", &mut || {
+            asked = asking.poll();
+            asked.is_some()
+        });
+        assert_eq!(asked, Some(Ok(Vec::new())));
 
         let gone = ServerAddress {
             auth_port: 1,

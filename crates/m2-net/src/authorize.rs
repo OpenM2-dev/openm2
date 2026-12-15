@@ -30,6 +30,41 @@ pub const VERIFIER_BYTES: usize = 32;
 /// The random bytes of a state.
 pub const STATE_BYTES: usize = 16;
 
+/// What the provider is asked to show at a sign-in: OpenID Connect's
+/// `prompt`, from the settings file's `sign_in_prompt` (`docs/specs/client.md`).
+/// Without one, a provider that remembers the player signs them in at once,
+/// so the same account comes back every time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInPrompt {
+    /// `login`: its sign-in again, where another account can be chosen.
+    Login,
+    /// `select_account`: its choice of account.
+    SelectAccount,
+}
+
+impl SignInPrompt {
+    /// The parameter's value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::SelectAccount => "select_account",
+        }
+    }
+}
+
+impl std::str::FromStr for SignInPrompt {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "login" => Ok(Self::Login),
+            "select_account" => Ok(Self::SelectAccount),
+            _ => Err(format!("{text:?} is not `login` or `select_account`")),
+        }
+    }
+}
+
 /// True for a host on this machine: `localhost` or a loopback address.
 pub fn is_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")

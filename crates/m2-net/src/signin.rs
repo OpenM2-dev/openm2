@@ -30,7 +30,7 @@ use secrecy::SecretString;
 use thiserror::Error;
 
 use crate::authorize::{self, Answer, STATE_BYTES, VERIFIER_BYTES};
-pub use crate::authorize::{SIGN_IN_TIMEOUT, is_loopback_host};
+pub use crate::authorize::{SIGN_IN_TIMEOUT, SignInPrompt, is_loopback_host};
 
 /// The redirect's path.
 const CALLBACK: &str = "/callback";
@@ -40,41 +40,6 @@ const MAX_REQUEST: usize = 8 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often the wait looks for a new request or a cancel.
 const POLL: Duration = Duration::from_millis(50);
-
-/// What the provider is asked to show at a sign-in: OpenID Connect's
-/// `prompt`, from the settings file's `sign_in_prompt` (`docs/specs/client.md`).
-/// Without one, a provider that remembers the player signs them in at once,
-/// so the same account comes back every time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignInPrompt {
-    /// `login`: its sign-in again, where another account can be chosen.
-    Login,
-    /// `select_account`: its choice of account.
-    SelectAccount,
-}
-
-impl SignInPrompt {
-    /// The parameter's value.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Login => "login",
-            Self::SelectAccount => "select_account",
-        }
-    }
-}
-
-impl std::str::FromStr for SignInPrompt {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text {
-            "login" => Ok(Self::Login),
-            "select_account" => Ok(Self::SelectAccount),
-            _ => Err(format!("{text:?} is not `login` or `select_account`")),
-        }
-    }
-}
 
 /// Why a sign-in did not bring a code back.
 #[derive(Debug, Error)]

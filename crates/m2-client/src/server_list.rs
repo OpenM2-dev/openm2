@@ -370,11 +370,11 @@ impl ServerList {
             let mut address = ServerAddress::parse(&address)?;
             let old = at.and_then(|at| self.rows.get(at));
             // An edit of the name alone keeps the key trusted.
-            if address.key.is_none()
+            if address.key().is_none()
                 && let Some(old) = old
                 && old.address.same_place(&address)
             {
-                address.key = old.address.key;
+                address.set_key(old.address.key());
             }
             if let Some(other) = self
                 .rows

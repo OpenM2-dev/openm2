@@ -8,7 +8,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use m2_net::signin::SignInPrompt;
+use m2_net::authorize::SignInPrompt;
 use m2_protocol::tls::KeyPin;
 use serde::Deserialize;
 

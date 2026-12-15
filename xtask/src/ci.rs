@@ -64,10 +64,13 @@ pub fn preflight(full: bool) -> Result<()> {
     Ok(())
 }
 
-/// The crates the browser build compiles, for wasm32 (`crates/m2-web`).
+/// The crates the browser build compiles, for wasm32 (`crates/m2-web`), and
+/// the game's client, which builds for it too.
 const WEB_PACKAGES: &[&str] = &[
     "m2-web",
     "m2-audio",
+    "m2-client",
+    "m2-content",
     "m2-scene",
     "m2-render",
     "m2-formats",
@@ -78,10 +81,10 @@ const WEB_PACKAGES: &[&str] = &[
     "m2-core",
     "m2-net",
 ];
-const WEB_CLIPPY: &str = "cargo clippy --package m2-web --package m2-audio --target wasm32-unknown-unknown --locked -- -D warnings";
+const WEB_CLIPPY: &str = "cargo clippy --package m2-web --package m2-audio --package m2-client --target wasm32-unknown-unknown --locked -- -D warnings";
 
 /// Clippy on the browser build: its page code compiles for wasm32 only,
-/// and m2-audio's music for the browser.
+/// m2-audio's music for the browser, and the client's network in a page.
 fn web_clippy() -> Result<()> {
     run(
         "cargo",
@@ -91,6 +94,8 @@ fn web_clippy() -> Result<()> {
             "m2-web",
             "--package",
             "m2-audio",
+            "--package",
+            "m2-client",
             "--target",
             "wasm32-unknown-unknown",
             "--locked",
