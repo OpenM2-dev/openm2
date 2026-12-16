@@ -9,7 +9,11 @@
 //! after each step, the bundles it filled go to the import's writer
 //! (`write.js`), another worker of this one, which keeps them in the
 //! browser's storage under `imported/` (`stored`) while the import goes
-//! on. The index of the bundles goes last, once the writer has kept every
+//! on. After the assets, the server's content is imported from the same
+//! client (`m2_import::content`, as `openm2 content import` does), on this
+//! worker's thread, into the same bundles under `content/`
+//! (`stored::CONTENT`), for a world played in the page (`m2_server::page`).
+//! The index of the bundles goes last, once the writer has kept every
 //! bundle. The keys stay in this worker's memory and its helpers': never
 //! kept, never sent elsewhere.
 //!
@@ -21,7 +25,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use m2_assets::folder::{FOLDER_FILE, check_path};
 use m2_assets::{AssetError, AssetSink, parse_keys};
 use m2_import::{Client, Options, Step};
@@ -155,7 +159,9 @@ async fn import(message: JsValue) -> Result<String> {
             .wait(|unwritten| unwritten.bytes <= UNWRITTEN)
             .await?;
         if let Step::Done(summary) = step? {
+            // Its helpers end here: the content needs none.
             drop(run);
+            let content = import_content(read, &out)?;
             tell("progress", "keeping the last files");
             let (last, index) = out.finish();
             if index.get(FOLDER_FILE).is_none() {
@@ -181,9 +187,31 @@ async fn import(message: JsValue) -> Result<String> {
                     megabytes(memory())
                 ),
             });
+            lines.extend(content);
             return Ok(lines.join("\n"));
         }
     }
+}
+
+/// Imports the server's content from `read` into `out`, under
+/// [`stored::CONTENT`], with no packs (a fresh folder's): the report's
+/// lines of it, its summary and what the client lacked. Its notes, which
+/// speak of the operator's `packs.toml`, are left out: a page has none.
+fn import_content(read: Client<'_>, out: &Written) -> Result<Vec<String>> {
+    tell("progress", "importing the server's content");
+    let started = js_sys::Date::now();
+    let imported = m2_import::content::import(read, "imported", Vec::new())
+        .context("importing the server's content")?;
+    for (path, bytes) in m2_import::content::files(&imported.content)? {
+        out.write(&format!("{}/{path}", stored::CONTENT), &bytes)?;
+    }
+    let seconds = (js_sys::Date::now() - started) / 1000.0;
+    let mut lines = vec![format!(
+        "  the server's content, in {seconds:.1} s: {}",
+        imported.summary
+    )];
+    lines.extend(imported.warnings.iter().map(|line| format!("  {line}")));
+    Ok(lines)
 }
 
 /// The files the import writes, put into bundles as they come; a path

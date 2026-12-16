@@ -5,7 +5,8 @@
 //! import page says what it holds and removes it, the model and map pages
 //! read it with `imported=1`, and the game reads it (`play_page`). A
 //! folder without its index is an unfinished import: the import writes the
-//! index last.
+//! index last. The server's content, imported from the same client, is
+//! among its files, under `content/` ([`CONTENT`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,6 +28,10 @@ use crate::page::js;
 
 /// The import's folder in the browser's storage.
 pub(crate) const IMPORTED: &str = "imported";
+
+/// Where the server's content is among the import's files: its content
+/// folder's files by their paths there, after `content/`.
+pub(crate) const CONTENT: &str = "content";
 
 /// The browser's storage, in the page or in a worker.
 pub(crate) fn storage() -> StorageManager {
@@ -207,6 +212,22 @@ impl Import {
     /// True if it holds the file at `path`.
     pub(crate) fn contains(&self, path: &str) -> bool {
         self.0.index.get(path).is_some()
+    }
+
+    /// Whether it holds the server's content as this openm2 imports it,
+    /// by its `content.toml`'s import number (`m2_import::content::current`,
+    /// as `openm2 content current` answers): why not, if it doesn't. An
+    /// import from before the page imported the content has none.
+    pub(crate) async fn content_current(&self) -> Result<(), String> {
+        let read = self
+            .read(&format!("{CONTENT}/content.toml"))
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+        let Some(bytes) = read else {
+            return Err("there is none".to_owned());
+        };
+        let text = String::from_utf8(bytes).map_err(|_| "it doesn't read: not UTF-8 text")?;
+        m2_import::content::current(Some(&text))
     }
 
     /// The file at `path`; none if there is none.

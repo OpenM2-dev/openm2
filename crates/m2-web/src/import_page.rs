@@ -106,11 +106,17 @@ async fn held() -> Result<String> {
         Held::Unusable(why) => {
             format!("This browser's import can't be used ({why}): import again.")
         }
-        Held::Current(_, folder) => format!(
-            "This browser holds an import of your client. Open a map of it with \
-             ?map=NAME&imported=1, or a model with ?model=PATH&imported=1. Its maps: {}.",
-            maps(&folder).join(", ")
-        ),
+        Held::Current(import, folder) => {
+            let content = match import.content_current().await {
+                Ok(()) => " It holds the server's content too.".to_owned(),
+                Err(why) => format!(" Its server content: {why}, so import again for it."),
+            };
+            format!(
+                "This browser holds an import of your client. Open a map of it with \
+                 ?map=NAME&imported=1, or a model with ?model=PATH&imported=1. Its maps: {}.{content}",
+                maps(&folder).join(", ")
+            )
+        }
     })
 }
 
