@@ -317,6 +317,28 @@ const MESH: u8 = 4;
 const TEXTURE: u8 = 5;
 const SOUND: u8 = 6;
 
+/// How long a file of a kind takes to convert, against a motion or a
+/// sound: a model fifteen times as long, a mesh effect or a texture five
+/// times, an effect twice (a whole client in a page with 8 helpers: 0.4 ms
+/// a motion, 0.9 ms an effect, 5.6 ms a model, 1.8 ms a texture).
+fn weight(kind: u8) -> u64 {
+    match kind {
+        MODEL => 15,
+        MESH | TEXTURE => 5,
+        EFFECT => 2,
+        _ => 1,
+    }
+}
+
+/// Where each phase's share of an import starts ([`Run::share`]), as a
+/// whole client's import spends its time in a page with 8 helpers: 2% on
+/// the actors, 1% on the interface, 11% on the maps, 85% on the files and
+/// 1% on the finish.
+const SHARE_PLAY: f32 = 0.02;
+const SHARE_MAPS: f32 = 0.03;
+const SHARE_FILES: f32 = 0.14;
+const SHARE_FINISH: f32 = 0.99;
+
 impl<'a> Import<'a> {
     /// The asset path a client file becomes: claimed once; a second file
     /// that would take the same path (`x.dds` and `x.tga`) keeps its whole
@@ -1844,6 +1866,8 @@ pub struct Run<'a> {
     batch: Option<(u8, Vec<Vec<u8>>)>,
     /// Files converted, for the lines said.
     shown: usize,
+    /// Files converted, each by its kind's [`weight`], for the share.
+    converted: u64,
     /// What the steps said since the caller last asked ([`Run::said`]).
     said: Vec<String>,
 }
@@ -1857,6 +1881,31 @@ enum Phase {
     Files,
     Finish,
     Done,
+}
+
+/// [`Run::share`] at `phase`, with the maps read of all, and the weight of
+/// the files converted and of those planned.
+fn share_of(phase: Phase, (maps_done, maps): (usize, usize), (done, planned): (u64, u64)) -> f32 {
+    let part = |done: f64, of: f64| {
+        if of > 0.0 {
+            (done / of).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    };
+    match phase {
+        Phase::Actors => 0.0,
+        Phase::Play => SHARE_PLAY,
+        Phase::Maps => {
+            SHARE_MAPS + (SHARE_FILES - SHARE_MAPS) * part(maps_done as f64, maps as f64)
+        }
+        Phase::Files => {
+            let of = done as f64 + planned as f64;
+            SHARE_FILES + (SHARE_FINISH - SHARE_FILES) * part(done as f64, of)
+        }
+        Phase::Finish => SHARE_FINISH,
+        Phase::Done => 1.0,
+    }
 }
 
 /// Starts importing `client` into `out`: checks what `options` names, and
@@ -1985,6 +2034,7 @@ pub fn start_with<'a>(
         map_context: None,
         batch: None,
         shown: 0,
+        converted: 0,
         said,
     })
 }
@@ -2068,6 +2118,29 @@ impl Run<'_> {
             }
             Phase::Finish | Phase::Done => "writing the actors, maps and effects".to_owned(),
         }
+    }
+
+    /// How far the import has got, from 0 to 1, for a gauge: each phase's
+    /// share as a whole client's import spends its time, the maps by
+    /// their number, the files by what is converted against what is
+    /// planned, each by its kind's weight. Files planned as others convert
+    /// can take it back a little.
+    pub fn share(&self) -> f32 {
+        let planned = self
+            .import
+            .queue
+            .iter()
+            .map(|(kind, _)| weight(*kind))
+            .sum::<u64>()
+            + self
+                .batch
+                .as_ref()
+                .map_or(0, |(kind, files)| files.len() as u64 * weight(*kind));
+        share_of(
+            self.phase,
+            (self.maps_done, self.maps.len()),
+            (self.converted, planned),
+        )
     }
 
     /// The model scripts: the player races', then every monster's.
@@ -2156,6 +2229,7 @@ impl Run<'_> {
                 && !files.is_empty()
             {
                 let chunk: Vec<Vec<u8>> = files.drain(..CHUNK.min(files.len())).collect();
+                self.converted += chunk.len() as u64 * weight(*kind);
                 match *kind {
                     MOTION => chunk.iter().for_each(|path| import.motion(path)),
                     FLY => chunk.iter().for_each(|path| import.fly(path)),
@@ -2414,5 +2488,53 @@ impl Summary {
             }
         }
         lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_share_rises_through_the_phases_from_0_to_1() {
+        let at = |phase, maps, files| share_of(phase, maps, files);
+        let shares = [
+            at(Phase::Actors, (0, 86), (0, 0)),
+            at(Phase::Play, (0, 86), (0, 0)),
+            at(Phase::Maps, (0, 86), (0, 0)),
+            at(Phase::Maps, (43, 86), (0, 0)),
+            at(Phase::Maps, (86, 86), (0, 0)),
+            at(Phase::Files, (86, 86), (0, 11_248)),
+            at(Phase::Files, (86, 86), (5_000, 5_000)),
+            at(Phase::Files, (86, 86), (18_000, 0)),
+            at(Phase::Finish, (86, 86), (18_000, 0)),
+            at(Phase::Done, (86, 86), (18_000, 0)),
+        ];
+        assert_eq!(shares[0], 0.0);
+        assert_eq!(shares[9], 1.0);
+        for pair in shares.windows(2) {
+            assert!(pair[0] <= pair[1], "{shares:?}");
+        }
+        // The maps' last share meets the files' first, half the files are
+        // half their share, and all of them meet the finish's.
+        assert_eq!(shares[4], shares[5]);
+        assert!((shares[6] - (SHARE_FILES + SHARE_FINISH) / 2.0).abs() < 1e-6);
+        assert_eq!(shares[7], shares[8]);
+    }
+
+    #[test]
+    fn nothing_to_count_is_no_share_of_a_phase() {
+        assert_eq!(share_of(Phase::Maps, (0, 0), (0, 0)), SHARE_MAPS);
+        assert_eq!(share_of(Phase::Files, (0, 0), (0, 0)), SHARE_FILES);
+    }
+
+    #[test]
+    fn models_and_textures_weigh_more_than_motions() {
+        assert_eq!(weight(MOTION), 1);
+        assert_eq!(weight(SOUND), 1);
+        assert!(weight(MODEL) > weight(TEXTURE));
+        assert_eq!(weight(MESH), weight(TEXTURE));
+        assert!(weight(TEXTURE) > weight(EFFECT));
+        assert!(weight(EFFECT) > weight(MOTION));
     }
 }

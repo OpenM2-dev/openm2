@@ -18,8 +18,9 @@
 //! kept, never sent elsewhere.
 //!
 //! The worker tells the page `{kind, text}`: `ready` once it listens,
-//! `progress` (where the import is), `said` (the lines `openm2 assets
-//! import` prints), then `done` with the report, or `failed` with why.
+//! `progress` (where the import is, with `share`, how far it has got from
+//! 0 to 1), `said` (the lines `openm2 assets import` prints), then `done`
+//! with the report, or `failed` with why.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -56,6 +57,13 @@ const UNWRITTEN: usize = 64 << 20;
 /// between its jobs keep the rest waiting.
 const MOST_HELPERS: usize = 8;
 
+/// How far the import has got once the assets are in, and once the
+/// server's content is too: a whole client's import in a page spends 88%
+/// of its time on the assets (`m2_import::Run::share`), 11% on the
+/// content and the rest keeping the last files.
+const SHARE_ASSETS: f32 = 0.88;
+const SHARE_CONTENT_DONE: f32 = 0.99;
+
 /// The worker's start (`import.js`): it listens for the page's message,
 /// imports, and says how it went.
 #[wasm_bindgen]
@@ -73,6 +81,17 @@ pub fn import_worker() {
     // It listens for as long as the worker lives.
     listen.forget();
     tell("ready", "");
+}
+
+/// Tells the page where the import is, and how far it has got:
+/// `{kind: "progress", text, share}`.
+fn progress(text: &str, share: f32) {
+    let message = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&message, &"kind".into(), &"progress".into());
+    let _ = js_sys::Reflect::set(&message, &"text".into(), &text.into());
+    let _ = js_sys::Reflect::set(&message, &"share".into(), &f64::from(share).into());
+    let scope: DedicatedWorkerGlobalScope = js_sys::global().unchecked_into();
+    let _ = scope.post_message(&message);
 }
 
 /// Tells the page `{kind, text}`.
@@ -138,7 +157,7 @@ async fn import(message: JsValue) -> Result<String> {
         keys: &keys,
     };
     let (mut run, helper_memory) = if helpers > 0 {
-        tell("progress", &format!("starting {helpers} helpers"));
+        progress(&format!("starting {helpers} helpers"), 0.0);
         let workers = Workers::start(helpers, &message, &out).await?;
         let held = workers.memory_of();
         let run = m2_import::start_with(read, &out, Options::default(), Box::new(workers))?;
@@ -147,7 +166,7 @@ async fn import(message: JsValue) -> Result<String> {
         (m2_import::start(read, &out, Options::default())?, None)
     };
     loop {
-        tell("progress", &run.progress());
+        progress(&run.progress(), run.share() * SHARE_ASSETS);
         let step = run.next().await;
         for line in run.said() {
             tell("said", &line);
@@ -162,7 +181,7 @@ async fn import(message: JsValue) -> Result<String> {
             // Its helpers end here: the content needs none.
             drop(run);
             let content = import_content(read, &out)?;
-            tell("progress", "keeping the last files");
+            progress("keeping the last files", SHARE_CONTENT_DONE);
             let (last, index) = out.finish();
             if index.get(FOLDER_FILE).is_none() {
                 bail!("the import wrote no assets.toml");
@@ -198,7 +217,7 @@ async fn import(message: JsValue) -> Result<String> {
 /// lines of it, its summary and what the client lacked. Its notes, which
 /// speak of the operator's `packs.toml`, are left out: a page has none.
 fn import_content(read: Client<'_>, out: &Written) -> Result<Vec<String>> {
-    tell("progress", "importing the server's content");
+    progress("importing the server's content", SHARE_ASSETS);
     let started = js_sys::Date::now();
     let imported = m2_import::content::import(read, "imported", Vec::new())
         .context("importing the server's content")?;
