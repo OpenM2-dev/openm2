@@ -45,8 +45,17 @@
 //!   page.
 //! - **Not with the device's key:** a page cannot read the connection's
 //!   TLS channel binding that the signature covers. That fails the sign-in
-//!   and says why.
+//!   and says why. The one exception is a world the page serves itself.
 //! - No capture, and no count of the bytes.
+//!
+//! **A world the page serves itself** (`m2_server::page`, in a worker of
+//! the page) is a local place, [`WebAddress::local`], which no typed
+//! address names. Its connections are not WebSockets but channels of the
+//! page's own ([`local`]), and they carry the same stream. Nothing but
+//! the page reaches it and it is played as its owner, so its sign-in with
+//! a key needs no key: the driver answers the session's
+//! `Effect::SignWithKey` with zeros for the key and the signature, for a
+//! local place only.
 
 #[cfg(target_arch = "wasm32")]
 mod page;
@@ -91,12 +100,58 @@ pub const MAX_BUFFERED: u64 = 1024 * 1024;
 /// hear it.
 pub const SIGN_IN_CHANNEL: &str = "openm2-sign-in";
 
+/// How a world the page serves takes its connections ([`WebAddress::local`]).
+///
+/// - **A connection** is a `MessageChannel` of the page's. One of its ports
+///   goes to the world on the world's port, in a message whose data is the
+///   server's name: [`AUTH`] or [`GAME`].
+/// - **On a connection's ports:**
+///   - the world says [`OPEN`] once it took the connection;
+///   - either side sends the stream's bytes as `ArrayBuffer`s, framed as on
+///     a WebSocket and cut anywhere;
+///   - either side says [`CLOSE`] when it closes the connection, and then
+///     hears nothing more from it. Anything else closes it too.
+pub mod local {
+    /// A connection to the world's auth server.
+    pub const AUTH: &str = "auth";
+    /// A connection to the world's game server.
+    pub const GAME: &str = "game";
+    /// The world took the connection.
+    pub const OPEN: &str = "open";
+    /// The connection is closed.
+    pub const CLOSE: &str = "close";
+}
+
+/// What a page reaches a world it serves through ([`WebAddress::local`]).
+/// In a browser it is a `MessagePort`, which takes each connection as a port
+/// of its own ([`local`]).
+#[cfg(target_arch = "wasm32")]
+pub type LocalPort = web_sys::MessagePort;
+
+/// What a page reaches a world it serves through ([`WebAddress::local`]).
+/// On other systems it is nothing: the driver's logic runs there in tests,
+/// and their [`Sockets`] reach the world themselves.
+#[cfg(not(target_arch = "wasm32"))]
+pub type LocalPort = ();
+
 /// Where a page finds the server: its WebSocket's scheme, host and port,
 /// and nothing else. `wss://`, or `ws://` only to this machine (a loopback
-/// address or `localhost`), since `ws://` carries no TLS.
+/// address or `localhost`), since `ws://` carries no TLS. Or a world the
+/// page serves itself ([`WebAddress::local`]), which [`WebAddress::parse`]
+/// never gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebAddress {
-    url: Url,
+    place: Place,
+}
+
+/// What a [`WebAddress`] names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Place {
+    /// A server's WebSocket.
+    Socket(Url),
+    /// A world the page serves: its name, and the port its connections go
+    /// through.
+    Local { name: String, port: LocalPort },
 }
 
 /// Why an address is not a server's WebSocket.
@@ -146,29 +201,71 @@ impl WebAddress {
         {
             return Err(WebAddressError::Extra(given.to_owned()));
         }
-        Ok(Self { url })
+        Ok(Self {
+            place: Place::Socket(url),
+        })
     }
 
-    /// The WebSocket of a server kind, on this address.
+    /// A world the page serves itself under `name`, reached through `port`
+    /// ([`local`]). Only the page that serves it makes this address. It
+    /// shows as `local:NAME`.
+    pub fn local(name: &str, port: LocalPort) -> Self {
+        Self {
+            place: Place::Local {
+                name: name.to_owned(),
+                port,
+            },
+        }
+    }
+
+    /// True for a world the page serves itself ([`WebAddress::local`]).
+    pub fn is_local(&self) -> bool {
+        matches!(self.place, Place::Local { .. })
+    }
+
+    /// The port of a world the page serves itself.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn port(&self) -> Option<&LocalPort> {
+        match &self.place {
+            Place::Socket(_) => None,
+            Place::Local { port, .. } => Some(port),
+        }
+    }
+
+    /// Where a server kind is on this address: its WebSocket, or for a
+    /// world of the page's, `local:NAME/auth` or `local:NAME/game`.
     pub fn url(&self, server: ServerKind) -> String {
-        let mut url = self.url.clone();
-        url.set_path(match server {
+        let path = match server {
             ServerKind::Auth => AUTH_PATH,
             ServerKind::Game => GAME_PATH,
-        });
-        url.into()
+        };
+        match &self.place {
+            Place::Socket(url) => {
+                let mut url = url.clone();
+                url.set_path(path);
+                url.into()
+            }
+            Place::Local { name, .. } => format!("local:{name}{path}"),
+        }
     }
 
     /// True when the server is on this machine: only then may a provider's
-    /// authorization endpoint be plain `http` on this machine too.
+    /// authorization endpoint be plain `http` on this machine too. A world
+    /// of the page's is.
     pub fn is_this_machine(&self) -> bool {
-        self.url.host().is_some_and(|host| is_loopback(&host))
+        match &self.place {
+            Place::Socket(url) => url.host().is_some_and(|host| is_loopback(&host)),
+            Place::Local { .. } => true,
+        }
     }
 }
 
 impl fmt::Display for WebAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.url.as_str().trim_end_matches('/'))
+        match &self.place {
+            Place::Socket(url) => f.write_str(url.as_str().trim_end_matches('/')),
+            Place::Local { name, .. } => write!(f, "local:{name}"),
+        }
     }
 }
 
@@ -225,15 +322,18 @@ pub struct SignInRequest {
     pub nonce: String,
 }
 
-/// The page's WebSockets, as the driver uses them. Each socket reports to
-/// the driver: [`WebDriver::opened`] once it is open,
-/// [`WebDriver::received`] or [`WebDriver::received_text`] for each
-/// message, and [`WebDriver::closed`] once, when it closes or fails to
-/// open; it reports nothing after [`Sockets::close`].
+/// The page's WebSockets, as the driver uses them (and a world of the
+/// page's connections, [`local`]). Each socket reports to the driver:
+/// [`WebDriver::opened`] once it is open, [`WebDriver::received`] or
+/// [`WebDriver::received_text`] for each message, and
+/// [`WebDriver::closed`] once, when it closes or fails to open. It reports
+/// nothing after [`Sockets::close`], and never from inside a call of the
+/// driver's: always later, from the page's own events.
 pub trait Sockets {
-    /// Opens a WebSocket to `url`, asking for the subprotocol
-    /// [`PROTOCOL`]. An error, in words, when it cannot even start.
-    fn open(&mut self, conn: ConnId, url: &str) -> Result<(), String>;
+    /// Opens a WebSocket to `url`, the `server`'s, asking for the
+    /// subprotocol [`PROTOCOL`]. An error, in words, when it cannot even
+    /// start.
+    fn open(&mut self, conn: ConnId, server: ServerKind, url: &str) -> Result<(), String>;
     /// Sends `bytes` as one binary message on an open socket. An error, in
     /// words, when the socket cannot take it.
     fn send(&mut self, conn: ConnId, bytes: &[u8]) -> Result<(), String>;
@@ -532,7 +632,7 @@ impl<S: Sockets> WebDriver<S> {
         match effect {
             Effect::Connect { conn, server } => {
                 let url = self.config.address.url(server);
-                match self.sockets.open(conn, &url) {
+                match self.sockets.open(conn, server, &url) {
                     Ok(()) => {
                         tracing::info!(%conn, %server, %url, "connecting");
                         self.links.insert(
@@ -575,6 +675,15 @@ impl<S: Sockets> WebDriver<S> {
                 tracing::info!(provider = %provider.id, "signing in at the provider");
                 self.sign_in = Some(SignInRequest { provider, nonce });
                 self.sign_in_until = Some(Millis(now.0.saturating_add(timeout)));
+            }
+            // A world of the page's is played as its owner: no key to show.
+            Effect::SignWithKey { conn, .. } if self.config.address.is_local() => {
+                tracing::info!(%conn, "signing in to the page's own world");
+                queue.push_back(Input::KeySigned {
+                    conn,
+                    public_key: [0; 32],
+                    signature: [0; 64],
+                });
             }
             Effect::SignWithKey { .. } => queue.push_back(Input::SignInFailed {
                 reason: "a page cannot sign in with the device's key: it cannot read the \
@@ -704,7 +813,7 @@ mod tests {
     }
 
     impl Sockets for Fake {
-        fn open(&mut self, conn: ConnId, url: &str) -> Result<(), String> {
+        fn open(&mut self, conn: ConnId, _server: ServerKind, url: &str) -> Result<(), String> {
             if let Some(why) = &self.refuse {
                 return Err(why.clone());
             }
@@ -762,8 +871,16 @@ mod tests {
     }
 
     fn new_driver(config: SessionConfig, sockets: Fake) -> (WebDriver<Fake>, Keeper) {
+        driver_at(WebAddress::parse(ADDRESS).unwrap(), config, sockets)
+    }
+
+    fn driver_at(
+        address: WebAddress,
+        config: SessionConfig,
+        sockets: Fake,
+    ) -> (WebDriver<Fake>, Keeper) {
         let keeper = Keeper::default();
-        let config_web = WebConfig::new(WebAddress::parse(ADDRESS).unwrap());
+        let config_web = WebConfig::new(address);
         let driver = WebDriver::new(
             Session::new(config),
             config_web,
@@ -865,6 +982,40 @@ mod tests {
             WebAddress::parse("play.example.org:11443"),
             Err(WebAddressError::NotAnAddress { .. } | WebAddressError::Scheme(_))
         ));
+        assert!(!address.is_local());
+    }
+
+    #[test]
+    fn a_world_of_the_pages_is_never_a_typed_address() {
+        let world = WebAddress::local("My world", ());
+        assert!(world.is_local() && world.is_this_machine());
+        assert_eq!(world.to_string(), "local:My world");
+        assert_eq!(world.url(ServerKind::Auth), "local:My world/auth");
+        assert_eq!(world.url(ServerKind::Game), "local:My world/game");
+        for typed in ["local:My world", "local:w", "local://w"] {
+            assert!(
+                matches!(WebAddress::parse(typed), Err(WebAddressError::Scheme(_))),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_world_of_the_pages_signs_in_with_no_key() {
+        let world = WebAddress::local("w", ());
+        let (mut driver, _) = driver_at(world, SessionConfig::device_key(), Fake::default());
+        driver.start();
+        let (conn, url) = driver.sockets().opened[0].clone();
+        assert_eq!(url, "local:w/auth");
+        driver.opened(conn, PROTOCOL);
+        driver.received(conn, &welcome());
+        driver.received(conn, &options());
+        assert_eq!(driver.session().error(), None);
+        let Some(ClientMessage::KeyLogin(login)) = driver.sockets().messages(conn).pop() else {
+            panic!("no KeyLogin");
+        };
+        assert_eq!(login.public_key, [0; 32]);
+        assert_eq!(login.signature, [0; 64]);
     }
 
     #[test]

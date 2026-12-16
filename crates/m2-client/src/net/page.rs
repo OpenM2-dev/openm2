@@ -1,7 +1,8 @@
 //! The network in a browser's page: the server's WebSocket
-//! (`m2_net::web::PageNet`) on the page's one thread. A session runs while
-//! its handle is kept: the browser's events step it, and each frame the
-//! window looks at what it heard. Nothing waits.
+//! (`m2_net::web::PageNet`), or a world the page serves itself, on the
+//! page's one thread. A session runs while its handle is kept: the
+//! browser's events step it, and each frame the window looks at what it
+//! heard. Nothing waits.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -23,7 +24,8 @@ use crate::servers::{Answers, AskError, Check, Reach, ServerAddress, asking};
 /// desktop's connection does.
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Where a server is, as a page's driver takes it: its WebSocket.
+/// Where a server is, as a page's driver takes it: its WebSocket, or a
+/// world of the page's own.
 pub type ServerNet = WebConfig;
 
 /// How a page trusts a server: by the browser's own authorities (`wss://`;
@@ -68,21 +70,23 @@ pub(crate) struct Connection {
     /// Sends it commands.
     pub(crate) remote: Remote,
     shared: Arc<Mutex<Shared>>,
-    /// It signs in with the device's key: never in a page.
+    /// It signs in with a key: in a page, only to a world of the page's
+    /// own, which needs none (`m2_net::web`).
     pub(crate) key: bool,
 }
 
 impl Connection {
     /// Logs in from the page. A provider's sign-in opens its window here,
-    /// so this runs soon after the player's click. A page keeps no capture
-    /// and cannot sign with the device's key.
+    /// so this runs soon after the player's click. A page keeps no capture,
+    /// and signs in with a key only to a world of its own.
     pub(crate) fn start(
         _args: &PlayArgs,
         net: ServerNet,
         config: SessionConfig,
         _login: u32,
     ) -> Result<Self> {
-        if config.signs_with_key() {
+        let key = config.signs_with_key();
+        if key && !net.address.is_local() {
             bail!("a page cannot sign in with the device's key: sign in with a provider");
         }
         let shared = Arc::new(Mutex::new(Shared::new()));
@@ -94,7 +98,7 @@ impl Connection {
         Ok(Self {
             remote: Remote(Rc::new(net)),
             shared,
-            key: false,
+            key,
         })
     }
 
@@ -121,6 +125,8 @@ impl Connection {
 pub(crate) struct Asking {
     net: Option<PageNet>,
     answers: Rc<RefCell<Answers>>,
+    /// It is a world of the page's own, which takes a key.
+    with_key: bool,
     /// Why the session could not start.
     failed: Option<String>,
 }
@@ -131,31 +137,34 @@ impl Asking {
     pub(crate) fn start(net: &ServerNet) -> Self {
         let answers = Rc::new(RefCell::new(Answers::default()));
         let heard = Box::new(Heard(Rc::clone(&answers)));
+        let with_key = net.address.is_local();
         match PageNet::start(asking(), net.clone(), heard) {
             Ok(net) => Self {
                 net: Some(net),
                 answers,
+                with_key,
                 failed: None,
             },
             Err(why) => Self {
                 net: None,
                 answers,
+                with_key,
                 failed: Some(why),
             },
         }
     }
 
     /// The providers once the server said, or why there are none. This
-    /// page never shows This device.
+    /// device is among them only for a world of the page's own.
     pub(crate) fn poll(&mut self) -> Option<Result<Vec<SignInProvider>, String>> {
         if let Some(why) = self.failed.take() {
-            return Some(providers_of(Err(AskError::Net(why)), false));
+            return Some(providers_of(Err(AskError::Net(why)), self.with_key));
         }
         if !self.net.as_ref()?.has_ended() {
             return None;
         }
         self.net = None;
-        Some(providers_of(self.answers.borrow().answer(), false))
+        Some(providers_of(self.answers.borrow().answer(), self.with_key))
     }
 }
 

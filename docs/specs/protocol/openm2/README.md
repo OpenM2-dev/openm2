@@ -70,6 +70,16 @@ A page can't open a TCP connection, offer an ALPN name or pin a key. So a client
   - WebSocket pings are answered, but every WebSocket message counts against the server's limit a second (`server/session.md`, "Connections").
 - **No device keys:** a page can't read the TLS channel binding a device's key signs ("Logins"). So a KeyLogin on a WebSocket is refused (LoginRefused 8), and players in a browser sign in with a provider.
 
+## A world in a page
+A page may serve a world of its own: openm2's server core in a worker of the page (`m2_server::page`; [`../../server/session.md`](../../server/session.md), "A world in a page"). The page's game reaches it over channels of the page's own, with no network, TLS or upgrade, and carries the same frames (`m2_net::web::local`):
+- **The address** is `local:NAME`. Only the page that serves the world makes it (`WebAddress::local`); no address a player types is one.
+- **A connection** is a `MessageChannel`. One of its ports goes to the world on the world's own port, in a message whose data is `auth` or `game`, the server it connects to.
+- **On a connection's ports:**
+  - the world answers `open` once it took the connection, as a WebSocket opens;
+  - both sides send the bytes a TCP connection carries as `ArrayBuffer`s, cut anywhere;
+  - either side sends `close` when it closes the connection, and hears nothing more from it. Anything else closes it too.
+- **Signing in:** with a device's key and no key at all. The world is played as its owner, and nothing but the page reaches it, so the page's game answers the session's signing with zeros for the key and the signature, for a `local:` address only. The world takes the KeyLogin as its owner's ([`../../server/session.md`](../../server/session.md), "A world in a page").
+
 ## Versions
 - **The major version** is the TLS ALPN name, `openm2/1` ("TLS"), or on a WebSocket the subprotocol `openm2.1` ("WebSocket"): a client of another major version cannot finish the TLS handshake, or the upgrade, with the server.
 - **`Hello`** is the client's first message on each connection: the minor version it speaks (`PROTOCOL`), and its build for the logs.

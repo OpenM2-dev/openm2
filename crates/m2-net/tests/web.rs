@@ -49,7 +49,7 @@ struct TestSockets {
 }
 
 impl Sockets for TestSockets {
-    fn open(&mut self, conn: ConnId, url: &str) -> Result<(), String> {
+    fn open(&mut self, conn: ConnId, _server: ServerKind, url: &str) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| e.to_string())?;
         let (host, port) = (
             parsed.host_str().unwrap_or_default().to_owned(),

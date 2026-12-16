@@ -30,7 +30,9 @@
 //! In a web page (`run_in_page`) the game plays in the page's canvas, on
 //! its one thread, from the Servers board: its files come from the page's
 //! store as it reads them, the player's files from the browser's storage,
-//! and its sound starts at the player's first click or key.
+//! and its sound starts at the player's first click or key. A world the
+//! page serves itself is signed in to at once, with a key, as the
+//! desktop's Singleplayer does.
 //!
 //! With `--screenshot` no window opens: it signs in with `--provider` and draws
 //! one picture of a screen (`--screen`), for the game after `--stay`
@@ -3410,8 +3412,11 @@ impl<'a> Client<'a> {
         self.providers = Some(Asking::start(&net));
         self.server = Some(net);
         let place = row.address.place();
-        self.book.last = Some(place.clone());
-        self.save_servers();
+        // A world of the page's own is the page's to open, not the file's.
+        if !row.address.is_local() {
+            self.book.last = Some(place.clone());
+            self.save_servers();
+        }
         self.interface.join_server(&row.name, &place);
         self.interface.ask_providers();
     }
@@ -3444,6 +3449,21 @@ impl<'a> Client<'a> {
         let net = self.net_of(&address, address.trust());
         self.server = Some(net);
         self.interface.join_server(&name, &address.place());
+        Ok(())
+    }
+
+    /// Plays the world the page serves under `name`, reached through
+    /// `port`: the Servers board's first row, signed in to at once with a
+    /// key, as `--provider key` does for the desktop's Singleplayer. The
+    /// login screen asks it how to sign in too, for after a logout.
+    #[cfg(target_arch = "wasm32")]
+    fn play_local(&mut self, name: &str, port: m2_net::web::LocalPort) -> Result<()> {
+        self.official = Some((name.to_owned(), ServerAddress::local(name, port)));
+        self.enter_official()?;
+        self.connect(SessionConfig::device_key(), self.choice());
+        if let Some(net) = &self.server {
+            self.providers = Some(Asking::start(net));
+        }
         Ok(())
     }
 
@@ -4089,21 +4109,26 @@ pub struct Page {
     /// Called once, when the game ended: with why if it failed, none when
     /// the player quit.
     pub ended: Box<dyn FnOnce(Option<anyhow::Error>)>,
+    /// A world the page serves itself: its name, and the port it is reached
+    /// through (`m2_net::web::WebAddress::local`). The game signs in to it
+    /// at once. Without one it starts at the Servers board.
+    pub world: Option<(String, m2_net::web::LocalPort)>,
 }
 
-/// `play` in a web page, from the Servers board: the game read from the
-/// asset folder `store` keeps, as [`Client::new_in_page`] does (`settled`
-/// is the store's reads of the files that came late), the player's files
-/// from `player`. It plays on the page's one thread, in the page's event
-/// loop, for as long as the page is open; this returns once it started.
-/// Its sound starts at the player's first click or key, as browsers want.
+/// `play` in a web page, from the Servers board or in the page's own
+/// world: the game read from the asset folder `store` keeps, as
+/// [`Client::new_in_page`] does (`settled` is the store's reads of the
+/// files that came late), the player's files from `player`. It plays on the
+/// page's one thread, in the page's event loop, for as long as the page is
+/// open; this returns once it started. Its sound starts at the player's
+/// first click or key, as browsers want.
 #[cfg(target_arch = "wasm32")]
 pub async fn run_in_page<S: Future<Output = ()>>(
     args: PlayArgs,
     store: &dyn Fn() -> Box<dyn AssetStore>,
     settled: impl Fn() -> S,
     player: PlayerFiles,
-    page: Page,
+    mut page: Page,
 ) -> Result<()> {
     use winit::platform::web::EventLoopExtWebSys as _;
     // The page's event loop wants a window that lives as long as it does:
@@ -4112,7 +4137,10 @@ pub async fn run_in_page<S: Future<Output = ()>>(
     let client = Client::new_in_page(args, store, settled, player).await?;
     let client: &'static mut Client<'static> = Box::leak(Box::new(client));
     client.game.sounds = WorldSounds::new(None, client.game.source.hit_sounds());
-    client.show_servers(None);
+    match page.world.take() {
+        Some((name, port)) => client.play_local(&name, port)?,
+        None => client.show_servers(None),
+    }
     let mut app = PlayWindow::new(client, GpuOptions::default());
     app.audio_waits = !args.mute;
     app.clipboard = Box::new(crate::clipboard::PageClipboard::listening(&page.canvas));

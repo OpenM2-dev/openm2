@@ -93,6 +93,7 @@ A server may also take a device's own key (`openm2-server serve --key-sign-in`, 
 - **Refusals:** LoginRefused 8 for a server that does not take keys, a KeyLogin without a nonce, or a signature that does not verify; 4 after too many failures from the address ("Logins").
 - **The client** asks for SignInOptions, and stops (`the server does not take this device's key`) when `key_sign_in` is false; it stops too when it has no key, or cannot read or sign with it.
 - **A signature taken from the wire** (a capture, a server in the middle) does not sign in elsewhere: another connection has another binding, and the nonce is used up.
+- **A world in a page** ([`README.md`](README.md), "A world in a page") takes a KeyLogin with zeros for the key and the signature: it has no TLS to bind a signature to, and it is played as its owner. The page's game sends zeros only to a `local:` address. Anywhere else a page can't sign in with a key.
 
 ## Logins
 1. **SignedIn**'s `ticket` is 32 random bytes:

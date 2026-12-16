@@ -3,6 +3,11 @@
 //! events and each tick step the driver in turn, as the browser calls
 //! them; none of them waits.
 //!
+//! For a world the page serves itself ([`super::WebAddress::local`]) the
+//! sockets are channels to it instead ([`super::local`]): each connection a
+//! `MessageChannel`, one of its ports sent on the world's port. A port
+//! hands its messages over later, as a WebSocket does.
+//!
 //! A provider's sign-in has a window of its own:
 //!
 //! 1. [`PageNet::start`] opens it, on the player's click, at the page's own
@@ -20,17 +25,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
-use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
-use m2_core::{Command, ConnId, Session, SignInCode};
+use js_sys::{Array, ArrayBuffer, Function, Promise, Uint8Array};
+use m2_core::{Command, ConnId, ServerKind, Session, SignInCode};
 use m2_protocol::key_sign_in::PROVIDER as KEY_PROVIDER;
 use m2_protocol::websocket::{PROTOCOL, SIGN_IN_PATH};
 use secrecy::SecretString;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{BinaryType, BroadcastChannel, CloseEvent, Event, MessageEvent, WebSocket, Window};
+use web_sys::{
+    BinaryType, BroadcastChannel, CloseEvent, Event, MessageChannel, MessageEvent, MessagePort,
+    WebSocket, Window,
+};
 
-use super::{SIGN_IN_CHANNEL, SignInRequest, Sockets, WebConfig, WebDriver, WebRemote};
+use super::{SIGN_IN_CHANNEL, SignInRequest, Sockets, WebConfig, WebDriver, WebRemote, local};
 use crate::Controller;
 use crate::authorize::{self, Answer, STATE_BYTES, SignInPrompt, VERIFIER_BYTES};
 
@@ -138,6 +146,7 @@ impl PageNet {
         let shared = Rc::new_cyclic(|owner: &Weak<Shared>| {
             let sockets = PageSockets {
                 owner: owner.clone(),
+                world: config.address.port().cloned(),
                 open: BTreeMap::new(),
                 closed: Vec::new(),
             };
@@ -385,9 +394,13 @@ async fn send_to_provider(
         .map_err(|e| words(&e))
 }
 
-/// The browser's WebSockets.
+/// The browser's WebSockets, or the connections to a world of the page's
+/// ([`super::local`]).
 struct PageSockets {
     owner: Weak<Shared>,
+    /// For a world of the page's: its port, on which each connection goes
+    /// to it.
+    world: Option<MessagePort>,
     open: BTreeMap<ConnId, PageSocket>,
     /// Sockets closed and silenced, kept until the next tick: one may be
     /// closed from inside its own callback, which must not go while it
@@ -395,21 +408,39 @@ struct PageSockets {
     closed: Vec<PageSocket>,
 }
 
-/// A WebSocket and the callbacks it reports through.
-struct PageSocket {
-    socket: WebSocket,
-    _open: Closure<dyn FnMut(Event)>,
-    _message: Closure<dyn FnMut(MessageEvent)>,
-    _close: Closure<dyn FnMut(CloseEvent)>,
+/// A WebSocket, or a connection to a world of the page's, and the
+/// callbacks it reports through.
+enum PageSocket {
+    Web {
+        socket: WebSocket,
+        _open: Closure<dyn FnMut(Event)>,
+        _message: Closure<dyn FnMut(MessageEvent)>,
+        _close: Closure<dyn FnMut(CloseEvent)>,
+    },
+    Local {
+        /// The page's end of the connection's channel.
+        port: MessagePort,
+        _message: Closure<dyn FnMut(MessageEvent)>,
+    },
 }
 
 impl PageSocket {
     /// Closes the socket, and silences it.
     fn silence(&self) {
-        self.socket.set_onopen(None);
-        self.socket.set_onmessage(None);
-        self.socket.set_onclose(None);
-        let _ = self.socket.close();
+        match self {
+            Self::Web { socket, .. } => {
+                socket.set_onopen(None);
+                socket.set_onmessage(None);
+                socket.set_onclose(None);
+                let _ = socket.close();
+            }
+            Self::Local { port, .. } => {
+                port.set_onmessage(None);
+                // A closed port sends nothing, so the world hears it once.
+                let _ = port.post_message(&JsValue::from_str(local::CLOSE));
+                port.close();
+            }
+        }
     }
 }
 
@@ -419,8 +450,9 @@ impl Drop for PageSocket {
     }
 }
 
-impl Sockets for PageSockets {
-    fn open(&mut self, conn: ConnId, url: &str) -> Result<(), String> {
+impl PageSockets {
+    /// A WebSocket to `url`.
+    fn open_web(&self, conn: ConnId, url: &str) -> Result<PageSocket, String> {
         let socket = WebSocket::new_with_str(url, PROTOCOL).map_err(|e| words(&e))?;
         socket.set_binary_type(BinaryType::Arraybuffer);
         let owner = self.owner.clone();
@@ -449,30 +481,84 @@ impl Sockets for PageSockets {
         socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
         socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
         socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
-        self.open.insert(
-            conn,
-            PageSocket {
-                socket,
-                _open: on_open,
-                _message: on_message,
-                _close: on_close,
-            },
-        );
+        Ok(PageSocket::Web {
+            socket,
+            _open: on_open,
+            _message: on_message,
+            _close: on_close,
+        })
+    }
+
+    /// A connection to the `server` of the page's world at `world`: a
+    /// channel, one of its ports sent to the world.
+    fn open_local(
+        &self,
+        conn: ConnId,
+        server: ServerKind,
+        world: &MessagePort,
+    ) -> Result<PageSocket, String> {
+        let channel = MessageChannel::new().map_err(|e| words(&e))?;
+        let (port, theirs) = (channel.port1(), channel.port2());
+        let name = match server {
+            ServerKind::Auth => local::AUTH,
+            ServerKind::Game => local::GAME,
+        };
+        world
+            .post_message_with_transferable(&JsValue::from_str(name), &Array::of1(&theirs))
+            .map_err(|e| words(&e))?;
+        let owner = self.owner.clone();
+        let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+            let data = event.data();
+            if let Some(buffer) = data.dyn_ref::<ArrayBuffer>() {
+                let bytes = Uint8Array::new(buffer).to_vec();
+                step(&owner, |driver| driver.received(conn, &bytes));
+                return;
+            }
+            match data.as_string().as_deref() {
+                Some(local::OPEN) => step(&owner, |driver| driver.opened(conn, PROTOCOL)),
+                Some(local::CLOSE) => step(&owner, |driver| driver.closed(conn, true, "")),
+                _ => step(&owner, |driver| driver.received_text(conn)),
+            }
+        });
+        // The callback starts the port: what the world said waits until then.
+        port.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+        Ok(PageSocket::Local {
+            port,
+            _message: on_message,
+        })
+    }
+}
+
+impl Sockets for PageSockets {
+    fn open(&mut self, conn: ConnId, server: ServerKind, url: &str) -> Result<(), String> {
+        let socket = match &self.world {
+            Some(world) => self.open_local(conn, server, world)?,
+            None => self.open_web(conn, url)?,
+        };
+        self.open.insert(conn, socket);
         Ok(())
     }
 
     fn send(&mut self, conn: ConnId, bytes: &[u8]) -> Result<(), String> {
-        let socket = self.open.get(&conn).ok_or("the socket is closed")?;
-        socket
-            .socket
-            .send_with_u8_array(bytes)
-            .map_err(|e| words(&e))
+        match self.open.get(&conn).ok_or("the socket is closed")? {
+            PageSocket::Web { socket, .. } => {
+                socket.send_with_u8_array(bytes).map_err(|e| words(&e))
+            }
+            PageSocket::Local { port, .. } => {
+                // Moved to the world, not copied again.
+                let buffer = Uint8Array::from(bytes).buffer();
+                port.post_message_with_transferable(&buffer, &Array::of1(&buffer))
+                    .map_err(|e| words(&e))
+            }
+        }
     }
 
     fn buffered(&self, conn: ConnId) -> u64 {
-        self.open
-            .get(&conn)
-            .map_or(0, |socket| u64::from(socket.socket.buffered_amount()))
+        match self.open.get(&conn) {
+            Some(PageSocket::Web { socket, .. }) => u64::from(socket.buffered_amount()),
+            // A channel keeps no count; the world reads as it is sent.
+            Some(PageSocket::Local { .. }) | None => 0,
+        }
     }
 
     fn close(&mut self, conn: ConnId) {

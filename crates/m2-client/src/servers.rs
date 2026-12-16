@@ -7,7 +7,9 @@
 //!   server's link, which its owner can publish. In a browser's page it is
 //!   the server's WebSocket instead, `wss://HOST[:PORT]` (`ws://` only on
 //!   this machine), and holds no key: the browser checks the server's
-//!   certificate against its own authorities.
+//!   certificate against its own authorities. Or it is a world the page
+//!   serves itself (`local:NAME`), which no one types and the file never
+//!   keeps.
 //! - **The player's servers file** ([`PlayerFile`]): the servers added in
 //!   the game's Servers board and the one joined last. On disk it is
 //!   `servers.toml`, beside the player's settings (`--servers FILE` over
@@ -34,7 +36,7 @@ use m2_net::Controller;
 #[cfg(not(target_arch = "wasm32"))]
 use m2_net::ProbeError;
 #[cfg(target_arch = "wasm32")]
-use m2_net::web::WebAddress;
+use m2_net::web::{LocalPort, WebAddress};
 use m2_protocol::tls::KeyPin;
 use serde::{Deserialize, Serialize};
 use web_time::Instant;
@@ -175,6 +177,11 @@ impl ServerAddress {
             && self.game_port == other.game_port
     }
 
+    /// False: only a page serves a world of its own.
+    pub fn is_local(&self) -> bool {
+        false
+    }
+
     /// The key its certificate must hold, if one is trusted.
     pub fn key(&self) -> Option<KeyPin> {
         self.key
@@ -218,7 +225,20 @@ impl ServerAddress {
             .map_err(|why| crate::screens::sentence(&why.to_string()))
     }
 
-    /// Where it is: its WebSocket.
+    /// A world the page serves itself under `name`, reached through `port`
+    /// (`m2_net::web::WebAddress::local`). Only the page that serves it
+    /// makes one: [`ServerAddress::parse`] never gives it.
+    pub fn local(name: &str, port: LocalPort) -> Self {
+        Self(WebAddress::local(name, port))
+    }
+
+    /// True for a world the page serves itself. It is never kept in the
+    /// player's servers file.
+    pub fn is_local(&self) -> bool {
+        self.0.is_local()
+    }
+
+    /// Where it is: its WebSocket, or `local:NAME`.
     pub fn place(&self) -> String {
         self.0.to_string()
     }

@@ -74,7 +74,7 @@ openm2's own design ([`../protocol/openm2/session.md`](../protocol/openm2/sessio
 - **Logs and metrics:** `account N signed in with key`; `openm2.sign_ins` counts them under the provider `key`. The public key and the signature are not secrets; the device's private key never reaches the server.
 
 ### A world in a page (auth server)
-openm2's own: a world played in a browser's page (`m2_server::page`) has no listeners. The page's game reaches it over a channel of the page's own, and nothing else can.
+openm2's own: a world played in a browser's page (`m2_server::page`) has no listeners. The page's game reaches it over channels of the page's own ([`protocol/openm2/README.md`](protocol/openm2/README.md), "A world in a page"), and nothing else can.
 - **Connections** are the same as on a socket from there: the same frames, cut anywhere, a frame over 8,192 bytes, a message that does not decode or more than 100 messages in a second closing the connection, an unknown message skipped. Each comes from `127.0.0.1`, with no page origin.
 - **Signing in:** device keys only, and no provider. A KeyLogin is the world's owner's, whatever key it names and with no signature checked: a page has no TLS channel to bind a signature to, and nobody but the page's own game to keep out. Storage finds or makes the owner's account as for a key ("Signing in with a device key"), so a world's owner is `key:` and 13 characters.
 - **Its owner is its game master** ("Game masters").

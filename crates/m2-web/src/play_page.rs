@@ -54,6 +54,7 @@ pub(crate) async fn show(
             Some(error) => status(&format!("The game stopped: {error:#}")),
             None => status("You left the game. Reload the page to play again."),
         }),
+        world: None,
     };
     run_in_page(
         page_args(official)?,

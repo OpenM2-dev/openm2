@@ -5,6 +5,7 @@
 **Checked by:**
 - the unit tests of `m2-client`'s `config.rs`, `cli.rs` and `servers.rs` (the last against openm2's own server in the process);
 - `crates/m2-net/tests/driver.rs` (the probes, a key read), and `tests/web.rs` (asking the server's WebSocket how to sign in, as a page does);
+- `crates/m2-server/tests/page.rs` (the page's driver playing a world of the page's at a `local:` address, as its owner);
 - `crates/m2-cli/tests/own_server.rs` (`status` against the server, from a settings file).
 
 The rules here are openm2's own.
@@ -87,7 +88,7 @@ The servers a player added on `play`'s Servers board ([`ui.md`](ui.md), "The Ser
 
   Spaces around it are left out. A host is letters, digits, `-` and `.` (an IPv4 address too), at most 253 of them.
 
-  In a browser's page an address is the server's WebSocket instead ([`protocol/openm2/README.md`](protocol/openm2/README.md), "WebSocket"): `wss://HOST[:PORT]`, or `ws://` only to this machine, with no path. It holds no key.
+  In a browser's page an address is the server's WebSocket instead ([`protocol/openm2/README.md`](protocol/openm2/README.md), "WebSocket"): `wss://HOST[:PORT]`, or `ws://` only to this machine, with no path. It holds no key. A world the page serves itself is `local:NAME` ([`protocol/openm2/README.md`](protocol/openm2/README.md), "A world in a page"): only that page makes the address, never a player. `play` signs in to it at once with a key, as `--provider key` does, and the file never keeps it, not even as the server joined last.
 - **Where the file is:** `--servers FILE`, else `servers.toml` beside the player's settings file (`--settings` or `OPENM2_SETTINGS`, above), so the launcher's install folder holds it ([`update.md`](update.md), "The install folder"). Without either, the list lasts for the session. In a browser's page it is kept in the browser's storage for the page (`localStorage`, `openm2/servers.toml`), the same text.
 - **What it is:** TOML, at most 64 KiB; `format = 1` is required.
   ```toml

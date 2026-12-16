@@ -29,8 +29,9 @@ rustls-webpki.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-# The page's driver: the browser's WebSocket and its timer, and for a
-# provider's sign-in a window, a channel back from it and the browser's crypto.
+# The page's driver: the browser's WebSocket and its timer (or channels to a
+# world of the page's), and for a provider's sign-in a window, a channel back
+# from it and the browser's crypto.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
@@ -43,7 +44,9 @@ web-sys = { workspace = true, features = [
     "Event",
     "EventTarget",
     "Location",
+    "MessageChannel",
     "MessageEvent",
+    "MessagePort",
     "SubtleCrypto",
     "WebSocket",
     "Window",

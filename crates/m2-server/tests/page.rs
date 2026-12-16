@@ -3,15 +3,20 @@
 //! client session against the world, through nothing but bytes, as the
 //! page's game and its worker pass them.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use m2_core::{
     CharacterChoice, CharacterClass, ChatKind, Command, Effect, Empire, Event, Input, Millis,
     NewCharacter, ServerKind, Session, SessionConfig, Stage,
 };
+use m2_net::Controller;
+use m2_net::web::{Sockets, WebAddress, WebConfig, WebDriver};
 use m2_protocol::key_sign_in::PublicKey;
 use m2_protocol::profile::openm2::{MAX_SERVER_FRAME, ServerMessage};
+use m2_protocol::websocket::PROTOCOL;
 use m2_protocol::{Deframer, wire};
 use m2_server::page::{OpenError, Out, PageWorld, TICK};
 use m2_server::store::key_account_name;
@@ -292,5 +297,162 @@ fn a_file_that_is_not_a_world_is_refused() {
     assert_eq!(
         open(&vec![b' '; 64 * 1024 * 1024 + 1]),
         Some(OpenError::TooLarge)
+    );
+}
+
+/// What a world's connection said, which reaches the page's driver at its
+/// next turn, as a channel's messages do.
+enum Said {
+    Opened(m2_core::ConnId),
+    Bytes(m2_core::ConnId, Vec<u8>),
+    Closed(m2_core::ConnId),
+}
+
+/// The page's driver's sockets at a world of the page's
+/// (`m2_net::web::WebAddress::local`): each connection is one of the
+/// world's, as the page's channels to its worker make them.
+struct WorldSockets {
+    world: PageWorld,
+    now: u64,
+    /// The driver's connections and the world's numbers for them.
+    links: BTreeMap<m2_core::ConnId, ServerConn>,
+    said: VecDeque<Said>,
+}
+
+impl WorldSockets {
+    /// What the world sent, for the driver.
+    fn carry(&mut self) {
+        for out in self.world.take_out() {
+            let (Out::Send(theirs, _) | Out::Close(theirs)) = &out;
+            let Some(ours) = self
+                .links
+                .iter()
+                .find(|(_, t)| *t == theirs)
+                .map(|(ours, _)| *ours)
+            else {
+                continue;
+            };
+            match out {
+                Out::Send(_, bytes) => self.said.push_back(Said::Bytes(ours, bytes)),
+                Out::Close(_) => {
+                    self.links.remove(&ours);
+                    self.said.push_back(Said::Closed(ours));
+                }
+            }
+        }
+    }
+}
+
+impl Sockets for WorldSockets {
+    fn open(&mut self, conn: m2_core::ConnId, server: ServerKind, url: &str) -> Result<(), String> {
+        assert!(url.starts_with("local:"), "{url}");
+        let listener = match server {
+            ServerKind::Auth => Listener::Auth,
+            ServerKind::Game => Listener::Game,
+        };
+        let theirs = self.world.accept(ServerMillis(self.now), listener);
+        self.links.insert(conn, theirs);
+        self.said.push_back(Said::Opened(conn));
+        self.carry();
+        Ok(())
+    }
+
+    fn send(&mut self, conn: m2_core::ConnId, bytes: &[u8]) -> Result<(), String> {
+        let theirs = *self.links.get(&conn).ok_or("the connection is closed")?;
+        self.world.received(ServerMillis(self.now), theirs, bytes);
+        self.carry();
+        Ok(())
+    }
+
+    fn buffered(&self, _conn: m2_core::ConnId) -> u64 {
+        0
+    }
+
+    fn close(&mut self, conn: m2_core::ConnId) {
+        if let Some(theirs) = self.links.remove(&conn) {
+            self.world.closed(ServerMillis(self.now), theirs);
+            self.carry();
+        }
+    }
+}
+
+/// Asks for its account once in the game, then logs out; keeps what it
+/// heard.
+#[derive(Clone, Default)]
+struct Player {
+    heard: Rc<RefCell<Vec<String>>>,
+}
+
+impl Controller for Player {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EnteredGame(_) => vec![Command::Chat {
+                kind: ChatKind::Talk,
+                text: "/account".to_owned(),
+            }],
+            Event::Chat(line) => {
+                self.heard.borrow_mut().push(line.text.clone());
+                if line.text.starts_with("Your account") {
+                    vec![Command::Logout]
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn the_pages_driver_plays_a_world_of_the_pages_as_its_owner() {
+    let sockets = WorldSockets {
+        world: world(None),
+        now: 0,
+        links: BTreeMap::new(),
+        said: VecDeque::new(),
+    };
+    let mut config = SessionConfig::device_key();
+    config.character = hero("Owner");
+    let player = Player::default();
+    let mut driver = WebDriver::new(
+        Session::new(config),
+        WebConfig::new(WebAddress::local("My world", ())),
+        Box::new(player.clone()),
+        sockets,
+    );
+    driver.start();
+    for _ in 0..2_000 {
+        if driver.is_finished() {
+            break;
+        }
+        while let Some(said) = driver.sockets_mut().said.pop_front() {
+            match said {
+                Said::Opened(conn) => driver.opened(conn, PROTOCOL),
+                Said::Bytes(conn, bytes) => driver.received(conn, &bytes),
+                Said::Closed(conn) => driver.closed(conn, true, ""),
+            }
+        }
+        let sockets = driver.sockets_mut();
+        sockets.now += TICK;
+        sockets.world.tick(ServerMillis(sockets.now));
+        sockets.carry();
+        driver.tick();
+    }
+    assert_eq!(
+        driver.session().stage(),
+        Stage::LoggedOut,
+        "{:?}",
+        driver.session().error()
+    );
+    // The driver named no key (zeros), and the world took it as its owner's.
+    let name = key_account_name(&OWNER);
+    let heard = player.heard.borrow();
+    assert!(
+        heard.contains(&format!("Your account: {name}")),
+        "{heard:?}"
     );
 }
