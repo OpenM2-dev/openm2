@@ -71,7 +71,15 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("m2-scene", &["m2-formats", "m2-assets", "m2-render"]),
     (
         "m2-import",
-        &["m2-formats", "m2-assets", "m2-render", "m2-scene", "m2-ui"],
+        &[
+            "m2-formats",
+            "m2-assets",
+            "m2-render",
+            "m2-scene",
+            "m2-ui",
+            "m2-content",
+            "m2-client",
+        ],
     ),
     (
         "m2-web",

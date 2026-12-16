@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 m2-assets.workspace = true
+# The content import: the walk masks are made as the game reads them.
+m2-client.workspace = true
+m2-content.workspace = true
 m2-formats.workspace = true
 m2-render.workspace = true
 m2-scene.workspace = true

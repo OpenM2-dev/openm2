@@ -57,7 +57,7 @@ pub use fishing::{
     Water,
 };
 pub use formula::{Formula, Function, MAX_FORMULA, Name, ONE, SKILL_POWER, Values, skill_power};
-pub use load::{parse, parse_packs};
+pub use load::{import_number, parse, parse_packs};
 pub use model::{
     ATTACK_SPEED_APPLY, Area, BLOCK_APPLY, BOOST_APPLIES, Books, Content, DODGE_APPLY, Drop,
     GOLD_VNUM, GoldDrop, Good, Group, GroupSpawn, HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost,

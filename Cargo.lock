@@ -2070,6 +2070,8 @@ version = "0.21.0"
 dependencies = [
  "anyhow",
  "m2-assets",
+ "m2-client",
+ "m2-content",
  "m2-formats",
  "m2-render",
  "m2-scene",

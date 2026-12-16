@@ -28,6 +28,10 @@
 //! many. `assets.toml` carries the import's number ([`IMPORT`]): [`current`]
 //! says whether a folder holds this import's output, so a launcher, or a
 //! page, knows when to import a player's client again.
+//!
+//! [`content`] imports the server's content from the same client (`openm2
+//! content import`, and a page's import for its worlds): the maps with their
+//! walk masks, monsters, items, skills and spawns.
 
 #![forbid(unsafe_code)]
 #![deny(
@@ -93,6 +97,7 @@ use crate::work::{
     AreaContent, AreaRead, Done, FoundTexture, Helpers, Job, ModelDone, Placed, Threads,
 };
 
+pub mod content;
 mod play;
 pub mod work;
 
