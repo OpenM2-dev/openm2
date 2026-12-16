@@ -1,28 +1,28 @@
 //! The import in this browser's own storage (the origin private file
-//! system): the asset folder under `imported/`, its files by their paths
-//! there. The import's worker writes it (`import_worker`), the import page
-//! says what it holds and removes it, the model and map pages read it with
-//! `imported=1`, and the game reads it (`play_page`). A folder whose
-//! `assets.toml` is missing is an unfinished import: the import writes that
-//! file last.
+//! system), under `imported/`: its files in bundles, `bundle-0` and on, and
+//! the index of where each is, by its path in the asset folder
+//! (`bundles`). The import's worker writes it (`import_worker`), the
+//! import page says what it holds and removes it, the model and map pages
+//! read it with `imported=1`, and the game reads it (`play_page`). A
+//! folder without its index is an unfinished import: the import writes the
+//! index last.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use anyhow::{Context, Result, anyhow, bail};
-use js_sys::IteratorNext;
 use m2_assets::AssetError;
-use m2_assets::folder::{FOLDER_FILE, FolderFile, check_path};
+use m2_assets::folder::{FOLDER_FILE, FolderFile};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     DomException, File, FileSystemDirectoryHandle, FileSystemFileHandle,
-    FileSystemGetDirectoryOptions, FileSystemHandle, FileSystemHandleKind, FileSystemRemoveOptions,
-    StorageManager, WorkerGlobalScope,
+    FileSystemGetDirectoryOptions, FileSystemRemoveOptions, StorageManager, WorkerGlobalScope,
 };
 
+use crate::bundles::{INDEX, Index, bundle_name};
 use crate::page::js;
 
 /// The import's folder in the browser's storage.
@@ -91,119 +91,122 @@ pub(crate) async fn remove() -> Result<()> {
     }
 }
 
-/// The import's folder, when the browser holds a finished import that this
-/// openm2 reads; else why not, in words for the player.
-pub(crate) async fn current() -> Result<FileSystemDirectoryHandle> {
-    let none = "This browser holds no import of your client: ?import imports it.";
+/// What the browser holds.
+pub(crate) enum Held {
+    /// No import.
+    Nothing,
+    /// An import without its index: unfinished.
+    Unfinished,
+    /// An import this openm2 can't use: why.
+    Unusable(String),
+    /// This openm2's import, and its `assets.toml`.
+    Current(Import, Box<FolderFile>),
+}
+
+/// What the browser holds, from the import's index and its `assets.toml`.
+pub(crate) async fn held() -> Result<Held> {
+    let Some(folder) = imported(false).await? else {
+        return Ok(Held::Nothing);
+    };
+    let Some(index) = file(&folder, INDEX).await? else {
+        return Ok(Held::Unfinished);
+    };
+    let text = JsFuture::from(index.text())
+        .await
+        .map_err(js)
+        .context(INDEX)?
+        .as_string()
+        .context("the import's index: not text")?;
+    let index = match Index::parse(&text) {
+        Ok(index) => index,
+        Err(why) => return Ok(Held::Unusable(format!("its index: {why}"))),
+    };
+    let import = Import(Rc::new(Bundles {
+        folder,
+        index,
+        found: RefCell::default(),
+    }));
+    let read = match import.read(FOLDER_FILE).await {
+        Ok(read) => read.map(folder_file),
+        Err(error) => return Ok(Held::Unusable(format!("{error:#}"))),
+    };
+    let folder = match read {
+        Some(Ok(folder)) => folder,
+        other => {
+            let why = m2_import::current(other).err().unwrap_or_default();
+            return Ok(Held::Unusable(why));
+        }
+    };
+    Ok(match m2_import::current(Some(Ok(folder.clone()))) {
+        Ok(()) => Held::Current(import, Box::new(folder)),
+        Err(why) => Held::Unusable(why),
+    })
+}
+
+/// An `assets.toml`, read.
+fn folder_file(bytes: Vec<u8>) -> Result<FolderFile, AssetError> {
+    let text = String::from_utf8(bytes).map_err(|_| AssetError::Asset {
+        path: FOLDER_FILE.to_owned(),
+        detail: "it is not UTF-8 text".to_owned(),
+    })?;
+    FolderFile::parse(&text).map_err(|detail| AssetError::Asset {
+        path: FOLDER_FILE.to_owned(),
+        detail,
+    })
+}
+
+/// The import, when the browser holds a finished one that this openm2
+/// reads; else why not, in words for the player.
+pub(crate) async fn current() -> Result<Import> {
     let again = "?import imports your client again";
     match held().await? {
-        None => bail!("{none}"),
-        Some(None) => bail!("This browser's import is unfinished: {again}."),
-        Some(Some(read)) => m2_import::current(Some(read))
-            .map_err(|why| anyhow!("This browser's import can't be used ({why}): {again}."))?,
+        Held::Nothing => bail!("This browser holds no import of your client: ?import imports it."),
+        Held::Unfinished => bail!("This browser's import is unfinished: {again}."),
+        Held::Unusable(why) => bail!("This browser's import can't be used ({why}): {again}."),
+        Held::Current(import, _) => Ok(import),
     }
-    imported(false).await?.context(none)
 }
 
-/// Every file of the folder `top`, by its path there. The folders as deep
-/// in it are listed at once.
-pub(crate) async fn list(top: &FileSystemDirectoryHandle) -> Result<Vec<String>> {
-    let files: Listed = Rc::default();
-    let mut folders = vec![(top.clone(), String::new())];
-    while !folders.is_empty() {
-        let deeper: Rc<RefCell<Vec<(FileSystemDirectoryHandle, String)>>> = Rc::default();
-        let lists: js_sys::Array = folders
-            .into_iter()
-            .map(|(folder, path)| {
-                let (files, deeper) = (Rc::clone(&files), Rc::clone(&deeper));
-                wasm_bindgen_futures::future_to_promise(async move {
-                    list_one(&folder, &path, &files, &deeper)
-                        .await
-                        .map_err(|error| JsValue::from_str(&format!("{error:#}")))?;
-                    Ok(JsValue::UNDEFINED)
-                })
-            })
-            .collect();
-        JsFuture::from(js_sys::Promise::all(&lists))
-            .await
-            .map_err(js)?;
-        folders = deeper.take();
-    }
-    Ok(files.take())
-}
-
-/// The paths listed so far.
-type Listed = Rc<RefCell<Vec<String>>>;
-
-/// Lists the folder at `path`: its files into `files`, its folders into
-/// `deeper`.
-async fn list_one(
-    folder: &FileSystemDirectoryHandle,
-    path: &str,
-    files: &Listed,
-    deeper: &RefCell<Vec<(FileSystemDirectoryHandle, String)>>,
-) -> Result<()> {
-    let entries = folder.values();
-    loop {
-        let next: IteratorNext = JsFuture::from(entries.next().map_err(js)?)
-            .await
-            .map_err(|e| anyhow!("listing {path}/: {:#}", js(e)))?
-            .unchecked_into();
-        if next.done() {
-            return Ok(());
-        }
-        let handle: FileSystemHandle = next
-            .value()
+/// The file `name` of `folder`; none if there is none.
+async fn file(folder: &FileSystemDirectoryHandle, name: &str) -> Result<Option<File>> {
+    let handle: FileSystemFileHandle = match JsFuture::from(folder.get_file_handle(name)).await {
+        Ok(handle) => handle
             .dyn_into()
-            .map_err(|_| anyhow!("listing {path}/: not a file or folder"))?;
-        let inside = match path {
-            "" => handle.name(),
-            _ => format!("{path}/{}", handle.name()),
-        };
-        match handle.kind() {
-            FileSystemHandleKind::File => files.borrow_mut().push(inside),
-            FileSystemHandleKind::Directory => {
-                deeper.borrow_mut().push((handle.unchecked_into(), inside))
-            }
-            _ => {}
-        }
-    }
-}
-
-/// What the browser holds: none, or the import's `assets.toml` (`None`
-/// when it is unfinished), read.
-pub(crate) async fn held() -> Result<Option<Option<Result<FolderFile, AssetError>>>> {
-    let Some(folder) = imported(false).await? else {
-        return Ok(None);
+            .map_err(|_| anyhow!("{name}: not a file"))?,
+        Err(error) if missing(&error) => return Ok(None),
+        Err(error) => return Err(anyhow!("{name}: {:#}", js(error))),
     };
-    let read = Reader::new(folder).read(FOLDER_FILE).await?;
-    Ok(Some(read.map(|bytes| {
-        let text = String::from_utf8(bytes).map_err(|_| AssetError::Asset {
-            path: FOLDER_FILE.to_owned(),
-            detail: "it is not UTF-8 text".to_owned(),
-        })?;
-        FolderFile::parse(&text).map_err(|detail| AssetError::Asset {
-            path: FOLDER_FILE.to_owned(),
-            detail,
-        })
-    })))
+    let file = JsFuture::from(handle.get_file())
+        .await
+        .map_err(js)
+        .with_context(|| name.to_owned())?;
+    Ok(Some(
+        file.dyn_into().map_err(|_| anyhow!("{name}: not a file"))?,
+    ))
 }
 
-/// Reads the files of a folder of the browser's storage by their paths in
-/// it, its folders found once.
+/// A finished import's files, read from its bundles by their paths in the
+/// asset folder. Its clones share the bundles found.
 #[derive(Clone)]
-pub(crate) struct Reader {
-    top: FileSystemDirectoryHandle,
-    folders: Rc<RefCell<HashMap<String, FileSystemDirectoryHandle>>>,
+pub(crate) struct Import(Rc<Bundles>);
+
+struct Bundles {
+    folder: FileSystemDirectoryHandle,
+    index: Index,
+    /// The bundles found so far, by number: a finished import's don't
+    /// change.
+    found: RefCell<HashMap<u32, File>>,
 }
 
-impl Reader {
-    /// Reads `top`'s files.
-    pub(crate) fn new(top: FileSystemDirectoryHandle) -> Self {
-        Self {
-            top,
-            folders: Rc::default(),
-        }
+impl Import {
+    /// How many files it holds.
+    pub(crate) fn len(&self) -> usize {
+        self.0.index.len()
+    }
+
+    /// True if it holds the file at `path`.
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        self.0.index.get(path).is_some()
     }
 
     /// The file at `path`; none if there is none.
@@ -216,51 +219,42 @@ impl Reader {
 
     /// The file at `path` as an `ArrayBuffer`; none if there is none.
     pub(crate) async fn buffer(&self, path: &str) -> Result<Option<JsValue>> {
-        check_path(path).map_err(|why| anyhow!("{path}: {why}"))?;
-        let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-        let Some(folder) = self.folder(folders).await? else {
+        let Some(place) = self.0.index.get(path) else {
             return Ok(None);
         };
-        let file: FileSystemFileHandle = match JsFuture::from(folder.get_file_handle(name)).await {
-            Ok(file) => file.dyn_into().map_err(|_| anyhow!("{path}: not a file"))?,
-            Err(error) if missing(&error) => return Ok(None),
-            Err(error) => return Err(anyhow!("{path}: {:#}", js(error))),
-        };
-        let file: File = JsFuture::from(file.get_file())
-            .await
-            .map_err(js)
-            .and_then(|f| f.dyn_into().map_err(|_| anyhow!("not a file")))
-            .with_context(|| path.to_owned())?;
-        let buffer = JsFuture::from(file.array_buffer())
-            .await
+        let bundle = self.bundle(place.bundle).await?;
+        // The index's places don't overflow.
+        let end = place.offset + place.size;
+        let part = bundle
+            .slice_with_f64_and_f64(place.offset as f64, end as f64)
             .map_err(js)
             .with_context(|| path.to_owned())?;
-        Ok(Some(buffer))
+        let buffer: js_sys::ArrayBuffer = JsFuture::from(part.array_buffer())
+            .await
+            .map_err(js)
+            .with_context(|| path.to_owned())?
+            .dyn_into()
+            .map_err(|_| anyhow!("{path}: not bytes"))?;
+        let size = u64::from(buffer.byte_length());
+        if size != place.size {
+            bail!(
+                "{path}: the import holds {size} of its {} bytes: import again",
+                place.size
+            );
+        }
+        Ok(Some(buffer.into()))
     }
 
-    /// The folder at `path` (`a/b`); none if there is none.
-    async fn folder(&self, path: &str) -> Result<Option<FileSystemDirectoryHandle>> {
-        let mut handle = self.top.clone();
-        let mut walked = String::new();
-        for part in path.split('/').filter(|part| !part.is_empty()) {
-            if !walked.is_empty() {
-                walked.push('/');
-            }
-            walked.push_str(part);
-            let known = self.folders.borrow().get(&walked).cloned();
-            handle = match known {
-                Some(known) => known,
-                None => {
-                    let Some(found) = folder(&handle, part, false).await? else {
-                        return Ok(None);
-                    };
-                    self.folders
-                        .borrow_mut()
-                        .insert(walked.clone(), found.clone());
-                    found
-                }
-            };
+    /// Bundle `number`, found once.
+    async fn bundle(&self, number: u32) -> Result<File> {
+        if let Some(found) = self.0.found.borrow().get(&number) {
+            return Ok(found.clone());
         }
-        Ok(Some(handle))
+        let name = bundle_name(number);
+        let found = file(&self.0.folder, &name)
+            .await?
+            .with_context(|| format!("the import has no {name}: import again"))?;
+        self.0.found.borrow_mut().insert(number, found.clone());
+        Ok(found)
     }
 }

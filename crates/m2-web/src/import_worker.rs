@@ -2,19 +2,19 @@
 //! page): the client folder the player picked and their keys come in a
 //! message. A worker can read the picked files synchronously
 //! (`FileReaderSync`), a block at a time (`blocks`), so `m2_import` runs on
-//! them as on the desktop's disk, on this one thread, a step at a time. After each step, the files
-//! it wrote go to the import's writer (`write.js`), a worker of this one,
-//! which keeps them in the browser's storage under `imported/` (`stored`)
-//! while the import goes on; `assets.toml` goes last, once the writer has
-//! kept every other file. The keys stay in this worker's memory: never
-//! kept, never sent.
+//! them as on the desktop's disk, on this one thread, a step at a time. The
+//! files it writes go back to back into bundles (`bundles`); after each
+//! step, the bundles it filled go to the import's writer (`write.js`), a
+//! worker of this one, which keeps them in the browser's storage under
+//! `imported/` (`stored`) while the import goes on. The index of the
+//! bundles goes last, once the writer has kept every bundle. The keys stay
+//! in this worker's memory: never kept, never sent.
 //!
 //! The worker tells the page `{kind, text}`: `ready` once it listens,
 //! `progress` (where the import is), `said` (the lines `openm2 assets
 //! import` prints), then `done` with the report, or `failed` with why.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,7 @@ use web_sys::{
 };
 
 use crate::blocks::Blocks;
+use crate::bundles::{BUNDLE, Bundler, INDEX, Index, bundle_name};
 use crate::page::js;
 use crate::picked::Picked;
 use crate::stored;
@@ -129,7 +130,7 @@ async fn import(message: JsValue) -> Result<String> {
         bail!("the browser made no folder for the import");
     };
     let writer = Writer::start(&top)?;
-    let out = Written::default();
+    let out = Written::new();
     let mut run = m2_import::start(
         Client {
             files: &client,
@@ -140,29 +141,30 @@ async fn import(message: JsValue) -> Result<String> {
         &out,
         Options::default(),
     )?;
-    // Kept last: a folder without it is an unfinished import.
-    let mut folder_file = None;
     loop {
         tell("progress", &run.progress());
         let step = run.step();
         for line in run.said() {
             tell("said", &line);
         }
-        for (path, bytes) in out.take() {
-            if path == FOLDER_FILE {
-                folder_file = Some(bytes);
-            } else {
-                writer.send(&path, &bytes)?;
-            }
+        for (number, bundle) in out.take() {
+            writer.send(&bundle_name(number), &bundle)?;
         }
         writer
             .wait(|unwritten| unwritten.bytes <= UNWRITTEN)
             .await?;
         if let Step::Done(summary) = step? {
             tell("progress", "keeping the last files");
+            let (last, index) = out.finish();
+            if index.get(FOLDER_FILE).is_none() {
+                bail!("the import wrote no assets.toml");
+            }
+            if let Some((number, bundle)) = last {
+                writer.send(&bundle_name(number), &bundle)?;
+            }
+            // Kept last: a folder without it is an unfinished import.
             writer.wait(|unwritten| unwritten.files == 0).await?;
-            let folder_file = folder_file.context("the import wrote no assets.toml")?;
-            writer.send(FOLDER_FILE, &folder_file)?;
+            writer.send(INDEX, index.text().as_bytes())?;
             writer.wait(|unwritten| unwritten.files == 0).await?;
             return Ok(summary.lines("this browser's storage").join("\n"));
         }
@@ -243,15 +245,14 @@ fn js_io(value: JsValue) -> io::Error {
     io::Error::other(format!("{:#}", js(value)))
 }
 
-/// The files a step wrote, kept until the step is done ([`Written::take`]);
-/// a path written twice is refused, as a fresh folder on disk would.
-#[derive(Default)]
-struct Written(Mutex<Pending>);
+/// The files the import writes, put into bundles as they come; a path
+/// written twice is refused, as a fresh folder on disk would.
+struct Written(Mutex<Bundling>);
 
-#[derive(Default)]
-struct Pending {
-    files: Vec<(String, Vec<u8>)>,
-    paths: BTreeSet<String>,
+struct Bundling {
+    bundler: Bundler,
+    /// The bundles filled and not yet taken ([`Written::take`]).
+    full: Vec<(u32, Vec<u8>)>,
 }
 
 impl AssetSink for Written {
@@ -260,30 +261,45 @@ impl AssetSink for Written {
             name: path.into(),
             reason,
         })?;
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if !pending.paths.insert(path.to_owned()) {
-            return Err(AssetError::Asset {
+        let mut bundling = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let full = bundling
+            .bundler
+            .add(path, data)
+            .map_err(|detail| AssetError::Asset {
                 path: path.to_owned(),
-                detail: "it exists already".to_owned(),
-            });
-        }
-        pending.files.push((path.to_owned(), data.to_vec()));
+                detail,
+            })?;
+        bundling.full.extend(full);
         Ok(())
     }
 }
 
 impl Written {
-    /// The files written since the last call, in the order they were.
-    fn take(&self) -> Vec<(String, Vec<u8>)> {
-        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner).files)
+    fn new() -> Self {
+        Self(Mutex::new(Bundling {
+            bundler: Bundler::new(BUNDLE),
+            full: Vec::new(),
+        }))
+    }
+
+    /// The bundles filled since the last call, with their numbers, in
+    /// order.
+    fn take(&self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner).full)
+    }
+
+    /// The last bundle, if any file is in it, and the index of every file
+    /// written, once the import is done.
+    fn finish(&self) -> (Option<(u32, Vec<u8>)>, Index) {
+        let mut bundling = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut bundling.bundler, Bundler::new(BUNDLE)).finish()
     }
 }
 
 /// The import's writer (`write.js`), a worker of this one that keeps the
-/// files in the import's folder while the import goes on: the browser's
-/// storage answers through promises, and a file costs it about 4 to 10 ms
-/// however small, which this thread would otherwise wait out between
-/// steps. Ended when dropped.
+/// bundles and the index in the import's folder while the import goes on:
+/// the browser's storage answers through promises, which this thread
+/// would otherwise wait out between steps. Ended when dropped.
 struct Writer {
     worker: Worker,
     unwritten: Rc<RefCell<Unwritten>>,
@@ -319,10 +335,10 @@ impl Writer {
                 } else {
                     let text = |name| field(name).and_then(|text| text.as_string());
                     let why = text("failed").unwrap_or_else(|| "it said something else".into());
-                    let path = text("path").unwrap_or_default();
+                    let name = text("name").unwrap_or_default();
                     state
                         .failed
-                        .get_or_insert_with(|| format!("keeping {path}: {why}"));
+                        .get_or_insert_with(|| format!("keeping {name}: {why}"));
                 }
                 let wake = state.wake.take();
                 drop(state);
@@ -358,11 +374,11 @@ impl Writer {
         })
     }
 
-    /// Hands the file at `path` (checked by [`Written`]) to the writer.
-    fn send(&self, path: &str, bytes: &[u8]) -> Result<()> {
+    /// Hands the file `name` of the import's folder to the writer.
+    fn send(&self, name: &str, bytes: &[u8]) -> Result<()> {
         let buffer = js_sys::Uint8Array::from(bytes).buffer();
         let file = js_sys::Object::new();
-        js_sys::Reflect::set(&file, &"path".into(), &path.into()).map_err(js)?;
+        js_sys::Reflect::set(&file, &"name".into(), &name.into()).map_err(js)?;
         js_sys::Reflect::set(&file, &"bytes".into(), &buffer).map_err(js)?;
         self.worker
             .post_message_with_transfer(&file, &js_sys::Array::of1(&buffer))

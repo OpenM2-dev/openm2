@@ -48,8 +48,6 @@ web-sys = { workspace = true, features = [
     "FileSystemDirectoryHandle",
     "FileSystemFileHandle",
     "FileSystemGetDirectoryOptions",
-    "FileSystemHandle",
-    "FileSystemHandleKind",
     "FileSystemRemoveOptions",
     "HtmlButtonElement",
     "HtmlCanvasElement",

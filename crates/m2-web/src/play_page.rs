@@ -4,8 +4,7 @@
 //! WebSocket, first on it.
 //!
 //! - Its files come from the import as the page reads them
-//!   (`late_store`): the import's files are listed first, so the game
-//!   knows at once which there are.
+//!   (`late_store`): the import's index says at once which there are.
 //! - The player's settings and servers are kept in the browser's storage
 //!   for the page (`localStorage`), as the desktop keeps them in files.
 //! - Its sound starts at the player's first click or key, and a sign-in
@@ -24,7 +23,7 @@ use web_sys::{HtmlCanvasElement, Storage, Window};
 
 use crate::late_store::LateStore;
 use crate::page::{js, now, status};
-use crate::stored::{self, Reader};
+use crate::stored;
 
 /// Plays the game in `canvas`, with the game's own server at `server`
 /// when given.
@@ -34,18 +33,16 @@ pub(crate) async fn show(
     server: Option<String>,
 ) -> Result<()> {
     status("Starting the game: looking at this browser's import of your client…");
-    let folder = stored::current().await?;
     let started = now(&window);
-    status("Starting the game: listing your client's files…");
-    let files = stored::list(&folder).await?;
+    let import = stored::current().await?;
     let listed = now(&window);
     log(&format!(
-        "{} files listed in {:.1} s",
-        files.len(),
+        "the import's {} files found in {:.1} s",
+        import.len(),
         (listed - started) / 1000.0
     ));
     status("Starting the game: reading its files…");
-    let store = LateStore::new(Reader::new(folder), files);
+    let store = LateStore::new(import);
     let official = server.map(|address| (server_name(&address), address));
     let player = PlayerFiles {
         settings: Some(Box::new(BrowserFile::SETTINGS)),

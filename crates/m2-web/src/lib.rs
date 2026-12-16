@@ -12,8 +12,9 @@
 //!   (a model's path and box, and the addresses the page fetches files
 //!   from), [`picked`] (a picked folder's files, found in any case),
 //!   [`frames`] (the frames a second the map page shows), [`kept`] (the
-//!   files the game's store keeps) and [`blocks`] (the picked files, read
-//!   a block at a time).
+//!   files the game's store keeps), [`blocks`] (the picked files, read a
+//!   block at a time) and [`bundles`] (the import's files kept in bundles,
+//!   with an index).
 //! - `page`, in the browser only: the canvas and the GPU, files read many
 //!   at once (served, or the import), a frame whenever the browser asks for
 //!   one; `model_page`, a model turning slowly; `map_page`, a map read in
@@ -26,9 +27,9 @@
 //! - `import_page`, `import_worker` and `stored`, in the browser only: the
 //!   client folder and keys file the player picks, imported by `m2_import`
 //!   in a worker (`import.js`), which can read the picked files
-//!   synchronously, a step at a time, each step's files kept in the
+//!   synchronously, a step at a time, its files kept in bundles in the
 //!   browser's own storage under `imported/` by its writer (`write.js`)
-//!   while the import goes on.
+//!   while the import goes on, and their index last.
 //! - `play_page` and `late_store`, in the browser only: the game
 //!   (`m2_client::play`) in the page's canvas, its files read from the
 //!   import in the background as it asks for them, the player's settings
@@ -45,6 +46,7 @@
 )]
 
 pub mod blocks;
+pub mod bundles;
 #[cfg(target_arch = "wasm32")]
 mod caption;
 pub mod frames;

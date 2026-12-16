@@ -22,7 +22,7 @@ use web_sys::{
 };
 
 use crate::page::{js, now, status};
-use crate::stored;
+use crate::stored::{self, Held};
 
 /// What the page says of the import, under what the browser holds.
 const ASK: &str = "Import your own client into this browser: pick its folder and your keys \
@@ -97,19 +97,16 @@ pub(crate) async fn show(window: Window) -> Result<()> {
 /// What the browser holds, in words.
 async fn held() -> Result<String> {
     Ok(match stored::held().await? {
-        None => "This browser holds no import of your client.".to_owned(),
-        Some(None) => "This browser holds an unfinished import: import again.".to_owned(),
-        Some(Some(read)) => {
-            let maps = read.as_ref().map(maps).unwrap_or_default();
-            match m2_import::current(Some(read)) {
-                Ok(()) => format!(
-                    "This browser holds an import of your client. Open a map of it with \
-                     ?map=NAME&imported=1, or a model with ?model=PATH&imported=1. Its maps: {}.",
-                    maps.join(", ")
-                ),
-                Err(why) => format!("This browser's import can't be used ({why}): import again."),
-            }
+        Held::Nothing => "This browser holds no import of your client.".to_owned(),
+        Held::Unfinished => "This browser holds an unfinished import: import again.".to_owned(),
+        Held::Unusable(why) => {
+            format!("This browser's import can't be used ({why}): import again.")
         }
+        Held::Current(_, folder) => format!(
+            "This browser holds an import of your client. Open a map of it with \
+             ?map=NAME&imported=1, or a model with ?model=PATH&imported=1. Its maps: {}.",
+            maps(&folder).join(", ")
+        ),
     })
 }
 

@@ -1,7 +1,7 @@
 //! The game's files as the page reads them from the browser's import: an
 //! asset store (`m2_assets::AssetStore`) whose files come late. A page
 //! can't wait for a file, so the store knows which files there are at once,
-//! from the import's list, and answers a file it has not read yet "not
+//! from the import's index, and answers a file it has not read yet "not
 //! yet" (`AssetError::NotYet`) while it reads it in the background, up to
 //! [`AT_ONCE`] at a time. The game asks again at a later frame, and gets
 //! it then. The store keeps what it read for that (`kept`): up to
@@ -19,7 +19,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::kept::Kept;
-use crate::stored::Reader;
+use crate::stored::Import;
 
 /// Most files read at once.
 const AT_ONCE: usize = 32;
@@ -35,9 +35,7 @@ const FRESH: f64 = 30_000.0;
 pub(crate) struct LateStore(Rc<Shared>);
 
 struct Shared {
-    reader: Reader,
-    /// Every file of the import, by its path.
-    files: HashSet<String>,
+    import: Import,
     state: RefCell<State>,
 }
 
@@ -58,11 +56,10 @@ struct State {
 }
 
 impl LateStore {
-    /// The files of the import that `reader` reads, `files` their paths.
-    pub(crate) fn new(reader: Reader, files: Vec<String>) -> Self {
+    /// The files of `import`.
+    pub(crate) fn new(import: Import) -> Self {
         Self(Rc::new(Shared {
-            reader,
-            files: files.into_iter().collect(),
+            import,
             state: RefCell::new(State {
                 kept: Kept::new(KEPT, FRESH),
                 asked: HashSet::new(),
@@ -111,7 +108,7 @@ impl LateStore {
             };
             let store = self.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let read = store.0.reader.read(&path).await;
+                let read = store.0.import.read(&path).await;
                 store.came(path, read);
             });
         }
@@ -149,7 +146,7 @@ impl LateStore {
 
 impl AssetStore for LateStore {
     fn exists(&self, path: &str) -> bool {
-        self.0.files.contains(path)
+        self.0.import.contains(path)
     }
 
     /// A file read is there; one not read yet is late, and read meanwhile.
@@ -158,7 +155,7 @@ impl AssetStore for LateStore {
             name: path.into(),
             reason,
         })?;
-        if !self.0.files.contains(path) {
+        if !self.0.import.contains(path) {
             return Err(AssetError::NotFound(path.into()));
         }
         {

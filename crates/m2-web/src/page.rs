@@ -16,7 +16,7 @@ use web_sys::{HtmlCanvasElement, Response, UrlSearchParams, Window};
 
 use crate::model::asset_url;
 use crate::query::{self, Request};
-use crate::stored::{self, Reader};
+use crate::stored::{self, Import};
 
 /// Most files fetched at once.
 const AT_ONCE: usize = 32;
@@ -176,7 +176,7 @@ fn pixel_size(window: &Window, canvas: &HtmlCanvasElement) -> (u32, u32) {
 /// (`imported=1`, [`stored`](crate::stored)).
 pub(crate) enum Files {
     Served(Window),
-    Imported(Reader),
+    Imported(Import),
 }
 
 impl Files {
@@ -186,7 +186,7 @@ impl Files {
         if !imported {
             return Ok(Self::Served(window.clone()));
         }
-        Ok(Self::Imported(Reader::new(stored::current().await?)))
+        Ok(Self::Imported(stored::current().await?))
     }
 
     /// A file of the asset folder, by its path there.
@@ -227,10 +227,10 @@ impl Files {
     fn buffer(&self, path: String) -> js_sys::Promise {
         match self {
             Self::Served(window) => fetch_buffer(window.clone(), path),
-            Self::Imported(reader) => {
-                let reader = reader.clone();
+            Self::Imported(import) => {
+                let import = import.clone();
                 wasm_bindgen_futures::future_to_promise(async move {
-                    match reader.buffer(&path).await {
+                    match import.buffer(&path).await {
                         Ok(Some(buffer)) => Ok(buffer),
                         Ok(None) => Ok(JsValue::NULL),
                         Err(error) => Err(JsValue::from_str(&format!("{error:#}"))),
