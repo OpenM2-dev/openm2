@@ -63,7 +63,7 @@ async fn run() -> Result<()> {
             crate::map_page::show(window, canvas, files, request).await
         }
         Some(Request::Server(address)) => crate::server_page::show(address).await,
-        Some(Request::Import) => crate::import_page::show(window).await,
+        Some(Request::Import(helpers)) => crate::import_page::show(window, helpers).await,
         Some(Request::Play(server)) => crate::play_page::show(window, canvas, server).await,
         None => {
             status(

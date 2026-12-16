@@ -1,7 +1,8 @@
 //! What the page's address asks for: `?model=PATH`, `?map=NAME` with where
 //! to look from, in the words and units of `openm2 view map`, read from
 //! the served asset folder or, with `imported=1`, the browser's import of
-//! the player's client; `?server=ADDRESS`; `?import`, which imports it;
+//! the player's client; `?server=ADDRESS`; `?import`, which imports it
+//! (with `helpers=N`, that many helpers convert it);
 //! or `?play`, the game read from that import, with the game's own server
 //! at `?play=ADDRESS`.
 
@@ -20,8 +21,10 @@ pub enum Request {
     /// A server, asked how to sign in and signed in to: its WebSocket's
     /// address, as given (the page checks it, `m2_net::web::WebAddress`).
     Server(String),
-    /// The player's own client imported into the browser's storage.
-    Import,
+    /// The player's own client imported into the browser's storage: by
+    /// this many helpers (`helpers=N`, none below 2), else as many as the
+    /// computer can spare.
+    Import(Option<usize>),
     /// The game, read from that import, from the Servers board: with the
     /// game's own server, its first row, at this WebSocket's address, as
     /// given (the game checks it).
@@ -64,7 +67,18 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
         return Ok(Some(Request::Server(server)));
     }
     if param("import").is_some() {
-        return Ok(Some(Request::Import));
+        let helpers = param("helpers")
+            .map(|text| {
+                text.trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|helpers| *helpers <= MOST_HELPERS)
+                    .ok_or_else(|| {
+                        format!("?helpers=`{text}` is not a number from 0 to {MOST_HELPERS}")
+                    })
+            })
+            .transpose()?;
+        return Ok(Some(Request::Import(helpers)));
     }
     let Some(map) = param("map") else {
         return Ok(None);
@@ -101,6 +115,9 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
         fog: param("fog").is_some_and(|v| v != "0"),
     })))
 }
+
+/// The most helpers `?import&helpers=N` asks for.
+pub const MOST_HELPERS: usize = 64;
 
 /// True if a model or map is read from the browser's import (`imported=1`)
 /// rather than the served asset folder.

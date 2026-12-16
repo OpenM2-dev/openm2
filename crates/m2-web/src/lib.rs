@@ -24,12 +24,13 @@
 //!   spots and the game's music from the first click or key (`sound`);
 //!   `server_page`, the session the login screen runs for a server's ways
 //!   in, on the page's driver (`m2_net::web`).
-//! - `import_page`, `import_worker` and `stored`, in the browser only: the
-//!   client folder and keys file the player picks, imported by `m2_import`
-//!   in a worker (`import.js`), which can read the picked files
-//!   synchronously, a step at a time, its files kept in bundles in the
-//!   browser's own storage under `imported/` by its writer (`write.js`)
-//!   while the import goes on, and their index last.
+//! - `import_page`, `import_worker`, `client`, `helpers` and `stored`, in
+//!   the browser only: the client folder and keys file the player picks,
+//!   imported by `m2_import` in a worker (`import.js`), which can read the
+//!   picked files synchronously, a step at a time, its heavy work done by
+//!   helpers, workers of its own (`help.js`), its files kept in bundles in
+//!   the browser's own storage under `imported/` by its writer
+//!   (`write.js`) while the import goes on, and their index last.
 //! - `play_page` and `late_store`, in the browser only: the game
 //!   (`m2_client::play`) in the page's canvas, its files read from the
 //!   import in the background as it asks for them, the player's settings
@@ -49,7 +50,11 @@ pub mod blocks;
 pub mod bundles;
 #[cfg(target_arch = "wasm32")]
 mod caption;
+#[cfg(target_arch = "wasm32")]
+mod client;
 pub mod frames;
+#[cfg(target_arch = "wasm32")]
+mod helpers;
 #[cfg(target_arch = "wasm32")]
 mod import_page;
 #[cfg(target_arch = "wasm32")]

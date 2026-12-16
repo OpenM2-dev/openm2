@@ -18,11 +18,13 @@
 //! [`AssetSink`]. Never commit what it writes (`docs/source-policy.md`).
 //!
 //! It reads the client through [`ClientFiles`] (the disk, or a page's
-//! files) and runs a step at a time ([`Run::step`]): the actors, what
-//! `play` needs, each map, each batch of files, then the files that name
-//! them and `assets.toml`, last. A caller that writes elsewhere between
-//! steps (a web page's storage) can. Within a step it reads and converts
-//! on [`Options::threads`] threads, and writes the same files however
+//! files) and runs a step at a time ([`Run::step`], or [`Run::next`]): the
+//! actors, what `play` needs, each map, each batch of files, then the files
+//! that name them and `assets.toml`, last. A caller that writes elsewhere
+//! between steps (a web page's storage) can. Within a step, its heavy work
+//! (the models, the textures, the maps' areas) goes out as jobs
+//! ([`work`]) to its helpers: [`Options::threads`] threads of this process,
+//! or a page's workers ([`start_with`]); it writes the same files however
 //! many. `assets.toml` carries the import's number ([`IMPORT`]): [`current`]
 //! says whether a folder holds this import's output, so a launcher, or a
 //! page, knows when to import a player's client again.
@@ -57,7 +59,7 @@ use m2_assets::folder::{
 };
 use m2_assets::items::{LocaleSetting, read_locale_in};
 use m2_assets::map::{
-    Area, PropertyIndex, environment_path, has_area, map_folders, read_area, read_atlas,
+    PropertyIndex, environment_path, has_area, map_folders, read_area, read_atlas,
     read_atlas_picture, read_attributes, read_minimap, read_model_attributes, read_parsed,
     read_points, read_setting, read_texture_set, texture_set_path,
 };
@@ -74,7 +76,6 @@ use m2_formats::gltf::{Glb, Gltf, MeshEffectGlb, write_glb, write_mesh_effect};
 use m2_formats::gr2::Gr2;
 use m2_formats::gr2::model::{Curve, Gr2File};
 use m2_formats::jpeg::Jpeg;
-use m2_formats::map::setting::MapSetting;
 use m2_formats::mde::MeshEffect;
 use m2_formats::model::{Alpha, Animation, Keys, Model};
 use m2_formats::script::effect::Element;
@@ -88,8 +89,12 @@ use m2_render::{Season, TreeBook};
 use m2_scene::rasters::{grey_png, heights_png, read_attributes as read_attributes_png};
 
 use crate::play::{PendingPlay, PlayTally};
+use crate::work::{
+    AreaContent, AreaRead, Done, FoundTexture, Helpers, Job, ModelDone, Placed, Threads,
+};
 
 mod play;
+pub mod work;
 
 /// The import's number, written into `assets.toml` (`import`). Raise it
 /// whenever the import writes something else from the same client (a file
@@ -241,8 +246,11 @@ struct Import<'a> {
     client: &'a Path,
     /// Where the folder is written.
     out: &'a dyn AssetSink,
-    /// The threads to read, convert and write on.
+    /// The threads to write the files that name the rest on, at the end.
     threads: usize,
+    /// Where the heavy work runs: the models, the textures, the maps'
+    /// areas.
+    helpers: Box<dyn Helpers + 'a>,
     /// Asset path → the client file it comes from, for everything planned.
     claimed: BTreeMap<String, Vec<u8>>,
     /// Client file → its asset path.
@@ -577,13 +585,16 @@ impl<'a> Import<'a> {
     /// mesh's texture converted first (one the client lacks or that didn't
     /// convert leaves it untextured, white, as the client draws it); read
     /// back and compared.
-    fn mesh_effect(&mut self, mde: &[u8]) {
+    async fn mesh_effect(&mut self, mde: &[u8]) -> Result<()> {
         let Some(path) = self.targets.get(mde).cloned() else {
-            return;
+            return Ok(());
         };
         let effect = match read_parsed(self.vfs, mde, MeshEffect::parse) {
             Ok(effect) => effect,
-            Err(error) => return self.fail(mde, error),
+            Err(error) => {
+                self.fail(mde, error);
+                return Ok(());
+            }
         };
         let mut textures = Vec::with_capacity(effect.meshes.len());
         for mesh in &effect.meshes {
@@ -601,7 +612,7 @@ impl<'a> Import<'a> {
                 continue;
             };
             if !self.alpha.contains_key(&source) {
-                self.textures(vec![(source.clone(), png.clone())]);
+                self.textures(vec![(source.clone(), png.clone())]).await?;
             }
             textures.push(
                 self.written
@@ -609,10 +620,23 @@ impl<'a> Import<'a> {
                     .then(|| RawStr::from_bytes(relative(&path, &png).as_bytes())),
             );
         }
+        self.write_mesh_effect(mde, &path, &effect, &textures);
+        Ok(())
+    }
+
+    /// A mesh effect read and its textures placed, as a GLB file at `path`:
+    /// read back and compared, then written.
+    fn write_mesh_effect(
+        &mut self,
+        mde: &[u8],
+        path: &str,
+        effect: &MeshEffect,
+        textures: &[Option<RawStr>],
+    ) {
         let bytes = match write_mesh_effect(&MeshEffectGlb {
             generator: IMPORT_TEXT,
-            effect: &effect,
-            textures: &textures,
+            effect,
+            textures,
         }) {
             Ok(bytes) => bytes,
             Err(error) => return self.fail(mde, error),
@@ -627,11 +651,11 @@ impl<'a> Import<'a> {
                 .collect()
         };
         match Gltf::parse(&bytes).and_then(|gltf| gltf.mesh_effect()) {
-            Ok(read) if corners(&read.effect) == corners(&effect) => {}
+            Ok(read) if corners(&read.effect) == corners(effect) => {}
             Ok(_) => return self.fail(mde, "it reads back with other meshes or frames"),
             Err(error) => return self.fail(mde, format!("it doesn't read back: {error}")),
         }
-        match self.write(&path, &bytes) {
+        match self.write(path, &bytes) {
             Ok(()) => self.tally.mesh_effects += 1,
             Err(error) => self.fail(mde, format!("{error:#}")),
         }
@@ -647,7 +671,7 @@ impl<'a> Import<'a> {
         // Each kind on the threads, once the kind before it is written:
         // motions name effects, actors motions.
         let effects = std::mem::take(&mut self.effects);
-        let this = &*self;
+        let this = self.finishing();
         let done = parallel(self.threads, effects, |(path, script, mut file)| {
             for element in &mut file.elements {
                 if let ElementFile::Particles(p) = element {
@@ -674,7 +698,7 @@ impl<'a> Import<'a> {
         self.tally.effects += self.count(done).len();
 
         let flights = std::mem::take(&mut self.flights);
-        let this = &*self;
+        let this = self.finishing();
         let done = parallel(self.threads, flights, |(path, script, mut file)| {
             let before = file.attached.len();
             file.attached
@@ -698,7 +722,7 @@ impl<'a> Import<'a> {
         self.tally.flights += self.count(done).len();
 
         let motions = std::mem::take(&mut self.motions);
-        let this = &*self;
+        let this = self.finishing();
         let done = parallel(self.threads, motions, |(path, script, mut file)| {
             if !this.there(&path, &file.animation) {
                 return Finished {
@@ -727,7 +751,7 @@ impl<'a> Import<'a> {
         self.tally.motions += self.count(done).len();
 
         let actors = std::mem::take(&mut self.actors);
-        let this = &*self;
+        let this = self.finishing();
         let done = parallel(self.threads, actors, |(path, script, mut actor)| {
             let keep = |part: &mut PartFile| {
                 part.skins.retain(|skin| this.there(&path, &skin.target));
@@ -775,16 +799,12 @@ impl<'a> Import<'a> {
         actors
     }
 
-    /// A TOML file of the import, marked, at `path`, on any thread: its
-    /// size, or why it wasn't written.
-    fn write_toml<T: serde::Serialize>(&self, path: &str, value: &T) -> Result<u64, String> {
-        to_toml(value, true)
-            .map_err(anyhow::Error::msg)
-            .and_then(|text| {
-                self.out.write(path, text.as_bytes())?;
-                Ok(text.len() as u64)
-            })
-            .map_err(|error| format!("{error:#}"))
+    /// What the files written at the end read of the import, on any thread.
+    fn finishing(&self) -> Finishing<'_> {
+        Finishing {
+            written: &self.written,
+            out: self.out,
+        }
     }
 
     /// Files finished on the threads, counted in order: the effects left
@@ -819,14 +839,18 @@ impl<'a> Import<'a> {
     /// A map of the client: its map file and its areas' files, kept for the
     /// end; their rasters and its atlas picture written now; what they name
     /// queued.
-    fn map(&mut self, folder: &[u8], context: &MapContext<'_>) {
+    async fn map(&mut self, folder: &[u8], context: &MapContext<'_>) -> Result<()> {
         let Some(base) = converted(folder, None) else {
-            return self.fail(folder, "not a safe path");
+            self.fail(folder, "not a safe path");
+            return Ok(());
         };
         let path = format!("{base}/{MAP_FILE}");
         let setting = match read_setting(self.vfs, folder) {
             Ok(setting) => setting,
-            Err(error) => return self.fail(folder, error),
+            Err(error) => {
+                self.fail(folder, error);
+                return Ok(());
+            }
         };
         let set = match texture_set_path(self.vfs, &setting) {
             Some(_) => match read_texture_set(self.vfs, &setting) {
@@ -887,13 +911,23 @@ impl<'a> Import<'a> {
         }
         let [w, h] = setting.size;
         let cells: Vec<(u32, u32)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).collect();
-        let (vfs, out) = (self.vfs, self.out);
-        let read = parallel(self.threads, cells, |(x, y)| {
-            read_area_rasters(vfs, out, folder, &path, &setting, x, y)
-        });
+        let jobs = cells
+            .into_iter()
+            .map(|(x, y)| Job::Area {
+                folder: folder.to_vec(),
+                map: path.clone(),
+                x,
+                y,
+                height_scale: setting.height_scale,
+            })
+            .collect();
         let mut areas = Vec::new();
-        for read in read.into_iter().flatten() {
-            areas.extend(self.area(folder, read, context));
+        for done in self.help(jobs).await? {
+            match done {
+                Done::Area(Some(read)) => areas.extend(self.area(folder, read, context)),
+                Done::Area(None) => {}
+                _ => bail!("the helpers answered an area with something else"),
+            }
         }
         self.maps.push(PendingMap {
             folder: folder.to_vec(),
@@ -902,6 +936,7 @@ impl<'a> Import<'a> {
             size: setting.size,
             areas,
         });
+        Ok(())
     }
 
     /// An area of a map read and its rasters written: its file kept for
@@ -939,7 +974,7 @@ impl<'a> Import<'a> {
             import: self,
             from: path.clone(),
         };
-        for object in &area.objects.objects {
+        for object in &area.objects {
             let Some((_, property)) = context.properties.get(object.property) else {
                 refs.import.tally.objects_unknown += 1;
                 continue;
@@ -960,7 +995,7 @@ impl<'a> Import<'a> {
             }
             file.objects.push(placed);
         }
-        for spot in &area.ambience.spots {
+        for spot in &area.spots {
             let ambience = context
                 .properties
                 .get(spot.property)
@@ -1064,32 +1099,51 @@ impl<'a> Import<'a> {
         written
     }
 
-    /// GR2 files, as GLB files: read on the threads, then their textures
-    /// given their places in the files' order (as on one thread) and
-    /// converted, then each file's models and animations written, read
-    /// back and compared with the curves, on the threads.
-    fn models(&mut self, chunk: &[Vec<u8>]) {
-        let vfs = self.vfs;
-        let read = parallel(self.threads, chunk.to_vec(), |gr2| {
-            let read = read_model(vfs, &gr2);
-            (gr2, read)
-        });
+    /// The jobs done by the helpers: what each did, in their order.
+    async fn help(&self, jobs: Vec<Job>) -> Result<Vec<Done>> {
+        let count = jobs.len();
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let done = self.helpers.run(jobs).await?;
+        if done.len() != count {
+            bail!("the helpers answered {} of {count} jobs", done.len());
+        }
+        Ok(done)
+    }
+
+    /// GR2 files, as GLB files: read by the helpers, then their textures
+    /// given their places in the files' order and converted, then each
+    /// file's models and animations written by the helper that read it,
+    /// read back and compared with the curves.
+    async fn models(&mut self, chunk: &[Vec<u8>]) -> Result<()> {
+        // Only the files planned are read, so each one read is written and
+        // its helper keeps nothing after.
+        let chunk: Vec<(Vec<u8>, String)> = chunk
+            .iter()
+            .filter_map(|gr2| Some((gr2.clone(), self.targets.get(gr2)?.clone())))
+            .collect();
+        let jobs = chunk
+            .iter()
+            .map(|(gr2, _)| Job::ReadModel { gr2: gr2.clone() })
+            .collect();
+        let read = self.help(jobs).await?;
         let mut converting = BTreeSet::new();
         let mut textures = Vec::new();
         let mut planned = Vec::new();
-        for (gr2, read) in read {
-            let Some(path) = self.targets.get(&gr2).cloned() else {
-                continue;
+        for ((gr2, path), done) in chunk.into_iter().zip(read) {
+            let Done::ReadModel(read) = done else {
+                bail!("the helpers answered a model's reading with something else");
             };
-            let read = match read {
-                Ok(read) => read,
+            let found = match read {
+                Ok(found) => found,
                 Err(error) => {
                     self.fail(&gr2, error);
                     continue;
                 }
             };
             let mut places = Vec::new();
-            for model in &read.textures {
+            for model in &found {
                 let mut model_places = Vec::new();
                 for (artist, found) in model {
                     let source = match found {
@@ -1117,14 +1171,37 @@ impl<'a> Import<'a> {
                 }
                 places.push(model_places);
             }
-            planned.push((gr2, path, read, places));
+            planned.push((gr2, path, places));
         }
-        self.textures(textures);
-        let this = &*self;
-        let done = parallel(self.threads, planned, |(gr2, path, read, places)| {
-            this.write_model(gr2, path, read, &places)
-        });
-        for done in done {
+        self.textures(textures).await?;
+        let jobs = planned
+            .into_iter()
+            .map(|(gr2, path, places)| {
+                let places = places
+                    .iter()
+                    .map(|model| {
+                        model
+                            .iter()
+                            .map(|place| {
+                                place.as_ref().map(|(source, png)| Placed {
+                                    alpha: self.alpha.get(source).copied().unwrap_or(Alpha::Opaque),
+                                    file: if self.written.contains(png) {
+                                        relative(&path, png)
+                                    } else {
+                                        String::new()
+                                    },
+                                })
+                            })
+                            .collect()
+                    })
+                    .collect();
+                Job::WriteModel { gr2, path, places }
+            })
+            .collect();
+        for done in self.help(jobs).await? {
+            let Done::WriteModel(done) = done else {
+                bail!("the helpers answered a model's writing with something else");
+            };
             for failure in &done.failures {
                 self.fail(&done.gr2, failure);
             }
@@ -1139,185 +1216,48 @@ impl<'a> Import<'a> {
                 self.tally.animations += animations;
             }
         }
-    }
-
-    /// A GR2 file read and its textures placed (`places`: each model's,
-    /// none for a texture without a safe path), as a GLB file at `path`,
-    /// on any thread: read back and compared with the curves, then
-    /// written. A texture that wasn't written leaves its meshes
-    /// untextured, white, as the client draws a texture it can't find or
-    /// read.
-    fn write_model(
-        &self,
-        gr2: Vec<u8>,
-        path: String,
-        read: ReadModel,
-        places: &[Vec<TexturePlace>],
-    ) -> ModelDone {
-        let ReadModel {
-            file,
-            mut models,
-            animations,
-            floors,
-            ..
-        } = read;
-        let mut done = ModelDone {
-            gr2,
-            path,
-            failures: Vec::new(),
-            written: None,
-            compared: 0,
-            worst: (0.0, String::new()),
-        };
-        for (model, places) in models.iter_mut().zip(places) {
-            for (texture, place) in model.textures.iter_mut().zip(places) {
-                let Some((source, png)) = place else {
-                    texture.file = RawStr::default();
-                    continue;
-                };
-                texture.alpha = self.alpha.get(source).copied().unwrap_or(Alpha::Opaque);
-                texture.file = if self.written.contains(png) {
-                    RawStr::from_bytes(relative(&done.path, png).as_bytes())
-                } else {
-                    RawStr::default()
-                };
-            }
-            let missing: Vec<bool> = model.textures.iter().map(|t| t.file.is_empty()).collect();
-            for group in model.meshes.iter_mut().flat_map(|m| &mut m.groups) {
-                if group
-                    .texture
-                    .is_some_and(|t| missing.get(t).copied().unwrap_or(true))
-                {
-                    group.texture = None;
-                }
-            }
-        }
-        let floors = floors.unwrap_or_else(|error| {
-            done.failures
-                .push(format!("its attributes (floors): {error}"));
-            Vec::new()
-        });
-        let bytes = match write_glb(&Glb {
-            generator: IMPORT_TEXT,
-            models: &models,
-            animations: &animations,
-            images: &[],
-            floors: &floors,
-        }) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                done.failures.push(error.to_string());
-                return done;
-            }
-        };
-        // Read back, as a player's client will.
-        let read = Gltf::parse(&bytes).and_then(|gltf| {
-            let read_models = (0..gltf.model_count())
-                .map(|i| gltf.model(i))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok((read_models.len(), gltf.animations()?, gltf.floors()?.len()))
-        });
-        let (read_models, read_animations, read_floors) = match read {
-            Ok(read) => read,
-            Err(error) => {
-                done.failures.push(format!("it doesn't read back: {error}"));
-                return done;
-            }
-        };
-        // Floors alone make a scene of their own.
-        let read_models = if models.is_empty() && !floors.is_empty() {
-            read_models.saturating_sub(1)
-        } else {
-            read_models
-        };
-        if read_floors != floors.len() {
-            done.failures
-                .push("its floors read back with other triangles".to_owned());
-            return done;
-        }
-        let same_tracks = file.animations.iter().zip(&read_animations).all(|(a, b)| {
-            a.track_groups.len() == b.track_groups.len()
-                && a.track_groups.iter().zip(&b.track_groups).all(|(g, h)| {
-                    g.name.to_text() == h.name.to_text()
-                        && g.tracks.len() == h.tracks.len()
-                        && g.tracks
-                            .iter()
-                            .zip(&h.tracks)
-                            .all(|(t, u)| t.name.to_text() == u.name.to_text())
-                })
-        });
-        if read_models != models.len()
-            || read_animations.len() != file.animations.len()
-            || !same_tracks
-        {
-            done.failures
-                .push("it reads back with other models, animations or tracks".to_owned());
-            return done;
-        }
-        for (curves, keys) in file.animations.iter().zip(&read_animations) {
-            let tracks = curves.track_groups.iter().flat_map(|g| &g.tracks);
-            let read = keys.track_groups.iter().flat_map(|g| &g.tracks);
-            for (track, keys) in tracks.zip(read) {
-                for (curve, keys) in [
-                    (&track.position, &keys.position),
-                    (&track.orientation, &keys.orientation),
-                    (&track.scale_shear, &keys.scale_shear),
-                ] {
-                    let (difference, compared) = curve_difference(curve, keys);
-                    done.compared += compared;
-                    if difference > done.worst.0 {
-                        done.worst = (
-                            difference,
-                            format!("{} {}", done.gr2.escape_ascii(), track.name),
-                        );
-                    }
-                }
-            }
-        }
-        match self.out.write(&done.path, &bytes) {
-            Ok(()) => done.written = Some((bytes.len() as u64, models.len(), animations.len())),
-            Err(error) => done.failures.push(error.to_string()),
-        }
-        done
+        Ok(())
     }
 
     /// Client textures as PNG at their places in the folder (`jobs`: the
-    /// client file and the place), converted and written on the threads;
+    /// client file and the place), converted and written by the helpers;
     /// each one's alpha kept, as its format has it.
-    fn textures(&mut self, jobs: Vec<(Vec<u8>, String)>) {
-        let (vfs, out) = (self.vfs, self.out);
-        let done = parallel(self.threads, jobs, |(source, png)| {
-            let converted = convert_texture(vfs, &source);
-            let alpha = converted
-                .as_ref()
-                .map_or(Alpha::Opaque, |(_, alpha)| *alpha);
-            let written = converted.and_then(|(bytes, _)| {
-                out.write(&png, &bytes)?;
-                Ok(bytes.len() as u64)
-            });
-            (source, png, alpha, written)
-        });
-        for (source, png, alpha, written) in done {
+    async fn textures(&mut self, jobs: Vec<(Vec<u8>, String)>) -> Result<()> {
+        let done = self
+            .help(
+                jobs.iter()
+                    .map(|(source, png)| Job::Texture {
+                        source: source.clone(),
+                        png: png.clone(),
+                    })
+                    .collect(),
+            )
+            .await?;
+        for ((source, png), done) in jobs.into_iter().zip(done) {
+            let Done::Texture { alpha, written } = done else {
+                bail!("the helpers answered a texture with something else");
+            };
             match written {
                 Ok(size) => {
                     self.wrote(png, size);
                     self.tally.textures += 1;
                 }
-                Err(error) => self.fail(&source, format!("{error:#}")),
+                Err(why) => self.fail(&source, why),
             }
             self.alpha.insert(source, alpha);
         }
+        Ok(())
     }
 
     /// The textures effects, maps and `play` name that aren't converted
     /// yet (a model's and a mesh effect's are converted with it).
-    fn queued_textures(&mut self, chunk: &[Vec<u8>]) {
+    async fn queued_textures(&mut self, chunk: &[Vec<u8>]) -> Result<()> {
         let jobs = chunk
             .iter()
             .filter(|path| !self.alpha.contains_key(*path))
             .filter_map(|path| Some((path.clone(), self.targets.get(path)?.clone())))
             .collect();
-        self.textures(jobs);
+        self.textures(jobs).await
     }
 
     /// Sounds, copied as they are, on the threads.
@@ -1349,13 +1289,6 @@ impl<'a> Import<'a> {
     }
 }
 
-/// A texture's name as a model gives it, and the client file found for it.
-type FoundTexture = (Vec<u8>, Option<Vec<u8>>);
-
-/// A texture's client file and its place in the folder; none without a
-/// safe path.
-type TexturePlace = Option<(Vec<u8>, String)>;
-
 /// A GR2 file read into the model layer, on any thread.
 struct ReadModel {
     file: Gr2File,
@@ -1365,6 +1298,33 @@ struct ReadModel {
     animations: Vec<Animation>,
     /// A building's floors, from the attributes beside its model.
     floors: Result<Vec<[[f32; 3]; 3]>, String>,
+}
+
+/// What the files written at the end read of the import ([`Import::finishing`]).
+#[derive(Clone, Copy)]
+struct Finishing<'i> {
+    /// Every path written.
+    written: &'i BTreeSet<String>,
+    out: &'i dyn AssetSink,
+}
+
+impl Finishing<'_> {
+    /// True if the reference of the file at `from` names a file written.
+    fn there(&self, from: &str, reference: &str) -> bool {
+        resolve(from, reference).is_ok_and(|path| self.written.contains(&path))
+    }
+
+    /// A TOML file of the import, marked, at `path`: its size, or why it
+    /// wasn't written.
+    fn write_toml<T: serde::Serialize>(&self, path: &str, value: &T) -> Result<u64, String> {
+        to_toml(value, true)
+            .map_err(anyhow::Error::msg)
+            .and_then(|text| {
+                self.out.write(path, text.as_bytes())?;
+                Ok(text.len() as u64)
+            })
+            .map_err(|error| format!("{error:#}"))
+    }
 }
 
 /// An effect, motion or actor file finished on another thread, for the
@@ -1379,16 +1339,141 @@ struct Finished {
     written: Result<u64, String>,
 }
 
-/// A GR2 file converted on another thread, for the tally.
-struct ModelDone {
+/// A GR2 file read and its textures placed (`places`, as
+/// [`Job::WriteModel`] has them), as a GLB file at `path`, on any thread:
+/// read back and compared with the curves, then written into `out`. A
+/// texture that wasn't written leaves its meshes untextured, white, as the
+/// client draws a texture it can't find or read.
+fn write_model(
+    out: &dyn AssetSink,
     gr2: Vec<u8>,
     path: String,
-    failures: Vec<String>,
-    /// Written: its bytes, models and animations.
-    written: Option<(u64, usize, usize)>,
-    /// Curve values compared, and the largest difference with where.
-    compared: u64,
-    worst: (f32, String),
+    read: ReadModel,
+    places: &[Vec<Option<Placed>>],
+) -> ModelDone {
+    let ReadModel {
+        file,
+        mut models,
+        animations,
+        floors,
+        ..
+    } = read;
+    let mut done = ModelDone {
+        gr2,
+        path,
+        failures: Vec::new(),
+        written: None,
+        compared: 0,
+        worst: (0.0, String::new()),
+    };
+    for (model, places) in models.iter_mut().zip(places) {
+        for (texture, place) in model.textures.iter_mut().zip(places) {
+            let Some(placed) = place else {
+                texture.file = RawStr::default();
+                continue;
+            };
+            texture.alpha = placed.alpha;
+            texture.file = if placed.file.is_empty() {
+                RawStr::default()
+            } else {
+                RawStr::from_bytes(placed.file.as_bytes())
+            };
+        }
+        let missing: Vec<bool> = model.textures.iter().map(|t| t.file.is_empty()).collect();
+        for group in model.meshes.iter_mut().flat_map(|m| &mut m.groups) {
+            if group
+                .texture
+                .is_some_and(|t| missing.get(t).copied().unwrap_or(true))
+            {
+                group.texture = None;
+            }
+        }
+    }
+    let floors = floors.unwrap_or_else(|error| {
+        done.failures
+            .push(format!("its attributes (floors): {error}"));
+        Vec::new()
+    });
+    let bytes = match write_glb(&Glb {
+        generator: IMPORT_TEXT,
+        models: &models,
+        animations: &animations,
+        images: &[],
+        floors: &floors,
+    }) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            done.failures.push(error.to_string());
+            return done;
+        }
+    };
+    // Read back, as a player's client will.
+    let read = Gltf::parse(&bytes).and_then(|gltf| {
+        let read_models = (0..gltf.model_count())
+            .map(|i| gltf.model(i))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((read_models.len(), gltf.animations()?, gltf.floors()?.len()))
+    });
+    let (read_models, read_animations, read_floors) = match read {
+        Ok(read) => read,
+        Err(error) => {
+            done.failures.push(format!("it doesn't read back: {error}"));
+            return done;
+        }
+    };
+    // Floors alone make a scene of their own.
+    let read_models = if models.is_empty() && !floors.is_empty() {
+        read_models.saturating_sub(1)
+    } else {
+        read_models
+    };
+    if read_floors != floors.len() {
+        done.failures
+            .push("its floors read back with other triangles".to_owned());
+        return done;
+    }
+    let same_tracks = file.animations.iter().zip(&read_animations).all(|(a, b)| {
+        a.track_groups.len() == b.track_groups.len()
+            && a.track_groups.iter().zip(&b.track_groups).all(|(g, h)| {
+                g.name.to_text() == h.name.to_text()
+                    && g.tracks.len() == h.tracks.len()
+                    && g.tracks
+                        .iter()
+                        .zip(&h.tracks)
+                        .all(|(t, u)| t.name.to_text() == u.name.to_text())
+            })
+    });
+    if read_models != models.len() || read_animations.len() != file.animations.len() || !same_tracks
+    {
+        done.failures
+            .push("it reads back with other models, animations or tracks".to_owned());
+        return done;
+    }
+    for (curves, keys) in file.animations.iter().zip(&read_animations) {
+        let tracks = curves.track_groups.iter().flat_map(|g| &g.tracks);
+        let read = keys.track_groups.iter().flat_map(|g| &g.tracks);
+        for (track, keys) in tracks.zip(read) {
+            for (curve, keys) in [
+                (&track.position, &keys.position),
+                (&track.orientation, &keys.orientation),
+                (&track.scale_shear, &keys.scale_shear),
+            ] {
+                let (difference, compared) = curve_difference(curve, keys);
+                done.compared += compared;
+                if difference > done.worst.0 {
+                    done.worst = (
+                        difference,
+                        format!("{} {}", done.gr2.escape_ascii(), track.name),
+                    );
+                }
+            }
+        }
+    }
+    match out.write(&done.path, &bytes) {
+        Ok(()) => done.written = Some((bytes.len() as u64, models.len(), animations.len())),
+        Err(error) => done.failures.push(error.to_string()),
+    }
+    done
 }
 
 /// Reads a GR2 file of the client into the model layer, its textures
@@ -1465,22 +1550,6 @@ fn convert_texture(vfs: &Vfs, source: &[u8]) -> Result<(Vec<u8>, Alpha)> {
     Ok((png, alpha))
 }
 
-/// An area of a map read and its rasters written, on any thread.
-struct AreaRead {
-    x: u32,
-    y: u32,
-    /// Its folder in the asset folder.
-    place: String,
-    /// The area; none when it didn't read or its heights or tiles weren't
-    /// written, and it is left out.
-    area: Option<Area>,
-    /// Each water layer's height, metres.
-    water: Vec<f64>,
-    /// The rasters written, and their sizes.
-    written: Vec<(String, u64)>,
-    failures: Vec<String>,
-}
-
 /// Area (`x`, `y`) of the client's map in `folder`, whose map file is at
 /// `map`: read, and its rasters written. `None` when the map has no such
 /// area.
@@ -1489,7 +1558,7 @@ fn read_area_rasters(
     out: &dyn AssetSink,
     folder: &[u8],
     map: &str,
-    setting: &MapSetting,
+    height_scale: f32,
     x: u32,
     y: u32,
 ) -> Option<AreaRead> {
@@ -1525,7 +1594,7 @@ fn read_area_rasters(
     }
     if let Some(water) = &area.water {
         rasters.push((WATER, grey_png(&water.layers)));
-        read.water = AreaFile::water_metres(&water.heights, setting.height_scale);
+        read.water = AreaFile::water_metres(&water.heights, height_scale);
     }
     match read_attributes(vfs, folder, x, y) {
         Ok(Some(attributes)) => {
@@ -1575,7 +1644,10 @@ fn read_area_rasters(
             }
         }
     }
-    read.area = Some(area);
+    read.area = Some(AreaContent {
+        objects: area.objects.objects,
+        spots: area.ambience.spots,
+    });
     Some(read)
 }
 
@@ -1786,6 +1858,24 @@ enum Phase {
 /// reads the monster list and the locale setting. Nothing is written
 /// until the first step.
 pub fn start<'a>(client: Client<'a>, out: &'a dyn AssetSink, options: Options) -> Result<Run<'a>> {
+    let threads = options.threads;
+    start_with(
+        client,
+        out,
+        options,
+        Box::new(Threads::new(client.vfs, out, threads)),
+    )
+}
+
+/// [`start`], with the heavy work done by `helpers` (a page's workers) in
+/// place of [`Options::threads`] threads; their jobs write into `out`, as
+/// the import does. Step it with [`Run::next`] if they answer later.
+pub fn start_with<'a>(
+    client: Client<'a>,
+    out: &'a dyn AssetSink,
+    options: Options,
+    helpers: Box<dyn Helpers + 'a>,
+) -> Result<Run<'a>> {
     let vfs = client.vfs;
     let mut import = Import {
         vfs,
@@ -1793,6 +1883,7 @@ pub fn start<'a>(client: Client<'a>, out: &'a dyn AssetSink, options: Options) -
         client: client.folder,
         out,
         threads: options.threads.max(1),
+        helpers,
         claimed: BTreeMap::new(),
         targets: BTreeMap::new(),
         queue: BTreeSet::new(),
@@ -1897,8 +1988,24 @@ impl Run<'_> {
     /// Does the next piece of the import and writes its files: the actors,
     /// what `play` needs, a map, a batch of up to 256 files, or
     /// the end, which writes the files naming the rest and `assets.toml`,
-    /// last, and gives what was imported.
+    /// last, and gives what was imported. For helpers that answer at once,
+    /// as [`start`]'s threads do; else [`Run::next`].
     pub fn step(&mut self) -> Result<Step> {
+        let mut next = std::pin::pin!(self.next());
+        match next
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        {
+            std::task::Poll::Ready(step) => step,
+            std::task::Poll::Pending => {
+                bail!("the import's helpers answer later: step it with `Run::next`")
+            }
+        }
+    }
+
+    /// [`Run::step`], waiting for helpers that answer later (a page's
+    /// workers, [`start_with`]).
+    pub async fn next(&mut self) -> Result<Step> {
         match self.phase {
             Phase::Actors => {
                 self.actors();
@@ -1915,12 +2022,12 @@ impl Run<'_> {
                 self.phase = Phase::Maps;
             }
             Phase::Maps => {
-                if !self.map()? {
+                if !self.map().await? {
                     self.phase = Phase::Files;
                 }
             }
             Phase::Files => {
-                if !self.files() {
+                if !self.files().await? {
                     self.phase = Phase::Finish;
                 }
             }
@@ -2005,7 +2112,7 @@ impl Run<'_> {
 
     /// The next map, the first reading what every map reads; false when
     /// none is left.
-    fn map(&mut self) -> Result<bool> {
+    async fn map(&mut self) -> Result<bool> {
         let Some(map) = self.maps.get(self.maps_done) else {
             return Ok(false);
         };
@@ -2025,7 +2132,8 @@ impl Run<'_> {
             locale: self.locale.as_ref().map(|locale| locale.name.as_str()),
         };
         self.import
-            .map(map.strip_suffix(b"/").unwrap_or(map), &context);
+            .map(map.strip_suffix(b"/").unwrap_or(map), &context)
+            .await?;
         self.said.push(format!("… map {} read", map.escape_ascii()));
         self.maps_done += 1;
         Ok(true)
@@ -2036,7 +2144,7 @@ impl Run<'_> {
     /// mesh effects, textures and sounds. A kind names only kinds after
     /// it, so each is converted whole before the next. False when none is
     /// left.
-    fn files(&mut self) -> bool {
+    async fn files(&mut self) -> Result<bool> {
         let import = &mut self.import;
         loop {
             if let Some((kind, files)) = &mut self.batch
@@ -2047,9 +2155,13 @@ impl Run<'_> {
                     MOTION => chunk.iter().for_each(|path| import.motion(path)),
                     FLY => chunk.iter().for_each(|path| import.fly(path)),
                     EFFECT => chunk.iter().for_each(|path| import.effect(path)),
-                    MODEL => import.models(&chunk),
-                    MESH => chunk.iter().for_each(|path| import.mesh_effect(path)),
-                    TEXTURE => import.queued_textures(&chunk),
+                    MODEL => import.models(&chunk).await?,
+                    MESH => {
+                        for path in &chunk {
+                            import.mesh_effect(path).await?;
+                        }
+                    }
+                    TEXTURE => import.queued_textures(&chunk).await?,
                     _ => import.sounds(&chunk),
                 }
                 let before = self.shown;
@@ -2057,11 +2169,11 @@ impl Run<'_> {
                 if self.shown / 500 > before / 500 {
                     self.said.push(format!("… {} files converted", self.shown));
                 }
-                return true;
+                return Ok(true);
             }
             let Some(kind) = import.queue.first().map(|(kind, _)| *kind) else {
                 self.batch = None;
-                return false;
+                return Ok(false);
             };
             let after = import.queue.split_off(&(kind + 1, Vec::new()));
             let mut there = Vec::new();

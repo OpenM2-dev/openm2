@@ -6,12 +6,16 @@
 //!
 //! The import writes nowhere but `--out`, on one thread for each of the
 //! machine's processors (`--threads`), the same files however many. Never
-//! commit what it writes (`docs/source-policy.md`).
+//! commit what it writes (`docs/source-policy.md`). A hidden `--relayed`
+//! hands its heavy work to helpers as a page's workers get it, for tests.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::ExitCode;
+use std::task::{Context, Poll, Waker};
 
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, Subcommand};
@@ -27,6 +31,7 @@ use m2_assets::skin_file::{ImageRef, SkinFile};
 use m2_client::map_folder::AssetMap;
 use m2_client::parts::name_bytes;
 use m2_formats::gltf::Gltf;
+use m2_import::work::{Done, Helpers, Job, Kept, Waiting, answer, decode_answers, encode_jobs};
 use m2_import::{Client, IMPORT, Options, Step, parallel, threads};
 
 use crate::files::{KeysArg, open_vfs};
@@ -89,6 +94,11 @@ pub struct ImportArgs {
     /// machine's processors); the files are the same however many
     #[arg(long, value_name = "N")]
     threads: Option<NonZeroUsize>,
+    /// Hands the models, textures and areas to N helpers that get them as
+    /// bytes, keep their own models and answer later, as a page's workers
+    /// do: slower; for tests
+    #[arg(long, value_name = "N", hide = true)]
+    relayed: Option<NonZeroUsize>,
 }
 
 /// Runs an `assets` command.
@@ -141,9 +151,17 @@ fn import(args: &ImportArgs) -> Result<ExitCode> {
         root: args.out.clone(),
         replace: args.force,
     };
-    let mut run = m2_import::start(client, &out, options)?;
+    let mut run = match args.relayed {
+        Some(helpers) => m2_import::start_with(
+            client,
+            &out,
+            options,
+            Box::new(Relayed::new(&vfs, &out, helpers.get())),
+        )?,
+        None => m2_import::start(client, &out, options)?,
+    };
     let summary = loop {
-        let step = run.step();
+        let step = block_on(run.next());
         for line in run.said() {
             eprintln!("{line}");
         }
@@ -155,6 +173,108 @@ fn import(args: &ImportArgs) -> Result<ExitCode> {
         println!("{line}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs a future on this thread until it is ready; the import's futures
+/// wait for nothing but helpers that answer at a later asking.
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+            return output;
+        }
+    }
+}
+
+/// Helpers that get their jobs as bytes, each keeping its own models, and
+/// answer at the second asking, as a page's workers do (`--relayed`).
+struct Relayed<'a> {
+    vfs: &'a m2_assets::Vfs,
+    out: &'a dyn m2_assets::AssetSink,
+    kept: Vec<Kept>,
+    /// Which helper read each GR2 file not yet written.
+    models: RefCell<HashMap<Vec<u8>, usize>>,
+    /// The helper the next job goes to.
+    next: Cell<usize>,
+}
+
+impl<'a> Relayed<'a> {
+    fn new(vfs: &'a m2_assets::Vfs, out: &'a dyn m2_assets::AssetSink, helpers: usize) -> Self {
+        Self {
+            vfs,
+            out,
+            kept: (0..helpers.max(1)).map(|_| Kept::default()).collect(),
+            models: RefCell::new(HashMap::new()),
+            next: Cell::new(0),
+        }
+    }
+
+    /// The helper `job` goes to: in turn, but a model's writing where it
+    /// was read.
+    fn helper_for(&self, job: &Job) -> Result<usize> {
+        if let Job::WriteModel { gr2, .. } = job {
+            return self
+                .models
+                .borrow_mut()
+                .remove(gr2)
+                .with_context(|| format!("{} was never read", gr2.escape_ascii()));
+        }
+        let helper = self.next.get();
+        self.next.set((helper + 1) % self.kept.len());
+        if let Some(gr2) = job.model() {
+            self.models.borrow_mut().insert(gr2.to_vec(), helper);
+        }
+        Ok(helper)
+    }
+}
+
+impl Helpers for Relayed<'_> {
+    fn run<'h>(&'h self, jobs: Vec<Job>) -> Waiting<'h> {
+        Box::pin(async move {
+            Later(false).await;
+            let count = jobs.len();
+            let mut dealt: Vec<Vec<(usize, Job)>> = self.kept.iter().map(|_| Vec::new()).collect();
+            for (index, job) in jobs.into_iter().enumerate() {
+                let helper = self.helper_for(&job)?;
+                if let Some(jobs) = dealt.get_mut(helper) {
+                    jobs.push((index, job));
+                }
+            }
+            let mut done: Vec<Option<Done>> = (0..count).map(|_| None).collect();
+            for (jobs, kept) in dealt.iter().zip(&self.kept) {
+                let bytes = encode_jobs(jobs.iter().map(|(_, job)| job));
+                let answers = decode_answers(&answer(self.vfs, kept, &bytes)?)?;
+                for ((index, _), answer) in jobs.iter().zip(answers) {
+                    for (path, bytes) in &answer.files {
+                        self.out.write(path, bytes)?;
+                    }
+                    if let Some(slot) = done.get_mut(*index) {
+                        *slot = Some(answer.done);
+                    }
+                }
+            }
+            done.into_iter()
+                .map(|done| done.context("a job went unanswered"))
+                .collect()
+        })
+    }
+}
+
+/// Ready at the second asking.
+struct Later(bool);
+
+impl Future for Later {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            return Poll::Ready(());
+        }
+        self.0 = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    }
 }
 
 /// What `assets check` counted.

@@ -38,6 +38,8 @@ struct Page {
     import: HtmlButtonElement,
     stop: HtmlButtonElement,
     remove: HtmlButtonElement,
+    /// The helpers the address asks for (`helpers=N`), if it does.
+    helpers: Option<usize>,
     worker: RefCell<Option<Running>>,
 }
 
@@ -54,8 +56,9 @@ struct Running {
     said: String,
 }
 
-/// Shows what the browser holds and the import's controls.
-pub(crate) async fn show(window: Window) -> Result<()> {
+/// Shows what the browser holds and the import's controls; the import, by
+/// `helpers` helpers if the address says how many.
+pub(crate) async fn show(window: Window, helpers: Option<usize>) -> Result<()> {
     let document = window.document().context("no document")?;
     let page = Rc::new(Page {
         folder: input(&document, "Client folder ", true)?,
@@ -64,6 +67,7 @@ pub(crate) async fn show(window: Window) -> Result<()> {
         stop: button(&document, "Stop")?,
         remove: button(&document, "Remove the import")?,
         window,
+        helpers,
         worker: RefCell::new(None),
     });
     page.stop.set_disabled(true);
@@ -191,6 +195,9 @@ async fn start(page: &Rc<Page>) -> Result<()> {
     let job = js_sys::Object::new();
     js_sys::Reflect::set(&job, &"files".into(), &picked).map_err(js)?;
     js_sys::Reflect::set(&job, &"keys".into(), &keys.into()).map_err(js)?;
+    if let Some(helpers) = page.helpers {
+        js_sys::Reflect::set(&job, &"helpers".into(), &(helpers as f64).into()).map_err(js)?;
+    }
     let heard = Rc::clone(page);
     let listen = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
         heard.heard(&event.data(), &storage_note);

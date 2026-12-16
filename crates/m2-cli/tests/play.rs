@@ -2143,40 +2143,40 @@ fn files_under(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
 }
 
 /// The import writes the same files, and says the same, on one thread as
-/// on many; `assets current` finds the folder this openm2's import.
+/// on many, and with helpers that get their jobs as bytes and answer
+/// later, as a page's workers do; `assets current` finds the folder this
+/// openm2's import.
 #[test]
 fn the_import_writes_the_same_on_one_thread_as_on_many() {
     let dir = Dir::new("threads");
     let client = client_for_assets(&dir);
     let mut reports = Vec::new();
-    for (out, threads) in [("one", "1"), ("many", "4")] {
+    for (out, how, many) in [
+        ("one", "--threads", "1"),
+        ("many", "--threads", "4"),
+        ("relayed", "--relayed", "3"),
+    ] {
         let out = dir.path(out);
         let output = openm2(&[
-            "assets",
-            "import",
-            "--client",
-            &client,
-            "--out",
-            &out,
-            "--threads",
-            threads,
+            "assets", "import", "--client", &client, "--out", &out, how, many,
         ]);
         let stdout = text(&output.stdout);
         assert!(output.status.success(), "{stdout}{}", text(&output.stderr));
         reports.push(stdout.replace(&out, "OUT"));
     }
     assert_eq!(reports[0], reports[1]);
-    let (one, many) = (
-        files_under(&dir.0.join("one")),
-        files_under(&dir.0.join("many")),
-    );
+    assert_eq!(reports[0], reports[2]);
+    let one = files_under(&dir.0.join("one"));
     assert!(one.len() > 20, "{:?}", one.keys());
-    assert_eq!(
-        one.keys().collect::<Vec<_>>(),
-        many.keys().collect::<Vec<_>>()
-    );
-    for (path, bytes) in &one {
-        assert!(many[path] == *bytes, "{path} differs");
+    for other in ["many", "relayed"] {
+        let other = files_under(&dir.0.join(other));
+        assert_eq!(
+            one.keys().collect::<Vec<_>>(),
+            other.keys().collect::<Vec<_>>()
+        );
+        for (path, bytes) in &one {
+            assert!(other[path] == *bytes, "{path} differs");
+        }
     }
     let output = openm2(&["assets", "current", &dir.path("many")]);
     assert!(output.status.success(), "{}", text(&output.stdout));

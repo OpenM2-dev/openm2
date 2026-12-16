@@ -83,7 +83,21 @@ fn what_is_not_a_place_or_a_number_is_refused() {
 
 #[test]
 fn the_import_and_what_reads_from_it() {
-    assert_eq!(ask(&[("import", "")]), Ok(Some(Request::Import)));
+    assert_eq!(ask(&[("import", "")]), Ok(Some(Request::Import(None))));
+    assert_eq!(
+        ask(&[("import", ""), ("helpers", "4")]),
+        Ok(Some(Request::Import(Some(4))))
+    );
+    assert_eq!(
+        ask(&[("import", ""), ("helpers", "0")]),
+        Ok(Some(Request::Import(Some(0))))
+    );
+    for wrong in ["-1", "two", "65", ""] {
+        assert!(
+            ask(&[("import", ""), ("helpers", wrong)]).is_err(),
+            "{wrong}"
+        );
+    }
     let param = |query: &'static [(&'static str, &'static str)]| {
         move |name: &str| {
             query
