@@ -9,10 +9,9 @@
 
 mod clipboard;
 mod draw;
-pub mod screen;
 
 pub use draw::render;
-pub use screen::{Action, Look, SKIN, SaveRow, Stage, new_ui, show};
+pub use m2_launcher_ui::{Action, Look, SKIN, SaveRow, Stage, new_ui, show};
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -22,6 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use m2_launcher_ui::{self as screen, MAX_PICTURE};
 use m2_ui::{Fonts, Skins, Ui, UiEvent};
 use m2_update::Timestamp;
 use winit::application::ApplicationHandler;
@@ -47,8 +47,6 @@ use draw::Painter;
 const SHOWN_LINES: usize = 20;
 /// How often the elapsed time of an import is shown again.
 const TICK: Duration = Duration::from_secs(1);
-/// The largest picture read, in bytes.
-const MAX_PICTURE: u64 = 8 * 1024 * 1024;
 
 /// The window's look: the installed version's
 /// (`app/window.toml`, which the channel brings and signs, its picture in
@@ -93,7 +91,7 @@ fn look_from(settings: &WindowSettings, folder: &Path, log: &Log) -> Look {
             }
         }
     });
-    Look::new(settings, picture)
+    Look::new(&settings.look(), picture)
 }
 
 /// What the window starts with.

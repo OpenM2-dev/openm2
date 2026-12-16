@@ -1,11 +1,11 @@
 # Updates: signed manifests and the launcher
 
-**Code:** `crates/m2-update` (the manifest, its signature, the checks, the plan and the requests that fetch it, bundles; no I/O), `crates/m2-launcher` (`openm2-launcher`: downloads, the install folder, starting the game, its window), `crates/m2-cli/src/release.rs` (`openm2 release`).
+**Code:** `crates/m2-update` (the manifest, its signature, the checks, the plan and the requests that fetch it, bundles; no I/O), `crates/m2-launcher` (`openm2-launcher`: downloads, the install folder, starting the game, its window), `crates/m2-launcher-ui` (the window's screens: their layout, skin and stages, and a game's look for them; no GPU, no window, no I/O), `crates/m2-cli/src/release.rs` (`openm2 release`).
 
 **Checked by:**
 - `crates/m2-update/tests/manifest.rs` (byte-exact vectors of both formats, refusals, paths, bundles cut and the requests that fetch them, random input);
 - `crates/m2-launcher/tests/update.rs` (updates from a local HTTP server into a temporary folder; a flat channel behind a redirect, as a GitHub release's downloads, and a redirect away from HTTPS refused; bundles fetched whole and then by range, a server that doesn't answer ranges, a bundle stopped part-way, a content at several paths downloaded once, requests at once; how far an update says it has got; a version naming `assets` started without a client; a game that doesn't import asking for the client folder);
-- `crates/m2-launcher/tests/window.rs` (the window drawn offscreen in a game's colours with its picture) and the unit tests of `src/window/screen.rs` (each stage's texts and buttons), `src/progress.rs` (the console's lines) and `src/settings.rs` (`layout`, `[window]`, and the release's own `deploy/windows/launcher.toml`);
+- `crates/m2-launcher/tests/window.rs` (the window drawn offscreen in a game's colours with its picture) and the unit tests of `crates/m2-launcher-ui` (each stage's texts and buttons, and the gauge's share), `src/progress.rs` (the console's lines) and `src/settings.rs` (`layout`, `[window]`, and the release's own `deploy/windows/launcher.toml`);
 - `crates/m2-cli/tests/launcher.rs` (the launcher's import with `openm2` itself, on a synthetic client: imported at the first start, current at the next, imported again for another import's number, a failed import leaving the last, one that stopped part-way deleted);
 - `crates/m2-cli/tests/release.rs` (`release keygen`, `manifest`, `sign` and `verify` together; imported files refused, and let through with `--allow-imported`; `--bundles` and `--add`).
 

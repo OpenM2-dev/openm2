@@ -12,7 +12,7 @@ use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
-use super::screen::{Look, PICTURE, SIZE};
+use m2_launcher_ui::{Look, PICTURE, SIZE};
 
 /// The number the picture is uploaded under.
 const PICTURE_IMAGE: ImageId = ImageId(1);

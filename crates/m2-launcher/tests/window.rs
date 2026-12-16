@@ -4,8 +4,9 @@
 //! tests fail. No fonts: text draws nothing, so the pixels are the same on
 //! every machine.
 
+use m2_launcher::Log;
 use m2_launcher::window::{Look, SaveRow, Stage, load_look, new_ui, render, show};
-use m2_launcher::{Log, WindowSettings};
+use m2_launcher_ui::WindowLook;
 use m2_ui::Fonts;
 
 /// Draws `stage` in `look` at scale 1 and decodes it.
@@ -30,9 +31,9 @@ fn the_window_draws_in_the_games_colours_with_its_picture() {
     };
     // First without a picture: a red window, whose picture serves next.
     let red = Look::new(
-        &WindowSettings {
+        &WindowLook {
             background: Some([200, 0, 0]),
-            ..WindowSettings::default()
+            ..WindowLook::default()
         },
         None,
     );
@@ -46,7 +47,7 @@ fn the_window_draws_in_the_games_colours_with_its_picture() {
     );
 
     let look = Look::new(
-        &WindowSettings {
+        &WindowLook {
             name: Some("My Game".to_owned()),
             picture: None,
             accent: Some([0xdf, 0xae, 0x4f]),
@@ -142,10 +143,10 @@ logo = 1
 #[test]
 fn the_save_chosen_is_marked_in_the_accent() {
     let look = Look::new(
-        &WindowSettings {
+        &WindowLook {
             accent: Some([0xdf, 0xae, 0x4f]),
             background: Some([6, 7, 9]),
-            ..WindowSettings::default()
+            ..WindowLook::default()
         },
         None,
     );

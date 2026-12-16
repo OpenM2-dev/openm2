@@ -16,9 +16,10 @@ anyhow.workspace = true
 # Pasting into the window's fields and copying from them.
 arboard.workspace = true
 clap.workspace = true
-# The window: its interface drawn with the engine's own
+# The window: its screens (m2-launcher-ui) drawn with the engine's own
 # toolkit and renderer, in flat colours with the system's fonts (else
 # openm2's own), no art.
+m2-launcher-ui.workspace = true
 m2-render.workspace = true
 m2-ui.workspace = true
 m2-update.workspace = true

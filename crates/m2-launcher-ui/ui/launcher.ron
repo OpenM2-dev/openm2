@@ -1,4 +1,4 @@
-// The launcher's window, 640 × 400 (crates/m2-launcher/src/window/): the
+// The launcher's screens, 640 × 400, which m2-launcher's window draws: the
 // game's picture or its name, how far the update has got, the question for
 // a client folder and keys file, the choice of Singleplayer and
 // Multiplayer, the local saves, and the buttons. Which nodes show, and

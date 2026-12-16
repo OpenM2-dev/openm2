@@ -1,15 +1,15 @@
-//! What the window shows: its look ([`Look`], from `launcher.toml`), its
+//! What the launcher shows: its look ([`Look`], from a game's `[window]`), its
 //! stages ([`Stage`]) and what each shows ([`show`]), and what a click
 //! asks for ([`action`]). No GPU and no window, so it is tested as it is.
 
 use m2_ui::{Colour, Fonts, Kind, Layout, Length, Node, Skin, Skins, Ui, UiError};
 
-use crate::{Rgb, WindowSettings, share, size_text};
+use crate::{Rgb, WindowLook, share, size_text};
 
 /// The built-in skin: flat colours only.
-pub const SKIN: &str = include_str!("../../ui/skin.ron");
+pub const SKIN: &str = include_str!("../ui/skin.ron");
 /// The window's layout.
-pub const LAYOUT: &str = include_str!("../../ui/launcher.ron");
+pub const LAYOUT: &str = include_str!("../ui/launcher.ron");
 /// The image name the game's picture is drawn under.
 pub const PICTURE: &str = "@picture";
 /// The window's size in logical pixels.
@@ -53,13 +53,14 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self::new(&WindowSettings::default(), None)
+        Self::new(&WindowLook::default(), None)
     }
 }
 
 impl Look {
-    /// The look `launcher.toml` asks for, with its picture's bytes.
-    pub fn new(settings: &WindowSettings, picture: Option<Vec<u8>>) -> Self {
+    /// The look a game asks for (`launcher.toml`'s `[window]`, a version's
+    /// `window.toml`), with its picture's bytes.
+    pub fn new(settings: &WindowLook, picture: Option<Vec<u8>>) -> Self {
         Self {
             name: settings
                 .name
@@ -973,7 +974,7 @@ mod tests {
         let ui = made(&plain);
         assert!(ui.is_visible("launcher.name") && !ui.is_visible("launcher.picture"));
 
-        let settings = WindowSettings {
+        let settings = WindowLook {
             name: Some("My Game".to_owned()),
             picture: None,
             accent: Some([0xdf, 0xae, 0x4f]),

@@ -2086,6 +2086,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "clap",
+ "m2-launcher-ui",
  "m2-render",
  "m2-ui",
  "m2-update",
@@ -2096,6 +2097,16 @@ dependencies = [
  "url",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "m2-launcher-ui"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "m2-ui",
+ "serde",
+ "toml",
 ]
 
 [[package]]
