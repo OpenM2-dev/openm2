@@ -1,8 +1,9 @@
-//! Reading a content folder from disk
-//! (`docs/specs/server/content.md`): the files `m2-content` knows and the
-//! maps' walk masks, each checked for size before it is
-//! read.
+//! Reading a content folder (`docs/specs/server/content.md`): the files
+//! `m2-content` knows and the maps' walk masks, each checked for size before
+//! it is read; from disk ([`load_dir`]), or from files a browser's page
+//! holds ([`load_files`]), by the same rules.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +29,108 @@ pub enum LoadError {
     Invalid(Errors),
 }
 
+/// What is said of a `.toml` file of the folder's own that is not one of
+/// [`TOP_FILES`].
+fn not_read(name: &str) -> ContentError {
+    ContentError::file(
+        name,
+        format!(
+            "not a file this server reads (it reads {} and {SPAWNS_DIR}/*.toml)",
+            TOP_FILES.join(", ")
+        ),
+    )
+}
+
+/// What is said of a spawn file badly named.
+const SPAWN_NAME: &str =
+    "a spawn file's name is ASCII letters, digits, _ and - (at most 64), then .toml";
+/// What is said of a walk mask badly named.
+const WALK_NAME: &str = "a walk mask's name is ASCII letters, digits, _ - and . (at most 64, not starting with .), then .png";
+
+/// Reads and checks a content folder given as its files: each a path in the
+/// folder (`/` between names) and its bytes, as [`load_dir`] would read them
+/// from disk. Files it would not read are left alone.
+pub fn load_files(
+    files: impl IntoIterator<Item = (String, Vec<u8>)>,
+) -> Result<Content, LoadError> {
+    let mut files: BTreeMap<String, Vec<u8>> = files.into_iter().collect();
+    let mut sources = Sources::new();
+    let mut problems: Vec<ContentError> = Vec::new();
+    let in_folder = |path: &str, folder: &str| {
+        path.strip_prefix(folder)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .filter(|name| !name.contains('/'))
+            .map(str::to_owned)
+    };
+    for name in files.keys() {
+        if !name.contains('/') && name.ends_with(".toml") && !TOP_FILES.contains(&name.as_str()) {
+            problems.push(not_read(name));
+        }
+    }
+    for name in TOP_FILES {
+        if let Some(bytes) = files.remove(name) {
+            take_text(&mut sources, &mut problems, name, bytes);
+        }
+    }
+    for (path, bytes) in &mut files {
+        let Some(name) = in_folder(path, SPAWNS_DIR) else {
+            continue;
+        };
+        if !name.ends_with(".toml") {
+            continue;
+        }
+        if known_file(path) {
+            take_text(&mut sources, &mut problems, path, std::mem::take(bytes));
+        } else {
+            problems.push(ContentError::file(path, SPAWN_NAME));
+        }
+    }
+    for (path, bytes) in &mut files {
+        let Some(name) = in_folder(path, WALK_DIR) else {
+            continue;
+        };
+        if !name.ends_with(".png") {
+            continue;
+        }
+        if walk_file(path) {
+            take_walk(&mut sources, &mut problems, path, std::mem::take(bytes));
+        } else {
+            problems.push(ContentError::file(path, WALK_NAME));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(LoadError::Invalid(problems.into_iter().collect()));
+    }
+    parse(&sources).map_err(LoadError::Invalid)
+}
+
+/// Puts one text file into `sources`, noting a file too large or not UTF-8.
+fn take_text(sources: &mut Sources, problems: &mut Vec<ContentError>, path: &str, bytes: Vec<u8>) {
+    if let Err(problem) = check_size(path, bytes.len() as u64) {
+        problems.push(problem);
+        return;
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => {
+            if let Err(problem) = sources.insert(path, text) {
+                problems.push(problem);
+            }
+        }
+        Err(_) => problems.push(ContentError::file(path, "not UTF-8 text")),
+    }
+}
+
+/// Puts one walk mask into `sources`, noting a file too large.
+fn take_walk(sources: &mut Sources, problems: &mut Vec<ContentError>, path: &str, bytes: Vec<u8>) {
+    if let Err(problem) = check_size(path, bytes.len() as u64) {
+        problems.push(problem);
+        return;
+    }
+    if let Err(problem) = sources.insert_walk(path, bytes) {
+        problems.push(problem);
+    }
+}
+
 /// Reads and checks the content folder at `dir`.
 pub fn load_dir(dir: &Path) -> Result<Content, LoadError> {
     let mut sources = Sources::new();
@@ -35,19 +138,13 @@ pub fn load_dir(dir: &Path) -> Result<Content, LoadError> {
     for entry in sorted_entries(dir)? {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.ends_with(".toml") && !TOP_FILES.contains(&name.as_str()) {
-            problems.push(ContentError::file(
-                &name,
-                format!(
-                    "not a file this server reads (it reads {} and {SPAWNS_DIR}/*.toml)",
-                    TOP_FILES.join(", ")
-                ),
-            ));
+            problems.push(not_read(&name));
         }
     }
     for name in TOP_FILES {
         let path = dir.join(name);
         if path.is_file() {
-            read_into(&mut sources, &mut problems, &path, name)?;
+            read_into(&mut sources, &mut problems, &path, name, take_text)?;
         }
     }
     let spawns = dir.join(SPAWNS_DIR);
@@ -60,12 +157,9 @@ pub fn load_dir(dir: &Path) -> Result<Content, LoadError> {
             }
             let relative = format!("{SPAWNS_DIR}/{name}");
             if known_file(&relative) {
-                read_into(&mut sources, &mut problems, &path, &relative)?;
+                read_into(&mut sources, &mut problems, &path, &relative, take_text)?;
             } else {
-                problems.push(ContentError::file(
-                    &relative,
-                    "a spawn file's name is ASCII letters, digits, _ and - (at most 64), then .toml",
-                ));
+                problems.push(ContentError::file(&relative, SPAWN_NAME));
             }
         }
     }
@@ -79,12 +173,9 @@ pub fn load_dir(dir: &Path) -> Result<Content, LoadError> {
             }
             let relative = format!("{WALK_DIR}/{name}");
             if walk_file(&relative) {
-                read_walk(&mut sources, &mut problems, &path, &relative)?;
+                read_into(&mut sources, &mut problems, &path, &relative, take_walk)?;
             } else {
-                problems.push(ContentError::file(
-                    &relative,
-                    "a walk mask's name is ASCII letters, digits, _ - and . (at most 64, not starting with .), then .png",
-                ));
+                problems.push(ContentError::file(&relative, WALK_NAME));
             }
         }
     }
@@ -92,29 +183,6 @@ pub fn load_dir(dir: &Path) -> Result<Content, LoadError> {
         return Err(LoadError::Invalid(problems.into_iter().collect()));
     }
     parse(&sources).map_err(LoadError::Invalid)
-}
-
-/// Reads one walk mask into `sources`, noting a file too large.
-fn read_walk(
-    sources: &mut Sources,
-    problems: &mut Vec<ContentError>,
-    path: &Path,
-    relative: &str,
-) -> Result<(), LoadError> {
-    let io = |error| LoadError::Io {
-        path: path.to_owned(),
-        error,
-    };
-    let size = fs::metadata(path).map_err(io)?.len();
-    if let Err(problem) = check_size(relative, size) {
-        problems.push(problem);
-        return Ok(());
-    }
-    let bytes = fs::read(path).map_err(io)?;
-    if let Err(problem) = sources.insert_walk(relative, bytes) {
-        problems.push(problem);
-    }
-    Ok(())
 }
 
 /// The entries of `dir`, by name.
@@ -131,12 +199,14 @@ fn sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>, LoadError> {
     Ok(entries)
 }
 
-/// Reads one file into `sources`, noting a file too large or not UTF-8.
+/// Reads one file from disk into `sources` with `take` ([`take_text`] or
+/// [`take_walk`]), noting a file too large without reading it.
 fn read_into(
     sources: &mut Sources,
     problems: &mut Vec<ContentError>,
     path: &Path,
     relative: &str,
+    take: fn(&mut Sources, &mut Vec<ContentError>, &str, Vec<u8>),
 ) -> Result<(), LoadError> {
     let io = |error| LoadError::Io {
         path: path.to_owned(),
@@ -148,14 +218,7 @@ fn read_into(
         return Ok(());
     }
     let bytes = fs::read(path).map_err(io)?;
-    match String::from_utf8(bytes) {
-        Ok(text) => {
-            if let Err(problem) = sources.insert(relative, text) {
-                problems.push(problem);
-            }
-        }
-        Err(_) => problems.push(ContentError::file(relative, "not UTF-8 text")),
-    }
+    take(sources, problems, relative, bytes);
     Ok(())
 }
 
@@ -267,5 +330,60 @@ mod tests {
             listing(&errors, 10)
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_in_memory_are_read_as_the_folder_would_be() {
+        let mut mask = WalkMap::open(4, 2).unwrap();
+        mask.set_blocked(1, 1, true);
+        let files = |extra: &[(&str, &[u8])]| {
+            let mut files = vec![
+                (
+                    "content.toml".to_owned(),
+                    b"format = 1\nname = \"walls\"\n".to_vec(),
+                ),
+                (
+                    "maps.toml".to_owned(),
+                    b"format = 1\n\n[[map]]\nname = \"test_map\"\nbase = [0.0, 0.0]\nsize = [4.0, 2.0]\nwalk = \"walk/test_map.png\"\n".to_vec(),
+                ),
+                ("walk/test_map.png".to_owned(), mask.to_png(None).unwrap()),
+                ("walk/notes.txt".to_owned(), b"not read".to_vec()),
+                ("deeper/walk/x.png".to_owned(), b"not read".to_vec()),
+            ];
+            files.extend(
+                extra
+                    .iter()
+                    .map(|(path, bytes)| ((*path).to_owned(), bytes.to_vec())),
+            );
+            files
+        };
+        let content = load_files(files(&[])).unwrap();
+        assert_eq!(content.walk("test_map"), Some(&mask));
+
+        for (path, said) in [
+            (
+                "walk/.hidden.png",
+                "walk/.hidden.png: a walk mask's name is",
+            ),
+            (
+                "spawns/bad name.toml",
+                "spawns/bad name.toml: a spawn file's name is",
+            ),
+            ("extra.toml", "extra.toml: not a file this server reads"),
+        ] {
+            let Err(LoadError::Invalid(errors)) = load_files(files(&[(path, b"x")])) else {
+                panic!("{path} is refused");
+            };
+            assert!(
+                listing(&errors, 10).starts_with(said),
+                "{}",
+                listing(&errors, 10)
+            );
+        }
+        let Err(LoadError::Invalid(errors)) = load_files(files(&[("items.toml", &[0xff, 0xfe])]))
+        else {
+            panic!("a file that is not text is refused");
+        };
+        assert!(listing(&errors, 10).contains("not UTF-8 text"));
     }
 }

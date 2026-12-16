@@ -22,11 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use m2_protocol::key_sign_in::{BINDING_LEN, EXPORTER_LABEL};
-use m2_protocol::profile::openm2::{
-    ClientMessage, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, ServerMessage,
-};
+use m2_protocol::profile::openm2::{ClientMessage, MAX_CLIENT_FRAME};
 use m2_protocol::tls::{ALPN, KeyPin};
-use m2_protocol::{DecodeError, Deframer, wire};
+use m2_protocol::{DecodeError, Deframer};
 use m2_server_core::{
     ConnId, Effect, Event, Input, Listener, Millis, RequestId, Server, SignInRefusal, StoreAnswer,
     StoreRequest,
@@ -45,6 +43,7 @@ use crate::oidc::Providers;
 use crate::store::Store;
 use crate::telemetry::Metrics;
 use crate::tls::{Identity, TlsError};
+use crate::{MAX_MESSAGES_PER_SECOND, frame};
 
 pub use websocket::{WebSocketConfig, WebSocketError, WebSocketTls};
 
@@ -60,8 +59,6 @@ const INPUT_QUEUE: usize = 4096;
 const WRITE_QUEUE: usize = 2_048;
 /// How often the core ticks.
 const TICK: Duration = Duration::from_millis(100);
-/// The most messages a client may send in a second.
-const MAX_MESSAGES_PER_SECOND: u32 = 100;
 /// How long stopping waits for the last saves.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// TLS handshakes under way at most, and from one address: a client that
@@ -749,12 +746,6 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::AddFriendship { .. } => "add_friendship",
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
     }
-}
-
-/// A message as it goes on the wire: its length, then the message.
-fn frame(message: &ServerMessage) -> Result<Vec<u8>, String> {
-    let bytes = message.to_bytes().map_err(|e| e.to_string())?;
-    wire::frame(&bytes, MAX_SERVER_FRAME).map_err(|e| e.to_string())
 }
 
 /// Why a connection is no longer read.

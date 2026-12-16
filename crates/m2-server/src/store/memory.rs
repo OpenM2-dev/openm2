@@ -15,7 +15,7 @@ use super::identity_account_name;
 
 /// Everything a store in memory holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct MemoryData {
+pub(crate) struct MemoryData {
     pub(super) accounts: BTreeMap<u64, Account>,
     /// Characters, by number, with their accounts' numbers; never their
     /// friends (those are `friendships`).
@@ -31,7 +31,7 @@ pub(super) struct MemoryData {
 
 impl MemoryData {
     /// Carries out one request.
-    pub(super) fn apply(&mut self, request: StoreRequest) -> StoreAnswer {
+    pub(crate) fn apply(&mut self, request: StoreRequest) -> StoreAnswer {
         match request {
             StoreRequest::IdentityLogin {
                 provider,
@@ -231,6 +231,7 @@ impl MemoryStore {
         self.data().friendships.iter().copied().collect()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) async fn handle(&self, request: StoreRequest) -> StoreAnswer {
         self.data().apply(request)
     }

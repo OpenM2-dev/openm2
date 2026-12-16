@@ -1,6 +1,6 @@
 [package]
 name = "m2-server"
-description = "openm2's own server: networking, storage and OpenID Connect sign-ins around m2-server-core, and the openm2-server binary."
+description = "openm2's own server: networking, storage and OpenID Connect sign-ins around m2-server-core, the openm2-server binary, and a world played in a browser's page."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,16 +11,26 @@ publish.workspace = true
 name = "openm2-server"
 path = "src/main.rs"
 
+# What a world in a browser's page needs too (`src/page.rs`): the core, the
+# content, the store's rules and its file's format.
 [dependencies]
+m2-content.workspace = true
+m2-protocol.workspace = true
+m2-server-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+# The server on a machine: its listeners, TLS, providers, Postgres, telemetry
+# and the binary.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 anyhow.workspace = true
 aws-lc-rs.workspace = true
 clap = { workspace = true, features = ["env"] }
 futures-util.workspace = true
 getrandom.workspace = true
 jsonwebtoken.workspace = true
-m2-content.workspace = true
-m2-protocol.workspace = true
-m2-server-core.workspace = true
 opentelemetry.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
@@ -29,10 +39,7 @@ reqwest.workspace = true
 rustls.workspace = true
 rustls-webpki.workspace = true
 secrecy.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 sqlx.workspace = true
-thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true

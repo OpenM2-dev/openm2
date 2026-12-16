@@ -73,6 +73,13 @@ openm2's own design ([`../protocol/openm2/session.md`](../protocol/openm2/sessio
 - **Who may:** anyone who reaches the auth server makes an account with a key of their own; a key gives no other right. A game master is still only an account the operator names (`--game-masters`, or `--owner-key`: "Game masters").
 - **Logs and metrics:** `account N signed in with key`; `openm2.sign_ins` counts them under the provider `key`. The public key and the signature are not secrets; the device's private key never reaches the server.
 
+### A world in a page (auth server)
+openm2's own: a world played in a browser's page (`m2_server::page`) has no listeners. The page's game reaches it over a channel of the page's own, and nothing else can.
+- **Connections** are the same as on a socket from there: the same frames, cut anywhere, a frame over 8,192 bytes, a message that does not decode or more than 100 messages in a second closing the connection, an unknown message skipped. Each comes from `127.0.0.1`, with no page origin.
+- **Signing in:** device keys only, and no provider. A KeyLogin is the world's owner's, whatever key it names and with no signature checked: a page has no TLS channel to bind a signature to, and nobody but the page's own game to keep out. Storage finds or makes the owner's account as for a key ("Signing in with a device key"), so a world's owner is `key:` and 13 characters.
+- **Its owner is its game master** ("Game masters").
+- **The page ticks it** every 100 ms, with its own clock, and stops it when the game ends or the page goes, as an operator stops a server ("Leaving").
+
 ### Ticket (game server)
 - TicketLogin, after Hello only.
 - The ticket must be the one given out to the account named (compared without case), not expired or used. It is compared in a time that does not depend on where it differs.
