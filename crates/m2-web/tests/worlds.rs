@@ -1,49 +1,19 @@
-//! The page's Singleplayer worlds: their names, their `save.toml` and the
-//! list's order.
+//! The page's Singleplayer worlds: their names (the launcher's rules, tested
+//! in `m2-launcher-ui`), their `save.toml` and the list's order.
 
 use m2_web::worlds::{Listed, MAX_NAME, SaveFile, check_name, is_name, sort};
 
 #[test]
-fn a_worlds_name_follows_the_desktops_rules() {
-    let ok = |typed: &str| check_name(typed, &[]);
-    assert_eq!(ok("  My world "), Ok("My world".to_owned()));
-    assert_eq!(ok("Lume-2_b"), Ok("Lume-2_b".to_owned()));
-    assert_eq!(ok("Ținutul Nordului"), Ok("Ținutul Nordului".to_owned()));
-    assert_eq!(ok(&"x".repeat(MAX_NAME)), Ok("x".repeat(MAX_NAME)));
-    for bad in [
-        "",
-        "   ",
-        "a/b",
-        "a\\b",
-        ".",
-        "..",
-        "my.world",
-        "a:b",
-        "tab\there",
-        "quote\"",
-        "CON",
-        "nul",
-        "Com1",
-        "LPT9",
-        "com²",
-    ] {
-        assert!(ok(bad).is_err(), "{bad:?}");
-    }
-    assert!(ok(&"x".repeat(MAX_NAME + 1)).is_err());
-    assert_eq!(ok("COM10"), Ok("COM10".to_owned()));
+fn a_worlds_name_is_one_the_launcher_takes() {
+    assert_eq!(MAX_NAME, 32);
     assert_eq!(
-        check_name("mine", &["Other", "Mine"]),
+        check_name("  mine ", &["Other", "Mine"]),
         Err("There is a world named Mine already".to_owned())
     );
-    assert_eq!(ok(""), Err("Type a name for the new world".to_owned()));
-}
-
-#[test]
-fn only_a_name_as_it_is_names_a_world() {
+    assert_eq!(check_name(" Lume ", &[]), Ok("Lume".to_owned()));
     assert!(is_name("My world"));
     assert!(!is_name(" My world"), "not trimmed");
-    assert!(!is_name("a.b"));
-    assert!(!is_name(""));
+    assert!(!is_name("a.b") && !is_name("CON"));
 }
 
 const OWNER: &str = "ed25519:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";

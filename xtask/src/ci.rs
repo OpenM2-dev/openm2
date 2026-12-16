@@ -77,6 +77,7 @@ const WEB_PACKAGES: &[&str] = &[
     "m2-formats",
     "m2-assets",
     "m2-ui",
+    "m2-launcher-ui",
     "m2-import",
     "m2-protocol",
     "m2-core",

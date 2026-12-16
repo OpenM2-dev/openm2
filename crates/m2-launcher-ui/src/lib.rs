@@ -1,13 +1,15 @@
 //! The launcher's screens, one set for every place it is drawn: their
 //! layout and skin (`ui/`), the stages and what each shows ([`Stage`],
 //! [`show`]), what a click or Enter asks for ([`action`], [`main_action`]),
-//! and a game's look for them ([`WindowLook`], [`Look`]).
+//! a game's look for them ([`WindowLook`], [`Look`]), and a world list's
+//! rules ([`worlds`]).
 //!
 //! No GPU, no window and no I/O: the launcher's window draws these screens
 //! and does what they ask, and the tests check every stage as it is.
 
 mod look;
 mod screen;
+pub mod worlds;
 
 pub use look::{MAX_PICTURE, MAX_WINDOW_NAME, Rgb, VERSION_WINDOW, WindowLook, WindowTable};
 pub use screen::{

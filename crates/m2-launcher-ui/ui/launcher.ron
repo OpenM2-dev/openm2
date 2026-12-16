@@ -1,9 +1,10 @@
 // The launcher's screens, 640 × 400, which m2-launcher's window draws: the
 // game's picture or its name, how far the update has got, the question for
 // a client folder and keys file, the choice of Singleplayer and
-// Multiplayer, the local saves, and the buttons. Which nodes show, and
-// their texts, follow the stage (screen.rs). Skins are in skin.ron; the
-// format is in docs/specs/ui.md.
+// Multiplayer, the worlds (local saves) and the question before one is
+// deleted, and the buttons. Which nodes show, and their texts, follow the
+// stage (screen.rs). Skins are in skin.ron; the format is in
+// docs/specs/ui.md.
 (
     windows: [
         (
@@ -53,7 +54,7 @@
                         (id: "launcher.multiplayer.line", pos: (18, 42), size: (Fill(12), 18), kind: Text(text: "With others, on the servers you add")),
                     ]),
                 ]),
-                // The local saves, four rows a page, the one chosen marked in
+                // The worlds, four rows a page, the one chosen marked in
                 // the accent; the arrows beside them when there are more.
                 (id: "launcher.saves.list", pos: (32, 212), size: (Fill(32), 118), hidden: true, kind: Group, children: [
                     (id: "launcher.row.0", pos: (0, 0), size: (Fill(0), 28), kind: Group, children: [
@@ -83,7 +84,7 @@
                     (id: "launcher.saves.up", anchor: TopRight, pos: (0, 0), size: (28, 58), hidden: true, kind: Button(skin: "secondary", text: "↑")),
                     (id: "launcher.saves.down", anchor: TopRight, pos: (0, 60), size: (28, 58), hidden: true, kind: Button(skin: "secondary", text: "↓")),
                 ]),
-                // A new save's name.
+                // A new world's name.
                 (id: "launcher.naming", pos: (32, 212), size: (Fill(32), 60), hidden: true, kind: Group, children: [
                     (id: "launcher.save.name", pos: (0, 0), size: (Fill(0), 26), kind: Edit(skin: "field", max_chars: 32)),
                     (id: "launcher.naming.hint", pos: (0, 32), size: (Fill(0), 16), kind: Text(text: "Letters, digits, spaces, - and _: up to 32 of them")),
@@ -91,9 +92,14 @@
                 (id: "launcher.previous", anchor: BottomLeft, pos: (32, 24), size: (196, 36), hidden: true, kind: Button(skin: "secondary", text: "Play the previous version")),
                 // Beside it when the main button plays what's installed.
                 (id: "launcher.again", anchor: BottomLeft, pos: (236, 24), size: (106, 36), hidden: true, kind: Button(skin: "secondary", text: "Try again")),
-                // On the saves' screen, the way back and a new one.
-                (id: "launcher.back", anchor: BottomLeft, pos: (32, 24), size: (100, 36), hidden: true, kind: Button(skin: "secondary", text: "Back")),
-                (id: "launcher.new", anchor: BottomLeft, pos: (140, 24), size: (120, 36), hidden: true, kind: Button(skin: "secondary", text: "New save")),
+                // On the worlds' screen, the way back, a new one, and
+                // deleting the one chosen.
+                (id: "launcher.back", anchor: BottomLeft, pos: (32, 24), size: (88, 36), hidden: true, kind: Button(skin: "secondary", text: "Back")),
+                (id: "launcher.new", anchor: BottomLeft, pos: (128, 24), size: (112, 36), hidden: true, kind: Button(skin: "secondary", text: "New world")),
+                (id: "launcher.delete", anchor: BottomLeft, pos: (248, 24), size: (88, 36), hidden: true, kind: Button(skin: "secondary", text: "Delete")),
+                // The question before a world is deleted: No in Back's
+                // place, Delete in the main button's.
+                (id: "launcher.no", anchor: BottomLeft, pos: (32, 24), size: (88, 36), hidden: true, kind: Button(skin: "secondary", text: "No")),
                 // Always there, in the corner; the main button beside it, one
                 // at a time.
                 (id: "launcher.close", anchor: BottomRight, pos: (32, 24), size: (100, 36), kind: Button(skin: "secondary", text: "Close")),
@@ -101,6 +107,7 @@
                 (id: "launcher.import", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Import")),
                 (id: "launcher.retry", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Try again")),
                 (id: "launcher.create", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Create")),
+                (id: "launcher.confirm", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Delete")),
             ],
         ),
     ],

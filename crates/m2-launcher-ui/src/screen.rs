@@ -280,21 +280,29 @@ pub enum Stage {
         /// there is only Play.
         saves: bool,
     },
-    /// The player's local saves, to play one or make one.
+    /// The player's worlds (local saves), to play one, make one or delete
+    /// one.
     Saves {
-        /// Every save, the last played first.
+        /// Every world, the last played first.
         rows: Vec<SaveRow>,
         /// The first row shown.
         first: usize,
-        /// The one chosen, which Play plays.
+        /// The one chosen, which Play plays and Delete deletes.
         selected: Option<usize>,
+        /// What the player should know (a world was deleted).
+        note: Option<String>,
     },
-    /// A new save's name is asked for.
+    /// A new world's name is asked for.
     Naming {
         /// What was wrong with the last one, if anything.
         problem: Option<String>,
     },
-    /// A save's world is made ready, then its game starts.
+    /// Deleting a world is asked about first.
+    Confirm {
+        /// The world's name.
+        name: String,
+    },
+    /// A world is made ready, then its game starts.
     Hosting {
         /// What it does, in a few words.
         step: String,
@@ -303,7 +311,8 @@ pub enum Stage {
         /// Seconds since it started.
         seconds: u64,
     },
-    /// Playing a save failed: its world, its server or its game.
+    /// Playing a world failed (its import, its server or its game), or
+    /// deleting it did.
     SaveFailed {
         /// What failed, in a few words.
         what: String,
@@ -334,7 +343,7 @@ pub enum Stage {
     },
 }
 
-/// A local save's row.
+/// A world's row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SaveRow {
     /// Its name.
@@ -346,8 +355,8 @@ pub struct SaveRow {
 /// What a click (or Enter) asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Start the installed version: Play, Multiplayer, or a save's Play
-    /// on the saves' screen.
+    /// Start the installed version: Play, Multiplayer, or a world's Play
+    /// on the worlds' screen.
     Play,
     /// Start the version before it.
     Previous,
@@ -359,16 +368,21 @@ pub enum Action {
     BrowseClient,
     /// Pick the keys file in the system's dialog.
     BrowseKeys,
-    /// Show the local saves (Singleplayer).
+    /// Show the worlds (Singleplayer).
     Saves,
-    /// Ask for a new save's name.
+    /// Ask for a new world's name.
     NewSave,
-    /// Make the save named in the field.
+    /// Make the world named in the field.
     Create,
-    /// Go back: from the saves to the choice of Singleplayer and
-    /// Multiplayer, from a new save or a failure to the saves.
+    /// Ask whether to delete the world chosen.
+    Delete,
+    /// Delete it: the question's Delete.
+    ConfirmDelete,
+    /// Go back: from the worlds to the choice of Singleplayer and
+    /// Multiplayer; from a new world, the question (its No) or a failure
+    /// to the worlds.
     Back,
-    /// Choose the save of this row of the page.
+    /// Choose the world of this row of the page.
     Pick(usize),
     /// Show the rows above the page.
     Up,
@@ -379,7 +393,7 @@ pub enum Action {
 }
 
 /// The buttons, and what they ask for.
-const BUTTONS: [(&str, Action); 19] = [
+const BUTTONS: [(&str, Action); 22] = [
     ("launcher.play", Action::Play),
     ("launcher.singleplayer", Action::Saves),
     ("launcher.multiplayer", Action::Play),
@@ -391,6 +405,9 @@ const BUTTONS: [(&str, Action); 19] = [
     ("launcher.browse.keys", Action::BrowseKeys),
     ("launcher.new", Action::NewSave),
     ("launcher.create", Action::Create),
+    ("launcher.delete", Action::Delete),
+    ("launcher.confirm", Action::ConfirmDelete),
+    ("launcher.no", Action::Back),
     ("launcher.back", Action::Back),
     ("launcher.save.0", Action::Pick(0)),
     ("launcher.save.1", Action::Pick(1)),
@@ -415,7 +432,8 @@ pub fn action(id: &str) -> Option<Action> {
 }
 
 /// What Enter asks for at `stage`: its main button's action. The choice
-/// of Singleplayer and Multiplayer has none.
+/// of Singleplayer and Multiplayer has none, and nor has the question
+/// whether to delete a world: deleting takes a click.
 pub fn main_action(stage: &Stage) -> Option<Action> {
     match stage {
         Stage::Ready { saves: true, .. } => None,
@@ -448,7 +466,10 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
         "launcher.naming",
         "launcher.back",
         "launcher.new",
+        "launcher.delete",
         "launcher.create",
+        "launcher.no",
+        "launcher.confirm",
     ] {
         ui.set_visible(id, false);
     }
@@ -542,17 +563,22 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             rows,
             first,
             selected,
+            note,
         } => {
             ui.set_visible("launcher.back", true);
             ui.set_visible("launcher.new", true);
+            ui.set_visible("launcher.delete", selected.is_some());
             ui.set_visible("launcher.play", selected.is_some());
             saves(ui, rows, *first, *selected);
-            let detail = if rows.is_empty() {
-                "No saves yet. A save is a world on this computer, where you are the game master."
-            } else {
-                ""
+            let detail = match note {
+                Some(note) => shortened(note),
+                None if rows.is_empty() => {
+                    "No worlds yet. A world is kept on this computer, where you are the game master."
+                        .to_owned()
+                }
+                None => String::new(),
             };
-            ("Singleplayer".to_owned(), detail.to_owned())
+            ("Singleplayer".to_owned(), detail)
         }
         Stage::Naming { problem } => {
             ui.set_visible("launcher.naming", true);
@@ -561,8 +587,16 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             (
                 problem
                     .clone()
-                    .unwrap_or_else(|| "Name the new save".to_owned()),
+                    .unwrap_or_else(|| "Name the new world".to_owned()),
                 String::new(),
+            )
+        }
+        Stage::Confirm { name } => {
+            ui.set_visible("launcher.no", true);
+            ui.set_visible("launcher.confirm", true);
+            (
+                format!("Delete {name} for good?"),
+                "Its characters go with it.".to_owned(),
             )
         }
         Stage::Hosting {
@@ -706,7 +740,10 @@ mod tests {
             "launcher.naming",
             "launcher.back",
             "launcher.new",
+            "launcher.delete",
             "launcher.create",
+            "launcher.no",
+            "launcher.confirm",
             "launcher.close",
         ]
         .into_iter()
@@ -785,26 +822,40 @@ mod tests {
                     rows: Vec::new(),
                     first: 0,
                     selected: None,
+                    note: None,
                 },
                 vec!["launcher.back", "launcher.new", "launcher.close"],
                 "Singleplayer",
-                "No saves yet. A save is a world on this computer, where you are the game master.",
+                "No worlds yet. A world is kept on this computer, where you are the game master.",
             ),
             (
                 Stage::Saves {
                     rows: rows(2),
                     first: 0,
                     selected: Some(1),
+                    note: None,
                 },
                 vec![
                     "launcher.play",
                     "launcher.saves.list",
                     "launcher.back",
                     "launcher.new",
+                    "launcher.delete",
                     "launcher.close",
                 ],
                 "Singleplayer",
                 "",
+            ),
+            (
+                Stage::Saves {
+                    rows: Vec::new(),
+                    first: 0,
+                    selected: None,
+                    note: Some("The world Lume is deleted".to_owned()),
+                },
+                vec!["launcher.back", "launcher.new", "launcher.close"],
+                "Singleplayer",
+                "The world Lume is deleted",
             ),
             (
                 Stage::Naming { problem: None },
@@ -814,8 +865,16 @@ mod tests {
                     "launcher.create",
                     "launcher.close",
                 ],
-                "Name the new save",
+                "Name the new world",
                 "",
+            ),
+            (
+                Stage::Confirm {
+                    name: "Lume".to_owned(),
+                },
+                vec!["launcher.no", "launcher.confirm", "launcher.close"],
+                "Delete Lume for good?",
+                "Its characters go with it.",
             ),
             (
                 Stage::Hosting {
@@ -829,7 +888,7 @@ mod tests {
             ),
             (
                 Stage::SaveFailed {
-                    what: "The save's server didn't start".to_owned(),
+                    what: "The world's server didn't start".to_owned(),
                     why: vec!["the save is held".to_owned()],
                 },
                 vec![
@@ -838,7 +897,7 @@ mod tests {
                     "launcher.back",
                     "launcher.close",
                 ],
-                "The save's server didn't start",
+                "The world's server didn't start",
                 "",
             ),
             (
@@ -887,6 +946,7 @@ mod tests {
             rows: rows(6),
             first,
             selected,
+            note: None,
         };
         show(&mut ui, &stage(2, Some(3)), &look);
         assert!(ui.is_visible("launcher.saves.up") && ui.is_visible("launcher.saves.down"));
@@ -903,6 +963,7 @@ mod tests {
                 rows: rows(3),
                 first: 0,
                 selected: Some(0),
+                note: None,
             },
             &look,
         );
@@ -958,6 +1019,7 @@ mod tests {
             rows,
             first: 0,
             selected,
+            note: None,
         };
         assert_eq!(main_action(&saves(Vec::new(), None)), Some(Action::NewSave));
         assert_eq!(main_action(&saves(rows(1), Some(0))), Some(Action::Play));
@@ -965,6 +1027,13 @@ mod tests {
             main_action(&Stage::Naming { problem: None }),
             Some(Action::Create)
         );
+        assert_eq!(action("launcher.delete"), Some(Action::Delete));
+        assert_eq!(action("launcher.confirm"), Some(Action::ConfirmDelete));
+        assert_eq!(action("launcher.no"), Some(Action::Back));
+        let confirm = Stage::Confirm {
+            name: "Lume".to_owned(),
+        };
+        assert_eq!(main_action(&confirm), None, "deleting takes a click");
     }
 
     #[test]

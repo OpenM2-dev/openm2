@@ -342,7 +342,7 @@ pub fn play_save(
     on: &mut dyn FnMut(Hosting),
 ) -> Result<(), Failure> {
     let content = root.join(CONTENT);
-    let world = |error| Failure::new("The save's world can't be made", error, Vec::new());
+    let world = |error| Failure::new("The world can't be made", error, Vec::new());
     match content_imported(game, root).map_err(world)? {
         Imported::Current => {}
         Imported::Unsupported => {
@@ -382,7 +382,7 @@ pub fn play_save(
     let server_log = save.folder.join(SERVER_LOG);
     let failed_start = |error| {
         Failure::new(
-            "The save's server didn't start",
+            "The world's server didn't start",
             error,
             tail(&server_log, SHOWN_LINES),
         )
@@ -405,7 +405,7 @@ pub fn play_save(
 
     let server_failed = |error| {
         Failure::new(
-            "The save's server stopped with an error",
+            "The world's server stopped with an error",
             error,
             tail(&server_log, SHOWN_LINES),
         )

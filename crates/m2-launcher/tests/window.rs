@@ -158,6 +158,7 @@ fn the_save_chosen_is_marked_in_the_accent() {
         rows: rows.to_vec(),
         first: 0,
         selected: Some(1),
+        note: None,
     };
     let (_, pixel) = drawn(&look, &stage);
     // The second row (from y 242), its mark at its left edge.

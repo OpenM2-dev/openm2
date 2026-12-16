@@ -14,6 +14,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow.workspace = true
 m2-assets.workspace = true
+# A world list's rules, the launcher's (Singleplayer's worlds).
+m2-launcher-ui.workspace = true
 m2-render.workspace = true
 m2-scene.workspace = true
 

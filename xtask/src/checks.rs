@@ -13,7 +13,9 @@ use crate::util::{output, repo_root};
 /// formats → render → client, ui and audio → client, protocol →
 /// server-core → server, content → server-core, server, client and cli (the
 /// import), update → launcher and cli (`release`), ui → launcher-ui (the
-/// launcher's screens) → launcher, ui and render → launcher (its window), formats, assets and render → scene → client, cli and web,
+/// launcher's screens, and a world list's rules) → launcher and web, ui
+/// and render → launcher (its window), formats, assets and render → scene
+/// → client, cli and web,
 /// formats, assets, render, scene and ui → import → cli and web (the
 /// player's client converted, on the desktop and in a page), and core and
 /// net → web (a session in the page). A new crate must be added
@@ -98,6 +100,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "m2-import",
             "m2-client",
             "m2-server",
+            "m2-launcher-ui",
         ],
     ),
     ("xtask", &[]),

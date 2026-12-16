@@ -1,6 +1,6 @@
 [package]
 name = "m2-launcher-ui"
-description = "The launcher's screens: their layout, skin and stages, what each shows and what its buttons ask for, and a game's look for them. No GPU, no window, no I/O."
+description = "The launcher's screens: their layout, skin and stages, what each shows and what its buttons ask for, and a game's look for them; and a world list's rules, the launcher's and a page's. No GPU, no window, no I/O."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

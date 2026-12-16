@@ -96,6 +96,7 @@ enum Shown {
     GameFailed,
     Saves,
     NewSave,
+    Confirm,
     Hosting,
     SaveFailed,
 }
@@ -247,15 +248,19 @@ fn sample(shown: Shown) -> Stage {
             .to_vec(),
             first: 0,
             selected: Some(0),
+            note: None,
         },
         Shown::NewSave => Stage::Naming { problem: None },
+        Shown::Confirm => Stage::Confirm {
+            name: "Lume".to_owned(),
+        },
         Shown::Hosting => Stage::Hosting {
             step: "Making the world from your client (no import yet)".to_owned(),
             line: "reading the maps' attributes".to_owned(),
             seconds: 12,
         },
         Shown::SaveFailed => Stage::SaveFailed {
-            what: "The save's server didn't start".to_owned(),
+            what: "The world's server didn't start".to_owned(),
             why: vec![
                 "the server stopped before it was ready (exit code: 1)".to_owned(),
                 "openm2-server: another openm2-server holds the save C:\\Games\\openm2\\saves\\Lume".to_owned(),
