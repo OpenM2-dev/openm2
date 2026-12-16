@@ -6,7 +6,8 @@
 //! read it with `imported=1`, and the game reads it (`play_page`). A
 //! folder without its index is an unfinished import: the import writes the
 //! index last. The server's content, imported from the same client, is
-//! among its files, under `content/` ([`CONTENT`]).
+//! among its files, under `content/` ([`CONTENT`]), for the worlds the page
+//! serves itself (`server_worker`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -45,7 +46,7 @@ pub(crate) fn storage() -> StorageManager {
 }
 
 /// The folder at the top of the page's own files.
-async fn top() -> Result<FileSystemDirectoryHandle> {
+pub(crate) async fn top() -> Result<FileSystemDirectoryHandle> {
     JsFuture::from(storage().get_directory())
         .await
         .map_err(|e| anyhow!("this browser keeps no files for the page: {:#}", js(e)))?
@@ -54,7 +55,7 @@ async fn top() -> Result<FileSystemDirectoryHandle> {
 }
 
 /// True if `error` says there is no such file or folder.
-fn missing(error: &JsValue) -> bool {
+pub(crate) fn missing(error: &JsValue) -> bool {
     error
         .dyn_ref::<DomException>()
         .is_some_and(|e| matches!(e.name().as_str(), "NotFoundError" | "TypeMismatchError"))
@@ -173,7 +174,7 @@ pub(crate) async fn current() -> Result<Import> {
 }
 
 /// The file `name` of `folder`; none if there is none.
-async fn file(folder: &FileSystemDirectoryHandle, name: &str) -> Result<Option<File>> {
+pub(crate) async fn file(folder: &FileSystemDirectoryHandle, name: &str) -> Result<Option<File>> {
     let handle: FileSystemFileHandle = match JsFuture::from(folder.get_file_handle(name)).await {
         Ok(handle) => handle
             .dyn_into()
@@ -228,6 +229,49 @@ impl Import {
         };
         let text = String::from_utf8(bytes).map_err(|_| "it doesn't read: not UTF-8 text")?;
         m2_import::content::current(Some(&text))
+    }
+
+    /// The server's content among its files ([`CONTENT`]): each file's
+    /// path in the content folder, and its bytes, as
+    /// `m2_server::content::load_files` takes them.
+    pub(crate) async fn content_files(&self) -> Result<Vec<(String, Vec<u8>)>> {
+        let prefix = format!("{CONTENT}/");
+        let paths: Vec<&str> = self
+            .0
+            .index
+            .paths()
+            .filter(|path| path.starts_with(&prefix))
+            .collect();
+        let reads: js_sys::Array = paths
+            .iter()
+            .map(|path| {
+                let (import, path) = (self.clone(), (*path).to_owned());
+                wasm_bindgen_futures::future_to_promise(async move {
+                    match import.buffer(&path).await {
+                        Ok(Some(buffer)) => Ok(buffer),
+                        Ok(None) => Ok(JsValue::NULL),
+                        Err(error) => Err(JsValue::from_str(&format!("{error:#}"))),
+                    }
+                })
+            })
+            .collect();
+        let buffers: js_sys::Array = JsFuture::from(js_sys::Promise::all(&reads))
+            .await
+            .map_err(js)
+            .context("reading the server's content")?
+            .dyn_into()
+            .map_err(|_| anyhow!("reading the server's content: not a list"))?;
+        paths
+            .iter()
+            .zip(buffers.iter())
+            .map(|(path, buffer)| {
+                let name = path.strip_prefix(&prefix).unwrap_or(path).to_owned();
+                if buffer.is_null() {
+                    bail!("{path}: no such file in the import");
+                }
+                Ok((name, js_sys::Uint8Array::new(&buffer).to_vec()))
+            })
+            .collect()
     }
 
     /// The file at `path`; none if there is none.

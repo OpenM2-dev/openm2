@@ -16,14 +16,16 @@ use crate::util::{display_path, output, repo_root, run};
 const TARGET: &str = "wasm32-unknown-unknown";
 
 /// The site's own files, from `crates/m2-web`: the page, the sign-in
-/// window's, and the import's worker, its writer and its helpers.
-const PAGES: [&str; 6] = [
+/// window's, the import's worker, its writer and its helpers, and the
+/// worker that serves a Singleplayer world.
+const PAGES: [&str; 7] = [
     "index.html",
     "signin.html",
     "signin.js",
     "import.js",
     "write.js",
     "help.js",
+    "server.js",
 ];
 
 /// `just web [--assets DIR] [--port N]`
@@ -118,7 +120,7 @@ fn serve(site: &Path, assets: Option<&Path>, port: u16) -> Result<()> {
         |assets| assets.display().to_string(),
     );
     println!(
-        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in the asset folder: {folder}), ?map=NAME (a map's folder there), ?import (your own client imported into the browser, read with imported=1), ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html) or ?play (the game, played from the import; ?play=ADDRESS puts a server first); Ctrl+C stops"
+        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in the asset folder: {folder}), ?map=NAME (a map's folder there), ?import (your own client imported into the browser, read with imported=1), ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html), ?play (the game, played from the import; ?play=ADDRESS puts a server first) or ?singleplayer (worlds of your own, served by the page on the import); Ctrl+C stops"
     );
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };

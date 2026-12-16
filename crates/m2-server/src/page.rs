@@ -24,16 +24,23 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use m2_content::Content;
-use m2_protocol::key_sign_in::{ISSUER, PublicKey};
+use m2_protocol::key_sign_in::ISSUER;
 use m2_protocol::profile::openm2::{ClientMessage, MAX_CLIENT_FRAME};
 use m2_protocol::{DecodeError, Deframer};
-use m2_server_core::{
-    Config, ConnId, Effect, Identity, Input, Listener, Millis, Server, SignInRefusal,
-};
+use m2_server_core::{Config, Effect, Identity, Input, Server, SignInRefusal};
 
 use crate::store::world::{self, FORMAT, MAX_SIZE, ParseError};
 use crate::store::{MemoryData, key_account_name};
 use crate::{MAX_MESSAGES_PER_SECOND, frame};
+
+/// What a page's worker names to drive a world: the key it is played
+/// with, its connections, which server each reaches, and its time.
+pub use m2_protocol::key_sign_in::PublicKey;
+pub use m2_server_core::{ConnId, Listener, Millis};
+
+/// The largest world's file a page reads, in bytes: 64 MiB, as a save's
+/// folder.
+pub const MAX_FILE: u64 = MAX_SIZE;
 
 /// Milliseconds between the page's ticks.
 pub const TICK: u64 = 100;
@@ -262,6 +269,13 @@ impl PageWorld {
             Effect::Event(event) => self.notes.push(event.to_string()),
         }
     }
+}
+
+/// Whether a world's file opens, without opening it: the same checks as
+/// [`PageWorld::open`]. A page that kept a newer copy of the file beside it
+/// asks this before trusting the copy.
+pub fn check_file(bytes: &[u8]) -> Result<(), OpenError> {
+    read(bytes).map(drop)
 }
 
 /// The world in a file's bytes.

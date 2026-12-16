@@ -38,6 +38,9 @@ fn files_go_back_to_back_until_a_bundle_is_full() {
         vec![(0, b"aaaabbbb".to_vec()), (1, b"dddd".to_vec())]
     );
     assert_eq!(index.len(), 4);
+    let mut paths: Vec<&str> = index.paths().collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["a.toml", "b/c.png", "b/d.glb", "e"]);
     assert_eq!(
         index.get("b/c.png"),
         Some(Place {

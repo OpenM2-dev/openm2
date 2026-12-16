@@ -18,7 +18,7 @@ use m2_protocol::key_sign_in::PublicKey;
 use m2_protocol::profile::openm2::{MAX_SERVER_FRAME, ServerMessage};
 use m2_protocol::websocket::PROTOCOL;
 use m2_protocol::{Deframer, wire};
-use m2_server::page::{OpenError, Out, PageWorld, TICK};
+use m2_server::page::{MAX_FILE, OpenError, Out, PageWorld, TICK, check_file};
 use m2_server::store::key_account_name;
 use m2_server_core::{ConnId as ServerConn, Listener, Millis as ServerMillis};
 
@@ -245,6 +245,12 @@ fn the_owner_plays_a_new_world_and_finds_it_again_in_its_file() {
     );
     let file = page.world.take_world().expect("the world changed").unwrap();
     assert!(page.world.take_world().is_none(), "only once per change");
+    // A page that keeps a copy beside the file tells a whole one from one
+    // cut short anywhere.
+    assert_eq!(check_file(&file), Ok(()));
+    for end in 0..file.len() {
+        assert!(check_file(&file[..end]).is_err(), "cut at {end}");
+    }
 
     // The world opened again from its file: the same account, its character
     // and the level it reached.
@@ -294,10 +300,12 @@ fn a_file_that_is_not_a_world_is_refused() {
     };
     assert!(matches!(open(b"not json"), Some(OpenError::Damaged(_))));
     assert_eq!(open(br#"{"format": 9}"#), Some(OpenError::Newer(9)));
-    assert_eq!(
-        open(&vec![b' '; 64 * 1024 * 1024 + 1]),
-        Some(OpenError::TooLarge)
-    );
+    let large = vec![b' '; MAX_FILE as usize + 1];
+    assert_eq!(open(&large), Some(OpenError::TooLarge));
+    // Checked without opening, by the same rules.
+    for bytes in [&b"not json"[..], br#"{"format": 9}"#, &large] {
+        assert_eq!(check_file(bytes).err(), open(bytes));
+    }
 }
 
 /// What a world's connection said, which reaches the page's driver at its

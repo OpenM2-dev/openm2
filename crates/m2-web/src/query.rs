@@ -3,8 +3,9 @@
 //! the served asset folder or, with `imported=1`, the browser's import of
 //! the player's client; `?server=ADDRESS`; `?import`, which imports it
 //! (with `helpers=N`, that many helpers convert it);
-//! or `?play`, the game read from that import, with the game's own server
-//! at `?play=ADDRESS`.
+//! `?play`, the game read from that import, with the game's own server
+//! at `?play=ADDRESS`; or `?singleplayer`, worlds of the player's own served
+//! by the page on that import, one played with `?singleplayer=NAME`.
 
 use m2_assets::folder::resolve;
 use m2_scene::{MapParts, Viewpoint};
@@ -29,6 +30,10 @@ pub enum Request {
     /// game's own server, its first row, at this WebSocket's address, as
     /// given (the game checks it).
     Play(Option<String>),
+    /// Worlds of the player's own, served by the page itself on that
+    /// import: their list, or the world of this name played, as given (the
+    /// page checks it against the worlds it holds).
+    Singleplayer(Option<String>),
 }
 
 /// A map to show, and how.
@@ -46,7 +51,8 @@ pub struct MapRequest {
 }
 
 /// What the query asks for, `param` giving each parameter's value by
-/// name; `None` when it names no model, map, server, import or game.
+/// name; `None` when it names no model, map, server, import, game or
+/// Singleplayer.
 ///
 /// A map takes `at=X,Y` (metres east and south of its top left corner),
 /// `above`, `distance` and `radius` (metres), `yaw` and `pitch` (degrees),
@@ -65,6 +71,12 @@ pub fn request(param: impl Fn(&str) -> Option<String>) -> Result<Option<Request>
     }
     if let Some(server) = param("server") {
         return Ok(Some(Request::Server(server)));
+    }
+    if let Some(world) = param("singleplayer") {
+        let world = world.trim();
+        return Ok(Some(Request::Singleplayer(
+            (!world.is_empty()).then(|| world.to_owned()),
+        )));
     }
     if param("import").is_some() {
         let helpers = param("helpers")

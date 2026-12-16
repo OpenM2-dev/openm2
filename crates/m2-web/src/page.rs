@@ -31,7 +31,8 @@ pub fn start() {
     std::panic::set_hook(Box::new(|info| {
         web_sys::console::error_1(&info.to_string().into());
     }));
-    // In the import's worker, which has no window, `import.js` starts it.
+    // In a worker, which has no window, its script starts it (`import.js`,
+    // `help.js`, `server.js`).
     if web_sys::window().is_none() {
         return;
     }
@@ -65,6 +66,9 @@ async fn run() -> Result<()> {
         Some(Request::Server(address)) => crate::server_page::show(address).await,
         Some(Request::Import(helpers)) => crate::import_page::show(window, helpers).await,
         Some(Request::Play(server)) => crate::play_page::show(window, canvas, server).await,
+        Some(Request::Singleplayer(world)) => {
+            crate::singleplayer_page::show(window, canvas, world).await
+        }
         None => {
             status(
                 "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
@@ -72,7 +76,8 @@ async fn run() -> Result<()> {
                  ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine). Or \
                  ?import, to import your own client into this browser; with imported=1, \
                  a model or a map is read from that import. Or ?play, to play the game \
-                 from that import (?play=wss://HOST:PORT puts a server first).",
+                 from that import (?play=wss://HOST:PORT puts a server first). Or \
+                 ?singleplayer, to play worlds of your own on it, served by this page.",
             );
             Ok(())
         }

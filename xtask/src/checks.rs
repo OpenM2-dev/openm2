@@ -93,6 +93,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "m2-net",
             "m2-import",
             "m2-client",
+            "m2-server",
         ],
     ),
     ("xtask", &[]),

@@ -2253,6 +2253,7 @@ dependencies = [
  "m2-net",
  "m2-render",
  "m2-scene",
+ "m2-server",
  "m2-ui",
  "wasm-bindgen",
  "wasm-bindgen-futures",

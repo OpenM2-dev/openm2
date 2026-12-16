@@ -62,6 +62,11 @@ impl Index {
         self.places.get(path).copied()
     }
 
+    /// The paths of the files it lists, in no order.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.places.keys().map(String::as_str)
+    }
+
     /// How many files it lists.
     pub fn len(&self) -> usize {
         self.places.len()

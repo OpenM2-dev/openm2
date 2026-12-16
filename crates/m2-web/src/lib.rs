@@ -3,18 +3,19 @@
 //! read from the browser's import of the player's own client, and drawn
 //! with `m2-render` on WebGPU in the page's canvas; the player's client
 //! imported into the browser's own storage; a server asked how to sign in
-//! and signed in to at its providers, over its WebSocket; and the game,
-//! played from that import.
+//! and signed in to at its providers, over its WebSocket; the game, played
+//! from that import; and Singleplayer, worlds the page serves itself.
 //!
 //! - [`query`]: what the page's address asks for, `?model=PATH`,
 //!   `?map=NAME` with where to look from, `imported=1`, `?server=ADDRESS`,
-//!   `?import` or `?play`. Plain Rust, tested on any system, like [`model`]
-//!   (a model's path and box, and the addresses the page fetches files
-//!   from), [`picked`] (a picked folder's files, found in any case),
-//!   [`frames`] (the frames a second the map page shows), [`kept`] (the
-//!   files the game's store keeps), [`blocks`] (the picked files, read a
-//!   block at a time) and [`bundles`] (the import's files kept in bundles,
-//!   with an index).
+//!   `?import`, `?play` or `?singleplayer`. Plain Rust, tested on any
+//!   system, like [`model`] (a model's path and box, and the addresses the
+//!   page fetches files from), [`picked`] (a picked folder's files, found
+//!   in any case), [`frames`] (the frames a second the map page shows),
+//!   [`kept`] (the files the game's store keeps), [`blocks`] (the picked
+//!   files, read a block at a time), [`bundles`] (the import's files kept
+//!   in bundles, with an index) and [`worlds`] (a Singleplayer world's
+//!   name, its `save.toml`, and the list's order).
 //! - `page`, in the browser only: the canvas and the GPU, files read many
 //!   at once (served, or the import), a frame whenever the browser asks for
 //!   one; `model_page`, a model turning slowly; `map_page`, a map read in
@@ -35,6 +36,11 @@
 //!   (`m2_client::play`) in the page's canvas, its files read from the
 //!   import in the background as it asks for them, the player's settings
 //!   and servers kept in the browser's storage.
+//! - `singleplayer_page`, `world_files` and `server_worker`, in the browser
+//!   only: the worlds kept in the browser's storage under `worlds/`, listed,
+//!   made and deleted; one played in the page's game, the server core
+//!   serving it in a worker of the page (`server.js`, `m2_server::page`) on
+//!   the import's server content, its world written after each change.
 //!
 //! `just web` builds it and serves the page on 127.0.0.1, with an asset
 //! folder if given one (`--assets DIR`).
@@ -76,6 +82,13 @@ pub mod query;
 #[cfg(target_arch = "wasm32")]
 mod server_page;
 #[cfg(target_arch = "wasm32")]
+mod server_worker;
+#[cfg(target_arch = "wasm32")]
+mod singleplayer_page;
+#[cfg(target_arch = "wasm32")]
 mod sound;
 #[cfg(target_arch = "wasm32")]
 mod stored;
+#[cfg(target_arch = "wasm32")]
+mod world_files;
+pub mod worlds;

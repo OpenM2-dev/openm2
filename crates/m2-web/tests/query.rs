@@ -125,3 +125,21 @@ fn the_game_with_its_own_server_or_without() {
         ))))
     );
 }
+
+/// Singleplayer: the worlds' list, or a world played by its name, as
+/// given without the spaces around it.
+#[test]
+fn singleplayer_lists_the_worlds_or_plays_one() {
+    assert_eq!(
+        ask(&[("singleplayer", "")]),
+        Ok(Some(Request::Singleplayer(None)))
+    );
+    assert_eq!(
+        ask(&[("singleplayer", "  ")]),
+        Ok(Some(Request::Singleplayer(None)))
+    );
+    assert_eq!(
+        ask(&[("singleplayer", " My world ")]),
+        Ok(Some(Request::Singleplayer(Some("My world".to_owned()))))
+    );
+}

@@ -10,13 +10,19 @@
   #panel { position: fixed; left: 12px; bottom: 12px; font: 13px/1.4 system-ui, sans-serif; }
   #actions { display: flex; gap: 8px; margin-bottom: 8px; }
   #actions:empty, #status:empty { display: none; }
-  #actions button { font: inherit; }
+  #panel button, #panel input { font: inherit; }
+  #worlds { margin-bottom: 8px; }
+  #worlds:empty { display: none; }
+  #worlds div { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
+  #worlds .name { min-width: 14em; font-weight: 600; }
+  #worlds .detail { min-width: 11em; opacity: 0.8; }
   #status { margin: 0; font: inherit; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
 <div id="panel">
+<div id="worlds"></div>
 <div id="actions"></div>
 <pre id="status">Starting…</pre>
 </div>
