@@ -27,7 +27,8 @@
 //!   client folder and keys file the player picks, imported by `m2_import`
 //!   in a worker (`import.js`), which can read the picked files
 //!   synchronously, a step at a time, each step's files kept in the
-//!   browser's own storage under `imported/`.
+//!   browser's own storage under `imported/` by its writer (`write.js`)
+//!   while the import goes on.
 //! - `play_page` and `late_store`, in the browser only: the game
 //!   (`m2_client::play`) in the page's canvas, its files read from the
 //!   import in the background as it asks for them, the player's settings

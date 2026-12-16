@@ -3,31 +3,34 @@
 //! message. A worker can read the picked files synchronously
 //! (`FileReaderSync`), a block at a time (`blocks`), so `m2_import` runs on
 //! them as on the desktop's disk, on this one thread, a step at a time. After each step, the files
-//! it wrote go into the browser's storage under `imported/`, `assets.toml`
-//! last (`stored`). The keys stay in this worker's memory: never kept,
-//! never sent.
+//! it wrote go to the import's writer (`write.js`), a worker of this one,
+//! which keeps them in the browser's storage under `imported/` (`stored`)
+//! while the import goes on; `assets.toml` goes last, once the writer has
+//! kept every other file. The keys stay in this worker's memory: never
+//! kept, never sent.
 //!
 //! The worker tells the page `{kind, text}`: `ready` once it listens,
 //! `progress` (where the import is), `said` (the lines `openm2 assets
 //! import` prints), then `done` with the report, or `failed` with why.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result, anyhow, bail};
-use m2_assets::folder::check_path;
+use m2_assets::folder::{FOLDER_FILE, check_path};
 use m2_assets::{AssetError, AssetSink, ClientFile, ClientFiles, Vfs, parse_keys};
 use m2_import::{Client, Options, Step};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    DedicatedWorkerGlobalScope, File, FileReaderSync, FileSystemDirectoryHandle,
-    FileSystemFileHandle, FileSystemGetFileOptions, FileSystemSyncAccessHandle, MessageEvent,
+    DedicatedWorkerGlobalScope, ErrorEvent, File, FileReaderSync, FileSystemDirectoryHandle,
+    MessageEvent, Worker,
 };
 
 use crate::blocks::Blocks;
@@ -46,6 +49,10 @@ thread_local! {
 
 /// The most bytes of the picked files kept in blocks between reads.
 const KEPT_BLOCKS: usize = 256 << 20;
+
+/// The most bytes handed to the writer and not yet kept: past them, the
+/// import waits for it after a step.
+const UNWRITTEN: usize = 64 << 20;
 
 /// The worker's start (`import.js`): it listens for the page's message,
 /// imports, and says how it went.
@@ -121,10 +128,7 @@ async fn import(message: JsValue) -> Result<String> {
     let Some(top) = stored::imported(true).await? else {
         bail!("the browser made no folder for the import");
     };
-    let mut store = Store {
-        top,
-        folders: HashMap::new(),
-    };
+    let writer = Writer::start(&top)?;
     let out = Written::default();
     let mut run = m2_import::start(
         Client {
@@ -136,6 +140,8 @@ async fn import(message: JsValue) -> Result<String> {
         &out,
         Options::default(),
     )?;
+    // Kept last: a folder without it is an unfinished import.
+    let mut folder_file = None;
     loop {
         tell("progress", &run.progress());
         let step = run.step();
@@ -143,12 +149,21 @@ async fn import(message: JsValue) -> Result<String> {
             tell("said", &line);
         }
         for (path, bytes) in out.take() {
-            store
-                .write(&path, &bytes)
-                .await
-                .with_context(|| format!("keeping {path}"))?;
+            if path == FOLDER_FILE {
+                folder_file = Some(bytes);
+            } else {
+                writer.send(&path, &bytes)?;
+            }
         }
+        writer
+            .wait(|unwritten| unwritten.bytes <= UNWRITTEN)
+            .await?;
         if let Step::Done(summary) = step? {
+            tell("progress", "keeping the last files");
+            writer.wait(|unwritten| unwritten.files == 0).await?;
+            let folder_file = folder_file.context("the import wrote no assets.toml")?;
+            writer.send(FOLDER_FILE, &folder_file)?;
+            writer.wait(|unwritten| unwritten.files == 0).await?;
             return Ok(summary.lines("this browser's storage").join("\n"));
         }
     }
@@ -264,61 +279,126 @@ impl Written {
     }
 }
 
-/// The import's folder in the browser's storage, written a file at a time,
-/// its folders made once.
-struct Store {
-    top: FileSystemDirectoryHandle,
-    folders: HashMap<String, FileSystemDirectoryHandle>,
+/// The import's writer (`write.js`), a worker of this one that keeps the
+/// files in the import's folder while the import goes on: the browser's
+/// storage answers through promises, and a file costs it about 4 to 10 ms
+/// however small, which this thread would otherwise wait out between
+/// steps. Ended when dropped.
+struct Writer {
+    worker: Worker,
+    unwritten: Rc<RefCell<Unwritten>>,
+    _heard: Closure<dyn FnMut(MessageEvent)>,
+    _crashed: Closure<dyn FnMut(ErrorEvent)>,
 }
 
-impl Store {
-    /// Writes `bytes` to the file at `path` (checked by [`Written`]). It
-    /// isn't flushed to the disk by itself, as `openm2 assets import`
-    /// doesn't flush its files: closing the file is enough for the browser
-    /// to read it, and a flush a file costs about 1 ms each.
-    async fn write(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
-        let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-        let folder = self.folder(folders).await?;
-        let options = FileSystemGetFileOptions::new();
-        options.set_create(true);
-        let file: FileSystemFileHandle =
-            JsFuture::from(folder.get_file_handle_with_options(name, &options))
-                .await
-                .map_err(js)?
-                .dyn_into()
-                .map_err(|_| anyhow!("not a file"))?;
-        let access: FileSystemSyncAccessHandle = JsFuture::from(file.create_sync_access_handle())
-            .await
-            .map_err(js)?
-            .dyn_into()
-            .map_err(|_| anyhow!("not a file to write"))?;
-        let written = access.write_with_u8_array(bytes).map_err(js);
-        access.close();
-        let written = written?;
-        if written as usize != bytes.len() {
-            bail!("{written} of {} bytes written", bytes.len());
-        }
+/// The files handed to the writer that it hasn't kept yet.
+#[derive(Default)]
+struct Unwritten {
+    files: usize,
+    bytes: usize,
+    /// Why the writer stopped, if it did.
+    failed: Option<String>,
+    /// Called at the writer's next answer.
+    wake: Option<js_sys::Function>,
+}
+
+impl Writer {
+    /// Starts the writer on the import's folder `top`.
+    fn start(top: &FileSystemDirectoryHandle) -> Result<Self> {
+        let worker = Worker::new("./write.js").map_err(js)?;
+        let unwritten = Rc::new(RefCell::new(Unwritten::default()));
+        let heard = {
+            let unwritten = Rc::clone(&unwritten);
+            Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+                let answer = event.data();
+                let field = |name: &str| js_sys::Reflect::get(&answer, &name.into()).ok();
+                let mut state = unwritten.borrow_mut();
+                if let Some(size) = field("written").and_then(|size| size.as_f64()) {
+                    state.files = state.files.saturating_sub(1);
+                    state.bytes = state.bytes.saturating_sub(size as usize);
+                } else {
+                    let text = |name| field(name).and_then(|text| text.as_string());
+                    let why = text("failed").unwrap_or_else(|| "it said something else".into());
+                    let path = text("path").unwrap_or_default();
+                    state
+                        .failed
+                        .get_or_insert_with(|| format!("keeping {path}: {why}"));
+                }
+                let wake = state.wake.take();
+                drop(state);
+                if let Some(wake) = wake {
+                    let _ = wake.call0(&JsValue::UNDEFINED);
+                }
+            })
+        };
+        let crashed = {
+            let unwritten = Rc::clone(&unwritten);
+            Closure::<dyn FnMut(ErrorEvent)>::new(move |event: ErrorEvent| {
+                // Told here, not passed up as this worker's own error.
+                event.prevent_default();
+                let mut state = unwritten.borrow_mut();
+                state
+                    .failed
+                    .get_or_insert_with(|| format!("the writer stopped: {}", event.message()));
+                let wake = state.wake.take();
+                drop(state);
+                if let Some(wake) = wake {
+                    let _ = wake.call0(&JsValue::UNDEFINED);
+                }
+            })
+        };
+        worker.set_onmessage(Some(heard.as_ref().unchecked_ref()));
+        worker.set_onerror(Some(crashed.as_ref().unchecked_ref()));
+        worker.post_message(top).map_err(js)?;
+        Ok(Self {
+            worker,
+            unwritten,
+            _heard: heard,
+            _crashed: crashed,
+        })
+    }
+
+    /// Hands the file at `path` (checked by [`Written`]) to the writer.
+    fn send(&self, path: &str, bytes: &[u8]) -> Result<()> {
+        let buffer = js_sys::Uint8Array::from(bytes).buffer();
+        let file = js_sys::Object::new();
+        js_sys::Reflect::set(&file, &"path".into(), &path.into()).map_err(js)?;
+        js_sys::Reflect::set(&file, &"bytes".into(), &buffer).map_err(js)?;
+        self.worker
+            .post_message_with_transfer(&file, &js_sys::Array::of1(&buffer))
+            .map_err(js)?;
+        let mut state = self.unwritten.borrow_mut();
+        state.files += 1;
+        state.bytes += bytes.len();
         Ok(())
     }
 
-    /// The folder at `path` (`a/b`), made with the folders on the way.
-    async fn folder(&mut self, path: &str) -> Result<FileSystemDirectoryHandle> {
-        let mut handle = self.top.clone();
-        let mut walked = String::new();
-        for part in path.split('/').filter(|part| !part.is_empty()) {
-            if !walked.is_empty() {
-                walked.push('/');
+    /// Waits for the writer until `done` holds of what it hasn't kept yet;
+    /// why it stopped, if it did.
+    async fn wait(&self, done: impl Fn(&Unwritten) -> bool) -> Result<()> {
+        loop {
+            {
+                let state = self.unwritten.borrow();
+                if let Some(why) = &state.failed {
+                    bail!("{why}");
+                }
+                if done(&state) {
+                    return Ok(());
+                }
             }
-            walked.push_str(part);
-            if let Some(known) = self.folders.get(&walked) {
-                handle = known.clone();
-                continue;
-            }
-            handle = stored::folder(&handle, part, true)
-                .await?
-                .with_context(|| format!("making {walked}"))?;
-            self.folders.insert(walked.clone(), handle.clone());
+            let unwritten = Rc::clone(&self.unwritten);
+            let answer = js_sys::Promise::new(&mut |wake, _| {
+                unwritten.borrow_mut().wake = Some(wake);
+            });
+            JsFuture::from(answer).await.map_err(js)?;
         }
-        Ok(handle)
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.worker.set_onmessage(None);
+        self.worker.set_onerror(None);
+        self.worker.terminate();
     }
 }

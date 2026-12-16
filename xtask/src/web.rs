@@ -16,8 +16,14 @@ use crate::util::{display_path, output, repo_root, run};
 const TARGET: &str = "wasm32-unknown-unknown";
 
 /// The site's own files, from `crates/m2-web`: the page, the sign-in
-/// window's, and the import's worker.
-const PAGES: [&str; 4] = ["index.html", "signin.html", "signin.js", "import.js"];
+/// window's, and the import's worker and its writer.
+const PAGES: [&str; 5] = [
+    "index.html",
+    "signin.html",
+    "signin.js",
+    "import.js",
+    "write.js",
+];
 
 /// `just web [--assets DIR] [--port N]`
 pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
