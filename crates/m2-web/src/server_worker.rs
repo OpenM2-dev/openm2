@@ -100,6 +100,9 @@ struct Serving {
     running: bool,
     /// False while the last write failed.
     kept: bool,
+    /// The world's file whose write failed, while no change came after it:
+    /// written again when the world closes.
+    unsaved: Option<Vec<u8>>,
     /// Connections closed, their ports silent: what listened on them goes
     /// at the next tick, never from inside its own call.
     retired: Vec<Link>,
@@ -168,6 +171,7 @@ async fn open(start: &JsValue) -> Result<()> {
         conns: BTreeMap::new(),
         running: true,
         kept: true,
+        unsaved: None,
         retired: Vec::new(),
     }));
     listen(&serving, &port);
@@ -273,7 +277,13 @@ fn control(serving: &Shared) {
         }
         let now = state.now();
         state.world.shutdown(now);
-        state.carry_out();
+        if !state.carry_out()
+            && let Some(bytes) = state.unsaved.take()
+        {
+            // No change at the end: the last one, whose write failed, is
+            // tried once more.
+            state.write(Ok(bytes));
+        }
         state.running = false;
         let conns: Vec<ConnId> = state.conns.keys().copied().collect();
         for conn in conns {
@@ -314,8 +324,8 @@ impl Serving {
     }
 
     /// Does what the world asked since the last step: sends, closes, notes
-    /// and its file.
-    fn carry_out(&mut self) {
+    /// and its file. True if the world changed (its file written, or tried).
+    fn carry_out(&mut self) -> bool {
         for out in self.world.take_out() {
             match out {
                 Out::Send(conn, bytes) => {
@@ -335,22 +345,38 @@ impl Serving {
         for note in self.world.take_notes() {
             log(&note);
         }
-        let written = match self.world.take_world() {
-            None => return,
-            Some(Ok(bytes)) => self.files.write(&bytes),
-            Some(Err(why)) => Err(anyhow!("{why}")),
-        };
-        match written {
-            Ok(()) => self.kept = true,
-            Err(error) => {
-                self.kept = false;
-                let text = format!(
-                    "The world couldn't be saved ({error:#}): it is tried again with its next change."
-                );
-                web_sys::console::error_1(&JsValue::from_str(&text));
-                tell("said", &text);
+        match self.world.take_world() {
+            None => false,
+            Some(file) => {
+                self.write(file);
+                true
             }
         }
+    }
+
+    /// Writes the world's file. One whose write failed is kept, to be
+    /// written again when the world closes if no change came after it.
+    fn write(&mut self, file: Result<Vec<u8>, String>) {
+        let error = match file {
+            Ok(bytes) => match self.files.write(&bytes) {
+                Ok(()) => {
+                    self.kept = true;
+                    self.unsaved = None;
+                    return;
+                }
+                Err(error) => {
+                    self.unsaved = Some(bytes);
+                    error
+                }
+            },
+            Err(why) => anyhow!("{why}"),
+        };
+        self.kept = false;
+        let text = format!(
+            "The world couldn't be saved ({error:#}): it is tried again with its next change, or when it closes."
+        );
+        web_sys::console::error_1(&JsValue::from_str(&text));
+        tell("said", &text);
     }
 }
 
