@@ -646,6 +646,9 @@ struct Game {
     /// The map being read, while its files come late: the one in `map`
     /// is drawn meanwhile.
     reading: Option<ReadingMap>,
+    /// Our character, its skills' effects and the game's own effects were
+    /// read ([`Self::read_ours`]): the loading screen may end.
+    ours_read: bool,
     /// The map whose walls were read last (its map file), and its walls if
     /// it has attribute files: our walks go around them.
     walls: Option<(Vec<u8>, Option<Walls>)>,
@@ -1037,6 +1040,7 @@ impl Game {
             radius: args.radius * 100.0,
             map: None,
             reading: None,
+            ours_read: false,
             walls: None,
             models: Vec::new(),
             by_key: HashMap::new(),
@@ -1154,6 +1158,7 @@ impl Game {
     fn reset(&mut self) {
         self.map = None;
         self.reading = None;
+        self.ours_read = false;
         self.effects.clear();
         self.sounds.clear();
         self.maps.clear();
@@ -1320,6 +1325,34 @@ impl Game {
     /// point [`FISHING_REACH`] out is on water.
     fn cast_angle(&self, from: Point, facing: u16) -> Option<u16> {
         water_way(self.walls()?, from, facing)
+    }
+
+    /// Reads what our character shows from its first frame, before the
+    /// loading screen ends: its model (and its mount's), its skills'
+    /// effects and the game's own effects (a hit's, a potion's, a new
+    /// level's). True once none of their files came late. A store whose
+    /// files are there reads them at once; from a web page's import they
+    /// come a level of files a frame, and our character showed seconds
+    /// after its name, its effects missing their first plays.
+    fn read_ours(&mut self, me: &Entity) -> bool {
+        let late = self.source.folder.late();
+        let model = self.model_for(ActorKey::of(me));
+        if me.mount != 0 {
+            self.model_for(ActorKey::Monster(me.mount));
+        }
+        if let Some(files) = effect_files(&self.source, self.play_effects) {
+            if let Some(model) = model.and_then(|index| self.models.get(index)) {
+                for skill in &model.fight.skills {
+                    self.effects.read_ahead(&files, &skill.motion);
+                }
+            }
+            for path in self.game_effects.iter().flatten() {
+                if !self.effects.library.has_effect(path) {
+                    self.effects.library.get(&files, path);
+                }
+            }
+        }
+        self.source.folder.late() == late
     }
 
     /// The model for a key, read the first time it is needed; none while
@@ -1522,12 +1555,13 @@ impl Game {
             // Its files come late: the loading screen stays.
             return Ok(false);
         }
-        upload_pending(
-            gpu,
-            renderer,
-            &mut self.effects.library,
-            &mut drawn.effect_textures,
-        )?;
+        if !self.ours_read {
+            if !self.read_ours(me) {
+                // Their files come late: the loading screen stays.
+                return Ok(false);
+            }
+            self.ours_read = true;
+        }
         drawn
             .entities
             .retain(|vid, _| world.entities.contains_key(vid));
@@ -3790,6 +3824,21 @@ impl<'a> Client<'a> {
         }
         if ready && screen == Screen::Game {
             self.update_maps(gpu, &world, now, size)?;
+        }
+        if ready {
+            // The effects' textures read this frame, uploaded before the
+            // frame draws: an effect read just now shows its own pictures,
+            // not white.
+            upload_pending(
+                gpu,
+                renderer,
+                &mut self.game.effects.library,
+                &mut self.drawn.effect_textures,
+            )?;
+            // What their files lacked, said once.
+            for note in self.game.effects.library.notes.drain(..) {
+                say!("note: an effect: {note}");
+            }
         }
         match (screen, self.game.scene(), &self.drawn.map) {
             (Screen::Game, Some(scene), Some(map)) if ready => {

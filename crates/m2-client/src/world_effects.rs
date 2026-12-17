@@ -691,6 +691,9 @@ impl WorldEffects {
                 on.truncate(held);
             }
         }
+        if let Some(motion) = motion {
+            self.read_ahead(files, motion);
+        }
         if let Some(motion) = motion
             && let Some(&target) = self.aims.get(&vid)
         {
@@ -742,6 +745,27 @@ impl WorldEffects {
             effect.playing.place = place * bone * effect.offset;
         }
         self.actors.insert(vid, (made, on));
+    }
+
+    /// Reads the effects and flying effects of `motion` that were neither
+    /// read nor tried, ahead of their times: from the motion's start, and
+    /// for our character's skills while the loading screen shows. A store
+    /// whose files come late (a web page's) has them, and their pictures,
+    /// by the time they play, a level of files a frame. Those read stay
+    /// read; those still late are asked again at the next call.
+    pub(crate) fn read_ahead(&mut self, files: &dyn Files, motion: &Motion) {
+        for effect in &motion.effects {
+            let path = effect.file.as_bytes();
+            if !self.library.has_effect(path) {
+                self.library.get(files, path);
+            }
+        }
+        for fly in &motion.flights {
+            let path = fly.file.as_bytes();
+            if !self.flies.contains_key(path) {
+                self.fly_model(files, path);
+            }
+        }
     }
 
     /// The loops actor `vid`, standing at `place` in `pose`, shows: each
@@ -1017,6 +1041,164 @@ mod tests {
 
     fn times<'a>(effects: impl Iterator<Item = &'a MotionEffect>) -> Vec<f32> {
         effects.map(|e| e.time).collect()
+    }
+
+    /// An asset folder whose files each come late at their first read, as
+    /// a web page's.
+    #[derive(Default)]
+    struct ComesLate {
+        files: std::collections::HashMap<String, Vec<u8>>,
+        asked: std::cell::RefCell<std::collections::HashSet<String>>,
+    }
+
+    impl AssetStore for ComesLate {
+        fn exists(&self, path: &str) -> bool {
+            self.files.contains_key(path)
+        }
+
+        fn read(&self, path: &str) -> Result<Vec<u8>, AssetError> {
+            let Some(bytes) = self.files.get(path) else {
+                return Err(AssetError::NotFound(path.into()));
+            };
+            if self.asked.borrow_mut().insert(path.to_owned()) {
+                return Err(AssetError::NotYet(path.to_owned()));
+            }
+            Ok(bytes.clone())
+        }
+
+        fn late(&self) -> u64 {
+            self.asked.borrow().len() as u64
+        }
+    }
+
+    /// References written as they are named.
+    struct AsWritten;
+
+    impl m2_assets::actor_file::References for AsWritten {
+        fn refer(&mut self, game_path: &[u8]) -> String {
+            String::from_utf8_lossy(game_path).into_owned()
+        }
+
+        fn texture_name(&mut self, game_path: &[u8]) -> String {
+            self.refer(game_path)
+        }
+    }
+
+    /// Sparks: an effect file of particles with a picture beside it.
+    fn sparks() -> ComesLate {
+        use m2_formats::script::effect::{Element, ParticleElement, ParticleLook};
+        let data = m2_formats::script::effect::EffectData {
+            elements: vec![Element::Particle(Box::new(ParticleElement {
+                particle: ParticleLook {
+                    textures: vec![RawStr::from("spark.png")],
+                    ..ParticleLook::default()
+                },
+                ..ParticleElement::default()
+            }))],
+            ..Default::default()
+        };
+        let file = m2_assets::effect_file::EffectFile::from_effect(&data, None, &mut AsWritten);
+        let text = m2_assets::folder::to_toml(&file, false).unwrap();
+        let picture = m2_formats::RgbaImage::filled(2, 2, [255, 200, 0, 255]).unwrap();
+        let mut store = ComesLate::default();
+        store
+            .files
+            .insert("fx/spark.effect.toml".into(), text.into_bytes());
+        let picture = m2_render::png::encode(&picture).unwrap();
+        store.files.insert("fx/spark.png".into(), picture);
+        store
+    }
+
+    /// From a store whose files come late, a motion's effect plays the
+    /// first time at its time, with its picture: its files are asked for
+    /// from the motion's start, a level of them a frame, not at its time.
+    #[test]
+    fn a_motions_effects_are_read_ahead_of_their_times() {
+        let store = sparks();
+        let files = Assets(&store);
+        let mut stomp = motion(1.0, 1);
+        stomp.effects = vec![MotionEffect {
+            file: RawStr::from("fx/spark.effect.toml"),
+            ..effect(0.5)
+        }];
+        let mut world = WorldEffects::default();
+        let mut before = None;
+        // Frames of 1/60 s, up to half a second in.
+        for frame in 0..=30 {
+            let now = MotionClock {
+                key: 1,
+                time: frame as f32 / 60.0,
+            };
+            world.actor(
+                &files,
+                7,
+                Mat4::IDENTITY,
+                None,
+                &[],
+                None,
+                Some(&stomp),
+                before,
+                now,
+                None,
+            );
+            before = Some(now);
+        }
+        let started = world.take_started();
+        assert_eq!(started.len(), 1, "it didn't start at its time");
+        let model = world.library.get(&files, b"fx/spark.effect.toml").unwrap();
+        assert_eq!(
+            model.parts,
+            [m2_render::ElementParts::Particle {
+                textures: vec![Some(0)]
+            }]
+        );
+        assert!(world.library.notes.is_empty(), "{:?}", world.library.notes);
+    }
+
+    /// Our skills' effects are read while the loading screen shows, again
+    /// each frame until no file comes late: one at its motion's very start
+    /// plays at the skill's first use.
+    #[test]
+    fn our_skills_effects_are_read_before_their_first_use() {
+        let store = sparks();
+        let files = Assets(&store);
+        let mut glow = motion(1.0, 1);
+        glow.effects = vec![MotionEffect {
+            file: RawStr::from("fx/spark.effect.toml"),
+            ..effect(0.0)
+        }];
+        // A skill with no effects first, as most motions are.
+        let skills = [motion(1.0, 1), glow];
+        let mut world = WorldEffects::default();
+        let mut frames = 0;
+        loop {
+            let late = store.late();
+            for skill in &skills {
+                world.read_ahead(&files, skill);
+            }
+            frames += 1;
+            if store.late() == late {
+                break;
+            }
+        }
+        // The effect's file, then its picture, then nothing late.
+        assert_eq!(frames, 3);
+        assert!(world.library.has_effect(b"fx/spark.effect.toml"));
+        let now = MotionClock { key: 1, time: 0.0 };
+        let place = Mat4::IDENTITY;
+        world.actor(
+            &files,
+            7,
+            place,
+            None,
+            &[],
+            None,
+            Some(&skills[1]),
+            None,
+            now,
+            None,
+        );
+        assert_eq!(world.take_started().len(), 1);
     }
 
     #[test]

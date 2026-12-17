@@ -581,6 +581,7 @@ A page can't wait for a file, so a store of an asset folder (`m2_assets::AssetSt
 
 - **At the start,** the game is made again until no file it read was late.
 - **A map** is read over frames (`m2_scene::MapReading`): each frame goes as far as the files that are there allow, then its walls. The loading screen stays until it is read; read again around a new place, the map before stays drawn meanwhile.
+- **Our character** is read after the map, before the loading screen ends: its model (and its mount's), its skills' effects and the game's own effects (`[effects]`), again each frame until none of their files was late. So it shows with its name, and its effects play from their first use; on disk that is the frame the map is read.
 - **A model, an effect, a flying effect, a sound, an effect's sounds, the music, an interface picture, the minimap's art, an area's picture and the atlas** are not kept while a file of theirs is late, and no note says they failed: they are made again at a later frame. A character or an item on the ground shows from then, in the clothes it had until then. A one-time effect or sound whose file is late is skipped that once.
 
 `play --screenshot --late-files` makes every file late the first time it is read (`m2_assets::LateOnce`), and the picture waits for a frame with none late: it draws the same as without.
