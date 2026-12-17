@@ -12,14 +12,14 @@
 
 <p align="center">
   <a href="https://github.com/OpenM2-dev/openm2/releases/latest/download/openm2-setup.exe"><b>Download for Windows</b></a> ·
+  <a href="https://web.openm2.net"><b>Play in your browser</b></a> ·
   <a href="#run-your-own-server">Run a server</a> ·
   <a href="#documentation">Docs</a> ·
-  <a href="docs/roadmap.md">Roadmap</a> ·
   <a href="https://discord.gg/ZFzyGby7xd">Discord</a> ·
   <a href="https://openm2.net">openm2.net</a>
 </p>
 
-openm2 is a game engine of its own: a 3D client, a server that decides what happens in the world, and a protocol designed with them, all written from scratch in Rust. Client and server talk over TLS 1.3, players sign in without passwords, and the world is plain files you can edit.
+openm2 is a game engine of its own: a 3D client for Windows and the browser, a server that decides what happens in the world, and a protocol designed with them, all written from scratch in Rust. Client and server talk over TLS 1.3, players sign in without passwords, and the world is plain files you can edit.
 
 > [!NOTE]
 > **openm2 is early.** You can already walk the maps, fight with weapon combos and skills, level up, wear and upgrade items, shop, ride mounts, fish, warp, chat, whisper and keep friends. What comes next: [the roadmap](docs/roadmap.md).
@@ -27,6 +27,7 @@ openm2 is a game engine of its own: a 3D client, a server that decides what happ
 ## Highlights
 
 **For players**
+- 🌐 **In your browser too.** The same client, built to WebAssembly and drawn with WebGPU, plays in Chrome or Edge with nothing to install. Your game files stay in your browser.
 - 🎨 **Open formats.** The game plays from asset folders of glTF, PNG and TOML, which openm2 makes from your game files in about a minute.
 - 🏠 **Singleplayer built in.** Play a world of your own on your computer, with no account and no internet, as its game master.
 - 🔄 **Signed updates.** The launcher updates itself from manifests signed with Ed25519, and downloads only what changed.
@@ -64,12 +65,14 @@ The client and the server are built together and tested against each other. The 
 
 ## Play
 
-On Windows:
+**On Windows:**
 
 1. **Download [`openm2-setup.exe`](https://github.com/OpenM2-dev/openm2/releases/latest/download/openm2-setup.exe)** and run it. It installs openm2 for you alone, without an administrator. (Or unzip [`openm2-windows-x64.zip`](https://github.com/OpenM2-dev/openm2/releases/latest/download/openm2-windows-x64.zip) anywhere you can write.)
 2. **Start openm2** and show it your game folder (the one with `pack` in it) and its keys file, [`keys.toml`](docs/specs/formats/keys.md). Browse to them, or drop them on its window.
 3. **Wait about a minute** while it converts your game files, once. Later starts take a second or two.
 4. **Pick Singleplayer** for a world of your own, or **Multiplayer** to join a server by its address.
+
+**In your browser:** open **[web.openm2.net](https://web.openm2.net)** in Chrome or Edge, with nothing to install. Pick your game folder and its keys file, and the page converts them once, keeping them in your browser. Singleplayer works there too, and Multiplayer joins servers that [let browsers in](docs/server.md#websocket).
 
 ## Run your own server
 
@@ -108,7 +111,7 @@ With Docker and PostgreSQL, on a Linux server:
 
 **Players** pick **Multiplayer** in openm2, press **Add** and type your server's address. At the first join they compare its key with the one you gave them. The server takes TCP ports 11002 and 13001; keep it on the latest release, as players' launchers update by themselves.
 
-The rest, step by step: becoming a game master, changing the world and restarting, updating to a new release, backups, and what to do when something is wrong: [docs/server.md, "With Docker"](docs/server.md#with-docker). Your own certificate (Let's Encrypt works), a managed database, telemetry and every setting are there too.
+The rest, step by step: becoming a game master, changing the world and restarting, updating to a new release, backups, and what to do when something is wrong: [docs/server.md, "With Docker"](docs/server.md#with-docker). Your own certificate (Let's Encrypt works), a WebSocket for players in a browser, a managed database, telemetry and every setting are there too.
 
 ### Make the world yours
 
