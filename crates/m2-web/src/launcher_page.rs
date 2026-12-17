@@ -37,7 +37,9 @@ use m2_ui::{Fonts, Ui, UiEvent};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Document, Element, HtmlCanvasElement, HtmlInputElement, MessageChannel, Window};
+use web_sys::{
+    Document, Element, HtmlCanvasElement, HtmlElement, HtmlInputElement, MessageChannel, Window,
+};
 
 use crate::hosting::{self, Served};
 use crate::importing::{self, Importing};
@@ -252,7 +254,12 @@ pub(crate) async fn show_launcher(
     let look = look(&window).await;
     document.set_title(&look.name);
     let [r, g, b] = look.background;
-    root.set_attribute("style", &format!("--background: rgb({r}, {g}, {b})"))
+    // Through the style's object: a content security policy that allows
+    // only the page's own styles refuses a `style` attribute.
+    root.dyn_ref::<HtmlElement>()
+        .context("the root element is not HTML")?
+        .style()
+        .set_property("--background", &format!("rgb({r}, {g}, {b})"))
         .map_err(js)?;
     root.set_class_name(SHOWING);
     let mut ui = new_ui(&look, Fonts::built_in(), Host::Page)?;

@@ -1,9 +1,11 @@
 //! `just web`: builds the browser spike (`crates/m2-web`) with wasm-bindgen
 //! into `target/web/`, with the release's look for the launcher's page and
-//! its logo for the game's login screen, then serves it on 127.0.0.1, with
+//! its logo for the game's login screen (with `--build-only` it stops
+//! there: the site a release carries), then serves it on 127.0.0.1, with
 //! an asset folder under `assets/` if
-//! given one, until stopped. A development server: GET and HEAD of files
-//! only, nothing cached, never on another address.
+//! given one, until stopped. A development server: GET and HEAD of files,
+//! under the page's content security policy ([`CSP`]), nothing cached,
+//! never on another address.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -13,22 +15,36 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 
+use crate::notices;
 use crate::util::{display_path, output, repo_root, run};
 
 const TARGET: &str = "wasm32-unknown-unknown";
 
-/// The site's own files, from `crates/m2-web`: the page, the sign-in
-/// window's, the import's worker, its writer and its helpers, and the
-/// worker that serves a Singleplayer world.
-const PAGES: [&str; 7] = [
+/// The site's own files, from `crates/m2-web`: the page, its start and its
+/// look, the sign-in window's page and look and its script, the import's
+/// worker, its writer and its helpers, and the worker that serves a
+/// Singleplayer world. Scripts and styles are files, never in a page, so
+/// that the page runs under [`CSP`].
+const PAGES: [&str; 10] = [
     "index.html",
+    "main.js",
+    "page.css",
     "signin.html",
+    "signin.css",
     "signin.js",
     "import.js",
     "write.js",
     "help.js",
     "server.js",
 ];
+
+/// The content security policy the page runs under, which this server
+/// sends with every file so that a page that breaks it fails here first
+/// (`docs/server.md`, "The page"): scripts, styles and everything else only
+/// from the page's own origin, its module compiled there
+/// (`'wasm-unsafe-eval'`), and connections to it and to servers'
+/// WebSockets. A host narrows `connect-src` to its own servers.
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// What the page shows of the release (`deploy/windows/`,
 /// `branding/README.md`), each set copied beside the page when all its
@@ -46,8 +62,10 @@ const RELEASE: [[(&str, &str); 2]; 2] = [
     ],
 ];
 
-/// `just web [--assets DIR] [--port N]`
-pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
+/// `just web [--assets DIR] [--port N]`, or `just web --build-only`: the
+/// site alone with its licences and third-party notices, which each release
+/// carries as `openm2-web.zip`.
+pub fn web(assets: Option<&Path>, port: u16, build_only: bool) -> Result<()> {
     if let Some(assets) = assets
         && !assets.is_dir()
     {
@@ -108,6 +126,18 @@ pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
         display_path(&module),
         size as f64 / 1_000_000.0
     );
+    if build_only {
+        // The licences that go with the site, as with the Windows zip:
+        // openm2's own, and those of everything its module is built from,
+        // the interface's font among them.
+        for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
+            fs::copy(root.join(licence), site.join(licence))
+                .with_context(|| format!("copying {licence}"))?;
+        }
+        notices::write(&["m2-web"], TARGET, &site.join("THIRD-PARTY-NOTICES.txt"))?;
+        println!("built {}", display_path(&site));
+        return Ok(());
+    }
     serve(&site, assets, port)
 }
 
@@ -194,7 +224,7 @@ fn answer(mut stream: TcpStream, site: &Path, assets: Option<&Path>) -> Result<(
     };
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nContent-Security-Policy: {CSP}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         content_type(&path),
         body.len()
     )?;
@@ -247,6 +277,7 @@ fn content_type(path: &Path) -> &'static str {
     match extension.as_deref() {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript",
+        Some("css") => "text/css",
         Some("wasm") => "application/wasm",
         Some("png") => "image/png",
         Some("glb") => "model/gltf-binary",
@@ -292,5 +323,26 @@ mod tests {
         assert_eq!(bare("/assets/ymir%20work/a.png"), None);
         assert_eq!(bare("/pkg/m.js"), Some(site.join("pkg/m.js")));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The page's own files keep to [`CSP`]: no script or style written
+    /// into a page, and every file the pages name is one the site carries.
+    #[test]
+    fn pages_hold_no_script_or_style_of_their_own() {
+        let dir = repo_root().join("crates/m2-web");
+        for page in PAGES.iter().filter(|name| name.ends_with(".html")) {
+            let html = fs::read_to_string(dir.join(page)).unwrap();
+            assert!(!html.contains("<style"), "{page} has a <style>");
+            assert!(!html.contains(" style="), "{page} has a style attribute");
+            for tag in html.split("<script").skip(1) {
+                let tag = &tag[..tag.find('>').unwrap()];
+                assert!(tag.contains(" src="), "{page} has a script of its own");
+            }
+            for named in html.split(['"', '\'']).filter(|word| {
+                [".js", ".css"].iter().any(|ext| word.ends_with(ext)) && !word.contains('/')
+            }) {
+                assert!(PAGES.contains(&named), "{page} names {named}, not in PAGES");
+            }
+        }
     }
 }

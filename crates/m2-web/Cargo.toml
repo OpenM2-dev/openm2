@@ -43,6 +43,7 @@ web-sys = { workspace = true, features = [
     "Blob",
     "ClipboardEvent",
     "Crypto",
+    "CssStyleDeclaration",
     "DataTransfer",
     "DedicatedWorkerGlobalScope",
     "Document",

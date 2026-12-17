@@ -2,7 +2,8 @@ name: release
 
 # A tag vX.Y.Z publishes a release: the server's image to
 # GHCR, ghcr.io/<owner>/server:X.Y.Z, and the Windows client with its
-# launcher to a GitHub Release with its SHA-256, the release's notes starting
+# launcher and the browser's page (a static site, docs/server.md, "The page")
+# to a GitHub Release, each with its SHA-256, the release's notes starting
 # with the changelog since the previous tag. The release is also the
 # launcher's update channel (deploy/windows/launcher.toml): its downloads
 # carry the version's files by their SHA-256 and the manifest signed with
@@ -201,9 +202,55 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The browser's page as `just web --build-only` builds it, from the tag's
+  # sources alone, without a cache.
+  page:
+    name: browser page
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # With the wasm32 target rust-toolchain.toml names.
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      # wasm-bindgen-cli must be the version of the wasm-bindgen crate in
+      # Cargo.lock; built from crates.io with its own lock file.
+      - name: Install wasm-bindgen-cli
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          test -n "$version"
+          cargo install --locked wasm-bindgen-cli --version "$version"
+
+      - name: Build the page
+        run: cargo xtask web --build-only
+
+      # Named without the version, as the Windows zip is, so
+      # releases/latest/download/openm2-web.zip is always the latest. With
+      # the licences and notices `--build-only` puts beside the page.
+      - name: Zip it
+        run: |
+          for file in index.html pkg/m2_web_bg.wasm THIRD-PARTY-NOTICES.txt LICENSE-MIT LICENSE-APACHE; do
+            test -f "target/web/$file"
+          done
+          (cd target/web && zip -r -X "$GITHUB_WORKSPACE/openm2-web.zip" .)
+          sha256sum openm2-web.zip > openm2-web.zip.sha256
+          sha256sum --check openm2-web.zip.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: openm2-web.zip*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: GitHub Release
-    needs: [version, server-image, client-windows]
+    needs: [version, server-image, client-windows, page]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -219,6 +266,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: client-windows
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: page
 
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
@@ -252,7 +303,12 @@ jobs:
           beside it. The launcher imports your own client once, then keeps itself and the game up to date
           from the latest release. The downloads named by a SHA-256, and
           \`windows-x64.manifest.signed\`, are that update channel: the programs only, never a client's files.
+
+          The browser's page: \`openm2-web.zip\`, with its SHA-256 beside it, a static site to serve over HTTPS
+          from any host. Players import their own client in it, then play on servers' WebSockets or in worlds
+          of their own kept in their browser, in Chrome or Edge on WebGPU. Hosting it, its content security
+          policy and the files beside it to replace: https://github.com/$REPO/blob/$TAG/docs/server.md#the-page
           EOF
           gh release create "$TAG" --repo "$REPO" --verify-tag --title "openm2 $VERSION" \
             --notes-file notes.md openm2-setup.exe openm2-setup.exe.sha256 \
-            openm2-windows-x64.zip openm2-windows-x64.zip.sha256 channel/*
+            openm2-windows-x64.zip openm2-windows-x64.zip.sha256 openm2-web.zip openm2-web.zip.sha256 channel/*

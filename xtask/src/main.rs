@@ -67,7 +67,8 @@ enum Command {
         repo_url: Option<String>,
     },
     /// Build the browser spike (crates/m2-web) and serve it on 127.0.0.1,
-    /// with an asset folder if given one, until stopped
+    /// with an asset folder if given one, until stopped; or only build it,
+    /// the static site a release carries
     Web {
         /// The asset folder the page draws from, served under `assets/`;
         /// without it, the page reads the browser's import (`imported=1`)
@@ -76,6 +77,9 @@ enum Command {
         /// The port on 127.0.0.1
         #[arg(long, default_value_t = 8080)]
         port: u16,
+        /// Only build the site into target/web, as a release does, and stop
+        #[arg(long, conflicts_with = "assets")]
+        build_only: bool,
     },
 }
 
@@ -102,6 +106,10 @@ fn main() -> Result<()> {
         Command::Changelog { to, from, repo_url } => {
             changelog::print(&to, from.as_deref(), repo_url.as_deref())
         }
-        Command::Web { assets, port } => web::web(assets.as_deref(), port),
+        Command::Web {
+            assets,
+            port,
+            build_only,
+        } => web::web(assets.as_deref(), port, build_only),
     }
 }

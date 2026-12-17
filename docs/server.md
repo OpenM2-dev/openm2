@@ -235,6 +235,19 @@ A proxy that ends TLS (Cloudflare, nginx, a cloud's HTTPS ingress) can stand in 
     ```
 - **The two openm2 ports stay direct:** their TLS ends at the server, since a device's key signs it, and a proxy in front of them would hide the players' addresses.
 
+## The page
+openm2's page (`crates/m2-web`) is a static site: the launcher, the import of the player's own client, Singleplayer's worlds and the game, all in the player's browser, in Chrome or Edge on WebGPU. Any host that serves files over HTTPS can serve it, since a browser gives WebGPU and its storage only to a secure page. Each release carries it as `openm2-web.zip`, with its SHA-256 beside it: unzip it at the root of an origin of its own (`https://play.example.org/`, not `/game/`), since a provider's sign-in comes back to the origin's `/signin.html`. Keep its licences with it: openm2's own (`LICENSE-MIT`, `LICENSE-APACHE`), and `THIRD-PARTY-NOTICES.txt` for everything its module is built from, the interface's font among them. `just web --build-only` builds the same site, licences included, into `target/web/`, and `just web` builds it and serves it on 127.0.0.1 while you develop.
+- **What it needs from its host:** `.wasm` as `application/wasm`, `.js` as `text/javascript` and `.css` as `text/css`. No other header: it shares no memory between its workers, so it needs no cross-origin isolation.
+- **Its content security policy:** its scripts and styles are files of their own, none written into a page, so it runs under a strict policy. `just web` sends this one with every file, so a change that breaks it fails there first:
+  ```
+  default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  ```
+  `'wasm-unsafe-eval'` lets it compile its own module. Narrow `connect-src` to the page's own origin and your servers' WebSockets, keeping `'self'`, which the page fetches its module and its files with: `connect-src 'self' wss://play.example.org:11003`. The page then reaches no other server, not even one a player adds to the Servers board.
+- **With your server:** list the page's origin in `--websocket-origins`, and register its `<origin>/signin.html` as a redirect at your providers ([WebSocket](#websocket)). A link to `https://PAGE/?play=wss://HOST:PORT` puts your server first on the player's Servers board.
+- **Files beside the page** give it your look, as they give the Windows release its own ([`../branding/README.md`](../branding/README.md)); replace them with yours, or take them away for the plain look:
+  - `window.toml` and the picture it names (a `.png` beside the page): the launcher's name, colours and banner ([`specs/update.md`](specs/update.md));
+  - `openm2.toml`'s `logo` (also a `.png` beside the page): the game's login screen shows it in place of the client's. In a page only the logo counts: the server is the address's (`?play=`), and the files are the player's import.
+
 ## The database's TLS
 The server talks to Postgres over TLS and checks the database's certificate and name, unless `OPENM2_DATABASE_URL` says otherwise with `sslmode`. This is openm2's default, `verify-full`; libpq and sqlx would `prefer` TLS without checking it.
 - **A managed database** whose certificate comes from a public authority needs nothing more. The server trusts Mozilla's list of authorities (webpki-roots), built into it.
