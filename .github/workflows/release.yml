@@ -230,13 +230,16 @@ jobs:
         run: cargo xtask web --build-only
 
       # Named without the version, as the Windows zip is, so
-      # releases/latest/download/openm2-web.zip is always the latest.
+      # releases/latest/download/openm2-web.zip is always the latest. With
+      # the licences and notices `--build-only` puts beside the page.
       - name: Zip it
         run: |
-          test -f target/web/index.html
-          test -f target/web/pkg/m2_web_bg.wasm
+          for file in index.html pkg/m2_web_bg.wasm THIRD-PARTY-NOTICES.txt LICENSE-MIT LICENSE-APACHE; do
+            test -f "target/web/$file"
+          done
           (cd target/web && zip -r -X "$GITHUB_WORKSPACE/openm2-web.zip" .)
-          sha256sum openm2-web.zip | tr -d '\n' > openm2-web.zip.sha256
+          sha256sum openm2-web.zip > openm2-web.zip.sha256
+          sha256sum --check openm2-web.zip.sha256
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

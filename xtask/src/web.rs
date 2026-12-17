@@ -15,6 +15,7 @@ use std::thread;
 
 use anyhow::{Context, Result, bail};
 
+use crate::notices;
 use crate::util::{display_path, output, repo_root, run};
 
 const TARGET: &str = "wasm32-unknown-unknown";
@@ -62,7 +63,8 @@ const RELEASE: [[(&str, &str); 2]; 2] = [
 ];
 
 /// `just web [--assets DIR] [--port N]`, or `just web --build-only`: the
-/// site alone, which each release carries as `openm2-web.zip`.
+/// site alone with its licences and third-party notices, which each release
+/// carries as `openm2-web.zip`.
 pub fn web(assets: Option<&Path>, port: u16, build_only: bool) -> Result<()> {
     if let Some(assets) = assets
         && !assets.is_dir()
@@ -125,6 +127,14 @@ pub fn web(assets: Option<&Path>, port: u16, build_only: bool) -> Result<()> {
         size as f64 / 1_000_000.0
     );
     if build_only {
+        // The licences that go with the site, as with the Windows zip:
+        // openm2's own, and those of everything its module is built from,
+        // the interface's font among them.
+        for licence in ["LICENSE-MIT", "LICENSE-APACHE"] {
+            fs::copy(root.join(licence), site.join(licence))
+                .with_context(|| format!("copying {licence}"))?;
+        }
+        notices::write(&["m2-web"], TARGET, &site.join("THIRD-PARTY-NOTICES.txt"))?;
         println!("built {}", display_path(&site));
         return Ok(());
     }
