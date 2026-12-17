@@ -2,10 +2,13 @@
 //! drawn with a graphics adapter (a software one is enough); without one
 //! the tests fail.
 
+mod turn;
+
 use glam::Vec3;
 use m2_formats::RgbaImage;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{Camera, Clouds, Gpu, GpuOptions, GpuSky, Offscreen, Renderer, Scene, Sky, World};
+use turn::Turn;
 
 const RED: [f32; 3] = [1.0, 0.0, 0.0];
 const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
@@ -14,11 +17,12 @@ const CYAN: [f32; 3] = [0.0, 1.0, 1.0];
 const GREY: [f32; 3] = [0.5, 0.5, 0.5];
 const DARK: [f32; 3] = [0.0, 0.0, 0.25];
 
-fn gpu() -> (Gpu, Renderer) {
+fn gpu() -> (Turn, Gpu, Renderer) {
+    let turn = turn::take();
     let gpu = Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"));
     let renderer =
         Renderer::new(&gpu, OFFSCREEN_FORMAT, gpu.sample_count(OFFSCREEN_FORMAT)).unwrap();
-    (gpu, renderer)
+    (turn, gpu, renderer)
 }
 
 fn near(actual: [u8; 4], expected: [u8; 3], within: u8) -> bool {
@@ -58,7 +62,7 @@ fn draw(gpu: &Gpu, renderer: &Renderer, sky: &GpuSky, scene: &Scene, seconds: f3
 
 #[test]
 fn bands_go_by_height_and_their_end_colours_fill_above_and_below() {
-    let (gpu, renderer) = gpu();
+    let (_turn, gpu, renderer) = gpu();
     // Two bands above the horizon, one colour each: the box's sides are
     // red from their top halfway down, then green. Below the horizon one
     // band from blue to cyan.
@@ -108,7 +112,7 @@ fn solid(rgb: [u8; 3]) -> Option<RgbaImage> {
 
 #[test]
 fn the_box_pictures_face_their_sides_upright_and_the_bands_show_where_one_is_missing() {
-    let (gpu, renderer) = gpu();
+    let (_turn, gpu, renderer) = gpu();
     // The front's quarters, and the top's: their halves tell which way up
     // and which way round they are drawn.
     let front = quarters(64, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]);
@@ -167,7 +171,7 @@ fn the_box_pictures_face_their_sides_upright_and_the_bands_show_where_one_is_mis
 
 #[test]
 fn clouds_are_added_overhead_drift_with_time_and_are_gone_at_the_horizon() {
-    let (gpu, renderer) = gpu();
+    let (_turn, gpu, renderer) = gpu();
     // The texture's left half white, its right half black; it repeats every
     // 100 m (10 times over the layer's 1 km reach) and drifts a quarter of
     // itself a second.

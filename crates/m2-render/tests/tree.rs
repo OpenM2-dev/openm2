@@ -2,6 +2,8 @@
 //! and the textures on the CPU, and a grown tree drawn with a graphics
 //! adapter (the test fails without one).
 
+mod turn;
+
 use glam::Vec3;
 use m2_formats::RgbaImage;
 use m2_render::renderer::OFFSCREEN_FORMAT;
@@ -14,6 +16,7 @@ use m2_render::{
     Bounds, Camera, Gpu, GpuOptions, Offscreen, RenderError, Renderer, Scene, Season, TreeBook,
     grow,
 };
+use turn::Turn;
 
 /// One recipe of each form; the round tree's bark red and its leaves green.
 const BOOK: &str = r#"(
@@ -323,16 +326,17 @@ fn coverage_is_kept_down_the_mip_chain() {
     }
 }
 
-fn gpu() -> (Gpu, Renderer) {
+fn gpu() -> (Turn, Gpu, Renderer) {
+    let turn = turn::take();
     let gpu = Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"));
     let renderer =
         Renderer::new(&gpu, OFFSCREEN_FORMAT, gpu.sample_count(OFFSCREEN_FORMAT)).unwrap();
-    (gpu, renderer)
+    (turn, gpu, renderer)
 }
 
 #[test]
 fn a_grown_tree_is_drawn_with_its_bark_below_and_its_leaves_above() {
-    let (gpu, renderer) = gpu();
+    let (_turn, gpu, renderer) = gpu();
     let book = book();
     let recipe = book.recipe("round").unwrap();
     let part = grow(recipe, Season::Summer, 2);

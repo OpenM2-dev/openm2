@@ -2,6 +2,8 @@
 //! texture helpers, and (with a graphics adapter) areas drawn from above.
 //! Without an adapter the GPU tests fail.
 
+mod turn;
+
 use glam::{Mat4, Vec3};
 use m2_formats::RgbaImage;
 use m2_formats::map::grid::{Grid, HeightMap, NO_WATER, ShadowMap, TileMap, WaterMap};
@@ -11,6 +13,7 @@ use m2_render::{
     AreaInput, AreaMesh, Camera, Gpu, GpuOptions, MapScale, Offscreen, Renderer, Scene,
     TerrainLayer, World,
 };
+use turn::Turn;
 
 const SCALE: MapScale = MapScale {
     cell: 200.0,
@@ -191,8 +194,10 @@ fn resampling_and_mip_levels() {
 
 // ---------------------------------------------------------------- on the GPU
 
-fn gpu() -> Gpu {
-    Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"))
+fn gpu() -> (Turn, Gpu) {
+    let turn = turn::take();
+    let gpu = Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"));
+    (turn, gpu)
 }
 
 fn solid(rgba: [u8; 4]) -> Option<TerrainLayer> {
@@ -225,7 +230,7 @@ fn top_down() -> Scene {
 
 #[test]
 fn tiles_choose_the_texture_and_shadows_darken_it() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let renderer =
         Renderer::new(&gpu, OFFSCREEN_FORMAT, gpu.sample_count(OFFSCREEN_FORMAT)).unwrap();
     // West half texture 1 (red), east half texture 2 (green); texture 3 is
@@ -291,7 +296,7 @@ fn tiles_choose_the_texture_and_shadows_darken_it() {
 
 #[test]
 fn water_is_drawn_over_the_terrain_and_buildings_go_where_their_palette_puts_them() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let renderer =
         Renderer::new(&gpu, OFFSCREEN_FORMAT, gpu.sample_count(OFFSCREEN_FORMAT)).unwrap();
     let mut layers = Grid::filled(128, 128, NO_WATER);
