@@ -2,16 +2,21 @@
 //! Needs a graphics adapter (a software one is enough); without one the tests
 //! fail.
 
+mod turn;
+
 use glam::Vec3;
 use m2_formats::RgbaImage;
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{Camera, Gpu, GpuOptions, Offscreen, Renderer, Scene, UiFilter, UiRenderer};
 use m2_ui::{DrawList, ImageId, Rect, Sprite};
+use turn::Turn;
 
 const SIZE: u32 = 32;
 
-fn gpu() -> Gpu {
-    Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"))
+fn gpu() -> (Turn, Gpu) {
+    let turn = turn::take();
+    let gpu = Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"));
+    (turn, gpu)
 }
 
 fn pixel(image: &RgbaImage, x: u32, y: u32) -> [u8; 4] {
@@ -20,7 +25,7 @@ fn pixel(image: &RgbaImage, x: u32, y: u32) -> [u8; 4] {
 
 #[test]
 fn quads_blend_over_the_world_in_order_and_clip() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let renderer = Renderer::new(&gpu, OFFSCREEN_FORMAT, 1).unwrap();
     let mut ui = UiRenderer::new(&gpu, OFFSCREEN_FORMAT, UiFilter::Sharp).unwrap();
     let target = Offscreen::new(&gpu, &renderer, SIZE, SIZE).unwrap();
@@ -90,7 +95,7 @@ fn quads_blend_over_the_world_in_order_and_clip() {
 
 #[test]
 fn smoothed_images_blend_their_texels_but_never_their_neighbours() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let renderer = Renderer::new(&gpu, OFFSCREEN_FORMAT, 1).unwrap();
     // A 4 × 1 image: red, green, blue, white. The middle two are the part
     // drawn, 8 times their size.
@@ -145,7 +150,7 @@ fn smoothed_images_blend_their_texels_but_never_their_neighbours() {
 
 #[test]
 fn a_picture_the_renderer_draws_shows_as_a_premultiplied_image() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     // A window's format: the picture and the screen are BGRA.
     let format = wgpu::TextureFormat::Bgra8Unorm;
     let renderer = Renderer::new(&gpu, format, 1).unwrap();
@@ -199,7 +204,7 @@ fn a_picture_the_renderer_draws_shows_as_a_premultiplied_image() {
 
 #[test]
 fn an_interface_alone_is_drawn_over_its_own_colour() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let mut ui = UiRenderer::new(&gpu, OFFSCREEN_FORMAT, UiFilter::Sharp).unwrap();
     // No 3D renderer: a target for the interface, cleared by it.
     let target = Offscreen::for_interface(&gpu, SIZE, SIZE).unwrap();

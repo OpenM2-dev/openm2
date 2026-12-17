@@ -3,6 +3,7 @@
 //! without one the tests fail.
 
 mod common;
+mod turn;
 
 use common::quad;
 use glam::{Mat4, Vec3};
@@ -13,12 +14,15 @@ use m2_render::{
     Camera, EffectGeometry, Gpu, GpuOptions, GpuPart, Offscreen, Part, Renderer, Scene,
     TextureData, World,
 };
+use turn::Turn;
 
 const SIZE: u32 = 64;
 const BACKGROUND: [u8; 4] = [0, 0, 255, 255];
 
-fn gpu() -> Gpu {
-    Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"))
+fn gpu() -> (Turn, Gpu) {
+    let turn = turn::take();
+    let gpu = Gpu::headless(GpuOptions::default()).unwrap_or_else(|error| panic!("{error}"));
+    (turn, gpu)
 }
 
 /// Unlit (ambient 1, no diffuse) so pixels are the texture's colours; the
@@ -77,7 +81,7 @@ fn near(actual: [u8; 4], expected: [u8; 4]) -> bool {
 
 #[test]
 fn a_textured_quad_lands_in_the_middle_of_the_picture() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let part = setup.upload(Some(solid([200, 100, 50, 255])));
     let image = setup.render(&[&part]);
@@ -90,7 +94,7 @@ fn a_textured_quad_lands_in_the_middle_of_the_picture() {
 
 #[test]
 fn a_missing_texture_draws_white() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let part = setup.upload(None);
     let centre = setup.render(&[&part]).pixel(SIZE / 2, SIZE / 2).unwrap();
@@ -99,7 +103,7 @@ fn a_missing_texture_draws_white() {
 
 #[test]
 fn the_palette_moves_the_vertices() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let part = setup.upload(Some(solid([0, 255, 0, 255])));
     // Joint 1 (`arm`) moves 100 to the right: the quad leaves the middle and
@@ -116,7 +120,7 @@ fn the_palette_moves_the_vertices() {
 
 #[test]
 fn alpha_below_the_cutoff_is_not_drawn_when_it_is_coverage() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     // Left texel opaque red, right texel transparent red.
     let image = RgbaImage::from_pixels(2, 1, vec![255, 0, 0, 255, 255, 0, 0, 0]).unwrap();
@@ -140,7 +144,7 @@ fn alpha_below_the_cutoff_is_not_drawn_when_it_is_coverage() {
 
 #[test]
 fn a_shining_part_adds_its_shine_map_where_its_gloss_mask_says() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     // Grey, the left half glossy (alpha 255), the right not (alpha 0): its
     // alpha a gloss mask, not coverage, so all of it draws.
@@ -212,7 +216,7 @@ fn a_shining_part_adds_its_shine_map_where_its_gloss_mask_says() {
 
 #[test]
 fn the_nearer_part_hides_the_one_behind() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let red = setup.upload(Some(solid([255, 0, 0, 255])));
     let green = setup.upload(Some(solid([0, 255, 0, 255])));
@@ -228,7 +232,7 @@ fn the_nearer_part_hides_the_one_behind() {
 
 #[test]
 fn a_part_placed_twice_is_drawn_at_both_places_as_two_copies_would_be() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let green = solid([0, 255, 0, 255]);
     // The quad moved 75 left and 75 right: the inner half of each in the
@@ -296,7 +300,7 @@ fn a_part_placed_twice_is_drawn_at_both_places_as_two_copies_would_be() {
 
 #[test]
 fn a_placed_part_moves_by_its_palette_then_by_each_place() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     // Joint 1 (`arm`) moves 100 right, the place 100 left: back in the
     // middle.
@@ -324,7 +328,7 @@ fn a_placed_part_moves_by_its_palette_then_by_each_place() {
 
 #[test]
 fn a_part_placed_nowhere_draws_nothing() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let part = setup.upload(Some(solid([0, 255, 0, 255])));
     let placed = [setup.renderer.place(&setup.gpu, part, &[]).unwrap()];
@@ -347,7 +351,7 @@ fn a_part_placed_nowhere_draws_nothing() {
 
 #[test]
 fn offscreen_targets_refuse_bad_sizes() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     assert!(Offscreen::new(&setup.gpu, &setup.renderer, 0, 10).is_err());
     assert!(Offscreen::new(&setup.gpu, &setup.renderer, 10, 1 << 20).is_err());
@@ -398,7 +402,7 @@ impl Setup {
 
 #[test]
 fn effects_add_to_or_blend_over_what_is_behind_them() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let middle = (SIZE / 2, SIZE / 2);
     // One and one: added to the blue background.
@@ -416,7 +420,7 @@ fn effects_add_to_or_blend_over_what_is_behind_them() {
 
 #[test]
 fn effects_behind_a_model_are_hidden_and_do_not_hide_it() {
-    let gpu = gpu();
+    let (_turn, gpu) = gpu();
     let setup = setup(gpu);
     let part = setup.upload(Some(solid([0, 255, 0, 255])));
     let middle = (SIZE / 2, SIZE / 2);
