@@ -149,7 +149,7 @@ const HEAD_HEIGHT: f32 = 180.0;
 
 const TURN: f32 = 0.01;
 /// The largest logo file read, in bytes.
-const MAX_LOGO: u64 = 8 * 1024 * 1024;
+pub const MAX_LOGO: u64 = 8 * 1024 * 1024;
 /// Pixels the mouse may move between press and release for a click.
 const CLICK_SLOP: f64 = 5.0;
 /// How far a click looks for the ground, in centimetres.
@@ -3844,10 +3844,18 @@ fn read_logo(path: &Path) -> Result<m2_formats::RgbaImage> {
         if size > MAX_LOGO {
             bail!("more than {MAX_LOGO} bytes");
         }
-        let (image, _) = m2_render::png::decode_any(&std::fs::read(path)?)?;
-        Ok(image)
+        logo_from(&std::fs::read(path)?)
     };
     read().with_context(|| format!("the logo {}", path.display()))
+}
+
+/// The game's own logo from its PNG's bytes, at most [`MAX_LOGO`].
+fn logo_from(png: &[u8]) -> Result<m2_formats::RgbaImage> {
+    if png.len() as u64 > MAX_LOGO {
+        bail!("more than {MAX_LOGO} bytes");
+    }
+    let (image, _) = m2_render::png::decode_any(png)?;
+    Ok(image)
 }
 
 /// How long changed settings wait before they are written.
@@ -4113,6 +4121,11 @@ pub struct Page {
     /// through (`m2_net::web::WebAddress::local`). The game signs in to it
     /// at once. Without one it starts at the Servers board.
     pub world: Option<(String, m2_net::web::LocalPort)>,
+    /// The game's own logo, a PNG of at most [`MAX_LOGO`] bytes that the
+    /// login screen shows in place of the client's, as the settings file's
+    /// `logo` on the desktop. One that doesn't read is noted, and the
+    /// client's shows.
+    pub logo: Option<Vec<u8>>,
 }
 
 /// `play` in a web page, from the Servers board or in the page's own
@@ -4137,6 +4150,12 @@ pub async fn run_in_page<S: Future<Output = ()>>(
     let client = Client::new_in_page(args, store, settled, player).await?;
     let client: &'static mut Client<'static> = Box::leak(Box::new(client));
     client.game.sounds = WorldSounds::new(None, client.game.source.hit_sounds());
+    if let Some(png) = page.logo.take() {
+        match logo_from(&png) {
+            Ok(logo) => client.interface.set_logo(logo),
+            Err(error) => say!("note: the client's logo shows: the page's logo: {error:#}"),
+        }
+    }
     match page.world.take() {
         Some((name, port)) => client.play_local(&name, port)?,
         None => client.show_servers(None),

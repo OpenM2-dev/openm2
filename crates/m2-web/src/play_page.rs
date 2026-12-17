@@ -11,20 +11,26 @@
 //!   for the page (`localStorage`), as the desktop keeps them in files.
 //! - Its sound starts at the player's first click or key, and a sign-in
 //!   opens the provider in a window of the page's own (`m2_net::web`).
+//! - Its login screen shows the game's own logo when the game's settings
+//!   beside the page (`openm2.toml`) name one, as on the desktop; else the
+//!   client's.
 //!
 //! The launcher says how the start goes, then makes way for the game; once
 //! the game ends, it hears why.
 
 use std::fmt;
+use std::path::Path;
 
-use anyhow::{Context, Result, bail};
-use m2_client::play::{Page, page_args, run_in_page};
+use anyhow::{Context, Result, anyhow, bail};
+use m2_client::config::{self, ClientConfig};
+use m2_client::play::{MAX_LOGO, Page, page_args, run_in_page};
 use m2_client::player_file::{MAX_SIZE, PlayerFile, PlayerFiles};
 use wasm_bindgen::JsValue;
 use web_sys::{HtmlCanvasElement, MessagePort, Storage, Window};
 
 use crate::late_store::LateStore;
-use crate::page::{js, now};
+use crate::model::picture_beside;
+use crate::page::{fetch, js, now};
 use crate::stored;
 
 /// What the game is called once it ended: with why if it failed, none
@@ -69,6 +75,7 @@ pub(crate) async fn play(
         canvas,
         ended,
         world,
+        logo: logo(&window).await,
     };
     run_in_page(
         page_args(official)?,
@@ -83,6 +90,41 @@ pub(crate) async fn play(
         (now(&window) - listed) / 1000.0
     ));
     Ok(())
+}
+
+/// The game's own logo for its login screen, a PNG's bytes: the one the
+/// game's settings beside the page name (`openm2.toml`'s `logo`, a `.png`
+/// file there), as the settings file beside the program does on the
+/// desktop. None without them, or when they can't be read (said on the
+/// console): the client's logo shows.
+async fn logo(window: &Window) -> Option<Vec<u8>> {
+    match read_logo(window).await {
+        Ok(logo) => logo,
+        Err(error) => {
+            log(&format!("the game's logo: {error:#}; the client's shows"));
+            None
+        }
+    }
+}
+
+/// Only the settings' `logo` counts in a page: its server is the address's
+/// (`?play=ADDRESS`), and its files are the browser's import.
+async fn read_logo(window: &Window) -> Result<Option<Vec<u8>>> {
+    let name = config::FILE_NAME;
+    let Some(bytes) = fetch(window, name, config::MAX_SIZE as usize).await? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8(bytes).with_context(|| format!("{name} is not UTF-8"))?;
+    let settings = ClientConfig::parse(&text, Path::new("")).with_context(|| name.to_owned())?;
+    let Some(logo) = settings.logo else {
+        return Ok(None);
+    };
+    let logo = logo.to_str().unwrap_or_default();
+    let logo = picture_beside(logo).map_err(|why| anyhow!("{name}'s logo: {why}"))?;
+    let png = fetch(window, logo, MAX_LOGO as usize)
+        .await?
+        .with_context(|| format!("{logo} is not beside the page"))?;
+    Ok(Some(png))
 }
 
 /// The game's own server's name on the Servers board: its address without

@@ -35,6 +35,7 @@ The rules here are openm2's own.
   | `logo` | the game's own logo: a PNG of at most 8 MiB, which the login screen shows in place of the client's ([`ui.md`](ui.md), "Login"); one that doesn't read is noted on stderr, and the client's shows. Builds before 0.20.0 refuse the key | `play` |
 
 - **Relative paths** (`assets`, `logo`) start from the settings file's folder.
+- **In a browser's page** (`m2-web`), the game reads only `logo` from the `openm2.toml` beside the page: a `.png` file there by a plain name (letters, digits, `-`, `_` and `.`, in no folder). Its server is the page's address's (`?play=ADDRESS`), and its files are the browser's import. Without the file the client's logo shows; a file or logo that doesn't read is noted on the browser's console, and the client's shows.
 - **No client folder or keys file:** `play` reads only asset folders, so a file naming `client` or `keys` is refused as an unknown key. `openm2 assets import` converts a client into an asset folder; the launcher does it for players.
 - **What wins:**
   1. a flag (`--host`, `--auth-port`, `--game-port`, `--server-key`, `--provider`, `--assets`);

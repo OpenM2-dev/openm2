@@ -262,6 +262,31 @@ fn fetch_buffer(window: Window, path: String) -> js_sys::Promise {
     })
 }
 
+/// A file beside the page, at most `most` bytes; none where there is no
+/// such file.
+pub(crate) async fn fetch(window: &Window, name: &str, most: usize) -> Result<Option<Vec<u8>>> {
+    let response: Response = JsFuture::from(window.fetch_with_str(name))
+        .await
+        .map_err(js)
+        .with_context(|| format!("fetching {name}"))?
+        .dyn_into()
+        .map_err(|_| anyhow!("fetching {name}: not a response"))?;
+    if response.status() == 404 {
+        return Ok(None);
+    }
+    if !response.ok() {
+        bail!("fetching {name}: HTTP {}", response.status());
+    }
+    let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
+        .await
+        .map_err(js)?;
+    let bytes = js_sys::Uint8Array::new(&buffer);
+    if bytes.length() as usize > most {
+        bail!("{name} is larger than {} kB", most / 1000);
+    }
+    Ok(Some(bytes.to_vec()))
+}
+
 /// Gives the browser its event loop back for a moment: it draws and answers
 /// input, then the caller goes on.
 pub(crate) async fn yield_now(window: &Window) -> Result<()> {

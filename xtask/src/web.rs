@@ -1,6 +1,7 @@
 //! `just web`: builds the browser spike (`crates/m2-web`) with wasm-bindgen
-//! into `target/web/`, with the release's look for the launcher's page,
-//! then serves it on 127.0.0.1, with an asset folder under `assets/` if
+//! into `target/web/`, with the release's look for the launcher's page and
+//! its logo for the game's login screen, then serves it on 127.0.0.1, with
+//! an asset folder under `assets/` if
 //! given one, until stopped. A development server: GET and HEAD of files
 //! only, nothing cached, never on another address.
 
@@ -29,12 +30,20 @@ const PAGES: [&str; 7] = [
     "server.js",
 ];
 
-/// The launcher's look the page shows, the release's (`deploy/windows/`,
-/// `branding/README.md`): its `window.toml` and the picture it names,
-/// copied beside the page when both are there.
-const LOOK: [(&str, &str); 2] = [
-    ("deploy/windows/window.toml", "window.toml"),
-    ("branding/openm2-banner.png", "openm2-banner.png"),
+/// What the page shows of the release (`deploy/windows/`,
+/// `branding/README.md`), each set copied beside the page when all its
+/// files are there: the launcher's look, `window.toml` and the picture it
+/// names; and the game's settings, `openm2.toml`, for the logo they name,
+/// which the game's login screen shows in place of the client's.
+const RELEASE: [[(&str, &str); 2]; 2] = [
+    [
+        ("deploy/windows/window.toml", "window.toml"),
+        ("branding/openm2-banner.png", "openm2-banner.png"),
+    ],
+    [
+        ("deploy/windows/openm2.toml", "openm2.toml"),
+        ("branding/openm2-login-logo.png", "openm2-login-logo.png"),
+    ],
 ];
 
 /// `just web [--assets DIR] [--port N]`
@@ -77,14 +86,17 @@ pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
         fs::copy(root.join("crates/m2-web").join(name), site.join(name))
             .with_context(|| format!("copying {name}"))?;
     }
-    // The launcher's look, else its own.
-    if LOOK.iter().all(|(from, _)| root.join(from).is_file()) {
-        for (from, to) in LOOK {
-            fs::copy(root.join(from), site.join(to)).with_context(|| format!("copying {from}"))?;
-        }
-    } else {
-        for (_, to) in LOOK {
-            let _ = fs::remove_file(site.join(to));
+    // The release's look and logo, else the launcher's and the client's.
+    for files in RELEASE {
+        if files.iter().all(|(from, _)| root.join(from).is_file()) {
+            for (from, to) in files {
+                fs::copy(root.join(from), site.join(to))
+                    .with_context(|| format!("copying {from}"))?;
+            }
+        } else {
+            for (_, to) in files {
+                let _ = fs::remove_file(site.join(to));
+            }
         }
     }
     let module = pkg.join("m2_web_bg.wasm");

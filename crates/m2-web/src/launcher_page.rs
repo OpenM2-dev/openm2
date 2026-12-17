@@ -37,15 +37,13 @@ use m2_ui::{Fonts, Ui, UiEvent};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{
-    Document, Element, HtmlCanvasElement, HtmlInputElement, MessageChannel, Response, Window,
-};
+use web_sys::{Document, Element, HtmlCanvasElement, HtmlInputElement, MessageChannel, Window};
 
 use crate::hosting::{self, Served};
 use crate::importing::{self, Importing};
 use crate::launcher_draw::{Canvas, Input, listen};
 use crate::model::picture_beside;
-use crate::page::{js, now, status};
+use crate::page::{fetch, js, now, status};
 use crate::play_page::{self, Ended};
 use crate::stored::{self, Held};
 use crate::world_files;
@@ -1281,7 +1279,7 @@ async fn read_look(window: &Window) -> Result<Look> {
     let picture = match &settings.picture {
         None => None,
         Some(name) => {
-            let name = picture_beside(name).map_err(anyhow::Error::msg)?;
+            let name = picture_beside(name).map_err(|why| anyhow!("its picture: {why}"))?;
             let bytes = fetch(window, name, MAX_PICTURE as usize)
                 .await?
                 .with_context(|| format!("{name} is not beside the page"))?;
@@ -1290,31 +1288,6 @@ async fn read_look(window: &Window) -> Result<Look> {
         }
     };
     Ok(Look::new(&settings, picture))
-}
-
-/// A file beside the page, at most `most` bytes; none where there is no
-/// such file.
-async fn fetch(window: &Window, name: &str, most: usize) -> Result<Option<Vec<u8>>> {
-    let response: Response = JsFuture::from(window.fetch_with_str(name))
-        .await
-        .map_err(js)
-        .with_context(|| format!("fetching {name}"))?
-        .dyn_into()
-        .map_err(|_| anyhow!("fetching {name}: not a response"))?;
-    if response.status() == 404 {
-        return Ok(None);
-    }
-    if !response.ok() {
-        bail!("fetching {name}: HTTP {}", response.status());
-    }
-    let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
-        .await
-        .map_err(js)?;
-    let bytes = js_sys::Uint8Array::new(&buffer);
-    if bytes.length() as usize > most {
-        bail!("{name} is larger than {} kB", most / 1000);
-    }
-    Ok(Some(bytes.to_vec()))
 }
 
 fn log(text: &str) {

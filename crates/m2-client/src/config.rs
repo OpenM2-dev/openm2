@@ -16,7 +16,7 @@ use serde::Deserialize;
 pub const FILE_NAME: &str = "openm2.toml";
 
 /// The largest settings file read, in bytes.
-const MAX_SIZE: u64 = 64 * 1024;
+pub const MAX_SIZE: u64 = 64 * 1024;
 
 /// The format this build reads.
 const FORMAT: u32 = 1;

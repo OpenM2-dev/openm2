@@ -24,10 +24,11 @@ pub fn rest_bounds<'a>(parts: impl IntoIterator<Item = &'a Part>) -> Option<Boun
         .reduce(Bounds::union)
 }
 
-/// The longest name of the launcher's picture.
+/// The longest name of a picture beside the page.
 const MAX_PICTURE_NAME: usize = 64;
 
-/// The launcher's picture that the page's `window.toml` names, checked: a
+/// A picture that a settings file beside the page names, checked (the
+/// launcher's in `window.toml`, the game's logo in `openm2.toml`): a
 /// `.png` file beside the page, its plain name of letters, digits, `-`,
 /// `_` and `.`, in no folder; else why not.
 pub fn picture_beside(name: &str) -> Result<&str, String> {
@@ -41,7 +42,7 @@ pub fn picture_beside(name: &str) -> Result<&str, String> {
         Ok(name)
     } else {
         Err(format!(
-            "window.toml's picture is a .png file's plain name beside the page, not `{name}`"
+            "a .png file's plain name beside the page, not `{name}`"
         ))
     }
 }
