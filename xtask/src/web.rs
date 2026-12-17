@@ -1,6 +1,7 @@
 //! `just web`: builds the browser spike (`crates/m2-web`) with wasm-bindgen
 //! into `target/web/`, with the release's look for the launcher's page and
-//! its logo for the game's login screen, then serves it on 127.0.0.1, with
+//! its logo for the game's login screen (with `--build-only` it stops
+//! there: the site a release carries), then serves it on 127.0.0.1, with
 //! an asset folder under `assets/` if
 //! given one, until stopped. A development server: GET and HEAD of files,
 //! under the page's content security policy ([`CSP`]), nothing cached,
@@ -60,8 +61,9 @@ const RELEASE: [[(&str, &str); 2]; 2] = [
     ],
 ];
 
-/// `just web [--assets DIR] [--port N]`
-pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
+/// `just web [--assets DIR] [--port N]`, or `just web --build-only`: the
+/// site alone, which each release carries as `openm2-web.zip`.
+pub fn web(assets: Option<&Path>, port: u16, build_only: bool) -> Result<()> {
     if let Some(assets) = assets
         && !assets.is_dir()
     {
@@ -122,6 +124,10 @@ pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
         display_path(&module),
         size as f64 / 1_000_000.0
     );
+    if build_only {
+        println!("built {}", display_path(&site));
+        return Ok(());
+    }
     serve(&site, assets, port)
 }
 
