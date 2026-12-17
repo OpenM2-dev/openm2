@@ -150,21 +150,28 @@ pub fn create(root: &Path, typed: &str) -> Result<Save> {
 
 /// Deletes the save `name` in `root`'s `saves/`, one the list shows: its
 /// folder, with its world and everything else in it. Not while a server
-/// holds it (`world.lock`). The folder is first renamed out of the list,
-/// so the save is there whole or gone: what can't be renamed (a file of it
-/// open) is left as it was. Should deleting the renamed folder fail, the
-/// save is out of the list, and deleting `name` again finishes it.
+/// holds it (`world.lock`): the launcher takes the lock, and holds it until
+/// the folder is renamed out of the list, so no server takes the save in
+/// between (on Windows it lets go first, as a folder with a file of it open
+/// can't be renamed there: a server that takes it meanwhile makes the
+/// rename fail). So the save is there whole or gone: what can't be renamed
+/// (a file of it open) is left as it was. Should deleting the renamed
+/// folder fail, the save is out of the list, and deleting `name` again
+/// finishes it.
 pub fn remove(root: &Path, name: &str) -> Result<()> {
     let parent = root.join(SAVES);
     let gone = parent.join(format!("{name}{DELETING}"));
     if list(root)?.iter().any(|save| save.name == name) {
         let folder = parent.join(name);
-        if !free(&folder)? {
+        let Some(lock) = take_lock(&folder)? else {
             bail!("an openm2-server is playing it: close that game first");
-        }
+        };
         if gone.exists() {
             // An earlier save of that name, not quite deleted.
             fs::remove_dir_all(&gone).with_context(|| format!("deleting {}", gone.display()))?;
+        }
+        if cfg!(windows) {
+            drop(lock);
         }
         fs::rename(&folder, &gone).with_context(|| format!("moving {}", folder.display()))?;
     } else if !worlds::is_name(name) || !gone.is_dir() {
@@ -173,18 +180,20 @@ pub fn remove(root: &Path, name: &str) -> Result<()> {
     fs::remove_dir_all(&gone).with_context(|| format!("deleting {}", gone.display()))
 }
 
-/// True if no server holds the save in `folder`: its `world.lock` can be
-/// taken, or there is none (never played).
-fn free(folder: &Path) -> Result<bool> {
+/// Takes the lock of the save in `folder` (`world.lock`, made as the server
+/// makes it when the save was never played), held while the file is open;
+/// `None` while a server holds it.
+fn take_lock(folder: &Path) -> Result<Option<fs::File>> {
     let path = folder.join(LOCK_FILE);
-    let lock = match OpenOptions::new().write(true).open(&path) {
-        Ok(lock) => lock,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-        Err(error) => return Err(error).with_context(|| format!("opening {}", path.display())),
-    };
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
     match lock.try_lock() {
-        Ok(()) => Ok(true),
-        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Ok(()) => Ok(Some(lock)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(error)) => {
             Err(error).with_context(|| format!("locking {}", path.display()))
         }
