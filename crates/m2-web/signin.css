@@ -1,0 +1,4 @@
+/* The sign-in window's look (signin.html), a file of its own for the
+   page's content security policy (docs/server.md, "The page"). */
+html, body { margin: 0; height: 100%; background: #292e38; color: #dde2ea; }
+p { margin: 24px; font: 15px/1.5 system-ui, sans-serif; }

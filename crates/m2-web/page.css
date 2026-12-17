@@ -1,0 +1,23 @@
+/* The page's look (index.html): a file of its own, not a style in the
+   page, for its content security policy (docs/server.md, "The page"). */
+html, body { margin: 0; height: 100%; overflow: hidden; }
+/* The launcher's background, from its look, around its canvas. */
+html { background: var(--background, #292e38); color: #dde2ea; }
+#view { display: block; width: 100%; height: 100%; outline: none; }
+/* The launcher: the window's 640 × 400, smaller in a smaller window. */
+#box { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; }
+#launcher {
+  display: block; outline: none; touch-action: none;
+  width: max(320px, min(640px, calc(100vw - 16px), calc((100vh - 16px) * 1.6)));
+  aspect-ratio: 8 / 5;
+}
+/* While the launcher shows, the game's canvas keeps its size behind it. */
+html.launcher #view { visibility: hidden; }
+html.launcher #box { display: flex; }
+/* Read by screen readers only. */
+#said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#panel { position: fixed; left: 12px; bottom: 12px; font: 13px/1.4 system-ui, sans-serif; }
+#actions { display: flex; gap: 8px; margin-bottom: 8px; }
+#actions:empty, #status:empty { display: none; }
+#panel button, #panel input { font: inherit; }
+#status { margin: 0; font: inherit; white-space: pre-wrap; }
