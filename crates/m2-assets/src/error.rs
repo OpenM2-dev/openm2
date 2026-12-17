@@ -95,6 +95,11 @@ pub enum AssetError {
     /// No loose file and no archive entry has this name.
     #[error("`{0}` is not in the client")]
     NotFound(RawStr),
+    /// A store that reads in the background (a web page's) has not read
+    /// the file yet: asked for again later, it is there
+    /// ([`AssetStore::late`](crate::AssetStore::late)).
+    #[error("{0}: not read yet")]
+    NotYet(String),
 }
 
 impl AssetError {

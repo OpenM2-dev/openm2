@@ -1,7 +1,8 @@
 //! The server's TLS 1.3 (`docs/server.md`, "TLS"): its
 //! certificate, the operator's or a self-signed one of its own, and the
 //! rustls configuration both listeners share, so a game connection can
-//! resume its auth connection's session.
+//! resume its auth connection's session; and the WebSocket listener's,
+//! the same with the ALPN name browsers offer.
 
 use std::fmt;
 use std::fs;
@@ -176,6 +177,14 @@ impl Identity {
     /// their own with it).
     pub fn server_config(&self) -> Arc<rustls::ServerConfig> {
         self.config.clone()
+    }
+
+    /// The rustls configuration of the WebSocket listener: the same, but
+    /// with ALPN `http/1.1`, the name browsers offer for a WebSocket.
+    pub fn websocket_config(&self) -> Arc<rustls::ServerConfig> {
+        let mut config = (*self.config).clone();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Arc::new(config)
     }
 
     /// TLS 1.3 only, ALPN `openm2/1`, one stateless session ticket per

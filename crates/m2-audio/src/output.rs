@@ -1,5 +1,7 @@
 //! The audio device, through kira: three tracks, for one-shot sounds, loops
-//! (a map's sound spots) and music, each with its volume.
+//! (a map's sound spots) and music, each with its volume. Music is streamed
+//! by kira on the desktop, and decoded in place in the browser
+//! (`crate::music`).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -7,12 +9,14 @@ use std::time::Duration;
 
 use kira::backend::Backend;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings};
+#[cfg(not(target_arch = "wasm32"))]
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
 use kira::track::{TrackBuilder, TrackHandle};
 use kira::{AudioManager, AudioManagerSettings, Decibels, Panning, Tween};
 
 use crate::AudioError;
 use crate::decode::{MusicStream, Pcm};
+use crate::music::{InPlace, InPlaceHandle};
 use crate::spatial::Heard;
 
 /// Most one-shot sounds playing at once; more are dropped.
@@ -64,6 +68,31 @@ fn tween(duration: Duration) -> Tween {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LoopId(u64);
 
+/// The music playing: streamed by kira, or decoded in place.
+enum Song {
+    #[cfg(not(target_arch = "wasm32"))]
+    Streamed(StreamingSoundHandle<AudioError>),
+    InPlace(InPlaceHandle),
+}
+
+impl Song {
+    fn stop(&mut self) {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Song::Streamed(song) => song.stop(tween(MUSIC_FADE)),
+            Song::InPlace(song) => song.stop(),
+        }
+    }
+
+    fn pop_error(&mut self) -> Option<AudioError> {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Song::Streamed(song) => song.pop_error(),
+            Song::InPlace(song) => song.pop_error(),
+        }
+    }
+}
+
 /// The audio output.
 pub struct Audio<B: Backend = kira::DefaultBackend> {
     manager: AudioManager<B>,
@@ -72,7 +101,7 @@ pub struct Audio<B: Backend = kira::DefaultBackend> {
     music: TrackHandle,
     looping: BTreeMap<LoopId, StaticSoundHandle>,
     next_loop: u64,
-    song: Option<StreamingSoundHandle<AudioError>>,
+    song: Option<Song>,
 }
 
 impl<B: Backend> fmt::Debug for Audio<B> {
@@ -183,7 +212,11 @@ impl<B: Backend> Audio<B> {
         self.looping.len()
     }
 
-    /// Plays music over and over, fading out what played before.
+    /// Plays music over and over, fading out what played before. kira
+    /// streams it on the desktop (a thread of its own decodes ahead); the
+    /// browser has no threads for that, so there it is played in place
+    /// ([`Audio::play_music_in_place`]).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn play_music(&mut self, stream: MusicStream) -> Result<(), AudioError> {
         self.stop_music();
         let data = StreamingSoundData::from_decoder(stream)
@@ -193,14 +226,34 @@ impl<B: Backend> Audio<B> {
             .music
             .play(data)
             .map_err(|e| AudioError::Output(format!("music: {e:?}")))?;
-        self.song = Some(handle);
+        self.song = Some(Song::Streamed(handle));
+        Ok(())
+    }
+
+    /// Plays music over and over, fading out what played before: in place
+    /// in the browser ([`Audio::play_music_in_place`]).
+    #[cfg(target_arch = "wasm32")]
+    pub fn play_music(&mut self, stream: MusicStream) -> Result<(), AudioError> {
+        self.play_music_in_place(stream)
+    }
+
+    /// Plays music over and over, decoded where kira mixes it, an MP3 frame
+    /// at a time, without a thread of its own (`crate::music`); fades out
+    /// what played before. What the browser plays.
+    pub fn play_music_in_place(&mut self, stream: MusicStream) -> Result<(), AudioError> {
+        self.stop_music();
+        let handle = self
+            .music
+            .play(InPlace::new(stream))
+            .map_err(|e| AudioError::Output(format!("music: {e:?}")))?;
+        self.song = Some(Song::InPlace(handle));
         Ok(())
     }
 
     /// Fades the music out.
     pub fn stop_music(&mut self) {
         if let Some(mut song) = self.song.take() {
-            song.stop(tween(MUSIC_FADE));
+            song.stop();
         }
     }
 
@@ -211,7 +264,7 @@ impl<B: Backend> Audio<B> {
 
     /// An error the music hit while decoding, once.
     pub fn music_error(&mut self) -> Option<AudioError> {
-        self.song.as_mut().and_then(StreamingSoundHandle::pop_error)
+        self.song.as_mut().and_then(Song::pop_error)
     }
 
     /// Changes the volumes.

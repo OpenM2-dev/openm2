@@ -6,6 +6,7 @@ mod ci;
 mod codegen;
 mod notices;
 mod util;
+mod web;
 
 use std::path::PathBuf;
 
@@ -65,6 +66,17 @@ enum Command {
         #[arg(long)]
         repo_url: Option<String>,
     },
+    /// Build the browser spike (crates/m2-web) and serve it on 127.0.0.1,
+    /// with an asset folder if given one, until stopped
+    Web {
+        /// The asset folder the page draws from, served under `assets/`;
+        /// without it, the page reads the browser's import (`imported=1`)
+        #[arg(long)]
+        assets: Option<PathBuf>,
+        /// The port on 127.0.0.1
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
+    },
 }
 
 fn main() -> Result<()> {
@@ -90,5 +102,6 @@ fn main() -> Result<()> {
         Command::Changelog { to, from, repo_url } => {
             changelog::print(&to, from.as_deref(), repo_url.as_deref())
         }
+        Command::Web { assets, port } => web::web(assets.as_deref(), port),
     }
 }

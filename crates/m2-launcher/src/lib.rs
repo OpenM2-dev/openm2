@@ -45,11 +45,12 @@ pub use import::{
 };
 pub use install::{
     APP, AT_ONCE, Install, LOCK, OLD_LAUNCHER, Outcome, PREVIOUS, RECORD, STAGING, counted,
-    game_name, hash_file, launcher_name, replace_launcher, size_text,
+    game_name, hash_file, launcher_name, replace_launcher,
 };
 pub use log::{LAUNCHER_LOG, Log};
-pub use progress::{ConsoleProgress, Progress, Stream, share};
+pub use m2_launcher_ui::{Rgb, VERSION_WINDOW, share, size_text};
+pub use progress::{ConsoleProgress, Progress, Stream};
 pub use settings::{
     CLIENT_FILE, ClientSettings, GAME_SETTINGS, LAUNCHER_FILE, LauncherSettings, PLAYER_SETTINGS,
-    PLAYER_SETTINGS_ENV, Rgb, VERSION_WINDOW, WindowSettings, names_assets,
+    PLAYER_SETTINGS_ENV, WindowSettings, names_assets,
 };

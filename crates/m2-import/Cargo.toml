@@ -1,0 +1,23 @@
+[package]
+name = "m2-import"
+description = "The player's own client converted into an asset folder of openm2's own formats, a step at a time, from any files to any store: `openm2 assets import` on the desktop, and the import in a web page."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+m2-assets.workspace = true
+# The content import: the walk masks are made as the game reads them.
+m2-client.workspace = true
+m2-content.workspace = true
+m2-formats.workspace = true
+m2-render.workspace = true
+m2-scene.workspace = true
+m2-ui.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

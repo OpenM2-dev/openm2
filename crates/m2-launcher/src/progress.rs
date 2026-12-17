@@ -113,12 +113,6 @@ impl ConsoleProgress {
     }
 }
 
-/// The share of the way done, from 0 to 1, for a gauge; none when there
-/// is nothing to measure.
-pub fn share(done: u64, total: u64) -> Option<f32> {
-    (total > 0).then(|| (done.min(total) as f64 / total as f64) as f32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,13 +165,5 @@ mod tests {
                 (Stream::Err, "note: a map".to_owned()),
             ]
         );
-    }
-
-    #[test]
-    fn a_gauge_never_goes_past_the_end() {
-        assert_eq!(share(0, 0), None);
-        assert_eq!(share(0, 10), Some(0.0));
-        assert_eq!(share(5, 10), Some(0.5));
-        assert_eq!(share(12, 10), Some(1.0));
     }
 }

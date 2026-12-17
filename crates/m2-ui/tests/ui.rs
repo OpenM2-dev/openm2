@@ -1,5 +1,6 @@
-//! The interface without fonts or a GPU: layouts from RON, validation,
-//! placement, input and events, and the quads the skins draw.
+//! The interface without a GPU, and without fonts unless a test needs text
+//! (the built-in font then): layouts from RON, validation, placement, input
+//! and events, and the quads the skins draw.
 
 use m2_ui::{
     Cooldown, DrawList, Fonts, ImageId, Key, Label, LabelImage, Layout, Length, PointerButton,
@@ -849,15 +850,11 @@ fn the_label_under_a_point_is_the_last_drawn_there() {
     assert_eq!(ui.label_at(100.0, 100.0), None);
 }
 
-/// With the system's fonts (none on some machines, which skip it): a
-/// name's line is found where it is drawn, its lead too.
+/// With the built-in font: a name's line is found where it is drawn, its
+/// lead too.
 #[test]
 fn a_labels_line_of_text_is_found_where_it_is_drawn() {
-    let fonts = Fonts::system(&["Tahoma".to_owned(), "Arial".to_owned()]);
-    if fonts.faces() == 0 {
-        return;
-    }
-    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), fonts);
+    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), Fonts::built_in());
     let named = Label {
         at: (400.0, 300.0),
         text: "Wild Dog".to_owned(),

@@ -13,6 +13,7 @@ use m2_assets::map::{
     read_area, read_atlas, read_atlas_picture, read_attributes, read_minimap,
     read_model_attributes, read_parsed, read_points, read_setting, texture_set_path,
 };
+use m2_client::parts::name_bytes;
 use m2_formats::dds::Dds;
 use m2_formats::gr2::Gr2;
 use m2_formats::gr2::model::Gr2File;
@@ -25,7 +26,7 @@ use m2_formats::map::texture_set::TextureSet;
 use m2_formats::mdatr::Shape;
 use m2_formats::{RgbaImage, normalize_name};
 
-use crate::files::{KeysArg, name_bytes, open_vfs};
+use crate::files::{KeysArg, open_vfs};
 use crate::scripts::{SHOWN_PROBLEMS, Tally};
 
 /// `openm2 map …`

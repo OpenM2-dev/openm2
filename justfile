@@ -60,6 +60,10 @@ changelog *args:
 notices *args:
     cargo xtask notices {{args}}
 
+# The browser spike (crates/m2-web), built and served on 127.0.0.1, with an asset folder if given one (`just web [--assets DIR] [--port 8080]`). The address it prints is the launcher, in the release's look: your own client imported into the browser, then Singleplayer, worlds of your own served by the page on that import, or Multiplayer, the game from its Servers board; ?import (helpers=N for N helpers converting it), ?singleplayer[=NAME] and ?play[=ADDRESS] (a server first on the board) go straight there. Or open it with ?model=PATH, a .glb file's path in DIR, ?map=NAME, a map's folder there (add imported=1 to read either from the import), or ?server=ADDRESS, a server's WebSocket to sign in to at its providers. Needs wasm-bindgen-cli
+web *args:
+    cargo xtask web {{args}}
+
 # Run the openm2 CLI (e.g. `just openm2 messages`). Arguments keep their quoting: game paths have spaces (`d:/ymir work/…`).
 [windows]
 [positional-arguments]

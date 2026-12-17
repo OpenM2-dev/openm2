@@ -7,9 +7,8 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::Args;
+use m2_client::cli::ServerArgs;
 use m2_core::ServerKind;
-
-use crate::bot::ServerArgs;
 
 /// Arguments of `openm2 status`.
 #[derive(Debug, Args)]
@@ -25,7 +24,7 @@ pub fn run(mut args: StatusArgs) -> Result<ExitCode> {
     let mut ok = true;
 
     let auth = format!("{}:{}", net.host, net.auth_port);
-    match crate::servers::ask(&net) {
+    match m2_client::servers::ask(&net) {
         Ok(answer) => {
             println!(
                 "auth  {auth}  {}, protocol {}",

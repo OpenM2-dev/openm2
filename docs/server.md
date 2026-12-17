@@ -191,6 +191,50 @@ Both listeners speak TLS 1.3 only, with ALPN `openm2/1` ([`specs/protocol/openm2
 - The game connection resumes the auth connection's TLS session (stateless tickets, one per connection, no early data).
 - A connection has 10 s to finish its handshake, and at most 256 are under way at once, 16 from one address ([`specs/server/session.md`](specs/server/session.md), "Connections"). Failed handshakes are logged at debug (`RUST_LOG=m2_server=debug`) and counted in `openm2.tls.handshakes`.
 
+## WebSocket
+For clients in a browser the server can listen on one more port: a WebSocket to the same auth and game servers ([`specs/protocol/openm2/README.md`](specs/protocol/openm2/README.md), "WebSocket"). It is off unless you set its port.
+- **`--websocket-port PORT`** (`OPENM2_WEBSOCKET_PORT`): the port, on the address the others listen on (`--listen`). Pages connect to `wss://HOST:PORT/auth`, then `/game`.
+- **`--websocket-origins`** (`OPENM2_WEBSOCKET_ORIGINS`), required with it: the pages that may connect, separated by commas. Give each by its origin as browsers send it: `https://play.example.org`, with `:PORT` when it isn't the usual one. Other pages are refused. The server refuses to start with an origin written another way, and says how browsers write it.
+- **The certificate:** a browser takes only one from an authority it trusts, for the name the page connects to. A pin is no use to it.
+  - By default the WebSocket uses the server's own certificate ([TLS](#tls)), which is right when that one is yours (`--tls-cert`).
+  - `--websocket-cert` and `--websocket-key` (`OPENM2_WEBSOCKET_CERT`, `OPENM2_WEBSOCKET_KEY`) give it one of its own, PEM files as for `--tls-cert`. The two ports keep the server's, a self-signed key desktop clients pin. Restart the server when you renew it.
+  - `--websocket-plain` (`OPENM2_WEBSOCKET_PLAIN=true`) turns TLS off, for a page on the same machine while you develop: `just web`'s `?server=ws://127.0.0.1:PORT`, with `--websocket-origins http://127.0.0.1:8080`, asks the server how to sign in and signs in with its providers (registered with the page's redirect, `http://127.0.0.1:8080/signin.html`, below). It works only with `--listen` on a loopback address, or behind proxies that end TLS ([Behind a proxy](#behind-a-proxy)): the server refuses to start otherwise.
+- **The same rules as the two ports:**
+  - the TLS handshake and the upgrade within 10 s, among the same handshakes under way;
+  - then the same limits ([`specs/server/session.md`](specs/server/session.md), "Connections"), with WebSocket messages counting against the 100 a second too;
+  - refused upgrades and failed handshakes logged at debug and counted in `openm2.websocket.upgrades`.
+- **No devices' keys:** a page can't read the TLS channel binding a device's key signs, so players in a browser sign in with a provider.
+- **A provider's sign-in from a page** opens in a window of the page's own and comes back to the page's `/signin.html` (`<origin>/signin.html`, for each origin you list). Register that redirect at each provider too ([Sign-in with a provider](#sign-in-with-a-provider)); the server takes it only on a connection from that page, and the loopback one only on the two ports.
+
+### Behind a proxy
+A proxy that ends TLS (Cloudflare, nginx, a cloud's HTTPS ingress) can stand in front of the WebSocket, with a certificate browsers trust. Name it, or every player comes from its address and the limits per address hold them all at once:
+- **`--websocket-proxies`** (`OPENM2_WEBSOCKET_PROXIES`): the proxies' addresses as the server sees them, separated by commas, each an address (`203.0.113.7`) or a range (`10.0.0.0/8`, `2400:cb00::/32`). The server refuses to start with one written another way (`10.0.0.1/8`), and says how to write it.
+- **Only they may connect** to the WebSocket's port. Any other address is closed at once, logged at debug and counted as `refused` in `openm2.websocket.upgrades`: a player who reached the port past the proxy would get around it.
+- **The player's address** comes from `X-Forwarded-For`, which each proxy adds the address that connected to it to:
+  - the server reads it from the right, skips the entries that are proxies, and takes the first that isn't one. Entries to its left came from the player, who can write anything there, so they are ignored;
+  - several `X-Forwarded-For` lines are one list, in order. An entry may carry a port (`203.0.113.7:51234`, `[2001:db8::7]:51234`);
+  - an upgrade from a proxy with no `X-Forwarded-For`, or with something other than an address where the player's should be, is refused with 400;
+  - without `--websocket-proxies` the header is never read.
+- **The limits** per address ([`specs/server/session.md`](specs/server/session.md), "Connections") then hold for each player. The proxies count against the 256 handshakes under way, not against the 16 from one address: each carries many players, and passes on only requests it has whole.
+- **From the proxy to the server:**
+  - `--websocket-plain` turns TLS off on any address once proxies are named: they have ended it. Keep that hop on a network of yours;
+  - or keep TLS on it, with the server's certificate or `--websocket-cert`, one the proxy trusts.
+- **The proxy** passes the path (`/auth`, `/game`), the `Origin` and the subprotocol on as they are, and the WebSocket's upgrade. The game server pings every 5 s, as the auth server does while a player signs in at a provider, so a proxy's idle timeout (nginx's is 60 s) doesn't close a quiet connection.
+- **Some proxies:**
+  - Cloudflare: name all its published ranges, IPv4 and IPv6 ([cloudflare.com/ips](https://www.cloudflare.com/ips/)), and check them now and then;
+  - a cloud's HTTPS ingress: name the range its requests come from, often its environment's own subnet;
+  - nginx on the same machine: `--websocket-plain --websocket-proxies 127.0.0.1`, with a `location` such as:
+    ```nginx
+    location ~ ^/(auth|game)$ {
+        proxy_pass http://127.0.0.1:11003;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+    ```
+- **The two openm2 ports stay direct:** their TLS ends at the server, since a device's key signs it, and a proxy in front of them would hide the players' addresses.
+
 ## The database's TLS
 The server talks to Postgres over TLS and checks the database's certificate and name, unless `OPENM2_DATABASE_URL` says otherwise with `sslmode`. This is openm2's default, `verify-full`; libpq and sqlx would `prefer` TLS without checking it.
 - **A managed database** whose certificate comes from a public authority needs nothing more. The server trusts Mozilla's list of authorities (webpki-roots), built into it.
@@ -205,6 +249,7 @@ Players sign in with an OpenID Connect provider of yours, or with their device's
 
 1. **Register openm2 at the provider** as a desktop (native, "installed") application, with the authorization code flow and PKCE:
    - the redirect URI `http://127.0.0.1/callback`: the client listens on a port the system picks, and providers that follow RFC 8252 accept any port on the loopback address (some want the port left out, some `http://localhost` registered as well);
+   - with a WebSocket for pages ([WebSocket](#websocket)), also each page's `<origin>/signin.html`, such as `https://play.example.org/signin.html`, on the same client. A provider that keeps desktop and web clients apart (Google's "Desktop app" takes no such redirect) can't serve both yet: its players sign in from one or the other;
    - the scope `openid` only: the server reads no e-mail or profile;
    - a public client needs no secret; a confidential one gets `client_secret_post`.
 2. **List it** in a TOML file (`--providers`, `OPENM2_PROVIDERS`; `deploy/providers.example.toml`), 1 to 8 of them:
@@ -271,6 +316,11 @@ A program that starts the server for its player (the launcher for a local save, 
 | `OPENM2_GAME_MASTERS`, `--game-masters` | none: nobody | the accounts that may use the game masters' commands, account names separated by commas ([Game masters](#game-masters)); with compose, a line of `.env` |
 | `OPENM2_AUTH_PORT`, `--auth-port` | `11002` | the auth server's port |
 | `OPENM2_GAME_PORT`, `--game-port` | `13001` | the game server's port |
+| `OPENM2_WEBSOCKET_PORT`, `--websocket-port` | none: no WebSocket | the WebSocket's port, for clients in a browser ([WebSocket](#websocket)) |
+| `OPENM2_WEBSOCKET_ORIGINS`, `--websocket-origins` | none (required with the port) | the pages that may connect to the WebSocket, by their origins, separated by commas |
+| `OPENM2_WEBSOCKET_CERT`, `--websocket-cert`; `OPENM2_WEBSOCKET_KEY`, `--websocket-key` | none: the server's certificate | the WebSocket's own certificate chain and its key, PEM |
+| `OPENM2_WEBSOCKET_PLAIN`, `--websocket-plain` | `false` | no TLS on the WebSocket: only with `--listen` on a loopback address, or behind `--websocket-proxies` |
+| `OPENM2_WEBSOCKET_PROXIES`, `--websocket-proxies` | none: clients connect themselves | the proxies in front of the WebSocket that end TLS, addresses or ranges separated by commas: only they may connect, and the player's address is read from their `X-Forwarded-For` ([Behind a proxy](#behind-a-proxy)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | where traces and metrics go (OTLP over HTTP, e.g. `http://127.0.0.1:4318`); unset or empty: logs only. The other standard `OTEL_*` variables apply too |
 | `RUST_LOG` | `info` | what is logged to stderr (`m2_server=debug`, `warn`, …) |
 
@@ -296,7 +346,7 @@ Players of the accounts you name may set their character's level and give it gol
 ## What it records
 - **Logs** (stderr): what the content holds, the TLS key's pin, the providers, how many game masters, connections, sign-ins, characters created, entering and leaving, deaths and level-ups, game masters' commands, migrations, storage errors; failed TLS handshakes at debug. Accounts and characters by number; never tickets, providers' codes and tokens, client secrets, private keys, the database URL or chat. A client's build (from its `Hello`) is logged with control characters as `?`.
 - **Traces:** a span for each storage request (`store`, with the request's kind) and each sign-in checked (`sign_in`, with the provider).
-- **Metrics:** `openm2.connections`, `openm2.players`, `openm2.entities` (monsters and NPCs), `openm2.groups.awake` (groups with a player near) and `openm2.ground_items` (items on the ground) (gauges), `openm2.logins` (by result: `ok` for a sign-in given a ticket, or the refusal of a sign-in or a ticket), `openm2.sign_ins` (by provider and result: `ok`, `refused`, `unavailable`), `openm2.tls.handshakes` (by result: `full`, `resumed`, `failed`, `timed_out`, `no_alpn`, `busy`), `openm2.messages.received` and `openm2.messages.sent`, `openm2.store.duration` (seconds, by request).
+- **Metrics:** `openm2.connections`, `openm2.players`, `openm2.entities` (monsters and NPCs), `openm2.groups.awake` (groups with a player near) and `openm2.ground_items` (items on the ground) (gauges), `openm2.logins` (by result: `ok` for a sign-in given a ticket, or the refusal of a sign-in or a ticket), `openm2.sign_ins` (by provider and result: `ok`, `refused`, `unavailable`), `openm2.tls.handshakes` (by result: `full`, `resumed`, `failed`, `timed_out`, `no_alpn`, `busy`), `openm2.websocket.upgrades` (by result: `ok`, `refused`, `failed`, `tls_failed`, `timed_out`, `busy`), `openm2.messages.received` and `openm2.messages.sent`, `openm2.store.duration` (seconds, by request).
 
 ## Play on it
 With the server running, and its key from its log or `tls key` ([TLS](#tls)):
@@ -333,6 +383,6 @@ So a small VPS holds both with room to spare; players' load is not measured yet.
 ## Tests
 - `cargo test -p m2-content`: the content format: every rule, written files read back, random folders.
 - `cargo test -p m2-server-core`: the session's and the world's rules, the fights, the items, the shops and the skills, one snapshot per scenario, and random sessions (with monsters, fights, items, shops and skills too); every player signs in through the provider's messages, the test answering for the edge's checks.
-- `cargo test -p m2-server`: real clients (`m2-core` and `m2-net`, as the bot uses them) against the running server, each signing in with the fake provider as a player the test names, one of them watching monsters stroll, one refused when the provider's token is for another client; TLS from outside (`tls.rs`: plaintext, no or another ALPN name, a handshake that never comes, too many handshakes from one address); the certificate in a data folder; providers' sign-ins against a fake provider made at test time (`oidc.rs`: the exchange, a token for another connection or client, a code used twice, keys that change, a provider that names another issuer or is down; `clients.rs`: a player signing in twice), and the ID token's checks with tokens built by hand (`alg: none`, HMAC with the RSA key, wrong claims, unknown keys); storage's rules on every store, identities too, and a save read back, held by one server and refused when damaged or newer; a character found where it was left after a restart, on a save and on Postgres; devices' keys (`keys.rs`); the binary run as another program would (`serve.rs`: a save, the ready line, stopped by closing stdin, started again); TLS to the database (`postgres_tls.rs`: through a stand-in with the test's own authority, verified, and refused for an unknown authority, another name or no TLS). The Postgres tests run when `OPENM2_TEST_DATABASE_URL` is set (each makes its own schema and drops it) and are skipped otherwise; CI runs them on Linux against a Postgres service.
+- `cargo test -p m2-server`: real clients (`m2-core` and `m2-net`, as the bot uses them) against the running server, each signing in with the fake provider as a player the test names, one of them watching monsters stroll, one refused when the provider's token is for another client; TLS from outside (`tls.rs`: plaintext, no or another ALPN name, a handshake that never comes, too many handshakes from one address); the certificate in a data folder; the WebSocket as a page uses it (`websocket.rs`: a player signing in on `/auth` and logging in on `/game`, without TLS on the loopback address and with TLS on a certificate of its own or the server's; upgrades refused for another path, page or subprotocol; text, a frame or a message over the limits, too many messages, a device's key and an upgrade that never comes closed or refused; no TLS off the loopback address, and origins as browsers write them); providers' sign-ins against a fake provider made at test time (`oidc.rs`: the exchange, a token for another connection or client, a code used twice, keys that change, a provider that names another issuer or is down; `clients.rs`: a player signing in twice), and the ID token's checks with tokens built by hand (`alg: none`, HMAC with the RSA key, wrong claims, unknown keys); storage's rules on every store, identities too, and a save read back, held by one server and refused when damaged or newer; a character found where it was left after a restart, on a save and on Postgres; devices' keys (`keys.rs`); the binary run as another program would (`serve.rs`: a save, the ready line, stopped by closing stdin, started again); TLS to the database (`postgres_tls.rs`: through a stand-in with the test's own authority, verified, and refused for an unknown authority, another name or no TLS). The Postgres tests run when `OPENM2_TEST_DATABASE_URL` is set (each makes its own schema and drops it) and are skipped otherwise; CI runs them on Linux against a Postgres service.
 - `cargo test -p m2-cli --test own_server`: the `openm2 bot` binary on our server, signing in with the fake provider (the test plays the browser) (the messages of entering in the session spec's order), the bot seeing monsters stroll, killing one (`--fight`), dying and restarting (`--restart`), wearing, dropping and picking up items and gold (`--use`, `--drop`, `--drop-gold`, `--pick-up`), shopping (`--shop`, `--buy`, `--sell`), using a skill (`--skill-up`, `--skill`), signing in twice to one account, another player to another, and a refused sign-in, and all of it but the restart in one run, with its bytes on the wire checked and its game connection resuming the TLS session; `--test content`: the import on a synthetic client.
 - CI also builds the Docker image, starts it and has it make its certificate in `/data` (`tls key`).

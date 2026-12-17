@@ -12,6 +12,7 @@ use m2_assets::folder::{
     check_path, folder_of, from_toml, import_mark, reference, relative, resolve, to_toml,
     write_file,
 };
+use m2_assets::{AssetError, AssetStore, LateOnce};
 use m2_formats::RawStr;
 use m2_formats::gltf::{Glb, write_glb};
 use m2_formats::script::motion::{
@@ -148,6 +149,28 @@ fn files_are_written_inside_the_folder_and_replaced_only_when_asked() {
     let (files, refused) = folder.files().unwrap();
     assert_eq!(files, ["a/b/c.txt"]);
     assert!(refused.is_empty());
+}
+
+/// A store whose files come late once answers each file "not yet" the
+/// first time, counting it, then reads it; a file it lacks is missing at
+/// once, and its clones share what was asked.
+#[test]
+fn a_late_store_answers_each_file_not_yet_once_then_reads_it() {
+    let tmp = TempDir::new("folder-late");
+    let root = tmp.path();
+    write_file(root, "a/b.txt", b"bee", false).unwrap();
+    let late = LateOnce::new(AssetFolder::new(root));
+    let shared = late.clone();
+    assert_eq!(late.late(), 0);
+    assert!(late.exists("a/b.txt"));
+    assert!(matches!(late.read("a/b.txt"), Err(AssetError::NotYet(path)) if path == "a/b.txt"));
+    assert_eq!(late.late(), 1);
+    assert_eq!(shared.read("a/b.txt").unwrap(), b"bee");
+    assert_eq!(late.read_text("a/b.txt").unwrap(), "bee");
+    let missing = late.read("a/c.txt").unwrap_err();
+    assert!(!matches!(missing, AssetError::NotYet(_)), "{missing}");
+    assert_eq!((late.late(), shared.late()), (1, 1));
+    assert_eq!(AssetFolder::new(root).late(), 0);
 }
 
 /// Writers on many threads at once make the same new folders: each one's

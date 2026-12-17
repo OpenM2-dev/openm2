@@ -1,0 +1,134 @@
+// The launcher's screens, 640 × 400, which m2-launcher's window and a web
+// page's canvas (m2-web) draw: the game's picture or its name, how far the
+// update or the import has got, the question for a client folder and keys
+// file, the choice of Singleplayer and Multiplayer, the worlds (local
+// saves) and the question before one is deleted, and the buttons. Which
+// nodes show, and their texts, follow the stage and where they are drawn
+// (screen.rs). Skins are in skin.ron; the format is in docs/specs/ui.md.
+(
+    windows: [
+        (
+            id: "launcher",
+            size: (Fill(0), Fill(0)),
+            kind: Panel(skin: "background"),
+            children: [
+                // The game's picture (launcher.toml's window.picture), 4 : 1.
+                (id: "launcher.picture", size: (640, 160), hidden: true, kind: Image(image: "@picture")),
+                // Its name, without a picture.
+                (id: "launcher.name", anchor: Top, pos: (0, 52), size: (Fill(32), 56), kind: Text(text: "openm2", align: Center, size: 34)),
+                (id: "launcher.status", pos: (32, 178), size: (Fill(32), 28), kind: Text(text: "", size: 18)),
+                // On the worlds' screen, what happened last (a world deleted),
+                // across from the status: the list takes the lines below.
+                (id: "launcher.note", pos: (32, 178), size: (Fill(32), 28), kind: Text(text: "", align: Right)),
+                (id: "launcher.gauge", pos: (32, 214), size: (Fill(32), 8), hidden: true, kind: Gauge(skin: "gauge")),
+                (id: "launcher.detail", pos: (32, 230), size: (Fill(32), 20), kind: Text(text: "")),
+                // Why something failed, and the end of a log.
+                (id: "launcher.errors", pos: (32, 212), size: (Fill(32), 112), hidden: true, kind: Panel(skin: "well"), children: [
+                    (id: "launcher.log", pos: (10, 6), size: (Fill(10), Fill(6)), kind: Log(max_lines: 60)),
+                ]),
+                // A game whose versions carry no files of their own asks for
+                // the player's client.
+                (id: "launcher.ask", pos: (32, 210), size: (Fill(32), 118), hidden: true, kind: Group, children: [
+                    (id: "launcher.ask.client", pos: (0, 0), size: (Fill(0), 18), kind: Text(text: "Your client folder (the one with pack in it)")),
+                    // Each field with a Browse button beside it, for the
+                    // system's own dialog (on Windows; elsewhere the fields
+                    // take the whole width, screen.rs). On a page, a box
+                    // in the field's place shows what the browser's own
+                    // picker took.
+                    (id: "launcher.client", pos: (0, 20), size: (Fill(104), 26), kind: Edit(skin: "field", max_chars: 1024)),
+                    (id: "launcher.client.picked", pos: (0, 20), size: (Fill(104), 26), hidden: true, kind: Panel(skin: "field"), children: [
+                        (id: "launcher.client.picked.text", pos: (3, 0), size: (Fill(3), Fill(0)), kind: Text(text: "No folder picked")),
+                    ]),
+                    (id: "launcher.browse.client", anchor: TopRight, pos: (0, 20), size: (96, 26), kind: Button(skin: "secondary", text: "Browse…")),
+                    (id: "launcher.ask.keys", pos: (0, 52), size: (Fill(0), 18), kind: Text(text: "Your keys file (keys.toml)")),
+                    (id: "launcher.keys", pos: (0, 72), size: (Fill(104), 26), kind: Edit(skin: "field", max_chars: 1024)),
+                    (id: "launcher.keys.picked", pos: (0, 72), size: (Fill(104), 26), hidden: true, kind: Panel(skin: "field"), children: [
+                        (id: "launcher.keys.picked.text", pos: (3, 0), size: (Fill(3), Fill(0)), kind: Text(text: "No file picked")),
+                    ]),
+                    (id: "launcher.browse.keys", anchor: TopRight, pos: (0, 72), size: (96, 26), kind: Button(skin: "secondary", text: "Browse…")),
+                    (id: "launcher.ask.hint", pos: (0, 102), size: (Fill(0), 16), kind: Text(text: "Browse, type or paste the paths, or drop the folder and the file on this window.")),
+                ]),
+                // Where the version plays local saves, the ready screen's
+                // two ways to play, side by side, each a button with its
+                // words over it.
+                (id: "launcher.modes", pos: (32, 258), size: (Fill(32), 72), hidden: true, kind: Group, children: [
+                    (id: "launcher.mode.single", pos: (0, 0), size: (280, 72), kind: Group, children: [
+                        (id: "launcher.singleplayer", size: (Fill(0), Fill(0)), kind: Button(skin: "secondary", text: "")),
+                        (id: "launcher.singleplayer.mark", size: (4, Fill(0)), kind: Panel(skin: "mark")),
+                        (id: "launcher.singleplayer.title", pos: (18, 12), size: (Fill(12), 26), kind: Text(text: "Singleplayer", size: 18)),
+                        (id: "launcher.singleplayer.line", pos: (18, 42), size: (Fill(12), 18), kind: Text(text: "Your own worlds, on this computer")),
+                    ]),
+                    (id: "launcher.mode.multi", anchor: TopRight, pos: (0, 0), size: (280, 72), kind: Group, children: [
+                        (id: "launcher.multiplayer", size: (Fill(0), Fill(0)), kind: Button(skin: "secondary", text: "")),
+                        (id: "launcher.multiplayer.mark", size: (4, Fill(0)), kind: Panel(skin: "mark")),
+                        (id: "launcher.multiplayer.title", pos: (18, 12), size: (Fill(12), 26), kind: Text(text: "Multiplayer", size: 18)),
+                        (id: "launcher.multiplayer.line", pos: (18, 42), size: (Fill(12), 18), kind: Text(text: "With others, on the servers you add")),
+                    ]),
+                ]),
+                // The worlds, four rows a page, the one chosen marked in
+                // the accent; the arrows beside them when there are more.
+                (id: "launcher.saves.list", pos: (32, 212), size: (Fill(32), 118), hidden: true, kind: Group, children: [
+                    (id: "launcher.row.0", pos: (0, 0), size: (Fill(0), 28), kind: Group, children: [
+                        (id: "launcher.save.0", size: (Fill(0), Fill(0)), kind: Button(skin: "row", text: "")),
+                        (id: "launcher.save.0.mark", size: (4, Fill(0)), hidden: true, kind: Panel(skin: "mark")),
+                        (id: "launcher.save.0.name", pos: (14, 0), size: (Fill(190), Fill(0)), kind: Text(text: "")),
+                        (id: "launcher.save.0.detail", anchor: TopRight, pos: (12, 0), size: (170, Fill(0)), kind: Text(text: "", align: Right)),
+                    ]),
+                    (id: "launcher.row.1", pos: (0, 30), size: (Fill(0), 28), kind: Group, children: [
+                        (id: "launcher.save.1", size: (Fill(0), Fill(0)), kind: Button(skin: "row", text: "")),
+                        (id: "launcher.save.1.mark", size: (4, Fill(0)), hidden: true, kind: Panel(skin: "mark")),
+                        (id: "launcher.save.1.name", pos: (14, 0), size: (Fill(190), Fill(0)), kind: Text(text: "")),
+                        (id: "launcher.save.1.detail", anchor: TopRight, pos: (12, 0), size: (170, Fill(0)), kind: Text(text: "", align: Right)),
+                    ]),
+                    (id: "launcher.row.2", pos: (0, 60), size: (Fill(0), 28), kind: Group, children: [
+                        (id: "launcher.save.2", size: (Fill(0), Fill(0)), kind: Button(skin: "row", text: "")),
+                        (id: "launcher.save.2.mark", size: (4, Fill(0)), hidden: true, kind: Panel(skin: "mark")),
+                        (id: "launcher.save.2.name", pos: (14, 0), size: (Fill(190), Fill(0)), kind: Text(text: "")),
+                        (id: "launcher.save.2.detail", anchor: TopRight, pos: (12, 0), size: (170, Fill(0)), kind: Text(text: "", align: Right)),
+                    ]),
+                    (id: "launcher.row.3", pos: (0, 90), size: (Fill(0), 28), kind: Group, children: [
+                        (id: "launcher.save.3", size: (Fill(0), Fill(0)), kind: Button(skin: "row", text: "")),
+                        (id: "launcher.save.3.mark", size: (4, Fill(0)), hidden: true, kind: Panel(skin: "mark")),
+                        (id: "launcher.save.3.name", pos: (14, 0), size: (Fill(190), Fill(0)), kind: Text(text: "")),
+                        (id: "launcher.save.3.detail", anchor: TopRight, pos: (12, 0), size: (170, Fill(0)), kind: Text(text: "", align: Right)),
+                    ]),
+                    (id: "launcher.saves.up", anchor: TopRight, pos: (0, 0), size: (28, 58), hidden: true, kind: Button(skin: "secondary", text: "↑")),
+                    (id: "launcher.saves.down", anchor: TopRight, pos: (0, 60), size: (28, 58), hidden: true, kind: Button(skin: "secondary", text: "↓")),
+                ]),
+                // A new world's name.
+                (id: "launcher.naming", pos: (32, 212), size: (Fill(32), 60), hidden: true, kind: Group, children: [
+                    (id: "launcher.save.name", pos: (0, 0), size: (Fill(0), 26), kind: Edit(skin: "field", max_chars: 32)),
+                    (id: "launcher.naming.hint", pos: (0, 32), size: (Fill(0), 16), kind: Text(text: "Letters, digits, spaces, - and _: up to 32 of them")),
+                ]),
+                (id: "launcher.previous", anchor: BottomLeft, pos: (32, 24), size: (196, 36), hidden: true, kind: Button(skin: "secondary", text: "Play the previous version")),
+                // Beside it when the main button plays what's installed.
+                (id: "launcher.again", anchor: BottomLeft, pos: (236, 24), size: (106, 36), hidden: true, kind: Button(skin: "secondary", text: "Try again")),
+                // On the worlds' screen, the way back, a new one, and
+                // deleting the one chosen. On a page, Back also leaves the
+                // question for the client once the import plays, and a
+                // failure.
+                (id: "launcher.back", anchor: BottomLeft, pos: (32, 24), size: (88, 36), hidden: true, kind: Button(skin: "secondary", text: "Back")),
+                (id: "launcher.new", anchor: BottomLeft, pos: (128, 24), size: (112, 36), hidden: true, kind: Button(skin: "secondary", text: "New world")),
+                (id: "launcher.delete", anchor: BottomLeft, pos: (248, 24), size: (88, 36), hidden: true, kind: Button(skin: "secondary", text: "Delete")),
+                // The question before a world is deleted: No in Back's
+                // place, Delete in the main button's.
+                (id: "launcher.no", anchor: BottomLeft, pos: (32, 24), size: (88, 36), hidden: true, kind: Button(skin: "secondary", text: "No")),
+                // Always there, in the corner; the main button beside it, one
+                // at a time. A page has no Close: the main button takes its
+                // corner (screen.rs).
+                (id: "launcher.close", anchor: BottomRight, pos: (32, 24), size: (100, 36), kind: Button(skin: "secondary", text: "Close")),
+                (id: "launcher.play", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Play")),
+                (id: "launcher.import", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Import")),
+                (id: "launcher.retry", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Try again")),
+                (id: "launcher.create", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Create")),
+                (id: "launcher.confirm", anchor: BottomRight, pos: (140, 24), size: (150, 36), hidden: true, kind: Button(skin: "primary", text: "Delete")),
+                // A page's own: Stop while the import runs and Import again
+                // on the ready screen, in the corner; Remove the import
+                // beside Import.
+                (id: "launcher.stop", anchor: BottomRight, pos: (32, 24), size: (150, 36), hidden: true, kind: Button(skin: "secondary", text: "Stop")),
+                (id: "launcher.reimport", anchor: BottomRight, pos: (32, 24), size: (150, 36), hidden: true, kind: Button(skin: "secondary", text: "Import again")),
+                (id: "launcher.remove", anchor: BottomRight, pos: (190, 24), size: (170, 36), hidden: true, kind: Button(skin: "secondary", text: "Remove the import")),
+            ],
+        ),
+    ],
+)

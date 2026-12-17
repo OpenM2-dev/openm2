@@ -413,6 +413,21 @@ impl Harness {
         conn
     }
 
+    /// Accepts a WebSocket connection from `page` (its `Origin`) and says
+    /// Hello as the client does.
+    pub fn connect_page(&mut self, listener: Listener, page: &str) -> ConnId {
+        self.next_conn += 1;
+        let conn = ConnId(self.next_conn);
+        self.step(Input::Accepted {
+            conn,
+            listener,
+            peer: HOME,
+            page: Some(page.to_owned()),
+        });
+        self.hello(conn, PROTOCOL);
+        conn
+    }
+
     /// Accepts a connection without saying anything on it.
     pub fn accept_from(&mut self, listener: Listener, peer: IpAddr) -> ConnId {
         self.next_conn += 1;
@@ -421,6 +436,7 @@ impl Harness {
             conn,
             listener,
             peer,
+            page: None,
         });
         conn
     }
@@ -863,7 +879,14 @@ pub fn show_input(input: &Input) -> String {
             conn,
             listener,
             peer,
+            page: None,
         } => format!("{conn} accepted on {listener} from {peer}"),
+        Input::Accepted {
+            conn,
+            listener,
+            peer,
+            page: Some(page),
+        } => format!("{conn} accepted on {listener} from {peer}, the page {page}"),
         Input::Message(conn, message) => format!("{conn} sends {}", show_client(message)),
         Input::Closed { conn, reason } => format!("{conn} closed: {reason}"),
         Input::Stored { request, answer } => {

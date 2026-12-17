@@ -1,30 +1,28 @@
 //! The viewer windows: `openm2 view model` and `view map` without
-//! `--screenshot`, and the [`Surface`] that `openm2 play` draws into too.
+//! `--screenshot`, drawn into `m2-client`'s [`Surface`] as `play` is.
 //!
 //! Drag with the left mouse button to turn the camera, scroll to zoom, R
 //! resets the camera, Escape closes the window. Models: Space pauses the
 //! animation, the arrow keys step it while paused. Maps: WASD or the arrow
 //! keys move over the ground (Shift for faster), F switches the fog.
 
-use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context, Result, anyhow};
-use glam::Vec3;
-use m2_render::renderer::Attachments;
+use anyhow::{Context, Result};
+use m2_client::surface::Surface;
 use m2_render::{
-    Bounds, Camera, EffectGeometry, Gpu, GpuArea, GpuOptions, GpuPart, GpuTexture, Renderer, Scene,
-    WindowSurface, World,
+    Bounds, Camera, EffectGeometry, GpuArea, GpuOptions, GpuPart, GpuTexture, Scene, World,
 };
+use m2_scene::effects::{EFFECT_REACH, EffectLibrary, PlacedEffects, upload_pending};
+use m2_scene::{GpuMap, LoadedMap};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowId};
+use winit::window::WindowId;
 
-use crate::effects::{EffectLibrary, PlacedEffects, upload_pending};
-use crate::mapview::{self, GpuMap, LoadedMap, MapArgs};
+use crate::mapview::{self, MapArgs};
 use crate::view::{Loaded, ModelArgs, angles};
 
 /// Animation step for the arrow keys, in seconds.
@@ -73,76 +71,6 @@ pub(crate) fn run(args: &ModelArgs, loaded: Loaded, options: GpuOptions) -> Resu
     }
 }
 
-/// A window and what draws into it.
-pub(crate) struct Surface {
-    pub window: Arc<Window>,
-    surface: WindowSurface,
-    pub gpu: Gpu,
-    pub renderer: Renderer,
-    pub attachments: Attachments,
-}
-
-impl Surface {
-    pub fn open(
-        event_loop: &ActiveEventLoop,
-        title: &str,
-        size: (u32, u32),
-        options: GpuOptions,
-    ) -> Result<Self> {
-        let attributes = Window::default_attributes()
-            .with_title(title.to_owned())
-            .with_inner_size(LogicalSize::new(size.0, size.1));
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(
-                Box::new(event_loop.owned_display_handle()),
-            ));
-        let surface = instance
-            .create_surface(Arc::clone(&window))
-            .map_err(|e| anyhow!("creating the window surface: {e}"))?;
-        let gpu = Gpu::for_surface(instance, &surface, options)?;
-        let PhysicalSize { width, height } = window.inner_size();
-        // Drawn in gamma space like offscreen targets.
-        let surface = WindowSurface::new(&gpu, surface, (width, height))?;
-        let format = surface.format();
-        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;
-        let (width, height) = surface.size();
-        let attachments = Attachments::new(&gpu, &renderer, width, height);
-        eprintln!("drawing with {}", gpu.adapter_name());
-        Ok(Self {
-            window,
-            surface,
-            gpu,
-            renderer,
-            attachments,
-        })
-    }
-
-    pub fn resize(&mut self, size: PhysicalSize<u32>) {
-        if !self.surface.resize(&self.gpu, (size.width, size.height)) {
-            return;
-        }
-        self.attachments = Attachments::new(&self.gpu, &self.renderer, size.width, size.height);
-    }
-
-    pub fn aspect(&self) -> f32 {
-        let (width, height) = self.attachments.size();
-        width as f32 / height.max(1) as f32
-    }
-
-    /// The next frame to draw into and a view of it; `None` when there is
-    /// nothing to draw this time.
-    pub fn frame(&mut self) -> Result<Option<(wgpu::SurfaceTexture, wgpu::TextureView)>> {
-        Ok(self.surface.frame(&self.gpu)?)
-    }
-
-    pub fn present(&self, frame: wgpu::SurfaceTexture) {
-        self.window.pre_present_notify();
-        self.surface.present(&self.gpu, frame);
-    }
-}
-
-/// What exists once the model window is open.
 struct State {
     surface: Surface,
     parts: Vec<GpuPart>,
@@ -366,9 +294,6 @@ struct MapState {
     textures: Vec<GpuTexture>,
 }
 
-/// How far from the point looked at effects play, in centimetres.
-const EFFECT_REACH: f32 = 10_000.0;
-
 struct MapViewer {
     library: EffectLibrary,
     effects: PlacedEffects,
@@ -414,18 +339,7 @@ impl MapViewer {
         let held = &self.held;
         let ahead = f32::from(u8::from(held.forward)) - f32::from(u8::from(held.back));
         let side = f32::from(u8::from(held.right)) - f32::from(u8::from(held.left));
-        if ahead == 0.0 && side == 0.0 {
-            return;
-        }
-        let (sin, cos) = self.camera.yaw.sin_cos();
-        let forward = Vec3::new(-sin, cos, 0.0);
-        let right = Vec3::new(cos, sin, 0.0);
-        let speed = self.camera.distance.max(500.0) * if held.fast { 2.0 } else { 0.5 };
-        let mut target = self.camera.target + (forward * ahead + right * side) * speed * seconds;
-        if let Some(z) = self.map.ground_at(target.x, target.y) {
-            target.z = z;
-        }
-        self.camera.target = target;
+        m2_scene::walk(&mut self.camera, &self.map, ahead, side, held.fast, seconds);
     }
 
     fn redraw(&mut self) -> Result<()> {
@@ -440,7 +354,7 @@ impl MapViewer {
             return Ok(());
         };
         let surface = &mut state.surface;
-        let scene = mapview::scene(&self.map, self.camera, self.fog);
+        let scene = m2_scene::scene(&self.map, self.camera, self.fog);
         let Some((frame, view)) = surface.frame()? else {
             return Ok(());
         };
@@ -457,7 +371,6 @@ impl MapViewer {
             .renderer
             .upload_effects(&surface.gpu, &self.geometry)?;
         let areas: Vec<&GpuArea> = state.map.areas.iter().collect();
-        let parts: Vec<&GpuPart> = state.map.parts.iter().collect();
         surface.renderer.draw_world(
             &surface.gpu,
             &surface.attachments,
@@ -467,7 +380,7 @@ impl MapViewer {
                 effects: Some(&effects),
                 effect_textures: &state.textures,
                 seconds: self.seconds,
-                ..state.map.world(&areas, &parts)
+                ..state.map.world(&areas, &[])
             },
         )?;
         surface.present(frame);
@@ -545,9 +458,8 @@ impl ApplicationHandler for MapViewer {
                 if self.dragging
                     && let Some(last) = self.cursor
                 {
-                    self.camera.yaw -= (position.x - last.x) as f32 * TURN;
-                    self.camera.pitch =
-                        (self.camera.pitch + (position.y - last.y) as f32 * TURN).clamp(0.05, 1.55);
+                    let (dx, dy) = (position.x - last.x, position.y - last.y);
+                    m2_scene::turn(&mut self.camera, dx as f32, dy as f32);
                 }
                 self.cursor = Some(position);
             }
@@ -556,8 +468,7 @@ impl ApplicationHandler for MapViewer {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
-                self.camera.distance =
-                    (self.camera.distance * 0.9f32.powf(lines)).clamp(200.0, 500_000.0);
+                m2_scene::zoom(&mut self.camera, lines);
             }
             _ => {}
         }

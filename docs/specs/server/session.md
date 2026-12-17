@@ -13,13 +13,24 @@ Each rule says where it comes from:
 - **TLS first** (openm2; [`../protocol/openm2/README.md`](../protocol/openm2/README.md), "TLS"): every connection starts with a TLS 1.3 handshake with ALPN `openm2/1`, on the server's certificate (`docs/server.md`, "TLS"). The core hears of a connection only once its handshake is done:
   - a handshake that fails, ends without `openm2/1` or takes more than 10 s closes the connection (logged at debug);
   - at most 256 handshakes are under way at once, and 16 from one address; past them a new connection is closed at once, so connections that never finish their handshakes cannot hold the server.
-- Every connection that finished its handshake gets a number; the core handles one input at a time.
+- **A WebSocket listener** (openm2), when the operator sets one (`docs/server.md`, "WebSocket"; [`../protocol/openm2/README.md`](../protocol/openm2/README.md), "WebSocket"): one more port for clients in a browser, reaching either server by its path.
+  - Its TLS handshake (none on a loopback address, or behind proxies) and its WebSocket upgrade come first, within the same 10 s and among the same 256 and 16 handshakes as above.
+  - An upgrade to another path, from a page the operator doesn't list, or without the subprotocol `openm2.1` is refused with 404, 403 or 400 (logged at debug).
+  - **Behind proxies** that end TLS, when the operator names them (`docs/server.md`, "Behind a proxy"):
+    - only they may connect; any other address is closed before its handshake;
+    - the client's address, for the limits by address below and the throttling of failed logins ("Throttling"), is the rightmost `X-Forwarded-For` entry that is not a proxy (the leftmost when all are). An upgrade from a proxy with no such header, or with something other than an address there, is refused with 400;
+    - a proxy counts against the 256 handshakes, not the 16 from one address.
+  - With no proxies named, `X-Forwarded-For` is not read.
+- An IPv4 address on an IPv6 listener (`::ffff:203.0.113.7`) counts as the IPv4 address, on every listener.
+  - From there a connection is the same as on the two ports, with the same limits below. Every WebSocket message counts against the 100 a second too, pings included, and a text message or one over 64 KiB closes it.
+  - It has no TLS channel binding, so a device's key cannot sign in on it ("Signing in with a device key").
+- Every connection that finished its handshake (and its upgrade) gets a number; the core handles one input at a time.
 - **Limits** (openm2; QCX has none):
   - at most 1,000 connections, and 16 from one address; past them a connection gets Refused (2 full, 3 too many from the address) and is closed;
   - a client that sends more than 100 messages in a second, a frame over 8,192 bytes, or a message that does not decode, is closed; a message of an id the server does not know is skipped ([`../protocol/openm2/README.md`](../protocol/openm2/README.md), "Frames");
   - a client that does not read what it is sent (2,048 messages queued) is closed;
   - a connection silent for 60 s is closed (the game server's pings keep a live client talking, and the auth server's while a player signs in with a provider).
-- What is queued for a connection goes out in one write: one TLS record.
+- What is queued for a connection goes out in one write: one TLS record, or on a WebSocket one binary message of at most 64 KiB.
 
 ## Hello
 On every connection ([`../protocol/openm2/session.md`](../protocol/openm2/session.md), "Versions"; openm2):
@@ -33,7 +44,9 @@ On every connection ([`../protocol/openm2/session.md`](../protocol/openm2/sessio
 ### Signing in with a provider (auth server)
 There are no passwords (openm2; [`../protocol/openm2/session.md`](../protocol/openm2/session.md), "Signing in with a provider"; `docs/server.md`, "Sign-in with a provider"). Players sign in with a provider, or with a device's key when the operator allows it ("Signing in with a device key" below). `openm2-server serve` does not start without a way in.
 - **StartSignIn**, after Hello and before a login only: SignInOptions {the providers, in the operator's order, at most 8; a nonce: 16 bytes from the tickets' ChaCha20, in hex; whether devices' keys are taken (`Config::key_sign_in`)}. With no way in, an empty list, an empty nonce and false. A newer StartSignIn replaces the nonce. With a way in, the connection is pinged every 5 s from the first one, and closed if it has not signed in 10 minutes after it.
-- **ProviderLogin**, after Hello and before a login only. The nonce is used up, whatever follows. Refused at once (LoginRefused **6**, the connection closed, a failure of the address) without a nonce, for a provider the server does not have (never `key`, reserved for devices' keys), or unless the redirect is `http://127.0.0.1:<port>/callback` (the port 1 to 65535, no leading zero), the verifier 43 to 128 of `A–Z a–z 0–9 - . _ ~` (RFC 7636) and the code 1 to 4,096 printable ASCII characters (RFC 6749).
+- **ProviderLogin**, after Hello and before a login only. The nonce is used up, whatever follows. Refused at once (LoginRefused **6**, the connection closed, a failure of the address) without a nonce, for a provider the server does not have (never `key`, reserved for devices' keys), or unless the redirect is the connection's own, the verifier 43 to 128 of `A–Z a–z 0–9 - . _ ~` (RFC 7636) and the code 1 to 4,096 printable ASCII characters (RFC 6749). A connection's own redirect:
+  - on the two ports, `http://127.0.0.1:<port>/callback` (the port 1 to 65535, no leading zero), the client's listener;
+  - on the WebSocket, exactly `<origin>/signin.html`, the origin being the page the upgrade came from (its `Origin`, one of the operator's; `Input::Accepted`'s `page`). Neither takes the other's (openm2: a code made for another page, or for a desktop, is not exchanged on a page's connection).
 - **Throttling** (openm2): after 5 failures in a minute from one address, every ProviderLogin and KeyLogin from it gets LoginRefused **4** unchecked, the connection closed, until the minute is over. Players behind one address share its count.
 - **The edge checks it** (`m2_server::oidc`), off the core's task:
   - it exchanges the code at the provider's token endpoint: the code, the redirect, the client id, the verifier and the client secret if the provider has one (`client_secret_post`);
@@ -52,13 +65,20 @@ There are no passwords (openm2; [`../protocol/openm2/session.md`](../protocol/op
 ### Signing in with a device key (auth server)
 openm2's own design ([`../protocol/openm2/session.md`](../protocol/openm2/session.md), "Signing in with a device key"), off unless the operator turns it on (`--key-sign-in`, `OPENM2_KEY_SIGN_IN`; [`../../server.md`](../../server.md), "Sign-in with a device key").
 - **KeyLogin**, after Hello and before a login only, as ProviderLogin. The nonce is used up, whatever follows. Refused at once (LoginRefused **8**, the connection closed, a failure of the address) when the server does not take keys or no nonce was given out; after 5 failures in a minute from the address, **4** unchecked.
-- **The edge checks it** (`m2_server::key_sign_in`): the TLS exporter of the connection the KeyLogin came on (RFC 9266's `tls-exporter`, 32 bytes, taken once its handshake is done) and the nonce make the signed bytes; the signature must be the key's over them (Ed25519, aws-lc-rs). A connection without the binding, a signature of another connection or nonce, a key that is not one: refused.
+- **The edge checks it** (`m2_server::key_sign_in`): the TLS exporter of the connection the KeyLogin came on (RFC 9266's `tls-exporter`, 32 bytes, taken once its handshake is done) and the nonce make the signed bytes; the signature must be the key's over them (Ed25519, aws-lc-rs). A connection without the binding (a WebSocket's, whose client cannot read it), a signature of another connection or nonce, a key that is not one: refused.
 - **Answers:**
   - SignedIn {the account's name, a ticket}, as for a provider: storage finds the account by the issuer `openm2:key` and the key, written `ed25519:` and 64 hex digits, as the subject, or makes it ([`storage.md`](storage.md), "Accounts"). Its name is `key:` and 13 characters. KeyLogin names no account: a key reaches its own and nobody else's.
   - LoginRefused **8**: the signature did not verify (a failure of the address), or could not be checked (not one).
   - LoginRefused **2**: the account is on the game server, as for a provider.
 - **Who may:** anyone who reaches the auth server makes an account with a key of their own; a key gives no other right. A game master is still only an account the operator names (`--game-masters`, or `--owner-key`: "Game masters").
 - **Logs and metrics:** `account N signed in with key`; `openm2.sign_ins` counts them under the provider `key`. The public key and the signature are not secrets; the device's private key never reaches the server.
+
+### A world in a page (auth server)
+openm2's own: a world played in a browser's page (`m2_server::page`) has no listeners. The page's game reaches it over channels of the page's own ([`protocol/openm2/README.md`](protocol/openm2/README.md), "A world in a page"), and nothing else can.
+- **Connections** are the same as on a socket from there: the same frames, cut anywhere, a frame over 8,192 bytes, a message that does not decode or more than 100 messages in a second closing the connection, an unknown message skipped. Each comes from `127.0.0.1`, with no page origin.
+- **Signing in:** device keys only, and no provider. A KeyLogin is the world's owner's, whatever key it names and with no signature checked: a page has no TLS channel to bind a signature to, and nobody but the page's own game to keep out. Storage finds or makes the owner's account as for a key ("Signing in with a device key"), so a world's owner is `key:` and 13 characters.
+- **Its owner is its game master** ("Game masters").
+- **The page ticks it** every 100 ms, with its own clock, and stops it when the game ends or the page goes, as an operator stops a server ("Leaving").
 
 ### Ticket (game server)
 - TicketLogin, after Hello only.

@@ -9,6 +9,7 @@ use m2_protocol::profile::openm2::{
     KeyLogin, LoginRefused, Provider, ProviderLogin, ServerMessage, SignInOptions, SignedIn,
     TicketLogin,
 };
+use m2_protocol::websocket::SIGN_IN_PATH;
 use secrecy::{ExposeSecret as _, SecretBox, SecretString};
 
 use super::{Event, IssuedTicket, Listener, Server, Stage, TICKET_LEN, Waiter};
@@ -22,8 +23,8 @@ const MAX_PROVIDER_ID: usize = 16;
 const MAX_PROVIDERS: usize = 8;
 /// The longest authorization code: the most ProviderLogin carries.
 const MAX_CODE: usize = 4096;
-/// A sign-in's redirect: the client's own listener on the loopback address
-/// (RFC 8252), `http://127.0.0.1:<port>/callback`.
+/// A desktop's sign-in redirect: the client's own listener on the loopback
+/// address (RFC 8252), `http://127.0.0.1:<port>/callback`.
 const REDIRECT_START: &str = "http://127.0.0.1:";
 const REDIRECT_END: &str = "/callback";
 
@@ -45,9 +46,22 @@ pub fn valid_provider_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// True for the redirect a connection's sign-in may carry: on openm2's own
+/// ports (no `page`), the client's loopback listener; on a WebSocket, its
+/// page's own `<origin>/signin.html`, exactly ([`valid_loopback_redirect`],
+/// `SIGN_IN_PATH`).
+fn valid_redirect(redirect: &str, page: Option<&str>) -> bool {
+    match page {
+        None => valid_loopback_redirect(redirect),
+        Some(origin) => redirect
+            .strip_prefix(origin)
+            .is_some_and(|path| path == SIGN_IN_PATH),
+    }
+}
+
 /// True for `http://127.0.0.1:<port>/callback`, the port 1 to 65535 with no
 /// leading zero.
-fn valid_redirect(redirect: &str) -> bool {
+fn valid_loopback_redirect(redirect: &str) -> bool {
     let Some(port) = redirect
         .strip_prefix(REDIRECT_START)
         .and_then(|rest| rest.strip_suffix(REDIRECT_END))
@@ -190,7 +204,7 @@ impl Server {
             self.close(now, conn, "a sign-in out of turn");
             return;
         }
-        let peer = state.peer;
+        let (peer, page) = (state.peer, state.page.clone());
         let nonce = state.nonce.take();
         if self.failed_too_often(now, peer) {
             self.refuse_sign_in(now, conn, TOO_MANY, "too many failed logins");
@@ -208,7 +222,7 @@ impl Server {
             provider != KEY_PROVIDER && self.config.providers.iter().any(|p| p.id == provider);
         let Some(nonce) = nonce.filter(|_| {
             known
-                && valid_redirect(&redirect)
+                && valid_redirect(&redirect, page.as_deref())
                 && valid_verifier(verifier.expose_secret().as_bytes())
                 && valid_code(code.expose_secret().as_bytes())
         }) else {
@@ -453,9 +467,9 @@ mod tests {
 
     #[test]
     fn redirects_are_the_clients_loopback_listener() {
-        assert!(valid_redirect("http://127.0.0.1:52817/callback"));
-        assert!(valid_redirect("http://127.0.0.1:1/callback"));
-        assert!(valid_redirect("http://127.0.0.1:65535/callback"));
+        assert!(valid_redirect("http://127.0.0.1:52817/callback", None));
+        assert!(valid_redirect("http://127.0.0.1:1/callback", None));
+        assert!(valid_redirect("http://127.0.0.1:65535/callback", None));
         for bad in [
             "http://127.0.0.1:0/callback",
             "http://127.0.0.1:65536/callback",
@@ -468,8 +482,33 @@ mod tests {
             "http://localhost:80/callback",
             "http://127.0.0.1@evil.example:80/callback",
             "http://127.0.0.1:80@evil.example/callback",
+            "https://play.example/signin.html",
         ] {
-            assert!(!valid_redirect(bad), "{bad}");
+            assert!(!valid_redirect(bad, None), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_pages_redirect_is_its_own_sign_in_page() {
+        let page = Some("https://play.example");
+        assert!(valid_redirect("https://play.example/signin.html", page));
+        let local = Some("http://127.0.0.1:8080");
+        assert!(valid_redirect("http://127.0.0.1:8080/signin.html", local));
+        for bad in [
+            "http://127.0.0.1:52817/callback",
+            "https://other.example/signin.html",
+            "https://play.example.evil.example/signin.html",
+            "https://play.example:444/signin.html",
+            "http://play.example/signin.html",
+            "https://play.example/signin.html?x=1",
+            "https://play.example/signin.html#x",
+            "https://play.example/signin.html/",
+            "https://play.example/sub/signin.html",
+            "https://play.example/",
+            "https://play.example",
+            "https://play.example@evil.example/signin.html",
+        ] {
+            assert!(!valid_redirect(bad, page), "{bad}");
         }
     }
 

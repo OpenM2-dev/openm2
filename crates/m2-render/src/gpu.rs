@@ -42,7 +42,7 @@ impl Gpu {
     pub fn headless(options: GpuOptions) -> Result<Self, RenderError> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        Self::new(instance, None, options)
+        block_on(Self::open(instance, None, options))
     }
 
     /// A device that can present to `surface`, which `instance` created.
@@ -51,32 +51,47 @@ impl Gpu {
         surface: &wgpu::Surface<'_>,
         options: GpuOptions,
     ) -> Result<Self, RenderError> {
-        Self::new(instance, Some(surface), options)
+        block_on(Self::open(instance, Some(surface), options))
     }
 
-    fn new(
+    /// [`Self::for_surface`] without waiting on this thread: in a browser
+    /// the adapter and the device come later, and the page's one thread
+    /// must never block.
+    pub async fn for_surface_async(
+        instance: wgpu::Instance,
+        surface: &wgpu::Surface<'_>,
+        options: GpuOptions,
+    ) -> Result<Self, RenderError> {
+        Self::open(instance, Some(surface), options).await
+    }
+
+    async fn open(
         instance: wgpu::Instance,
         surface: Option<&wgpu::Surface<'_>>,
         options: GpuOptions,
     ) -> Result<Self, RenderError> {
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: if options.low_power {
-                wgpu::PowerPreference::LowPower
-            } else {
-                wgpu::PowerPreference::HighPerformance
-            },
-            force_fallback_adapter: options.software,
-            compatible_surface: surface,
-            ..Default::default()
-        }))
-        .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: if options.low_power {
+                    wgpu::PowerPreference::LowPower
+                } else {
+                    wgpu::PowerPreference::HighPerformance
+                },
+                force_fallback_adapter: options.software,
+                compatible_surface: surface,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
         let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("openm2"),
-            required_limits: limits,
-            ..Default::default()
-        }))
-        .map_err(|e| RenderError::Device(e.to_string()))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("openm2"),
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| RenderError::Device(e.to_string()))?;
         let errors: Arc<Mutex<Vec<String>>> = Arc::default();
         let sink = Arc::clone(&errors);
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
@@ -94,13 +109,17 @@ impl Gpu {
     }
 
     /// The adapter's name and backend, e.g. `Microsoft Basic Render Driver
-    /// (Dx12, software)`.
+    /// (Dx12, software)`; the backend alone where the name is hidden, as
+    /// browsers hide it (`BrowserWebGpu`).
     pub fn adapter_name(&self) -> String {
         let info = self.adapter.get_info();
         let kind = match info.device_type {
             wgpu::DeviceType::Cpu => ", software",
             _ => "",
         };
+        if info.name.is_empty() {
+            return format!("{:?}{kind}", info.backend);
+        }
         format!("{} ({:?}{kind})", info.name, info.backend)
     }
 

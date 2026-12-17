@@ -8,18 +8,32 @@
 //! an account of their own at their first sign-in, found again by the
 //! issuer and subject ([`identity_account_name`] names it). No password is
 //! kept.
+//!
+//! In a browser's page only the rules and the save's file build
+//! (`memory.rs`, `world.rs`): a world there keeps its file in the page's
+//! storage (`crate::page`).
 
+#[cfg(not(target_arch = "wasm32"))]
 mod file;
 mod memory;
+#[cfg(not(target_arch = "wasm32"))]
 mod postgres;
+pub(crate) mod world;
 
+#[cfg(not(target_arch = "wasm32"))]
 use m2_server_core::{StoreAnswer, StoreRequest};
+use sha2::{Digest as _, Sha256};
 
-pub use file::{FileStore, LOCK_FILE, SaveError, WORLD_FILE};
+#[cfg(not(target_arch = "wasm32"))]
+pub use file::{FileStore, SaveError};
+pub(crate) use memory::MemoryData;
 pub use memory::MemoryStore;
+#[cfg(not(target_arch = "wasm32"))]
 pub use postgres::{OpenError, PgStore, WorldLock};
+pub use world::{LOCK_FILE, TEMP_FILE, WORLD_FILE};
 
 /// Where accounts and characters are kept.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub enum Store {
     /// In memory: lost when the server stops. For tests and quick runs.
@@ -30,6 +44,7 @@ pub enum Store {
     Postgres(PgStore),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Store {
     /// A store kept in memory.
     pub fn memory() -> Self {
@@ -63,10 +78,9 @@ pub fn identity_account_name(provider: &str, issuer: &str, subject: &str) -> Str
     input.extend_from_slice(issuer.as_bytes());
     input.push(0);
     input.extend_from_slice(subject.as_bytes());
-    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &input);
+    let digest = Sha256::digest(&input);
     // The first 65 bits, five at a time.
     let bits = digest
-        .as_ref()
         .iter()
         .take(9)
         .fold(0u128, |bits, byte| (bits << 8) | u128::from(*byte));
@@ -131,6 +145,18 @@ pub fn game_masters(list: &str) -> Result<std::collections::BTreeSet<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounts_are_named_as_before() {
+        // Worked out apart from the server (Node's SHA-256): worlds and
+        // game masters' lists written before keep their accounts' names.
+        assert_eq!(
+            identity_account_name("clerk", "https://clerk.example", "user_1"),
+            "clerk:q5jl3n7zeeimf"
+        );
+        let key = m2_protocol::key_sign_in::PublicKey::from_bytes([7; 32]);
+        assert_eq!(key_account_name(&key), "key:23srpliczywp4");
+    }
 
     #[test]
     fn the_game_masters_list_takes_account_names_only() {

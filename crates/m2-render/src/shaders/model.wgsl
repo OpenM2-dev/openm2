@@ -2,7 +2,9 @@
 // and the shine of upgraded items: a shine map added to a shining texture,
 // times its alpha (a gloss mask) and the part's shine, looked up by where
 // the camera's view reflects off the surface and scrolling. Colours stay in
-// gamma space, like the 2004 original (no sRGB conversion).
+// gamma space, like the 2004 original (no sRGB conversion). A part placed
+// many times is drawn at all its places at once: each copy's place comes
+// with the instance, the identity for a part drawn once.
 
 struct Frame {
     view_proj: mat4x4<f32>,
@@ -58,6 +60,14 @@ struct VertexIn {
     @location(4) weights: vec4<f32>,
 };
 
+// The copy's place, by columns: read once per instance.
+struct PlaceIn {
+    @location(5) x: vec4<f32>,
+    @location(6) y: vec4<f32>,
+    @location(7) z: vec4<f32>,
+    @location(8) w: vec4<f32>,
+};
+
 struct VertexOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -66,16 +76,17 @@ struct VertexOut {
 };
 
 @vertex
-fn vs_main(v: VertexIn) -> VertexOut {
+fn vs_main(v: VertexIn, at: PlaceIn) -> VertexOut {
     let skin = palette.joints[v.joints.x] * v.weights.x
         + palette.joints[v.joints.y] * v.weights.y
         + palette.joints[v.joints.z] * v.weights.z
         + palette.joints[v.joints.w] * v.weights.w;
-    let world = skin * vec4<f32>(v.position, 1.0);
+    let place = mat4x4<f32>(at.x, at.y, at.z, at.w);
+    let world = place * (skin * vec4<f32>(v.position, 1.0));
     var out: VertexOut;
     out.clip = frame.view_proj * world;
     out.world = world.xyz;
-    out.normal = (skin * vec4<f32>(v.normal, 0.0)).xyz;
+    out.normal = (place * (skin * vec4<f32>(v.normal, 0.0))).xyz;
     out.uv = v.uv;
     return out;
 }

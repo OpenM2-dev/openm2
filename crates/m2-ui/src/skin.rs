@@ -1,6 +1,7 @@
 //! The skin file: how panels, buttons, fields and gauges look, by name, and
 //! the font. Skins name the user's own interface art by game path; each has a
-//! fallback colour for when the art is missing (`docs/specs/ui.md`).
+//! fallback colour for when the art is missing (`docs/specs/ui.md`). openm2's
+//! own skin is built in ([`BUILT_IN`]).
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,11 @@ use serde::Deserialize;
 
 use crate::draw::Colour;
 use crate::error::{UiError, from_ron};
+
+/// openm2's own skin (`skin.ron`), naming the client's art: the game's
+/// interface draws with it, and `openm2 assets import` converts the art it
+/// names into an asset folder's skin.
+pub const BUILT_IN: &str = include_str!("../skin.ron");
 
 /// A skin file.
 #[derive(Debug, Clone, PartialEq, Deserialize)]

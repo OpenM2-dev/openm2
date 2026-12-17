@@ -4,3 +4,8 @@ xtask = "run --quiet --package xtask --"
 # The LLVM linker ships with the toolchain and links much faster than link.exe.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
+
+# The browser's build uses wasm's SIMD, which every browser with WebGPU has:
+# the page's import converts a fifth quicker (docs/architecture.md).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

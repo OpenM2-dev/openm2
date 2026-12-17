@@ -9,10 +9,9 @@
 
 mod clipboard;
 mod draw;
-pub mod screen;
 
 pub use draw::render;
-pub use screen::{Action, Look, SKIN, SaveRow, Stage, new_ui, show};
+pub use m2_launcher_ui::{Action, Host, Look, SKIN, SaveRow, Stage, new_ui, show};
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -22,6 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
+use m2_launcher_ui::{self as screen, MAX_PICTURE};
 use m2_ui::{Fonts, Skins, Ui, UiEvent};
 use m2_update::Timestamp;
 use winit::application::ApplicationHandler;
@@ -47,8 +47,6 @@ use draw::Painter;
 const SHOWN_LINES: usize = 20;
 /// How often the elapsed time of an import is shown again.
 const TICK: Duration = Duration::from_secs(1);
-/// The largest picture read, in bytes.
-const MAX_PICTURE: u64 = 8 * 1024 * 1024;
 
 /// The window's look: the installed version's
 /// (`app/window.toml`, which the channel brings and signs, its picture in
@@ -93,7 +91,7 @@ fn look_from(settings: &WindowSettings, folder: &Path, log: &Log) -> Look {
             }
         }
     });
-    Look::new(settings, picture)
+    Look::new(&settings.look(), picture)
 }
 
 /// What the window starts with.
@@ -215,6 +213,8 @@ enum Retry {
     Ask,
     /// The save played last.
     Save,
+    /// Deleting the save asked about last.
+    Delete,
 }
 
 struct App {
@@ -255,6 +255,10 @@ struct App {
     selected: Option<usize>,
     /// The save played last.
     hosting: Option<Save>,
+    /// The save asked about last, to delete.
+    deleting: Option<String>,
+    /// What the saves' screen says next (a save was deleted).
+    note: Option<String>,
     retry: Retry,
     stop: Stop,
     /// When the import or check started.
@@ -300,6 +304,8 @@ impl App {
             first: 0,
             selected: None,
             hosting: None,
+            deleting: None,
+            note: None,
             retry: Retry::Update,
             stop: Stop::default(),
             since: None,
@@ -320,7 +326,7 @@ impl App {
                 Some(Ok(fonts)) => fonts,
                 _ => Fonts::empty(),
             };
-            match screen::new_ui(&self.look, fonts) {
+            match screen::new_ui(&self.look, fonts, Host::DESKTOP) {
                 Ok(ui) => self.ui = Some(ui),
                 Err(error) => {
                     self.no_window = Some(anyhow::Error::new(error).context("the window's layout"));
@@ -337,7 +343,7 @@ impl App {
             log.line(line)
         }) {
             Ok(mut painter) => {
-                screen::show(ui, &self.stage, &self.look);
+                screen::show(ui, &self.stage, &self.look, Host::DESKTOP);
                 if let Err(error) = painter.draw(ui) {
                     self.log.line(&format!("drawing the window: {error:#}"));
                 }
@@ -368,7 +374,7 @@ impl App {
     fn set_stage(&mut self, stage: Stage) {
         self.stage = stage;
         if let Some(ui) = &mut self.ui {
-            screen::show(ui, &self.stage, &self.look);
+            screen::show(ui, &self.stage, &self.look, Host::DESKTOP);
         }
         self.redraw();
     }
@@ -490,6 +496,7 @@ impl App {
                 why: why.clone(),
                 line: String::new(),
                 seconds: 0,
+                share: None,
             },
             _ => Stage::CheckingClient { seconds: 0 },
         };
@@ -611,7 +618,11 @@ impl App {
             ui.focus(empty.unwrap_or("launcher.client"));
         }
         self.retry = Retry::Ask;
-        self.set_stage(Stage::Asking { problem });
+        self.set_stage(Stage::Asking {
+            problem,
+            remove: false,
+            back: false,
+        });
     }
 
     fn event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
@@ -786,6 +797,7 @@ impl App {
                 why: why.clone(),
                 line: new,
                 seconds: *seconds,
+                share: None,
             },
             Stage::Hosting { step, seconds, .. } => Stage::Hosting {
                 step: step.clone(),
@@ -844,7 +856,7 @@ impl App {
                 self.log.line(&format!("the saves: {error:#}"));
                 self.retry = Retry::Save;
                 return self.set_stage(Stage::SaveFailed {
-                    what: "The saves can't be read".to_owned(),
+                    what: "The worlds can't be read".to_owned(),
                     why: vec![format!("{error:#}")],
                 });
             }
@@ -867,10 +879,12 @@ impl App {
                 detail: save.detail(),
             })
             .collect();
+        let note = self.note.take();
         self.set_stage(Stage::Saves {
             rows,
             first: self.first,
             selected: self.selected,
+            note,
         });
     }
 
@@ -881,13 +895,13 @@ impl App {
         self.show_saves_stage();
     }
 
-    /// Asks for a new save's name, the field emptied.
+    /// Asks for a new save's name, the field emptied (the stage gives it
+    /// the keyboard).
     fn naming(&mut self, problem: Option<String>) {
-        if let Some(ui) = &mut self.ui {
-            if problem.is_none() {
-                ui.set_text("launcher.save.name", "");
-            }
-            ui.focus("launcher.save.name");
+        if let Some(ui) = &mut self.ui
+            && problem.is_none()
+        {
+            ui.set_text("launcher.save.name", "");
         }
         self.set_stage(Stage::Naming { problem });
     }
@@ -944,8 +958,43 @@ impl App {
         }
     }
 
+    /// Asks whether to delete the save chosen.
+    fn ask_delete(&mut self) {
+        if !matches!(self.stage, Stage::Saves { .. }) {
+            return;
+        }
+        if let Some(save) = self.selected.and_then(|at| self.saves.get(at)) {
+            let name = save.name.clone();
+            self.set_stage(Stage::Confirm { name });
+        }
+    }
+
+    /// Deletes the save `name`, then shows the saves with a note; or what
+    /// failed, which Try again deletes again.
+    fn delete(&mut self, name: String) {
+        match saves::remove(&self.root, &name) {
+            Ok(()) => {
+                self.log.line(&format!("deleted the save {name}"));
+                self.deleting = None;
+                self.note = Some(format!("The world {name} is deleted"));
+                self.show_saves(None);
+            }
+            Err(error) => {
+                self.log
+                    .line(&format!("deleting the save {name}: {error:#}"));
+                self.retry = Retry::Delete;
+                self.set_stage(Stage::SaveFailed {
+                    what: format!("The world {name} can't be deleted"),
+                    why: vec![format!("{error:#}")],
+                });
+                self.deleting = Some(name);
+            }
+        }
+    }
+
     /// Back: from the saves to the choice of Singleplayer and Multiplayer,
-    /// from a new save or a failure to the saves.
+    /// from a new save, the question before one is deleted or a failure
+    /// to the saves.
     fn back(&mut self) {
         match self.stage {
             Stage::Saves { .. } => self.set_stage(Stage::Ready {
@@ -953,7 +1002,7 @@ impl App {
                 notes: self.notes.clone(),
                 saves: self.hostable,
             }),
-            Stage::Naming { .. } | Stage::SaveFailed { .. } => {
+            Stage::Naming { .. } | Stage::Confirm { .. } | Stage::SaveFailed { .. } => {
                 self.exit = None;
                 self.show_saves(None);
             }
@@ -972,6 +1021,7 @@ impl App {
                 why: why.clone(),
                 line: line.clone(),
                 seconds: now,
+                share: None,
             },
             Stage::CheckingClient { .. } => Stage::CheckingClient { seconds: now },
             Stage::Hosting { step, line, .. } => Stage::Hosting {
@@ -1004,10 +1054,21 @@ impl App {
                     Some(save) => self.host(save),
                     None => self.show_saves(None),
                 },
+                Retry::Delete => match self.deleting.clone() {
+                    Some(name) => self.delete(name),
+                    None => self.show_saves(None),
+                },
             },
             Action::Saves if self.hostable => self.show_saves(None),
             Action::NewSave => self.naming(None),
             Action::Create => self.create_typed(),
+            Action::Delete => self.ask_delete(),
+            Action::ConfirmDelete => {
+                if let Stage::Confirm { name } = &self.stage {
+                    let name = name.clone();
+                    self.delete(name);
+                }
+            }
             Action::Back => self.back(),
             Action::Pick(at) => {
                 if self.first + at < self.saves.len() {
@@ -1022,6 +1083,9 @@ impl App {
             Action::BrowseClient => self.browse(false),
             Action::BrowseKeys => self.browse(true),
             Action::Close => self.close(event_loop),
+            // A page's: the window imports with the version's game, and
+            // keeps no import of its own to remove.
+            Action::Stop | Action::ImportAgain | Action::RemoveImport => {}
         }
     }
 

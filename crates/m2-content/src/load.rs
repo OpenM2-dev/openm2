@@ -493,6 +493,21 @@ pub fn parse(sources: &Sources) -> Result<Content, Errors> {
     validate::check(parts, ctx)
 }
 
+/// The number of the import that wrote a content folder, from its
+/// `content.toml` (`import`), for `openm2 content current` and a page that
+/// keeps an import: `None` for a folder no numbered import wrote, and why
+/// not when the file doesn't read. Nothing else in it is checked.
+pub fn import_number(content_toml: &str) -> Result<Option<u32>, String> {
+    /// The one field read.
+    #[derive(Deserialize)]
+    struct Marked {
+        import: Option<u32>,
+    }
+    toml::from_str::<Marked>(content_toml)
+        .map(|marked| marked.import)
+        .map_err(|error| error.message().to_owned())
+}
+
 /// Reads a `packs.toml` on its own, for `openm2 content import`, which puts
 /// the operator's packs beside what it imports: its syntax and fields only;
 /// [`Content::build`] checks the rest.

@@ -1,0 +1,98 @@
+[package]
+name = "m2-web"
+description = "openm2 in a browser, its first steps: the launcher's screens in the page's canvas; the player's client imported in the page; the game, played from that import; Singleplayer, worlds the page serves itself in a worker; and a model or a map of an asset folder, fetched over HTTP or read from the import, drawn with m2-render on WebGPU in a canvas, and a server asked how to sign in, over its WebSocket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# The browser loads the cdylib (through wasm-bindgen); the rlib is for tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow.workspace = true
+m2-assets.workspace = true
+# The launcher's screens, the desktop's, and a world list's rules.
+m2-launcher-ui.workspace = true
+m2-render.workspace = true
+m2-scene.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+# The interface's text over the map, and the launcher's screens, in its
+# built-in font.
+m2-ui.workspace = true
+# The map's sound spots and the game's music, on the browser's Web Audio.
+m2-audio.workspace = true
+# The player's client imported in the page (`?import`).
+m2-import.workspace = true
+# A session over the server's WebSocket (`?server=`).
+m2-core.workspace = true
+m2-net.workspace = true
+# The game (`?play`).
+m2-client.workspace = true
+# Singleplayer (`?singleplayer`): the server core serving a world in a
+# worker of the page.
+m2-server.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
+    "Blob",
+    "ClipboardEvent",
+    "Crypto",
+    "DataTransfer",
+    "DedicatedWorkerGlobalScope",
+    "Document",
+    "DomException",
+    "Element",
+    "ErrorEvent",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "FileReaderSync",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemReadWriteOptions",
+    "FileSystemRemoveOptions",
+    "FileSystemSyncAccessHandle",
+    "FileSystemWritableFileStream",
+    "HtmlButtonElement",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "KeyboardEvent",
+    "Location",
+    "MessageChannel",
+    "MessageEvent",
+    "MessagePort",
+    "MouseEvent",
+    "Navigator",
+    "Performance",
+    "PointerEvent",
+    "Response",
+    "Storage",
+    "StorageEstimate",
+    "StorageManager",
+    "UrlSearchParams",
+    "WheelEvent",
+    "Window",
+    "Worker",
+    "WorkerGlobalScope",
+    "WorkerNavigator",
+    "WorkerOptions",
+    "WorkerType",
+    "WritableStream",
+    "console",
+] }
+# The browser's WebGPU, for m2-render's wgpu too.
+wgpu = { workspace = true, features = ["webgpu"] }
+
+[lints]
+workspace = true

@@ -2,7 +2,10 @@
 //!
 //! Three pipelines share bind group 0, the frame (camera, light, fog):
 //! - models: group 1 a part's palette of skinning matrices, group 2 a
-//!   texture and its sampler; drawn from both sides with an alpha test;
+//!   texture and its sampler; drawn from both sides with an alpha test. A
+//!   second vertex buffer, read once per instance, holds each copy's place:
+//!   a part placed many times ([`GpuPlaced`]) is drawn at all its places in
+//!   one call per texture, a part drawn once at the identity;
 //! - terrain: group 1 the texture set as a texture array, group 2 an area
 //!   (tile map, baked shadows);
 //! - water: flat cells blended over what is behind them;
@@ -41,6 +44,9 @@ const TERRAIN_SHADER: &str = include_str!("shaders/terrain.wgsl");
 
 /// Texture numbers a texture set can have (tile values are bytes).
 const MAX_LAYERS: usize = 256;
+
+/// Bytes of a place in a [`GpuPlaced`]'s buffer: a matrix by columns.
+const PLACE_SIZE: u64 = size_of::<Mat4>() as u64;
 
 /// The frame uniform, as `Frame` in the shaders.
 #[repr(C)]
@@ -148,6 +154,8 @@ pub struct Renderer {
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
+    /// The one place of parts drawn once: the identity.
+    one_place: wgpu::Buffer,
     /// What parts reflect until they are given a shine map: black.
     no_shine: wgpu::TextureView,
     shine_sampler: wgpu::Sampler,
@@ -179,6 +187,22 @@ pub struct GpuPart {
     palette_group: wgpu::BindGroup,
 }
 
+/// A part drawn at many places at once, in one call per texture for all of
+/// them ([`Renderer::place`]): a model a map places many times.
+pub struct GpuPlaced {
+    part: GpuPart,
+    /// Each copy's place, a matrix by columns.
+    places: wgpu::Buffer,
+    count: u32,
+}
+
+impl GpuPlaced {
+    /// How many places it is drawn at.
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+}
+
 /// A shine map on the GPU: the picture shining parts reflect
 /// ([`Renderer::set_shine`]).
 pub struct GpuShineMap {
@@ -207,8 +231,10 @@ pub struct World<'a> {
     pub terrain: Option<&'a GpuTerrainSet>,
     /// The areas.
     pub areas: &'a [&'a GpuArea],
-    /// The models.
+    /// The models drawn once each: characters, items.
     pub parts: &'a [&'a GpuPart],
+    /// The models drawn at many places: a map's buildings and trees.
+    pub placed: &'a [GpuPlaced],
     /// The effects' triangles, drawn last.
     pub effects: Option<&'a GpuEffects>,
     /// The textures the effects' draws name by number.
@@ -322,6 +348,12 @@ impl Renderer {
             3 => Uint16x4,
             4 => Float32x4,
         ];
+        let place_attributes = wgpu::vertex_attr_array![
+            5 => Float32x4,
+            6 => Float32x4,
+            7 => Float32x4,
+            8 => Float32x4,
+        ];
         let multisample = wgpu::MultisampleState {
             count: samples,
             ..Default::default()
@@ -333,11 +365,18 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attributes,
-                })],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attributes,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: PLACE_SIZE,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &place_attributes,
+                    }),
+                ],
             },
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -387,6 +426,7 @@ impl Renderer {
         let white = texture_group(gpu, &texture_layout, &sampler, &white)?;
         let black = TextureData::new(vec![RgbaImage::filled(1, 1, [0, 0, 0, 255])?])?;
         let no_shine = texture_view(gpu, &black)?;
+        let one_place = place_buffer(gpu, &[Mat4::IDENTITY]);
         let shine_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shine"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -412,6 +452,7 @@ impl Renderer {
             texture_layout,
             sampler,
             white,
+            one_place,
             no_shine,
             shine_sampler,
             terrain,
@@ -607,8 +648,9 @@ impl Renderer {
     }
 
     /// Another copy of an uploaded part with its own palette: the vertices,
-    /// indexes and textures are shared. For drawing one model in many
-    /// places, like a map's buildings.
+    /// indexes and textures are shared. For one model drawn in many places,
+    /// each in a pose of its own, like characters; a model placed many
+    /// times in one pose is drawn at once with [`Self::place`].
     pub fn instance(&self, gpu: &Gpu, part: &GpuPart) -> GpuPart {
         let (palette, palette_group) = self.palette(gpu, &part.look, &part.shine_map);
         GpuPart {
@@ -621,6 +663,43 @@ impl Renderer {
             shine_map: part.shine_map.clone(),
             palette_group,
         }
+    }
+
+    /// `part` at each of `places`, drawn at all of them in one call per
+    /// texture: its vertices moved by its palette, then by each place. For
+    /// a model placed many times, like a map's buildings and trees; with no
+    /// places it draws nothing.
+    pub fn place(
+        &self,
+        gpu: &Gpu,
+        part: GpuPart,
+        places: &[Mat4],
+    ) -> Result<GpuPlaced, RenderError> {
+        let most = gpu.device.limits().max_buffer_size / PLACE_SIZE;
+        let count = u32::try_from(places.len())
+            .ok()
+            .filter(|&count| u64::from(count) <= most)
+            .ok_or_else(|| {
+                RenderError::Model(format!(
+                    "{} places of a model; the device takes {most}",
+                    places.len()
+                ))
+            })?;
+        // A buffer can't be empty: none places the identity, drawn 0 times.
+        let places = place_buffer(
+            gpu,
+            if places.is_empty() {
+                &[Mat4::IDENTITY]
+            } else {
+                places
+            },
+        );
+        gpu.check("placing a model")?;
+        Ok(GpuPlaced {
+            part,
+            places,
+            count,
+        })
     }
 
     /// Sets a part's skinning matrices (see [`Pose::palette`](crate::Pose::palette));
@@ -1006,17 +1085,13 @@ impl Renderer {
             }
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.frame_group, &[]);
+            for placed in world.placed.iter().filter(|p| p.count > 0) {
+                pass.set_vertex_buffer(1, placed.places.slice(..));
+                self.draw_part(&mut pass, &placed.part, placed.count);
+            }
+            pass.set_vertex_buffer(1, self.one_place.slice(..));
             for part in world.parts {
-                pass.set_bind_group(1, &part.palette_group, &[]);
-                pass.set_vertex_buffer(0, part.vertices.slice(..));
-                pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
-                for &(first, count, texture) in &part.draws {
-                    let group = texture
-                        .and_then(|t| part.textures.get(t))
-                        .unwrap_or(&self.white);
-                    pass.set_bind_group(2, group, &[]);
-                    pass.draw_indexed(first..first + count, 0, 0..1);
-                }
+                self.draw_part(&mut pass, part, 1);
             }
             if world.areas.iter().any(|a| a.water.is_some()) {
                 pass.set_pipeline(&self.terrain.water);
@@ -1034,6 +1109,21 @@ impl Renderer {
         }
         gpu.queue.submit([encoder.finish()]);
         gpu.check("drawing")
+    }
+
+    /// Draws `copies` of `part`, a call per texture, at the places bound
+    /// to the second vertex buffer.
+    fn draw_part(&self, pass: &mut wgpu::RenderPass<'_>, part: &GpuPart, copies: u32) {
+        pass.set_bind_group(1, &part.palette_group, &[]);
+        pass.set_vertex_buffer(0, part.vertices.slice(..));
+        pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for &(first, count, texture) in &part.draws {
+            let group = texture
+                .and_then(|t| part.textures.get(t))
+                .unwrap_or(&self.white);
+            pass.set_bind_group(2, group, &[]);
+            pass.draw_indexed(first..first + count, 0, 0..copies);
+        }
     }
 }
 
@@ -1178,6 +1268,16 @@ impl TerrainPipelines {
             shadow_sampler: sampler("shadows", wgpu::AddressMode::ClampToEdge),
         }
     }
+}
+
+/// A vertex buffer of `places`, read once per instance.
+fn place_buffer(gpu: &Gpu, places: &[Mat4]) -> wgpu::Buffer {
+    gpu.device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("places"),
+            contents: bytemuck::cast_slice(places),
+            usage: wgpu::BufferUsages::VERTEX,
+        })
 }
 
 /// Uploads a texture and binds it with `sampler` and whether its alpha is

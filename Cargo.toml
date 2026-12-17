@@ -24,6 +24,11 @@ m2-server-core = { path = "crates/m2-server-core" }
 m2-server = { path = "crates/m2-server" }
 m2-update = { path = "crates/m2-update" }
 m2-launcher = { path = "crates/m2-launcher" }
+m2-launcher-ui = { path = "crates/m2-launcher-ui" }
+m2-web = { path = "crates/m2-web" }
+m2-scene = { path = "crates/m2-scene" }
+m2-client = { path = "crates/m2-client" }
+m2-import = { path = "crates/m2-import" }
 
 anyhow = "=1.0.104"
 # The system's clipboard for text fields: text only, no
@@ -34,17 +39,23 @@ arboard = { version = "=3.7.0", default-features = false }
 base64 = "=0.22.1"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 clap = { version = "=4.6.7", features = ["derive"] }
-# Text shaping, font fallback and glyph rasterizing for the interface; system
-# fonts only (none ship with openm2).
+# Text shaping, font fallback and glyph rasterizing for the interface: the
+# system's fonts and the one openm2 ships (crates/m2-ui/fonts/).
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
 # Postgres for the server's storage: runtime queries only (no macros, so a
 # build needs no database); TLS through rustls with aws-lc-rs, checked against
 # webpki-roots or the URL's sslrootcert.
 sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls-aws-lc-rs"] }
+# The server's WebSocket connections split into a reading and a writing half
+# (tokio-tungstenite's stream and sink).
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 # Seeds the server core's random generator from the operating system.
 getrandom = "=0.4.3"
 glam = { version = "=0.33.12", features = ["bytemuck"] }
 insta = "=1.49.0"
+# The browser build (m2-web): the page's JavaScript and DOM through
+# wasm-bindgen, their promises as futures.
+js-sys = "=0.3.106"
 # The server checks providers' ID tokens: RS256 and ES256
 # through aws-lc-rs, no PEM, no RustCrypto (and so no `rsa`).
 jsonwebtoken = { version = "=11.1.0", default-features = false, features = ["aws_lc_rs"] }
@@ -90,20 +101,35 @@ rustls-platform-verifier = "=0.7.1"
 rustls-webpki = { version = "=0.103.16", default-features = false, features = ["std"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
 secrecy = "=0.10.3"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+# Accounts' names (SHA-256), the same on a machine and in a browser's page,
+# where aws-lc-rs does not build.
+sha2 = "=0.10.9"
 thiserror = "=2.0.21"
 # The server's networking and its tasks.
 tokio = { version = "=1.53.3", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+# The server's WebSocket listener, for clients in a browser: the upgrade and
+# RFC 6455's framing only; TLS stays tokio-rustls's.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 toml = "=1.1.8"
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 tracing-opentelemetry = { version = "=0.34.0", default-features = false }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std", "ansi"] }
 # URLs of providers' endpoints and of the client's sign-in redirect.
 url = "=2.5.9"
+# The browser build (m2-web), with js-sys above. wasm-bindgen-cli must be this
+# version too.
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "=0.4.79"
+web-sys = "=0.3.106"
+# The client's clock: the system's `Instant` and `SystemTime` on the desktop,
+# the page's `performance.now()` and `Date.now()` in a browser.
+web-time = "=1.1.0"
 # Window decorations on Wayland come from the compositor (no wayland-csd-adwaita).
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
-# No WebGPU (browser) or GLSL front end; Vulkan, Metal, DX12 and GLES backends.
+# Vulkan, Metal, DX12 and GLES backends, no GLSL front end; WebGPU (the
+# browser's) only where m2-web turns it on, for wasm32.
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "gles", "vulkan", "wgsl"] }
 
 [workspace.lints.rust]

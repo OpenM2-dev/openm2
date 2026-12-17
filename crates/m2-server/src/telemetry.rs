@@ -126,6 +126,7 @@ pub(crate) struct Metrics {
     logins: Counter<u64>,
     sign_ins: Counter<u64>,
     handshakes: Counter<u64>,
+    upgrades: Counter<u64>,
     messages_in: Counter<u64>,
     messages_out: Counter<u64>,
     store: Histogram<f64>,
@@ -168,6 +169,10 @@ impl Metrics {
             handshakes: meter
                 .u64_counter("openm2.tls.handshakes")
                 .with_description("TLS handshakes, by result")
+                .build(),
+            upgrades: meter
+                .u64_counter("openm2.websocket.upgrades")
+                .with_description("WebSocket connections' TLS handshakes and upgrades, by result")
                 .build(),
             messages_in: meter
                 .u64_counter("openm2.messages.received")
@@ -225,6 +230,10 @@ impl Metrics {
 
     pub(crate) fn handshake(&self, result: &'static str) {
         self.handshakes.add(1, &[KeyValue::new("result", result)]);
+    }
+
+    pub(crate) fn upgrade(&self, result: &'static str) {
+        self.upgrades.add(1, &[KeyValue::new("result", result)]);
     }
 
     pub(crate) fn message_in(&self) {

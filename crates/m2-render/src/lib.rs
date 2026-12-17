@@ -12,9 +12,9 @@
 //!   their tile maps, baked shadows and water; terrain textures prepared for
 //!   a texture array.
 //! - [`renderer`]: the pipelines ([`Renderer`]): skinned models, terrain,
-//!   water. Parts ([`GpuPart`]), texture sets ([`GpuTerrainSet`]) and areas
-//!   ([`GpuArea`]) uploaded to the GPU; offscreen targets read back as
-//!   images.
+//!   water. Parts ([`GpuPart`]), parts placed many times ([`GpuPlaced`]),
+//!   texture sets ([`GpuTerrainSet`]) and areas ([`GpuArea`]) uploaded to
+//!   the GPU; offscreen targets read back as images.
 //! - [`ui`]: the interface pipeline ([`UiRenderer`]): an `m2_ui` draw list
 //!   blended over a target, with its images and glyph pages.
 //! - [`surface`]: a window's surface ([`WindowSurface`]), configured for
@@ -67,7 +67,7 @@ pub use gpu::{Gpu, GpuOptions};
 pub use model::{Part, TextureData, Vertex};
 pub use pose::{AnimationBinding, Pose};
 pub use renderer::{
-    Fog, GpuArea, GpuPart, GpuShineMap, GpuTerrainSet, Offscreen, Renderer, Scene, World,
+    Fog, GpuArea, GpuPart, GpuPlaced, GpuShineMap, GpuTerrainSet, Offscreen, Renderer, Scene, World,
 };
 pub use sky::{Clouds, GpuSky, Sky};
 pub use surface::WindowSurface;

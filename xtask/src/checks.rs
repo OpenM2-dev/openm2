@@ -9,11 +9,17 @@ use serde::Deserialize;
 use crate::util::{output, repo_root};
 
 /// Which workspace crates each crate may depend on. Dependencies point one way:
-/// protocol → core → net → cli, formats → assets → cli, formats → render →
-/// cli, protocol → server-core → server, content → server-core, server and
-/// cli (the import), update → launcher and cli (`release`), and ui and render
-/// → launcher (its window). A new crate must be added here and to
-/// docs/architecture.md.
+/// protocol → core → net → client → cli, formats → assets → client,
+/// formats → render → client, ui and audio → client, protocol →
+/// server-core → server, content → server-core, server, client and cli (the
+/// import), update → launcher and cli (`release`), ui → launcher-ui (the
+/// launcher's screens, and a world list's rules) → launcher and web, ui
+/// and render → launcher (its window), formats, assets and render → scene
+/// → client, cli and web,
+/// formats, assets, render, scene and ui → import → cli and web (the
+/// player's client converted, on the desktop and in a page), and core and
+/// net → web (a session in the page). A new crate must be added
+/// here and to docs/architecture.md.
 const ALLOWED_DEPS: &[(&str, &[&str])] = &[
     ("m2-protocol", &[]),
     ("m2-core", &["m2-protocol"]),
@@ -30,7 +36,7 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
         &["m2-protocol", "m2-server-core", "m2-content"],
     ),
     (
-        "m2-cli",
+        "m2-client",
         &[
             "m2-protocol",
             "m2-core",
@@ -38,24 +44,78 @@ const ALLOWED_DEPS: &[(&str, &[&str])] = &[
             "m2-formats",
             "m2-assets",
             "m2-render",
+            "m2-scene",
+            "m2-ui",
+            "m2-audio",
+            "m2-content",
+        ],
+    ),
+    (
+        "m2-cli",
+        &[
+            "m2-client",
+            "m2-protocol",
+            "m2-core",
+            "m2-net",
+            "m2-formats",
+            "m2-assets",
+            "m2-render",
+            "m2-scene",
             "m2-ui",
             "m2-audio",
             "m2-content",
             "m2-update",
+            "m2-import",
         ],
     ),
     ("m2-update", &[]),
-    ("m2-launcher", &["m2-update", "m2-ui", "m2-render"]),
+    ("m2-launcher-ui", &["m2-ui"]),
+    (
+        "m2-launcher",
+        &["m2-update", "m2-launcher-ui", "m2-ui", "m2-render"],
+    ),
+    ("m2-scene", &["m2-formats", "m2-assets", "m2-render"]),
+    (
+        "m2-import",
+        &[
+            "m2-formats",
+            "m2-assets",
+            "m2-render",
+            "m2-scene",
+            "m2-ui",
+            "m2-content",
+            "m2-client",
+        ],
+    ),
+    (
+        "m2-web",
+        &[
+            "m2-assets",
+            "m2-render",
+            "m2-ui",
+            "m2-audio",
+            "m2-scene",
+            "m2-core",
+            "m2-net",
+            "m2-import",
+            "m2-client",
+            "m2-server",
+            "m2-launcher-ui",
+        ],
+    ),
     ("xtask", &[]),
 ];
 
 /// Workspace crates a crate's tests may use on top of `ALLOWED_DEPS`: the
-/// server's tests run the client's session as real clients, and the CLI's
-/// tests start the server and import a client as the launcher does. The
-/// client never depends on the server outside tests, nor the server on the
-/// client.
+/// server's tests run the client's session as real clients, the client's
+/// tests check servers against it, the page's driver in `m2-net` is tested
+/// against the server's WebSocket, and the CLI's tests start the server and
+/// import a client as the launcher does. The client never depends on the
+/// server outside tests, nor the server on the client.
 const ALLOWED_DEV_DEPS: &[(&str, &[&str])] = &[
     ("m2-server", &["m2-core", "m2-net", "m2-launcher"]),
+    ("m2-client", &["m2-server"]),
+    ("m2-net", &["m2-server"]),
     ("m2-cli", &["m2-server", "m2-server-core", "m2-launcher"]),
 ];
 
@@ -167,6 +227,14 @@ const ASSETS_MARKER: &[u8] = b"# openm2 assets import";
 /// pictures, `.png` files directly in it, may be committed.
 const BRANDING: &str = "branding/";
 
+/// File extensions of fonts: a client may carry its own, so they are
+/// refused everywhere but in [`FONTS`].
+const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2", "fon", "fnt"];
+
+/// The interface's own font (`crates/m2-ui/fonts/README.md`): the one folder
+/// whose font files, directly in it, may be committed.
+const FONTS: &str = "crates/m2-ui/fonts/";
+
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FIXTURE_BYTES: u64 = 64 * 1024;
 
@@ -204,6 +272,14 @@ pub fn no_assets() -> Result<()> {
         if ASSET_EXTENSIONS.contains(&extension) && !own_logo {
             problems.push(format!(
                 "{file}: game client file or picture type `.{extension}`"
+            ));
+        }
+        let own_font = file
+            .strip_prefix(FONTS)
+            .is_some_and(|name| !name.contains('/'));
+        if FONT_EXTENSIONS.contains(&extension) && !own_font {
+            problems.push(format!(
+                "{file}: font type `.{extension}`; openm2's own font is in {FONTS}"
             ));
         }
         if file_name == "keys.toml" && !in_fixtures {

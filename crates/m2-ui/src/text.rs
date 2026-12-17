@@ -1,19 +1,31 @@
 //! Text: shaping and line breaking (cosmic-text), glyphs rasterized into
 //! atlas pages that the renderer uploads, and quads for the draw list.
 //!
-//! Fonts come from the system; openm2 ships none. [`Fonts::system`] picks the
-//! first family it finds from a preference list (Tahoma first, the face the
-//! original client's look is closest to). Without any font, text takes no
-//! space and draws nothing, which is what tests get from [`Fonts::empty`].
+//! openm2 ships one font, Noto Sans ([`BUILT_IN_FONT`], `fonts/README.md`).
+//! [`Fonts::system`] loads the system's fonts beside it and uses the first
+//! of the skin's families it finds (Tahoma first, the face the original
+//! client's look is closest to), else the built-in font. A browser's page,
+//! which sees no system fonts, uses the built-in font alone
+//! ([`Fonts::built_in`]), as do tests that measure text: it is the same on
+//! every system. Without any font, text takes no space and draws nothing,
+//! which is what other tests get from [`Fonts::empty`].
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use cosmic_text::fontdb::{Database, Source};
 use cosmic_text::{
     Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Wrap,
 };
 
 use crate::draw::{Colour, DrawList, TextureRef};
 use crate::geometry::Rect;
+
+/// The font openm2 ships, built into the programs: Noto Sans Regular, under
+/// the SIL Open Font License (`fonts/README.md`, `fonts/OFL.txt`).
+pub const BUILT_IN_FONT: &[u8] = include_bytes!("../fonts/NotoSans-Regular.ttf");
+/// The family of [`BUILT_IN_FONT`].
+pub const BUILT_IN_FAMILY: &str = "Noto Sans";
 
 /// Side of a glyph atlas page, in pixels.
 pub const PAGE_SIZE: u32 = 1024;
@@ -157,29 +169,32 @@ impl std::fmt::Debug for Fonts {
 }
 
 impl Fonts {
-    /// The system's fonts, using the first of `families` that is installed
-    /// (else the system's sans-serif face). Loading them takes a moment.
+    /// The system's fonts and the built-in one, using the first of
+    /// `families` that is there, else the built-in font. Loading the
+    /// system's fonts takes a moment.
     pub fn system(families: &[String]) -> Self {
-        let system = FontSystem::new();
+        let mut system = FontSystem::new();
+        load_built_in(system.db_mut());
         let family = families
             .iter()
-            .find(|wanted| {
-                system.db().faces().any(|face| {
-                    face.families
-                        .iter()
-                        .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
-                })
-            })
-            .cloned();
-        Self::with(system, family)
+            .find(|wanted| has_family(system.db(), wanted))
+            .cloned()
+            .unwrap_or_else(|| BUILT_IN_FAMILY.to_owned());
+        Self::with(system, Some(family))
+    }
+
+    /// The built-in font alone, the same on every system: a browser's page,
+    /// which sees no system fonts, and tests that measure text use it.
+    pub fn built_in() -> Self {
+        let mut db = Database::new();
+        load_built_in(&mut db);
+        let system = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
+        Self::with(system, Some(BUILT_IN_FAMILY.to_owned()))
     }
 
     /// No fonts at all: text is empty. For tests.
     pub fn empty() -> Self {
-        let system = FontSystem::new_with_locale_and_db(
-            "en-US".to_owned(),
-            cosmic_text::fontdb::Database::new(),
-        );
+        let system = FontSystem::new_with_locale_and_db("en-US".to_owned(), Database::new());
         Self::with(system, None)
     }
 
@@ -194,7 +209,8 @@ impl Fonts {
         }
     }
 
-    /// The family in use, if one of the wanted ones was found.
+    /// The family in use: one of the wanted ones, or the built-in font's;
+    /// none without fonts.
     pub fn family(&self) -> Option<&str> {
         self.family.as_deref()
     }
@@ -347,6 +363,20 @@ impl Fonts {
     }
 }
 
+/// Adds the built-in font to `db`, without copying it.
+fn load_built_in(db: &mut Database) {
+    db.load_font_source(Source::Binary(Arc::new(BUILT_IN_FONT)));
+}
+
+/// True if `db` has a face of the family `wanted`, in any case.
+fn has_family(db: &Database, wanted: &str) -> bool {
+    db.faces().any(|face| {
+        face.families
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
+    })
+}
+
 /// The glyph in the atlas, rasterized the first time it is drawn; `None`
 /// for glyphs without pixels (spaces) or when the atlas is full.
 fn glyph_in_atlas(
@@ -449,6 +479,59 @@ mod tests {
         atlas.reset();
         assert_eq!(atlas.pages.len(), 1);
         assert_eq!(atlas.allocate(10, 10), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn the_built_in_font_is_noto_sans_alone() {
+        let fonts = Fonts::built_in();
+        assert_eq!(fonts.faces(), 1);
+        assert_eq!(fonts.family(), Some(BUILT_IN_FAMILY));
+        assert!(has_family(fonts.system.db(), "noto sans"));
+    }
+
+    #[test]
+    fn the_built_in_font_measures_and_draws_text() {
+        let mut fonts = Fonts::built_in();
+        fonts.begin_frame();
+        let (width, height) = fonts.measure("Hello", 12.0, None);
+        assert!((20.0..40.0).contains(&width), "{width}");
+        assert_eq!(height, line_height(12.0));
+        // Twice the size, twice the width, give or take the hinting.
+        let (wide, _) = fonts.measure("Hello", 24.0, None);
+        assert!((wide - 2.0 * width).abs() < 4.0, "{wide} against {width}");
+        // Wrapped at a word: two lines.
+        let (_, two) = fonts.measure("Hello there", 12.0, Some(40.0));
+        assert_eq!(two, 2.0 * line_height(12.0));
+
+        let mut list = DrawList::default();
+        let drawn = fonts.draw_text(&mut list, "Hello", 12.0, None, (5.0, 5.0), [255; 4], None);
+        assert_eq!(drawn, (width, height));
+        assert_eq!(list.quads(), 5);
+        let page = fonts.pages().first().expect("a page of glyphs");
+        assert!(page.pixels.chunks(4).any(|texel| texel[3] > 200));
+        // A space has no pixels, so no quad.
+        let mut list = DrawList::default();
+        fonts.draw_text(&mut list, "a b", 12.0, None, (0.0, 0.0), [255; 4], None);
+        assert_eq!(list.quads(), 2);
+    }
+
+    #[test]
+    fn the_built_in_font_has_the_letters_of_latin_greek_and_cyrillic() {
+        let mut fonts = Fonts::built_in();
+        for text in ["Àéîõü ßÿ ¿¡ €", "Ωμέγα", "Привет Ёё"] {
+            let shaped = fonts.cached(text, 12.0, None);
+            let letters = text.chars().filter(|c| !c.is_whitespace()).count();
+            let missing = shaped.glyphs.iter().filter(|g| g.key.glyph_id == 0).count();
+            assert!(shaped.glyphs.len() >= letters, "{text}");
+            assert_eq!(missing, 0, "{text} has letters the font lacks");
+        }
+    }
+
+    #[test]
+    fn the_system_falls_back_to_the_built_in_font() {
+        let fonts = Fonts::system(&["No Such Family Anywhere".to_owned()]);
+        assert_eq!(fonts.family(), Some(BUILT_IN_FAMILY));
+        assert!(fonts.faces() >= 1);
     }
 
     #[test]

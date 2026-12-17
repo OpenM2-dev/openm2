@@ -64,8 +64,16 @@ A player signs in with one of the server's OpenID Connect providers, or with the
    - it listens on `127.0.0.1` at a port the system picks;
    - the request carries `response_type=code`, the `client_id`, `redirect_uri=http://127.0.0.1:<port>/callback`, `scope=openid`, a random `state` (16 bytes), the server's `nonce`, and `code_challenge` (the SHA-256 of a random verifier of 32 bytes, both base64url) with `code_challenge_method=S256`, and `prompt` when the client's settings name one (`sign_in_prompt`, [`../../client.md`](../../client.md)): without it, a provider that remembers the player signs them in without showing anything;
    - it answers every browser request with a page of its own that repeats nothing of the request, and waits (5 minutes at most) for `/callback` with its `state`: with `code` it goes on, with `error` it stops (`the sign-in failed: the provider refused: access_denied`). Requests with another path or state are answered and ignored.
+
+   **A page** on the WebSocket ([`README.md`](README.md), "WebSocket") signs in in a window of its own instead, so its connection, and the nonce good on it only, stay (`m2_net::web`):
+   - the page opens the window on the player's click, as browsers ask, at its own `/signin.html`, which waits;
+   - once SignInOptions came, it sends the window to the authorization endpoint (the same check), with the same request, except `redirect_uri=<the page's origin>/signin.html` (`m2_protocol::websocket::SIGN_IN_PATH`) and no `prompt`; the verifier and the state come from the browser's `crypto`;
+   - the provider sends the window back to `/signin.html`. That page takes the code off its address and history, passes its query, unread, to the game's page on the `BroadcastChannel` `openm2-sign-in`, and closes. Only pages of the same origin hear the channel, and a provider's page that cuts the window off from its opener (`Cross-Origin-Opener-Policy`) changes nothing;
+   - the game's page reads the query as the desktop does: its `state` or nothing, then `code` or `error`. It waits 5 minutes at most, then fails the sign-in and closes the window if it still can.
 4. The client sends **ProviderLogin**: `provider`, `code`, `verifier` and `redirect`. The code and the verifier are `secret` fields.
-5. The server checks what it can (the nonce given out, a provider of its own, the redirect exactly `http://127.0.0.1:<1–65535>/callback`, a verifier of 43 to 128 unreserved characters, a code of 1 to 4,096 printable ASCII characters), uses the nonce up, exchanges the code and checks the ID token ([`../../server/session.md`](../../server/session.md), "Signing in with a provider").
+5. The server checks what it can, uses the nonce up, exchanges the code and checks the ID token ([`../../server/session.md`](../../server/session.md), "Signing in with a provider"). It checks the nonce given out, a provider of its own, a verifier of 43 to 128 unreserved characters, a code of 1 to 4,096 printable ASCII characters, and the redirect:
+   - on openm2's own ports, exactly `http://127.0.0.1:<1–65535>/callback`;
+   - on a WebSocket, exactly the page's own `<origin>/signin.html`, the origin being the `Origin` the connection's upgrade came with, one the operator lets in. Neither takes the other's redirect.
 6. It answers **SignedIn**: `account`, the account's name, and `ticket` ("Logins"). A provider's player gets an account of their own at the first sign-in, found again by the provider's issuer and subject, never by e-mail.
 7. The client closes the auth connection and logs in on the game server with that account name and the ticket ("Logins").
 
@@ -85,6 +93,7 @@ A server may also take a device's own key (`openm2-server serve --key-sign-in`, 
 - **Refusals:** LoginRefused 8 for a server that does not take keys, a KeyLogin without a nonce, or a signature that does not verify; 4 after too many failures from the address ("Logins").
 - **The client** asks for SignInOptions, and stops (`the server does not take this device's key`) when `key_sign_in` is false; it stops too when it has no key, or cannot read or sign with it.
 - **A signature taken from the wire** (a capture, a server in the middle) does not sign in elsewhere: another connection has another binding, and the nonce is used up.
+- **A world in a page** ([`README.md`](README.md), "A world in a page") takes a KeyLogin with zeros for the key and the signature: it has no TLS to bind a signature to, and it is played as its owner. The page's game sends zeros only to a `local:` address. Anywhere else a page can't sign in with a key.
 
 ## Logins
 1. **SignedIn**'s `ticket` is 32 random bytes:

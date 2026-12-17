@@ -13,18 +13,20 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-# Pasting into the interface's fields and copying from them.
-arboard.workspace = true
 clap = { workspace = true, features = ["env"] }
 glam.workspace = true
 m2-assets.workspace = true
+# The game: `play`, `view ui` and `key`, and what the other commands share with it.
+m2-client.workspace = true
 m2-content.workspace = true
 m2-audio.workspace = true
 m2-core.workspace = true
 m2-formats.workspace = true
+m2-import.workspace = true
 m2-net.workspace = true
 m2-protocol.workspace = true
 m2-render.workspace = true
+m2-scene.workspace = true
 m2-ui.workspace = true
 m2-update.workspace = true
 # The release key read from the environment.
@@ -32,9 +34,7 @@ secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-tracing.workspace = true
 tracing-subscriber.workspace = true
-wgpu.workspace = true
 winit.workspace = true
 
 [dev-dependencies]

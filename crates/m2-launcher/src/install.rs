@@ -547,13 +547,3 @@ pub fn counted(count: usize, what: &str) -> String {
         _ => format!("{count} {what}s"),
     }
 }
-
-/// A size for people: bytes, kB, MB or GB.
-pub fn size_text(bytes: u64) -> String {
-    match bytes {
-        0..1_000 => format!("{bytes} bytes"),
-        1_000..1_000_000 => format!("{:.1} kB", bytes as f64 / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", bytes as f64 / 1e6),
-        _ => format!("{:.2} GB", bytes as f64 / 1e9),
-    }
-}

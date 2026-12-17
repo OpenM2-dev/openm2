@@ -1,0 +1,67 @@
+[package]
+name = "m2-client"
+description = "The game's client: its screens and windows, the world drawn and heard around the character, and the session that plays it, for `openm2 play`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# `play`'s and `view ui`'s flags, which `openm2` parses.
+clap = { workspace = true, features = ["env"] }
+glam.workspace = true
+m2-assets.workspace = true
+m2-audio.workspace = true
+m2-content.workspace = true
+m2-core.workspace = true
+m2-formats.workspace = true
+m2-net.workspace = true
+m2-protocol.workspace = true
+m2-render.workspace = true
+m2-scene.workspace = true
+m2-ui.workspace = true
+serde.workspace = true
+toml.workspace = true
+tracing.workspace = true
+# The clock, the same on the desktop and in a browser.
+web-time.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+# Pasting into the interface's fields and copying from them: the system's
+# clipboard.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard.workspace = true
+
+# In a browser's page: the GPU, which comes later, and a logout, which ends
+# later, awaited on the page's one thread; the window, the page's canvas;
+# the game's lines, in the page's console; the browser's clipboard, read in
+# the page's paste event and written to.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "Clipboard",
+    "ClipboardEvent",
+    "DataTransfer",
+    "Document",
+    "Element",
+    "Event",
+    "EventTarget",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "KeyboardEvent",
+    "Navigator",
+    "Window",
+    "console",
+] }
+
+[dev-dependencies]
+# The Servers board's checks reach openm2's own server.
+m2-server.workspace = true
+
+[lints]
+workspace = true

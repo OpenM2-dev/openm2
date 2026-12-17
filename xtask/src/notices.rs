@@ -2,7 +2,8 @@
 //! programs. Every package they are built from, other than the workspace's
 //! own: its licence, where its source is, and the licence texts it ships (or a
 //! standard text when it ships none), from `cargo metadata` and the packages'
-//! own folders.
+//! own folders; and the works the workspace's own packages carry ([`CARRIED`]:
+//! the interface's font), with their texts from the repo.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -55,6 +56,30 @@ struct Package {
     standard: bool,
 }
 
+/// A work one of the workspace's own packages carries in its folder and
+/// builds into the programs, which `cargo metadata` doesn't list.
+struct Carried {
+    /// The workspace package that carries it.
+    package: &'static str,
+    name: &'static str,
+    version: &'static str,
+    license: &'static str,
+    repository: &'static str,
+    /// Its licence text, from the repo's root.
+    text: &'static str,
+}
+
+/// The works the workspace's own packages carry: the interface's font
+/// (`crates/m2-ui/fonts/README.md`).
+const CARRIED: &[Carried] = &[Carried {
+    package: "m2-ui",
+    name: "Noto Sans (a font)",
+    version: "2.015",
+    license: "OFL-1.1",
+    repository: "https://github.com/notofonts/latin-greek-cyrillic",
+    text: "crates/m2-ui/fonts/OFL.txt",
+}];
+
 /// Writes the notices for `packages`' programs built for `target` to `out`.
 pub fn write(packages: &[&str], target: &str, out: &Path) -> Result<()> {
     let json = output(
@@ -70,8 +95,19 @@ pub fn write(packages: &[&str], target: &str, out: &Path) -> Result<()> {
     )?;
     let metadata: Value = serde_json::from_str(&json).context("cargo metadata's output")?;
     let mut found = Vec::new();
-    for package in third_party(&metadata, packages)? {
+    let reached = reached(&metadata, packages)?;
+    for package in reached.iter().filter(|p| !p["source"].is_null()) {
         found.push(read(package)?);
+    }
+    for work in carried(&reached) {
+        found.push(Package {
+            name: work.name.to_owned(),
+            version: work.version.to_owned(),
+            license: work.license.to_owned(),
+            repository: Some(work.repository.to_owned()),
+            texts: vec![read_text(&repo_root().join(work.text))?],
+            standard: false,
+        });
     }
     found.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
     if let Some(parent) = out.parent() {
@@ -87,10 +123,22 @@ pub fn write(packages: &[&str], target: &str, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The packages `roots` are built from, other than the workspace's own:
+/// The works carried by the workspace's packages among `reached`.
+fn carried(reached: &[&Value]) -> Vec<&'static Carried> {
+    CARRIED
+        .iter()
+        .filter(|work| {
+            reached
+                .iter()
+                .any(|p| p["source"].is_null() && p["name"] == work.package)
+        })
+        .collect()
+}
+
+/// The packages `roots` are built from, the workspace's own among them:
 /// normal dependencies only, followed all the way (build scripts' and tests'
 /// dependencies don't end up in the programs).
-fn third_party<'a>(metadata: &'a Value, roots: &[&str]) -> Result<Vec<&'a Value>> {
+fn reached<'a>(metadata: &'a Value, roots: &[&str]) -> Result<Vec<&'a Value>> {
     let packages: BTreeMap<&str, &Value> = metadata["packages"]
         .as_array()
         .context("cargo metadata has no packages")?
@@ -135,7 +183,6 @@ fn third_party<'a>(metadata: &'a Value, roots: &[&str]) -> Result<Vec<&'a Value>
     Ok(seen
         .into_iter()
         .filter_map(|id| packages.get(id).copied())
-        .filter(|p| !p["source"].is_null())
         .collect())
 }
 
@@ -317,8 +364,9 @@ fn render(roots: &[&str], target: &str, packages: &[Package]) -> String {
          Programs: built from {}, for {target}.\n\
          \n\
          They contain the open-source packages below, each under its own\n\
-         licence. Each package's source code is at\n\
-         https://crates.io/crates/<name>/<version> and in its repository.\n\
+         licence. Each Rust package's source code is at\n\
+         https://crates.io/crates/<name>/<version> and in its repository;\n\
+         a work openm2's own code carries (a font) is at its source.\n\
          Written by `cargo xtask notices` from Cargo.lock.\n\
          \n\
          {heading}\n\
@@ -421,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn only_normal_dependencies_outside_the_workspace_count() {
+    fn only_normal_dependencies_count_and_the_works_they_carry_too() {
         let metadata = serde_json::json!({
             "packages": [
                 {"id": "app", "name": "app", "source": null},
@@ -446,12 +494,16 @@ mod tests {
                 {"id": "unused", "deps": []},
             ]},
         });
-        let found: Vec<&str> = third_party(&metadata, &["app"])
-            .expect("a graph")
-            .iter()
-            .filter_map(|p| p["name"].as_str())
-            .collect();
-        assert_eq!(found, ["a", "b"]);
-        assert!(third_party(&metadata, &["missing"]).is_err());
+        let found = reached(&metadata, &["app"]).expect("a graph");
+        let names: Vec<&str> = found.iter().filter_map(|p| p["name"].as_str()).collect();
+        assert_eq!(names, ["a", "app", "b", "lib"]);
+        assert!(reached(&metadata, &["missing"]).is_err());
+        // Only a workspace package carries works: m2-ui, the font.
+        assert!(carried(&found).is_empty());
+        let ui = serde_json::json!({"id": "m2-ui", "name": "m2-ui", "source": null});
+        let fake = serde_json::json!({"id": "x", "name": "m2-ui", "source": "registry"});
+        let works: Vec<&str> = carried(&[&ui]).iter().map(|w| w.name).collect();
+        assert_eq!(works, ["Noto Sans (a font)"]);
+        assert!(carried(&[&fake]).is_empty());
     }
 }

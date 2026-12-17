@@ -1,12 +1,12 @@
-//! One EterPack archive on disk: an `.eix` index and its `.epk` data file.
+//! One EterPack archive: an `.eix` index and its `.epk` data file, on disk
+//! or in other [`ClientFiles`].
 
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use m2_formats::{Entry, Index, Keys, RawStr, normalize_name};
 
+use crate::client::{ClientFile, ClientFiles, Disk, read_file};
 use crate::error::AssetError;
 
 /// Largest `.eix` we read (64 MiB, about 350 000 entries).
@@ -21,7 +21,7 @@ pub const MAX_STORED_ENTRY: u64 = 256 << 20;
 pub struct Archive {
     index_path: PathBuf,
     data_path: PathBuf,
-    data: File,
+    data: Box<dyn ClientFile>,
     data_len: u64,
     index: Index,
     keys: Keys,
@@ -30,16 +30,25 @@ pub struct Archive {
 }
 
 impl Archive {
-    /// Opens `index_path` (`.eix`) and the `.epk` next to it.
+    /// Opens `index_path` (`.eix`) and the `.epk` next to it, on disk.
     pub fn open(index_path: &Path, keys: &Keys) -> Result<Self, AssetError> {
-        let bytes = read_capped(index_path, MAX_INDEX_FILE)?;
+        Self::open_in(&Disk, index_path, keys)
+    }
+
+    /// Opens `index_path` (`.eix`) and the `.epk` next to it, in `files`.
+    pub fn open_in(
+        files: &dyn ClientFiles,
+        index_path: &Path,
+        keys: &Keys,
+    ) -> Result<Self, AssetError> {
+        let bytes = read_file(files, index_path, MAX_INDEX_FILE)?;
         let index = Index::parse(&bytes, keys).map_err(|cause| AssetError::Format {
             path: index_path.to_owned(),
             cause,
         })?;
-        let data_path = data_path_for(index_path);
-        let data = File::open(&data_path).map_err(AssetError::io(&data_path))?;
-        let data_len = data.metadata().map_err(AssetError::io(&data_path))?.len();
+        let data_path = data_path_for(files, index_path);
+        let data = files.open(&data_path).map_err(AssetError::io(&data_path))?;
+        let data_len = data.size();
 
         // Names are stored normalized; normalize again so lookups cannot miss.
         // The first entry with a name wins.
@@ -143,7 +152,9 @@ impl Archive {
             });
         }
         let mut buffer = vec![0u8; len as usize];
-        read_at(&self.data, offset, &mut buffer).map_err(AssetError::io(&self.data_path))?;
+        self.data
+            .read_at(offset, &mut buffer)
+            .map_err(AssetError::io(&self.data_path))?;
         Ok(buffer)
     }
 
@@ -178,55 +189,16 @@ impl Archive {
 }
 
 /// The `.epk` that belongs to an `.eix`: same name, extension `epk` (or `EPK`).
-fn data_path_for(index_path: &Path) -> PathBuf {
+fn data_path_for(files: &dyn ClientFiles, index_path: &Path) -> PathBuf {
     let lower = index_path.with_extension("epk");
-    if lower.exists() {
+    if files.is_file(&lower) {
         return lower;
     }
     let upper = index_path.with_extension("EPK");
-    if upper.exists() { upper } else { lower }
+    if files.is_file(&upper) { upper } else { lower }
 }
 
-/// Reads a whole file, refusing files over `limit` bytes.
+/// Reads a whole file on disk, refusing files over `limit` bytes.
 pub(crate) fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, AssetError> {
-    let size = std::fs::metadata(path).map_err(AssetError::io(path))?.len();
-    if size > limit {
-        return Err(AssetError::TooLarge {
-            path: path.to_owned(),
-            size,
-            limit,
-        });
-    }
-    std::fs::read(path).map_err(AssetError::io(path))
-}
-
-/// Fills `buffer` from `offset` without moving a shared file cursor.
-#[cfg(unix)]
-fn read_at(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
-    use std::os::unix::fs::FileExt;
-    file.read_exact_at(buffer, offset)
-}
-
-/// Fills `buffer` from `offset` without moving a shared file cursor.
-#[cfg(windows)]
-fn read_at(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
-    use std::os::windows::fs::FileExt;
-    let mut done = 0;
-    while let Some(rest) = buffer.get_mut(done..).filter(|rest| !rest.is_empty()) {
-        let n = file.seek_read(rest, offset + done as u64)?;
-        if n == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        done += n;
-    }
-    Ok(())
-}
-
-/// Fallback for other targets: a cloned handle and a seek.
-#[cfg(not(any(unix, windows)))]
-fn read_at(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<()> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = file.try_clone()?;
-    file.seek(SeekFrom::Start(offset))?;
-    file.read_exact(buffer)
+    read_file(&Disk, path, limit)
 }

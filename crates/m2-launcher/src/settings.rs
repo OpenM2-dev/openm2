@@ -8,6 +8,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use m2_launcher_ui::{Rgb, WindowLook, WindowTable};
 use m2_update::{InstallPath, Layout, PublicKey};
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -48,12 +49,10 @@ pub struct LauncherSettings {
     pub window: WindowSettings,
 }
 
-/// A colour: red, green, blue.
-pub type Rgb = [u8; 3];
-
 /// How the launcher's window looks (`[window]` in `launcher.toml`): the
 /// game's own name, picture and colours, or the launcher's when it names
-/// none.
+/// none. Its rules are the screens' ([`WindowLook`]); the picture's place
+/// is checked here.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WindowSettings {
     /// The game's name: the window's title, and the large text at its top
@@ -67,9 +66,6 @@ pub struct WindowSettings {
     pub background: Option<Rgb>,
 }
 
-/// The longest name, in characters.
-const MAX_NAME: usize = 64;
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LauncherFile {
@@ -80,30 +76,7 @@ struct LauncherFile {
     layout: Option<String>,
     key: String,
     #[serde(default)]
-    window: Option<WindowFile>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WindowFile {
-    name: Option<String>,
-    picture: Option<String>,
-    accent: Option<String>,
-    background: Option<String>,
-}
-
-/// The look a version brings in its folder, signed with its
-/// other files: `format` and the keys of `launcher.toml`'s `[window]`.
-pub const VERSION_WINDOW: &str = "window.toml";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VersionWindowFile {
-    format: u32,
-    name: Option<String>,
-    picture: Option<String>,
-    accent: Option<String>,
-    background: Option<String>,
+    window: Option<WindowTable>,
 }
 
 impl WindowSettings {
@@ -120,72 +93,40 @@ impl WindowSettings {
 
     /// Parses a version's `window.toml`.
     pub fn parse_version(text: &str) -> Result<Self> {
-        let file: VersionWindowFile = toml::from_str(text)?;
-        if file.format != FORMAT {
-            bail!(
-                "format {} is not one this build reads (it reads {FORMAT})",
-                file.format
-            );
-        }
-        Self::parse(Some(WindowFile {
-            name: file.name,
-            picture: file.picture,
-            accent: file.accent,
-            background: file.background,
-        }))
+        Self::placed(WindowLook::parse_version(text)?)
     }
 
-    fn parse(file: Option<WindowFile>) -> Result<Self> {
-        let Some(file) = file else {
-            return Ok(Self::default());
-        };
-        let name = file
-            .name
-            .map(|name| {
-                let count = name.chars().count();
-                if name.trim().is_empty() || count > MAX_NAME || name.chars().any(char::is_control)
-                {
-                    bail!("`window.name` is 1 to {MAX_NAME} characters, not all spaces, and no control characters");
-                }
-                Ok(name)
-            })
-            .transpose()?;
-        let picture = file
+    fn parse(table: Option<WindowTable>) -> Result<Self> {
+        Self::placed(WindowLook::checked(table.unwrap_or_default())?)
+    }
+
+    /// A checked look, with its picture's path checked as a place in the
+    /// folder.
+    fn placed(look: WindowLook) -> Result<Self> {
+        let picture = look
             .picture
             .map(|text| {
-                let path = InstallPath::new(&text)
-                    .map_err(|error| anyhow::anyhow!("`window.picture`: {error}"))?;
-                if !text.to_ascii_lowercase().ends_with(".png") {
-                    bail!("`window.picture` names a .png file");
-                }
-                Ok(path)
+                InstallPath::new(&text)
+                    .map_err(|error| anyhow::anyhow!("`window.picture`: {error}"))
             })
             .transpose()?;
         Ok(Self {
-            name,
+            name: look.name,
             picture,
-            accent: colour("window.accent", file.accent.as_deref())?,
-            background: colour("window.background", file.background.as_deref())?,
+            accent: look.accent,
+            background: look.background,
         })
     }
-}
 
-/// A colour written `#rrggbb`.
-fn colour(key: &str, text: Option<&str>) -> Result<Option<Rgb>> {
-    let Some(text) = text else {
-        return Ok(None);
-    };
-    let wrong = || anyhow::anyhow!("`{key}` is a colour written #rrggbb, not `{text}`");
-    let hex = text.strip_prefix('#').ok_or_else(wrong)?;
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(wrong());
+    /// The look, for the screens.
+    pub fn look(&self) -> WindowLook {
+        WindowLook {
+            name: self.name.clone(),
+            picture: self.picture.as_ref().map(|path| path.as_str().to_owned()),
+            accent: self.accent,
+            background: self.background,
+        }
     }
-    let channel = |at: usize| {
-        hex.get(at..at + 2)
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-            .ok_or_else(wrong)
-    };
-    Ok(Some([channel(0)?, channel(2)?, channel(4)?]))
 }
 
 impl LauncherSettings {
@@ -356,6 +297,8 @@ pub(crate) fn read_small(path: &Path) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use m2_launcher_ui::{MAX_WINDOW_NAME, VERSION_WINDOW};
+
     use super::*;
 
     const KEY: &str = "ed25519:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
@@ -501,7 +444,7 @@ mod tests {
 
     #[test]
     fn mistakes_in_the_windows_look_are_refused() {
-        let long = "n".repeat(MAX_NAME + 1);
+        let long = "n".repeat(MAX_WINDOW_NAME + 1);
         for (table, says) in [
             ("name = \"\"\n", "window.name"),
             ("name = \"   \"\n", "window.name"),

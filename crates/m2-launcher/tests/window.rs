@@ -4,14 +4,15 @@
 //! tests fail. No fonts: text draws nothing, so the pixels are the same on
 //! every machine.
 
-use m2_launcher::window::{Look, SaveRow, Stage, load_look, new_ui, render, show};
-use m2_launcher::{Log, WindowSettings};
+use m2_launcher::Log;
+use m2_launcher::window::{Host, Look, SaveRow, Stage, load_look, new_ui, render, show};
+use m2_launcher_ui::WindowLook;
 use m2_ui::Fonts;
 
 /// Draws `stage` in `look` at scale 1 and decodes it.
 fn drawn(look: &Look, stage: &Stage) -> (Vec<u8>, impl Fn(u32, u32) -> [u8; 4]) {
-    let mut ui = new_ui(look, Fonts::empty()).unwrap();
-    show(&mut ui, stage, look);
+    let mut ui = new_ui(look, Fonts::empty(), Host::DESKTOP).unwrap();
+    show(&mut ui, stage, look, Host::DESKTOP);
     let (png, _) = render(&mut ui, look, 1.0, false).unwrap_or_else(|error| panic!("{error:#}"));
     let image = m2_render::png::decode(&png).unwrap();
     assert_eq!((image.width(), image.height()), (640, 400));
@@ -30,9 +31,9 @@ fn the_window_draws_in_the_games_colours_with_its_picture() {
     };
     // First without a picture: a red window, whose picture serves next.
     let red = Look::new(
-        &WindowSettings {
+        &WindowLook {
             background: Some([200, 0, 0]),
-            ..WindowSettings::default()
+            ..WindowLook::default()
         },
         None,
     );
@@ -46,7 +47,7 @@ fn the_window_draws_in_the_games_colours_with_its_picture() {
     );
 
     let look = Look::new(
-        &WindowSettings {
+        &WindowLook {
             name: Some("My Game".to_owned()),
             picture: None,
             accent: Some([0xdf, 0xae, 0x4f]),
@@ -142,10 +143,10 @@ logo = 1
 #[test]
 fn the_save_chosen_is_marked_in_the_accent() {
     let look = Look::new(
-        &WindowSettings {
+        &WindowLook {
             accent: Some([0xdf, 0xae, 0x4f]),
             background: Some([6, 7, 9]),
-            ..WindowSettings::default()
+            ..WindowLook::default()
         },
         None,
     );
@@ -157,6 +158,7 @@ fn the_save_chosen_is_marked_in_the_accent() {
         rows: rows.to_vec(),
         first: 0,
         selected: Some(1),
+        note: None,
     };
     let (_, pixel) = drawn(&look, &stage);
     // The second row (from y 242), its mark at its left edge.

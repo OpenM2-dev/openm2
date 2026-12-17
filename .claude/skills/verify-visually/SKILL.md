@@ -94,7 +94,7 @@ If something looks wrong, the usual suspects, in order:
 - joint remapping (`m2_render::model::Part::from_model`);
 - the import: its report, `assets check`, and the converted file against the client's (`gr2 model`, `dds png`);
 - texture lookup (`m2_assets::texture_paths`); skins and paths from an actor (`m2_assets::actor_file`, `PartList::resolve`);
-- maps: the area grids (`m2_formats::map::grid`), the mesh (`m2_render::terrain::AreaMesh`), the tile blend (`shaders/terrain.wgsl`), object placement (`mapview::object_transform`);
+- maps: the area grids (`m2_formats::map::grid`), the mesh (`m2_render::terrain::AreaMesh`), the tile blend (`shaders/terrain.wgsl`), object placement (`m2_scene::object_transform`);
 - `play`: world to scene coordinates (`Game::to_scene`), the direction rule (`m2_core::Point::angle_to`), which model an entity gets (`m2_assets::actor`, `actors.rs`).
 
 ## 4. Report

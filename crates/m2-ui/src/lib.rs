@@ -12,8 +12,8 @@
 //!   drawing, with texts over the game's picture ([`Label`]).
 //! - [`slots`]: what item slots hold and the pointer carries
 //!   ([`SlotItem`]).
-//! - [`text`]: fonts from the system, shaping, the glyph atlas ([`Fonts`],
-//!   [`GlyphPage`]).
+//! - [`text`]: fonts (the system's, and openm2's own, Noto Sans), shaping,
+//!   the glyph atlas ([`Fonts`], [`GlyphPage`]).
 //! - [`draw`]: what the renderer gets ([`DrawList`], [`Vertex`],
 //!   [`TextureRef`]) and what the application hands in for image paths
 //!   ([`Sprite`]).

@@ -5,7 +5,7 @@
 mod support;
 
 use m2_assets::Vfs;
-use m2_assets::items::{LocaleSetting, read_items, read_locale, read_monsters};
+use m2_assets::items::{LocaleSetting, decode, read_items, read_locale, read_monsters, readable};
 use m2_formats::script::item_list::{self, ItemLine};
 use m2_formats::{EntryKind, ItemProto, ItemRecord, MobProto, MobRecord, RawStr};
 use support::{TempDir, test_keys, write_archive};
@@ -148,4 +148,11 @@ fn the_locale_setting_names_a_plain_folder() {
     assert!(parse("10002 1252 en extra").is_err());
     let tmp = TempDir::new("no-locale");
     assert!(read_locale(tmp.path()).is_err());
+}
+
+#[test]
+fn the_clients_names_are_decoded_in_codepage_1252() {
+    assert_eq!(decode(b"Schwert\xfc \x80 \x81\x00", 1252), "Schwertü € ??");
+    assert_eq!(decode(b"Schwert\xfc", 949), "Schwert?");
+    assert_eq!(readable(b"a\tb\x00\xe9"), "a b??");
 }
