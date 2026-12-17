@@ -1,7 +1,8 @@
 //! `just web`: builds the browser spike (`crates/m2-web`) with wasm-bindgen
-//! into `target/web/`, then serves it on 127.0.0.1, with an asset folder
-//! under `assets/` if given one, until stopped. A development server: GET
-//! and HEAD of files only, nothing cached, never on another address.
+//! into `target/web/`, with the release's look for the launcher's page,
+//! then serves it on 127.0.0.1, with an asset folder under `assets/` if
+//! given one, until stopped. A development server: GET and HEAD of files
+//! only, nothing cached, never on another address.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -26,6 +27,14 @@ const PAGES: [&str; 7] = [
     "write.js",
     "help.js",
     "server.js",
+];
+
+/// The launcher's look the page shows, the release's (`deploy/windows/`,
+/// `branding/README.md`): its `window.toml` and the picture it names,
+/// copied beside the page when both are there.
+const LOOK: [(&str, &str); 2] = [
+    ("deploy/windows/window.toml", "window.toml"),
+    ("branding/openm2-banner.png", "openm2-banner.png"),
 ];
 
 /// `just web [--assets DIR] [--port N]`
@@ -67,6 +76,16 @@ pub fn web(assets: Option<&Path>, port: u16) -> Result<()> {
     for name in PAGES {
         fs::copy(root.join("crates/m2-web").join(name), site.join(name))
             .with_context(|| format!("copying {name}"))?;
+    }
+    // The launcher's look, else its own.
+    if LOOK.iter().all(|(from, _)| root.join(from).is_file()) {
+        for (from, to) in LOOK {
+            fs::copy(root.join(from), site.join(to)).with_context(|| format!("copying {from}"))?;
+        }
+    } else {
+        for (_, to) in LOOK {
+            let _ = fs::remove_file(site.join(to));
+        }
     }
     let module = pkg.join("m2_web_bg.wasm");
     let size = fs::metadata(&module)
@@ -120,7 +139,7 @@ fn serve(site: &Path, assets: Option<&Path>, port: u16) -> Result<()> {
         |assets| assets.display().to_string(),
     );
     println!(
-        "serving http://127.0.0.1:{port}/?model=PATH (a .glb file's path in the asset folder: {folder}), ?map=NAME (a map's folder there), ?import (your own client imported into the browser, read with imported=1), ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html), ?play (the game, played from the import; ?play=ADDRESS puts a server first) or ?singleplayer (worlds of your own, served by the page on the import); Ctrl+C stops"
+        "serving http://127.0.0.1:{port}/, the launcher (your own client imported into the browser, Singleplayer's worlds served by the page, and the game; ?import, ?singleplayer[=NAME] and ?play[=ADDRESS] go straight there), ?model=PATH (a .glb file's path in the asset folder: {folder}, or in the import with imported=1), ?map=NAME (a map's folder there) or ?server=ADDRESS (a server's WebSocket, which must let in this page's origin, http://127.0.0.1:{port}; its providers send sign-ins back to http://127.0.0.1:{port}/signin.html); Ctrl+C stops"
     );
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };

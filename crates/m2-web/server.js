@@ -1,5 +1,5 @@
 // A world the page serves itself (crates/m2-web/src/server_worker.rs): the
-// page's module, started by the Singleplayer page. Its first message
+// page's module, started by the launcher's page. Its first message
 // carries the module the page compiled, so it is neither fetched nor
 // compiled again, the world's name and the port the page's game reaches it
 // through; then the page tells it when to stop.

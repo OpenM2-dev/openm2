@@ -1,6 +1,8 @@
 //! What the launcher shows: its look ([`Look`], from a game's `[window]`), its
-//! stages ([`Stage`]) and what each shows ([`show`]), and what a click
-//! asks for ([`action`]). No GPU and no window, so it is tested as it is.
+//! stages ([`Stage`]) and what each shows ([`show`]) where it is drawn
+//! ([`Host`]: the desktop's window or a web page's canvas), and what a
+//! click asks for ([`action`]). No GPU and no window, so it is tested as it
+//! is.
 
 use m2_ui::{Colour, Fonts, Kind, Layout, Length, Node, Skin, Skins, Ui, UiError};
 
@@ -26,6 +28,8 @@ const LIGHT_TEXT: Rgb = [232, 234, 238];
 const DARK_TEXT: Rgb = [24, 26, 30];
 /// The most characters of a game's line shown under the status.
 const MAX_LINE: usize = 90;
+/// The most characters of the worlds' note, across from the status.
+const MAX_NOTE: usize = 60;
 /// The errors' panel: its tallest, the space around its lines, a line's
 /// height and about how many characters fit across.
 const ERRORS_HEIGHT: f32 = 112.0;
@@ -37,6 +41,43 @@ pub const ROWS: usize = 4;
 /// A row's height, and the room the arrows beside the rows take.
 const ROW_HEIGHT: f32 = 28.0;
 const ARROWS_WIDTH: f32 = 36.0;
+/// The main buttons, beside Close on the desktop; in its corner on a page.
+const MAIN_BUTTONS: [&str; 5] = [
+    "launcher.play",
+    "launcher.import",
+    "launcher.retry",
+    "launcher.create",
+    "launcher.confirm",
+];
+/// The corner's place, from the bottom right.
+const CORNER: (f32, f32) = (32.0, 24.0);
+
+/// Where the screens are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// The launcher's window. With `browse`, the client and keys fields
+    /// have Browse buttons, for the system's own dialogs; without, the
+    /// fields take the whole width, and paths are typed, pasted or dropped.
+    Desktop {
+        /// The fields have Browse buttons.
+        browse: bool,
+    },
+    /// A web page's canvas. No Close (the browser's tab closes the page):
+    /// the main button takes its corner. The client folder and keys file
+    /// come from the browser's own pickers (Browse…), and boxes in the
+    /// fields' place say what they took. The page imports and keeps the
+    /// import itself: Stop while it imports, Import again on the ready
+    /// screen, and Remove the import and Back while it asks for the client
+    /// ([`Stage::Asking`]). Back from a failure too, as it has no Close.
+    Page,
+}
+
+impl Host {
+    /// The desktop's window: Browse on Windows, which has the dialogs.
+    pub const DESKTOP: Self = Self::Desktop {
+        browse: cfg!(windows),
+    };
+}
 
 /// How the window looks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,13 +227,51 @@ fn opaque([r, g, b]: Rgb) -> Colour {
     [r, g, b, 255]
 }
 
-/// The window's interface in `look`, with `fonts`; the picture's node
-/// shows when there is a picture, the name's otherwise.
-pub fn new_ui(look: &Look, fonts: Fonts) -> Result<Ui, UiError> {
+/// The window's interface in `look`, with `fonts`, as `host` draws it;
+/// the picture's node shows when there is a picture, the name's otherwise.
+pub fn new_ui(look: &Look, fonts: Fonts, host: Host) -> Result<Ui, UiError> {
     let mut layout = Layout::parse(LAYOUT)?;
+    let nodes = &mut layout.windows;
+    match host {
+        Host::Desktop { browse: true } => {}
+        Host::Desktop { browse: false } => {
+            for id in ["launcher.browse.client", "launcher.browse.keys"] {
+                change(nodes, id, &mut |node| node.hidden = true);
+            }
+            for id in ["launcher.client", "launcher.keys"] {
+                change(nodes, id, &mut |node| {
+                    node.size = (Length::Fill(0.0), Length::Px(26.0));
+                });
+            }
+            retext(
+                nodes,
+                "launcher.ask.hint",
+                "Type or paste the paths, or drop the folder and the file on this window.",
+            );
+        }
+        Host::Page => {
+            change(nodes, "launcher.close", &mut |node| node.hidden = true);
+            for id in MAIN_BUTTONS {
+                change(nodes, id, &mut |node| node.pos = CORNER);
+            }
+            for (field, picked) in [
+                ("launcher.client", "launcher.client.picked"),
+                ("launcher.keys", "launcher.keys.picked"),
+            ] {
+                change(nodes, field, &mut |node| node.hidden = true);
+                change(nodes, picked, &mut |node| node.hidden = false);
+            }
+            retext(
+                nodes,
+                "launcher.ask.hint",
+                "Chrome asks to “upload” the folder: nothing leaves this computer, and the keys are not kept.",
+            );
+        }
+    }
     let details = (0..ROWS).map(|at| format!("launcher.save.{at}.detail"));
     let dim = [
         "launcher.detail",
+        "launcher.note",
         "launcher.ask.client",
         "launcher.ask.keys",
         "launcher.ask.hint",
@@ -213,16 +292,33 @@ pub fn new_ui(look: &Look, fonts: Fonts) -> Result<Ui, UiError> {
     Ok(ui)
 }
 
+/// Changes the node `id` of a layout with `how`, before the interface
+/// takes it.
+fn change(nodes: &mut [Node], id: &str, how: &mut dyn FnMut(&mut Node)) {
+    for node in nodes {
+        if node.id.as_deref() == Some(id) {
+            how(node);
+        }
+        change(&mut node.children, id, how);
+    }
+}
+
 /// Gives the text node `id` its own colour.
 fn recolour(nodes: &mut [Node], id: &str, new: Colour) {
-    for node in nodes {
-        if node.id.as_deref() == Some(id)
-            && let Kind::Text { colour, .. } = &mut node.kind
-        {
+    change(nodes, id, &mut |node| {
+        if let Kind::Text { colour, .. } = &mut node.kind {
             *colour = Some(new);
         }
-        recolour(&mut node.children, id, new);
-    }
+    });
+}
+
+/// Gives the text node `id` another text.
+fn retext(nodes: &mut [Node], id: &str, new: &str) {
+    change(nodes, id, &mut |node| {
+        if let Kind::Text { text, .. } = &mut node.kind {
+            new.clone_into(text);
+        }
+    });
 }
 
 /// Where the launcher is.
@@ -252,15 +348,23 @@ pub enum Stage {
     Asking {
         /// What was wrong with the last ones, if anything.
         problem: Option<String>,
+        /// A page's browser holds an import, which Remove the import takes
+        /// away.
+        remove: bool,
+        /// That import plays, so Back goes to the ready screen (a page's).
+        back: bool,
     },
     /// The player's client is imported.
     Importing {
         /// Why.
         why: String,
-        /// The game's last line.
+        /// The importer's last line.
         line: String,
         /// Seconds since it started.
         seconds: u64,
+        /// How far it has got, from 0 to 1, when the importer says (a
+        /// page's import): the gauge shows it.
+        share: Option<f32>,
     },
     /// The player's client folder is checked with their keys (a game that
     /// doesn't import).
@@ -390,10 +494,17 @@ pub enum Action {
     Down,
     /// Close the window, stopping what runs.
     Close,
+    /// Stop the import (a page's).
+    Stop,
+    /// Ask for the client folder and keys file again, to import again (a
+    /// page's).
+    ImportAgain,
+    /// Take the browser's import away (a page's).
+    RemoveImport,
 }
 
 /// The buttons, and what they ask for.
-const BUTTONS: [(&str, Action); 22] = [
+const BUTTONS: [(&str, Action); 25] = [
     ("launcher.play", Action::Play),
     ("launcher.singleplayer", Action::Saves),
     ("launcher.multiplayer", Action::Play),
@@ -416,12 +527,10 @@ const BUTTONS: [(&str, Action); 22] = [
     ("launcher.saves.up", Action::Up),
     ("launcher.saves.down", Action::Down),
     ("launcher.close", Action::Close),
+    ("launcher.stop", Action::Stop),
+    ("launcher.reimport", Action::ImportAgain),
+    ("launcher.remove", Action::RemoveImport),
 ];
-
-/// Whether the fields have Browse buttons: the system's own dialogs, on
-/// Windows only. Elsewhere the fields take the whole width, and paths are
-/// typed, pasted or dropped.
-const BROWSE: bool = cfg!(windows);
 
 /// What clicking the node `id` asks for, if it's a button.
 pub fn action(id: &str) -> Option<Action> {
@@ -450,8 +559,10 @@ pub fn main_action(stage: &Stage) -> Option<Action> {
     }
 }
 
-/// Sets what `ui` shows for `stage`. `look` colours the lines of a log.
-pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
+/// Sets what `ui` shows for `stage` where `host` draws it. `look` colours
+/// the lines of a log.
+pub fn show(ui: &mut Ui, stage: &Stage, look: &Look, host: Host) {
+    let page = host == Host::Page;
     for id in [
         "launcher.gauge",
         "launcher.errors",
@@ -470,10 +581,14 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
         "launcher.create",
         "launcher.no",
         "launcher.confirm",
+        "launcher.stop",
+        "launcher.reimport",
+        "launcher.remove",
     ] {
         ui.set_visible(id, false);
     }
     ui.set_text("launcher.play", "Play");
+    ui.set_text("launcher.note", "");
     let gauge = |ui: &mut Ui, value: Option<f32>| {
         ui.set_visible("launcher.gauge", true);
         ui.set_value("launcher.gauge", value.unwrap_or(0.0));
@@ -502,24 +617,15 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             gauge(ui, Some(1.0));
             ("Installing the update".to_owned(), String::new())
         }
-        Stage::Asking { problem } => {
+        Stage::Asking {
+            problem,
+            remove,
+            back,
+        } => {
             ui.set_visible("launcher.ask", true);
             ui.set_visible("launcher.import", true);
-            for (field, button) in [
-                ("launcher.client", "launcher.browse.client"),
-                ("launcher.keys", "launcher.browse.keys"),
-            ] {
-                ui.set_visible(button, BROWSE);
-                if !BROWSE {
-                    ui.set_size(field, (Length::Fill(0.0), Length::Px(26.0)));
-                }
-            }
-            if !BROWSE {
-                ui.set_text(
-                    "launcher.ask.hint",
-                    "Type or paste the paths, or drop the folder and the file on this window.",
-                );
-            }
+            ui.set_visible("launcher.remove", *remove);
+            ui.set_visible("launcher.back", *back);
             (
                 problem
                     .clone()
@@ -527,10 +633,21 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
                 String::new(),
             )
         }
-        Stage::Importing { why, line, seconds } => (
-            format!("Importing your client ({why})"),
-            joined(&elapsed(*seconds), &shortened(line)),
-        ),
+        Stage::Importing {
+            why,
+            line,
+            seconds,
+            share,
+        } => {
+            if share.is_some() {
+                gauge(ui, *share);
+            }
+            ui.set_visible("launcher.stop", page);
+            (
+                format!("Importing your client ({why})"),
+                joined(&elapsed(*seconds), &shortened(line)),
+            )
+        }
         Stage::CheckingClient { seconds } => (
             "Checking your client folder with your keys".to_owned(),
             joined(
@@ -547,6 +664,7 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             // saves, else Play alone.
             ui.set_visible("launcher.modes", *saves);
             ui.set_visible("launcher.play", !*saves);
+            ui.set_visible("launcher.reimport", page);
             let version = version
                 .as_ref()
                 .map(|version| format!("Version {version}"))
@@ -570,13 +688,14 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             ui.set_visible("launcher.delete", selected.is_some());
             ui.set_visible("launcher.play", selected.is_some());
             saves(ui, rows, *first, *selected);
-            let detail = match note {
-                Some(note) => shortened(note),
-                None if rows.is_empty() => {
-                    "No worlds yet. A world is kept on this computer, where you are the game master."
-                        .to_owned()
-                }
-                None => String::new(),
+            if let Some(note) = note {
+                ui.set_text("launcher.note", &cut(note, MAX_NOTE));
+            }
+            let detail = if rows.is_empty() {
+                "No worlds yet. A world is kept on this computer, where you are the game master."
+                    .to_owned()
+            } else {
+                String::new()
             };
             ("Singleplayer".to_owned(), detail)
         }
@@ -584,6 +703,8 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             ui.set_visible("launcher.naming", true);
             ui.set_visible("launcher.back", true);
             ui.set_visible("launcher.create", true);
+            // Hidden a moment ago, which took the keyboard from it.
+            ui.focus("launcher.save.name");
             (
                 problem
                     .clone()
@@ -621,6 +742,7 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             ui.set_visible("launcher.play", *play);
             ui.set_visible("launcher.again", *play);
             ui.set_visible("launcher.previous", *previous);
+            ui.set_visible("launcher.back", page && !*previous);
             (what.clone(), String::new())
         }
         Stage::GameFailed {
@@ -637,6 +759,7 @@ pub fn show(ui: &mut Ui, stage: &Stage, look: &Look) {
             ui.set_visible("launcher.play", true);
             ui.set_text("launcher.play", "Play again");
             ui.set_visible("launcher.previous", *previous);
+            ui.set_visible("launcher.back", page);
             let status = match code {
                 Some(code) => format!("The game stopped with exit code {code}"),
                 None => "The game stopped".to_owned(),
@@ -710,19 +833,27 @@ fn joined(a: &str, b: &str) -> String {
 
 /// A line cut to fit, with an ellipsis.
 fn shortened(line: &str) -> String {
-    if line.chars().count() <= MAX_LINE {
+    cut(line, MAX_LINE)
+}
+
+/// `line` cut to `most` characters, with an ellipsis.
+fn cut(line: &str, most: usize) -> String {
+    if line.chars().count() <= most {
         return line.to_owned();
     }
-    let cut: String = line.chars().take(MAX_LINE - 1).collect();
-    format!("{cut}…")
+    let kept: String = line.chars().take(most.saturating_sub(1)).collect();
+    format!("{kept}…")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The desktop's window with Browse buttons, on any system.
+    const DESKTOP: Host = Host::Desktop { browse: true };
+
     fn made(look: &Look) -> Ui {
-        new_ui(look, Fonts::empty()).unwrap()
+        new_ui(look, Fonts::empty(), DESKTOP).unwrap()
     }
 
     fn shown(ui: &Ui) -> Vec<&'static str> {
@@ -744,6 +875,9 @@ mod tests {
             "launcher.create",
             "launcher.no",
             "launcher.confirm",
+            "launcher.stop",
+            "launcher.reimport",
+            "launcher.remove",
             "launcher.close",
         ]
         .into_iter()
@@ -782,7 +916,11 @@ mod tests {
                 "3 of 4 files",
             ),
             (
-                Stage::Asking { problem: None },
+                Stage::Asking {
+                    problem: None,
+                    remove: false,
+                    back: false,
+                },
                 vec!["launcher.ask", "launcher.import", "launcher.close"],
                 "The game plays with your own client's files",
                 "",
@@ -792,6 +930,7 @@ mod tests {
                     why: "no import yet".to_owned(),
                     line: "map a read".to_owned(),
                     seconds: 75,
+                    share: None,
                 },
                 vec!["launcher.close"],
                 "Importing your client (no import yet)",
@@ -855,7 +994,7 @@ mod tests {
                 },
                 vec!["launcher.back", "launcher.new", "launcher.close"],
                 "Singleplayer",
-                "The world Lume is deleted",
+                "No worlds yet. A world is kept on this computer, where you are the game master.",
             ),
             (
                 Stage::Naming { problem: None },
@@ -923,19 +1062,158 @@ mod tests {
             ),
         ];
         for (stage, nodes, status, detail) in cases {
-            show(&mut ui, &stage, &look);
+            show(&mut ui, &stage, &look, DESKTOP);
             assert_eq!(shown(&ui), nodes, "{stage:?}");
             assert_eq!(ui.text("launcher.status"), Some(status), "{stage:?}");
             assert_eq!(ui.text("launcher.detail"), Some(detail), "{stage:?}");
+            // The worlds' note, across from the status, theirs only.
+            let note = match &stage {
+                Stage::Saves {
+                    note: Some(note), ..
+                } => note.as_str(),
+                _ => "",
+            };
+            assert_eq!(ui.text("launcher.note"), Some(note), "{stage:?}");
         }
         assert_eq!(ui.text("launcher.play"), Some("Play again"));
+        show(&mut ui, &Stage::Naming { problem: None }, &look, DESKTOP);
+        assert_eq!(
+            ui.focused(),
+            Some("launcher.save.name"),
+            "the name is typed at once"
+        );
         assert_eq!(
             ui.lines("launcher.log"),
             ["The game wrote nothing about it."],
             "the last failure's lines only"
         );
-        show(&mut ui, &Stage::Downloading { done: 1, total: 4 }, &look);
+        show(
+            &mut ui,
+            &Stage::Downloading { done: 1, total: 4 },
+            &look,
+            DESKTOP,
+        );
         assert_eq!(ui.value("launcher.gauge"), Some(0.25));
+    }
+
+    #[test]
+    fn a_page_has_its_own_buttons_and_no_close() {
+        let look = Look::default();
+        let mut ui = new_ui(&look, Fonts::empty(), Host::Page).unwrap();
+        let cases = [
+            (
+                Stage::Asking {
+                    problem: None,
+                    remove: false,
+                    back: false,
+                },
+                vec!["launcher.ask", "launcher.import"],
+            ),
+            (
+                Stage::Asking {
+                    problem: None,
+                    remove: true,
+                    back: true,
+                },
+                vec![
+                    "launcher.ask",
+                    "launcher.import",
+                    "launcher.back",
+                    "launcher.remove",
+                ],
+            ),
+            (
+                Stage::Importing {
+                    why: "no import yet".to_owned(),
+                    line: "models 3 of 9".to_owned(),
+                    seconds: 5,
+                    share: Some(0.25),
+                },
+                vec!["launcher.gauge", "launcher.stop"],
+            ),
+            (
+                Stage::Ready {
+                    version: None,
+                    notes: Vec::new(),
+                    saves: true,
+                },
+                vec!["launcher.modes", "launcher.reimport"],
+            ),
+            (
+                Stage::GameFailed {
+                    code: None,
+                    lines: vec!["no connection".to_owned()],
+                    previous: false,
+                },
+                vec!["launcher.errors", "launcher.play", "launcher.back"],
+            ),
+            (
+                Stage::Failed {
+                    what: "The import failed".to_owned(),
+                    why: vec!["no pack folder".to_owned()],
+                    play: false,
+                    previous: false,
+                },
+                vec!["launcher.errors", "launcher.retry", "launcher.back"],
+            ),
+        ];
+        for (stage, nodes) in cases {
+            show(&mut ui, &stage, &look, Host::Page);
+            assert_eq!(shown(&ui), nodes, "{stage:?}");
+        }
+        assert_eq!(ui.value("launcher.gauge"), Some(0.25));
+        assert_eq!(action("launcher.stop"), Some(Action::Stop));
+        assert_eq!(action("launcher.reimport"), Some(Action::ImportAgain));
+        assert_eq!(action("launcher.remove"), Some(Action::RemoveImport));
+
+        // The picked boxes in the fields' place, the main button in the
+        // corner, and the page's hint.
+        show(
+            &mut ui,
+            &Stage::Asking {
+                problem: None,
+                remove: false,
+                back: false,
+            },
+            &look,
+            Host::Page,
+        );
+        assert!(!ui.is_visible("launcher.client") && ui.is_visible("launcher.client.picked"));
+        assert!(!ui.is_visible("launcher.keys") && ui.is_visible("launcher.keys.picked"));
+        assert!(ui.is_visible("launcher.browse.client"));
+        assert!(
+            ui.text("launcher.ask.hint")
+                .is_some_and(|hint| hint.starts_with("Chrome"))
+        );
+        ui.layout(SIZE.0 as f32, SIZE.1 as f32);
+        let import = ui.rect("launcher.import").unwrap();
+        assert_eq!((import.right(), import.bottom()), (608.0, 376.0));
+
+        // The desktop's window keeps its fields, and its main button
+        // beside Close.
+        let mut ui = made(&look);
+        ui.layout(SIZE.0 as f32, SIZE.1 as f32);
+        assert!(ui.is_visible("launcher.close") && !ui.is_visible("launcher.client.picked"));
+        assert_eq!(ui.rect("launcher.import").unwrap().right(), 500.0);
+    }
+
+    #[test]
+    fn without_browse_the_fields_take_the_width() {
+        let look = Look::default();
+        let mut ui = new_ui(&look, Fonts::empty(), Host::Desktop { browse: false }).unwrap();
+        let asking = Stage::Asking {
+            problem: None,
+            remove: false,
+            back: false,
+        };
+        show(&mut ui, &asking, &look, Host::Desktop { browse: false });
+        assert!(!ui.is_visible("launcher.browse.client") && !ui.is_visible("launcher.browse.keys"));
+        assert!(
+            ui.text("launcher.ask.hint")
+                .is_some_and(|hint| hint.starts_with("Type"))
+        );
+        ui.layout(SIZE.0 as f32, SIZE.1 as f32);
+        assert_eq!(ui.rect("launcher.client").unwrap().w, 576.0);
     }
 
     #[test]
@@ -948,7 +1226,7 @@ mod tests {
             selected,
             note: None,
         };
-        show(&mut ui, &stage(2, Some(3)), &look);
+        show(&mut ui, &stage(2, Some(3)), &look, DESKTOP);
         assert!(ui.is_visible("launcher.saves.up") && ui.is_visible("launcher.saves.down"));
         assert_eq!(ui.text("launcher.save.0.name"), Some("save 2"));
         assert_eq!(ui.text("launcher.save.3.name"), Some("save 5"));
@@ -966,6 +1244,7 @@ mod tests {
                 note: None,
             },
             &look,
+            DESKTOP,
         );
         assert!(!ui.is_visible("launcher.saves.up"));
         assert!(ui.is_visible("launcher.row.2") && !ui.is_visible("launcher.row.3"));
@@ -986,7 +1265,11 @@ mod tests {
         assert_eq!(action("launcher.browse.keys"), Some(Action::BrowseKeys));
         assert_eq!(action("launcher.log"), None);
         assert_eq!(
-            main_action(&Stage::Asking { problem: None }),
+            main_action(&Stage::Asking {
+                problem: None,
+                remove: false,
+                back: false,
+            }),
             Some(Action::Import)
         );
         assert_eq!(main_action(&Stage::Looking), None);

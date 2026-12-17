@@ -1,7 +1,7 @@
 //! The page's Singleplayer worlds in this browser's own storage (the origin
 //! private file system), under `worlds/` (`worlds`): each a folder named as
 //! the world, with its `save.toml` and, once played, its `world.json`. The
-//! Singleplayer page lists them, makes them and removes them; the world's
+//! launcher's page lists them, makes them and removes them; the world's
 //! worker (`server_worker`) opens one.
 
 use anyhow::{Context, Result, anyhow, bail};

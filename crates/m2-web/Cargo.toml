@@ -1,6 +1,6 @@
 [package]
 name = "m2-web"
-description = "openm2 in a browser, its first steps: a model or a map of an asset folder, fetched over HTTP or read from the browser's import of the player's client, and drawn with m2-render on WebGPU in a canvas; the player's client imported in the page; a server asked how to sign in, over its WebSocket; the game, played from that import; and Singleplayer, worlds the page serves itself in a worker."
+description = "openm2 in a browser, its first steps: the launcher's screens in the page's canvas; the player's client imported in the page; the game, played from that import; Singleplayer, worlds the page serves itself in a worker; and a model or a map of an asset folder, fetched over HTTP or read from the import, drawn with m2-render on WebGPU in a canvas, and a server asked how to sign in, over its WebSocket."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,14 +14,15 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow.workspace = true
 m2-assets.workspace = true
-# A world list's rules, the launcher's (Singleplayer's worlds).
+# The launcher's screens, the desktop's, and a world list's rules.
 m2-launcher-ui.workspace = true
 m2-render.workspace = true
 m2-scene.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
-# The interface's text over the map, in its built-in font.
+# The interface's text over the map, and the launcher's screens, in its
+# built-in font.
 m2-ui.workspace = true
 # The map's sound spots and the game's music, on the browser's Web Audio.
 m2-audio.workspace = true
@@ -40,7 +41,9 @@ wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions",
     "Blob",
+    "ClipboardEvent",
     "Crypto",
+    "DataTransfer",
     "DedicatedWorkerGlobalScope",
     "Document",
     "DomException",
@@ -62,6 +65,7 @@ web-sys = { workspace = true, features = [
     "FileSystemWritableFileStream",
     "HtmlButtonElement",
     "HtmlCanvasElement",
+    "HtmlElement",
     "HtmlInputElement",
     "KeyboardEvent",
     "Location",

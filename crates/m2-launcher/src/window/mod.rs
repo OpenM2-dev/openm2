@@ -11,7 +11,7 @@ mod clipboard;
 mod draw;
 
 pub use draw::render;
-pub use m2_launcher_ui::{Action, Look, SKIN, SaveRow, Stage, new_ui, show};
+pub use m2_launcher_ui::{Action, Host, Look, SKIN, SaveRow, Stage, new_ui, show};
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -326,7 +326,7 @@ impl App {
                 Some(Ok(fonts)) => fonts,
                 _ => Fonts::empty(),
             };
-            match screen::new_ui(&self.look, fonts) {
+            match screen::new_ui(&self.look, fonts, Host::DESKTOP) {
                 Ok(ui) => self.ui = Some(ui),
                 Err(error) => {
                     self.no_window = Some(anyhow::Error::new(error).context("the window's layout"));
@@ -343,7 +343,7 @@ impl App {
             log.line(line)
         }) {
             Ok(mut painter) => {
-                screen::show(ui, &self.stage, &self.look);
+                screen::show(ui, &self.stage, &self.look, Host::DESKTOP);
                 if let Err(error) = painter.draw(ui) {
                     self.log.line(&format!("drawing the window: {error:#}"));
                 }
@@ -374,7 +374,7 @@ impl App {
     fn set_stage(&mut self, stage: Stage) {
         self.stage = stage;
         if let Some(ui) = &mut self.ui {
-            screen::show(ui, &self.stage, &self.look);
+            screen::show(ui, &self.stage, &self.look, Host::DESKTOP);
         }
         self.redraw();
     }
@@ -496,6 +496,7 @@ impl App {
                 why: why.clone(),
                 line: String::new(),
                 seconds: 0,
+                share: None,
             },
             _ => Stage::CheckingClient { seconds: 0 },
         };
@@ -617,7 +618,11 @@ impl App {
             ui.focus(empty.unwrap_or("launcher.client"));
         }
         self.retry = Retry::Ask;
-        self.set_stage(Stage::Asking { problem });
+        self.set_stage(Stage::Asking {
+            problem,
+            remove: false,
+            back: false,
+        });
     }
 
     fn event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
@@ -792,6 +797,7 @@ impl App {
                 why: why.clone(),
                 line: new,
                 seconds: *seconds,
+                share: None,
             },
             Stage::Hosting { step, seconds, .. } => Stage::Hosting {
                 step: step.clone(),
@@ -889,13 +895,13 @@ impl App {
         self.show_saves_stage();
     }
 
-    /// Asks for a new save's name, the field emptied.
+    /// Asks for a new save's name, the field emptied (the stage gives it
+    /// the keyboard).
     fn naming(&mut self, problem: Option<String>) {
-        if let Some(ui) = &mut self.ui {
-            if problem.is_none() {
-                ui.set_text("launcher.save.name", "");
-            }
-            ui.focus("launcher.save.name");
+        if let Some(ui) = &mut self.ui
+            && problem.is_none()
+        {
+            ui.set_text("launcher.save.name", "");
         }
         self.set_stage(Stage::Naming { problem });
     }
@@ -1015,6 +1021,7 @@ impl App {
                 why: why.clone(),
                 line: line.clone(),
                 seconds: now,
+                share: None,
             },
             Stage::CheckingClient { .. } => Stage::CheckingClient { seconds: now },
             Stage::Hosting { step, line, .. } => Stage::Hosting {
@@ -1076,6 +1083,9 @@ impl App {
             Action::BrowseClient => self.browse(false),
             Action::BrowseKeys => self.browse(true),
             Action::Close => self.close(event_loop),
+            // A page's: the window imports with the version's game, and
+            // keeps no import of its own to remove.
+            Action::Stop | Action::ImportAgain | Action::RemoveImport => {}
         }
     }
 

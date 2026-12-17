@@ -5,14 +5,14 @@
 //! every machine.
 
 use m2_launcher::Log;
-use m2_launcher::window::{Look, SaveRow, Stage, load_look, new_ui, render, show};
+use m2_launcher::window::{Host, Look, SaveRow, Stage, load_look, new_ui, render, show};
 use m2_launcher_ui::WindowLook;
 use m2_ui::Fonts;
 
 /// Draws `stage` in `look` at scale 1 and decodes it.
 fn drawn(look: &Look, stage: &Stage) -> (Vec<u8>, impl Fn(u32, u32) -> [u8; 4]) {
-    let mut ui = new_ui(look, Fonts::empty()).unwrap();
-    show(&mut ui, stage, look);
+    let mut ui = new_ui(look, Fonts::empty(), Host::DESKTOP).unwrap();
+    show(&mut ui, stage, look, Host::DESKTOP);
     let (png, _) = render(&mut ui, look, 1.0, false).unwrap_or_else(|error| panic!("{error:#}"));
     let image = m2_render::png::decode(&png).unwrap();
     assert_eq!((image.width(), image.height()), (640, 400));

@@ -1,5 +1,5 @@
 //! A world the page serves itself, in a worker of the page (`server.js`,
-//! started by the Singleplayer page): the server core, stepped by
+//! started by the launcher's page, `hosting`): the server core, stepped by
 //! `m2_server::page::PageWorld`, on the server's content from the browser's
 //! import of the player's client (`stored::CONTENT`), with its world kept
 //! in the browser's storage (`world_files`). The game stays on the page's

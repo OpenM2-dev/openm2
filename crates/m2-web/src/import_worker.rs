@@ -1,7 +1,8 @@
-//! The import, in a worker of the page (`import.js`, started by the import
-//! page): the client folder the player picked and their keys come in a
-//! message. A worker can read the picked files synchronously (`client`),
-//! so `m2_import` runs on them as on the desktop's disk, a step at a time.
+//! The import, in a worker of the page (`import.js`, started by the
+//! launcher's page, `importing`): the client folder the player picked and
+//! their keys come in a message. A worker can read the picked files
+//! synchronously (`client`), so `m2_import` runs on them as on the
+//! desktop's disk, a step at a time.
 //! Its heavy work (the models, the textures, the maps' areas) goes to
 //! helpers, workers of this one (`helpers`), as many as the computer can
 //! spare; with fewer than two to spare, it runs on this worker's one

@@ -191,7 +191,7 @@ fn screenshot(args: &Args, root: &Path, out: &Path) -> Result<ExitCode> {
     let fonts = window::load_fonts()
         .join()
         .map_err(|_| anyhow::anyhow!("loading the system's fonts"))?;
-    let mut ui = window::new_ui(&look, fonts)?;
+    let mut ui = window::new_ui(&look, fonts, window::Host::DESKTOP)?;
     let stage = sample(args.show);
     match args.show {
         Shown::Ask => {
@@ -202,7 +202,7 @@ fn screenshot(args: &Args, root: &Path, out: &Path) -> Result<ExitCode> {
         }
         _ => {}
     }
-    window::show(&mut ui, &stage, &look);
+    window::show(&mut ui, &stage, &look, window::Host::DESKTOP);
     let (png, adapter) = window::render(&mut ui, &look, args.ui_scale, args.software)?;
     std::fs::write(out, png).with_context(|| format!("writing {}", out.display()))?;
     println!("wrote {} with {adapter}", out.display());
@@ -222,11 +222,16 @@ fn sample(shown: Shown) -> Stage {
             done: 1_234_000_000,
             total: 2_210_000_000,
         },
-        Shown::Ask => Stage::Asking { problem: None },
+        Shown::Ask => Stage::Asking {
+            problem: None,
+            remove: false,
+            back: false,
+        },
         Shown::Importing => Stage::Importing {
             why: "no import yet".to_owned(),
             line: "… 1204 files converted".to_owned(),
             seconds: 47,
+            share: None,
         },
         Shown::Ready => Stage::Ready {
             version: Some(format!("{}+abc1234", env!("CARGO_PKG_VERSION"))),

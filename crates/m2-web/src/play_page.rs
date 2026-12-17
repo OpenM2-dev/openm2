@@ -1,8 +1,9 @@
-//! `?play`: the game (`m2_client::play`), read from the browser's import
-//! of the player's client and played in the page's canvas, from the
-//! Servers board; `?play=ADDRESS` puts the game's own server, its
-//! WebSocket, first on it. The Singleplayer page plays a world the page
-//! serves itself the same way (`singleplayer_page`).
+//! The game (`m2_client::play`), read from the browser's import of the
+//! player's client and played in the page's canvas `view`, as the
+//! launcher's page starts it (`launcher_page`): from the Servers board
+//! (Multiplayer, `?play`), with the game's own server first on it at
+//! `?play=ADDRESS`, its WebSocket; or in a world the page serves itself
+//! (Singleplayer, `hosting`).
 //!
 //! - Its files come from the import as the page reads them
 //!   (`late_store`): the import's index says at once which there are.
@@ -11,8 +12,8 @@
 //! - Its sound starts at the player's first click or key, and a sign-in
 //!   opens the provider in a window of the page's own (`m2_net::web`).
 //!
-//! The status line says how the start goes, then makes way for the game;
-//! once the game ends, it says why.
+//! The launcher says how the start goes, then makes way for the game; once
+//! the game ends, it hears why.
 
 use std::fmt;
 
@@ -23,40 +24,33 @@ use wasm_bindgen::JsValue;
 use web_sys::{HtmlCanvasElement, MessagePort, Storage, Window};
 
 use crate::late_store::LateStore;
-use crate::page::{js, now, status};
+use crate::page::{js, now};
 use crate::stored;
 
 /// What the game is called once it ended: with why if it failed, none
 /// when the player left.
 pub(crate) type Ended = Box<dyn FnOnce(Option<anyhow::Error>)>;
 
-/// Plays the game in `canvas`, with the game's own server at `server`
-/// when given.
-pub(crate) async fn show(
-    window: Window,
-    canvas: HtmlCanvasElement,
-    server: Option<String>,
-) -> Result<()> {
-    let official = server.map(|address| (server_name(&address), address));
-    let ended: Ended = Box::new(|error| match error {
-        Some(error) => status(&format!("The game stopped: {error:#}")),
-        None => status("You left the game. Reload the page to play again."),
-    });
-    play(window, canvas, official, None, ended).await
+/// The game's own server for the Servers board, from its address
+/// (`?play=ADDRESS`): its name there, and the address.
+pub(crate) fn official(address: String) -> (String, String) {
+    (server_name(&address), address)
 }
 
 /// Plays the game in `canvas`: from the Servers board, with the game's own
 /// server first on it when `official` names one (its name and address), or
 /// in the world the page serves itself, `world` (its name, and the port the
-/// game reaches it through). `ended` hears how the game ended.
+/// game reaches it through). `say` hears how the start goes; `ended` hears
+/// how the game ended. This returns once the game started.
 pub(crate) async fn play(
     window: Window,
     canvas: HtmlCanvasElement,
     official: Option<(String, String)>,
     world: Option<(String, MessagePort)>,
     ended: Ended,
+    say: &dyn Fn(&str),
 ) -> Result<()> {
-    status("Starting the game: looking at this browser's import of your client…");
+    say("looking at this browser's import of your client");
     let started = now(&window);
     let import = stored::current().await?;
     let listed = now(&window);
@@ -65,7 +59,7 @@ pub(crate) async fn play(
         import.len(),
         (listed - started) / 1000.0
     ));
-    status("Starting the game: reading its files…");
+    say("reading the game's files");
     let store = LateStore::new(import);
     let player = PlayerFiles {
         settings: Some(Box::new(BrowserFile::SETTINGS)),
@@ -88,7 +82,6 @@ pub(crate) async fn play(
         "the game started in {:.1} s",
         (now(&window) - listed) / 1000.0
     ));
-    status("");
     Ok(())
 }
 

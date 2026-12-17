@@ -2,7 +2,7 @@
 //! system), under `imported/`: its files in bundles, `bundle-0` and on, and
 //! the index of where each is, by its path in the asset folder
 //! (`bundles`). The import's worker writes it (`import_worker`), the
-//! import page says what it holds and removes it, the model and map pages
+//! launcher's page says what it holds and removes it, the model and map pages
 //! read it with `imported=1`, and the game reads it (`play_page`). A
 //! folder without its index is an unfinished import: the import writes the
 //! index last. The server's content, imported from the same client, is

@@ -1,5 +1,6 @@
 //! The page: what its address asks for, drawn in its canvas, and what the
-//! model and map pages share. The page has one thread, so nothing here
+//! model and map pages share. Without a model, a map or a server, it is the
+//! launcher's (`launcher_page`). The page has one thread, so nothing here
 //! waits: fetches and the GPU's start are awaited on the browser's own
 //! event loop, and long work gives it back now and then ([`yield_now`]).
 
@@ -14,6 +15,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{HtmlCanvasElement, Response, UrlSearchParams, Window};
 
+use crate::launcher_page::{Start, show_launcher};
 use crate::model::asset_url;
 use crate::query::{self, Request};
 use crate::stored::{self, Import};
@@ -64,23 +66,15 @@ async fn run() -> Result<()> {
             crate::map_page::show(window, canvas, files, request).await
         }
         Some(Request::Server(address)) => crate::server_page::show(address).await,
-        Some(Request::Import(helpers)) => crate::import_page::show(window, helpers).await,
-        Some(Request::Play(server)) => crate::play_page::show(window, canvas, server).await,
-        Some(Request::Singleplayer(world)) => {
-            crate::singleplayer_page::show(window, canvas, world).await
+        Some(Request::Import(helpers)) => {
+            show_launcher(window, canvas, Start::Import(helpers)).await
         }
-        None => {
-            status(
-                "Name a model or a map of the asset folder: ?model=PATH, a .glb file's path, \
-                 or ?map=NAME, a map's folder. Or a server to sign in to: \
-                 ?server=wss://HOST:PORT, its WebSocket (ws:// on this machine). Or \
-                 ?import, to import your own client into this browser; with imported=1, \
-                 a model or a map is read from that import. Or ?play, to play the game \
-                 from that import (?play=wss://HOST:PORT puts a server first). Or \
-                 ?singleplayer, to play worlds of your own on it, served by this page.",
-            );
-            Ok(())
+        Some(Request::Play(server)) => show_launcher(window, canvas, Start::Play(server)).await,
+        Some(Request::Singleplayer(None)) => show_launcher(window, canvas, Start::Worlds).await,
+        Some(Request::Singleplayer(Some(world))) => {
+            show_launcher(window, canvas, Start::World(world)).await
         }
+        None => show_launcher(window, canvas, Start::Home).await,
     }
 }
 

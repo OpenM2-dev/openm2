@@ -5,24 +5,37 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>openm2</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #292e38; color: #dde2ea; }
-  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  /* The launcher's background, from its look, around its canvas. */
+  html { background: var(--background, #292e38); color: #dde2ea; }
+  #view { display: block; width: 100%; height: 100%; outline: none; }
+  /* The launcher: the window's 640 × 400, smaller in a smaller window. */
+  #box { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; }
+  #launcher {
+    display: block; outline: none; touch-action: none;
+    width: max(320px, min(640px, calc(100vw - 16px), calc((100vh - 16px) * 1.6)));
+    aspect-ratio: 8 / 5;
+  }
+  /* While the launcher shows, the game's canvas keeps its size behind it. */
+  html.launcher #view { visibility: hidden; }
+  html.launcher #box { display: flex; }
+  /* Read by screen readers only. */
+  #said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #panel { position: fixed; left: 12px; bottom: 12px; font: 13px/1.4 system-ui, sans-serif; }
   #actions { display: flex; gap: 8px; margin-bottom: 8px; }
   #actions:empty, #status:empty { display: none; }
   #panel button, #panel input { font: inherit; }
-  #worlds { margin-bottom: 8px; }
-  #worlds:empty { display: none; }
-  #worlds div { display: flex; gap: 8px; align-items: baseline; margin-bottom: 4px; }
-  #worlds .name { min-width: 14em; font-weight: 600; }
-  #worlds .detail { min-width: 11em; opacity: 0.8; }
   #status { margin: 0; font: inherit; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
+<div id="box"><canvas id="launcher"></canvas></div>
+<!-- The launcher's Browse… opens these: the browser's own pickers. -->
+<input type="file" id="pick-folder" webkitdirectory hidden>
+<input type="file" id="pick-keys" accept=".toml" hidden>
+<p id="said" aria-live="polite"></p>
 <div id="panel">
-<div id="worlds"></div>
 <div id="actions"></div>
 <pre id="status">Starting…</pre>
 </div>

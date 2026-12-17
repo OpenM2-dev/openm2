@@ -1,6 +1,7 @@
-//! The model's path the page reads, and the addresses it fetches.
+//! The model's path the page reads, the addresses it fetches, and the
+//! launcher's picture beside it.
 
-use m2_web::model::{asset_url, model_path};
+use m2_web::model::{asset_url, model_path, picture_beside};
 
 #[test]
 fn the_page_names_a_model_from_the_folders_root() {
@@ -20,4 +21,23 @@ fn addresses_encode_each_name() {
         "assets/ymir%20work/pc/warrior/warrior_4-1.png"
     );
     assert_eq!(asset_url("a#b?c/é.png"), "assets/a%23b%3Fc/%C3%A9.png");
+}
+
+#[test]
+fn the_launchers_picture_is_a_png_beside_the_page() {
+    assert_eq!(picture_beside("openm2-banner.png"), Ok("openm2-banner.png"));
+    assert_eq!(picture_beside("Banner_2.PNG"), Ok("Banner_2.PNG"));
+    for name in [
+        "../banner.png",
+        "img/banner.png",
+        r"img\banner.png",
+        "banner.jpg",
+        ".png",
+        "https://example.com/a.png",
+        "a b.png",
+        "bänner.png",
+    ] {
+        assert!(picture_beside(name).is_err(), "{name}");
+    }
+    assert!(picture_beside(&format!("{}.png", "a".repeat(61))).is_err());
 }

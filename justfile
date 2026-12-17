@@ -60,7 +60,7 @@ changelog *args:
 notices *args:
     cargo xtask notices {{args}}
 
-# The browser spike (crates/m2-web), built and served on 127.0.0.1, with an asset folder if given one (`just web [--assets DIR] [--port 8080]`); open the address it prints with ?model=PATH, a .glb file's path in DIR, ?map=NAME, a map's folder there, ?import, to import your own client into the browser (helpers=N for N helpers converting it; then add imported=1 to a model or map to read it from there), ?server=ADDRESS, a server's WebSocket to sign in to at its providers, ?play, the game played from your import (?play=ADDRESS puts a server first on the Servers board), or ?singleplayer, worlds of your own served by the page on that import. Needs wasm-bindgen-cli
+# The browser spike (crates/m2-web), built and served on 127.0.0.1, with an asset folder if given one (`just web [--assets DIR] [--port 8080]`). The address it prints is the launcher, in the release's look: your own client imported into the browser, then Singleplayer, worlds of your own served by the page on that import, or Multiplayer, the game from its Servers board; ?import (helpers=N for N helpers converting it), ?singleplayer[=NAME] and ?play[=ADDRESS] (a server first on the board) go straight there. Or open it with ?model=PATH, a .glb file's path in DIR, ?map=NAME, a map's folder there (add imported=1 to read either from the import), or ?server=ADDRESS, a server's WebSocket to sign in to at its providers. Needs wasm-bindgen-cli
 web *args:
     cargo xtask web {{args}}
 
