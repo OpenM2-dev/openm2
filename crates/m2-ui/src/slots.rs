@@ -70,6 +70,8 @@ pub(crate) struct Slots {
     /// What each cell holds, by cell (row by row); an item is in its top
     /// cell.
     items: Vec<Option<SlotItem>>,
+    /// The cell chosen among the others (a grid to pick from), if one is.
+    pub chosen: Option<usize>,
 }
 
 impl Slots {
@@ -83,6 +85,7 @@ impl Slots {
             columns,
             rows,
             items: vec![None; usize::from(columns) * usize::from(rows)],
+            chosen: None,
         }
     }
 

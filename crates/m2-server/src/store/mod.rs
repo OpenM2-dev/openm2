@@ -58,6 +58,16 @@ impl Store {
         }
     }
 
+    /// The world's placements (Build mode), by number, for the server's
+    /// start: a save's and memory's; a database keeps none.
+    pub async fn placements(&self) -> Vec<m2_server_core::Placement> {
+        match self {
+            Store::Memory(memory) => memory.placements(),
+            Store::File(file) => file.placements().await,
+            Store::Postgres(_) => Vec::new(),
+        }
+    }
+
     /// Carries out one request.
     pub async fn handle(&self, request: StoreRequest) -> StoreAnswer {
         match self {

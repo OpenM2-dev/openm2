@@ -17,7 +17,8 @@
 //!   it plays as the world's owner. A sign-in with a device's key is the
 //!   owner's, whatever key it names and with no signature: a page has no TLS
 //!   channel to bind one to, and there is no one else to keep out. The owner
-//!   is the world's game master; no provider is offered.
+//!   is the world's game master, and builds it (Build mode: its placements
+//!   are kept in the world's file); no provider is offered.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
@@ -105,10 +106,14 @@ impl PageWorld {
             key_sign_in: true,
             save_every: SAVE_EVERY,
             game_masters: [key_account_name(&owner)].into(),
+            building: true,
             ..Config::default()
         };
+        let placements = data.placements();
         Ok(Self {
-            server: Server::with_content(config, content, seed).started_at(epoch),
+            server: Server::with_content(config, content, seed)
+                .started_at(epoch)
+                .with_placements(placements),
             data,
             owner: Identity {
                 issuer: ISSUER.to_owned(),

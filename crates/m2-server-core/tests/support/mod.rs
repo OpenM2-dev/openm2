@@ -20,8 +20,8 @@ use m2_protocol::profile::openm2::{
 };
 use m2_server_core::{
     Account, AccountId, Character, Config, ConnId, CreateRefusal, Effect, Identity, Input,
-    KeySignIn, Listener, Millis, ProviderOffer, RequestId, Server, SignIn, SignInRefusal,
-    StoreAnswer, StoreError, StoreRequest, StoredFriend,
+    KeySignIn, Listener, Millis, Placement, ProviderOffer, RequestId, Server, SignIn,
+    SignInRefusal, StoreAnswer, StoreError, StoreRequest, StoredFriend,
 };
 
 pub const SEED: [u8; 32] = [7; 32];
@@ -75,6 +75,8 @@ pub struct Store {
     pub identities: BTreeMap<(String, String), u64>,
     /// Friendships, each once: the lower character number first.
     pub friendships: BTreeSet<(u32, u32)>,
+    /// The world's placements (Build mode), as last kept.
+    pub placements: Vec<Placement>,
     next_character: u32,
 }
 
@@ -170,6 +172,10 @@ impl Store {
                     self.friendships.remove(&(a.min(b), a.max(b)));
                     Ok(())
                 })
+            }
+            StoreRequest::SavePlacements { placements } => {
+                self.placements = placements;
+                StoreAnswer::PlacementsSaved(Ok(()))
             }
         }
     }
@@ -378,15 +384,16 @@ impl Harness {
                         account: AccountId(0),
                     },
                 );
-                let held =
-                    match what {
-                        StoreRequest::SaveCharacter { .. } => self.hold_saves,
-                        StoreRequest::AddFriendship { .. }
-                        | StoreRequest::RemoveFriendship { .. } => self.hold_friendships,
-                        StoreRequest::LoadCharacters { .. } => self.hold_loads,
-                        StoreRequest::IdentityLogin { .. }
-                        | StoreRequest::CreateCharacter { .. } => false,
-                    };
+                let held = match what {
+                    StoreRequest::SaveCharacter { .. } => self.hold_saves,
+                    StoreRequest::AddFriendship { .. } | StoreRequest::RemoveFriendship { .. } => {
+                        self.hold_friendships
+                    }
+                    StoreRequest::LoadCharacters { .. } => self.hold_loads,
+                    StoreRequest::IdentityLogin { .. }
+                    | StoreRequest::CreateCharacter { .. }
+                    | StoreRequest::SavePlacements { .. } => false,
+                };
                 if held {
                     self.held.push((*request, what));
                     continue;
@@ -709,10 +716,13 @@ impl Harness {
     }
 
     /// A new server on the same store, as after a restart, with its time 0
-    /// at Unix time `epoch`; the connections are gone.
+    /// at Unix time `epoch` and the placements the store kept; the
+    /// connections are gone.
     pub fn restart_server(&mut self, content: Content, epoch: u64) {
         let config = self.server.config().clone();
-        self.server = Server::with_content(config, Arc::new(content), SEED).started_at(epoch);
+        self.server = Server::with_content(config, Arc::new(content), SEED)
+            .started_at(epoch)
+            .with_placements(self.store.placements.clone());
         self.clients.clear();
         self.note(&format!(
             "restarted, time 0 at the epoch +{}s",
@@ -991,6 +1001,7 @@ fn show_answer(answer: &StoreAnswer) -> String {
         StoreAnswer::CharacterCreated(Err(e)) => format!("not created: {e:?}"),
         StoreAnswer::Saved(r) => format!("saved: {r:?}"),
         StoreAnswer::FriendshipWritten(r) => format!("friendship written: {r:?}"),
+        StoreAnswer::PlacementsSaved(r) => format!("placements kept: {r:?}"),
     }
 }
 
@@ -1052,6 +1063,15 @@ fn show_request(what: &StoreRequest) -> String {
         StoreRequest::RemoveFriendship { characters: [a, b] } => {
             format!("end the friendship of #{a} and #{b}")
         }
+        StoreRequest::SavePlacements { placements } => format!(
+            "keep {} placements [{}]",
+            placements.len(),
+            placements
+                .iter()
+                .map(|p| p.id.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -1432,6 +1452,24 @@ pub fn show_server_as(message: &ServerMessage, detailed: bool) -> String {
                 .join(", "),
             o.chance,
             o.on_fail
+        ),
+        ServerMessage::CanBuild(c) => format!("CanBuild most={}", c.most),
+        ServerMessage::Placed(p) => {
+            let p = &p.placement;
+            format!(
+                "Placed {} kind={} number={} ({}, {}) rotation={:?} count={} radius={} respawn={}",
+                p.id, p.kind, p.number, p.x, p.y, p.rotation, p.count, p.radius, p.respawn
+            )
+        }
+        ServerMessage::Unplaced(u) => format!("Unplaced {}", u.id),
+        ServerMessage::Placeables(p) => format!(
+            "Placeables kind={} [{}]",
+            p.kind,
+            p.entries
+                .iter()
+                .map(|e| format!("{}:{}x{}", e.number, e.look, e.count))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         other => other.name().to_owned(),
     }

@@ -55,6 +55,8 @@ pub(crate) const MENU: &str = include_str!("../ui/menu.ron");
 pub(crate) const WHISPER: &str = include_str!("../ui/whisper.ron");
 /// The friends list and the question about a friend.
 pub(crate) const MESSENGER: &str = include_str!("../ui/messenger.ron");
+/// Build mode: what we may place and what is placed.
+pub(crate) const BUILD: &str = include_str!("../ui/build.ron");
 
 /// Node ids of the built-in layouts that `play` fills in, shows and reads.
 pub(crate) mod ids {
@@ -101,6 +103,7 @@ pub(crate) mod ids {
     pub const TASKBAR_INVENTORY: &str = "taskbar.inventory";
     pub const TASKBAR_SYSTEM: &str = "taskbar.system";
     pub const TASKBAR_MESSENGER: &str = "taskbar.messenger";
+    pub const TASKBAR_BUILD: &str = "taskbar.build";
     pub const GLOBE: &str = "taskbar.globe";
     pub const HEALTH: &str = "taskbar.health";
     pub const MANA: &str = "taskbar.mana";
@@ -400,6 +403,53 @@ pub(crate) mod ids {
     pub const FRIEND_QUESTION_TEXT: &str = "friend_question.text";
     pub const FRIEND_QUESTION_YES: &str = "friend_question.yes";
     pub const FRIEND_QUESTION_NO: &str = "friend_question.no";
+    // build.ron
+    pub const BUILD: &str = "build";
+    pub const BUILD_CLOSE: &str = "build.close";
+    pub const BUILD_TAB_MONSTERS: &str = "build.tab_monsters";
+    pub const BUILD_TAB_STONES: &str = "build.tab_stones";
+    pub const BUILD_TAB_PACKS: &str = "build.tab_packs";
+    pub const BUILD_TAB_NPCS: &str = "build.tab_npcs";
+    pub const BUILD_TAB_ITEMS: &str = "build.tab_items";
+    pub const BUILD_TAB_PLACED: &str = "build.tab_placed";
+    pub const BUILD_PLACING: &str = "build.placing";
+    pub const BUILD_GIVING: &str = "build.giving";
+    pub const BUILD_GIVE_COUNT: &str = "build.give_count";
+    pub const BUILD_UPGRADE: &str = "build.upgrade";
+    pub const BUILD_KIND_ALL: &str = "build.kind_all";
+    pub const BUILD_KIND_WEAPONS: &str = "build.kind_weapons";
+    pub const BUILD_KIND_ARMOUR: &str = "build.kind_armour";
+    pub const BUILD_KIND_OTHER: &str = "build.kind_other";
+    pub const BUILD_SEARCH: &str = "build.search";
+    /// What we may place, a cell each, and the one picked.
+    pub const BUILD_GRID: &str = "build.grid";
+    pub const BUILD_PICKED: &str = "build.picked";
+    /// Something placed, a row.
+    pub const BUILD_ROWS: [&str; 10] = [
+        "build.row0",
+        "build.row1",
+        "build.row2",
+        "build.row3",
+        "build.row4",
+        "build.row5",
+        "build.row6",
+        "build.row7",
+        "build.row8",
+        "build.row9",
+    ];
+    pub const BUILD_EMPTY: &str = "build.empty";
+    pub const BUILD_PREV: &str = "build.prev";
+    pub const BUILD_PAGE: &str = "build.page";
+    pub const BUILD_NEXT: &str = "build.next";
+    pub const BUILD_COUNT: &str = "build.count";
+    pub const BUILD_RADIUS: &str = "build.radius";
+    pub const BUILD_RESPAWN: &str = "build.respawn";
+    pub const BUILD_FACING: &str = "build.facing";
+    pub const BUILD_STATUS: &str = "build.status";
+    pub const BUILD_PLACE: &str = "build.place";
+    pub const BUILD_MOVE: &str = "build.move";
+    pub const BUILD_APPLY: &str = "build.apply";
+    pub const BUILD_DELETE: &str = "build.delete";
     // intro.ron
     pub const INTRO: &str = "intro";
     pub const LOADING: &str = "loading";
@@ -537,7 +587,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 353] = [
+    pub const ALL: [&str; 396] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -773,6 +823,7 @@ pub(crate) mod ids {
         CREATE_CANCEL,
         CREATE_CLOSE,
         TASKBAR_MESSENGER,
+        TASKBAR_BUILD,
         WHISPERS,
         WHISPER_ENVELOPES[0],
         WHISPER_ENVELOPES[1],
@@ -831,6 +882,48 @@ pub(crate) mod ids {
         FRIEND_QUESTION_TEXT,
         FRIEND_QUESTION_YES,
         FRIEND_QUESTION_NO,
+        BUILD,
+        BUILD_CLOSE,
+        BUILD_TAB_MONSTERS,
+        BUILD_TAB_STONES,
+        BUILD_TAB_PACKS,
+        BUILD_TAB_NPCS,
+        BUILD_TAB_ITEMS,
+        BUILD_TAB_PLACED,
+        BUILD_PLACING,
+        BUILD_GIVING,
+        BUILD_GIVE_COUNT,
+        BUILD_UPGRADE,
+        BUILD_KIND_ALL,
+        BUILD_KIND_WEAPONS,
+        BUILD_KIND_ARMOUR,
+        BUILD_KIND_OTHER,
+        BUILD_SEARCH,
+        BUILD_GRID,
+        BUILD_PICKED,
+        BUILD_ROWS[0],
+        BUILD_ROWS[1],
+        BUILD_ROWS[2],
+        BUILD_ROWS[3],
+        BUILD_ROWS[4],
+        BUILD_ROWS[5],
+        BUILD_ROWS[6],
+        BUILD_ROWS[7],
+        BUILD_ROWS[8],
+        BUILD_ROWS[9],
+        BUILD_EMPTY,
+        BUILD_PREV,
+        BUILD_PAGE,
+        BUILD_NEXT,
+        BUILD_COUNT,
+        BUILD_RADIUS,
+        BUILD_RESPAWN,
+        BUILD_FACING,
+        BUILD_STATUS,
+        BUILD_PLACE,
+        BUILD_MOVE,
+        BUILD_APPLY,
+        BUILD_DELETE,
         SERVERS,
         SERVERS_CLOSE,
         SERVER_ROWS[0],
@@ -903,7 +996,7 @@ const HEALTH: (u8, u8) = (5, 6);
 const MANA: (u8, u8) = (7, 8);
 
 /// A tooltip's first line, and the others.
-const TOOLTIP_TITLE: Colour = [255, 225, 150, 255];
+pub(crate) const TOOLTIP_TITLE: Colour = [255, 225, 150, 255];
 const TOOLTIP_DETAIL: Colour = [220, 220, 220, 255];
 
 /// The taskbar's animations: the globe's frames (the looks `globe_1` and

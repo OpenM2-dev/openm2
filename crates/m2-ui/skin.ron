@@ -230,6 +230,15 @@
             text_colour: (255, 255, 255, 255),
             fallback: (110, 90, 60, 255),
         ),
+        // A button that shows only the picture in it, which the application
+        // draws (Build mode's on the taskbar).
+        "picture_button": Button(
+            normal: "",
+            hover: "",
+            down: "",
+            text_colour: (255, 255, 255, 255),
+            fallback: (0, 0, 0, 0),
+        ),
         // The taskbar's button that opens the friends list (32 × 32).
         "messenger_button": Button(
             normal: "d:/ymir work/ui/game/taskbar/community_button_01.sub",

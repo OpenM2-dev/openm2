@@ -8,7 +8,7 @@ Every connection runs under TLS 1.3 ("TLS" below). A client in a browser connect
 - Behaviour (when each message is sent and what the other side does):
   - [`session.md`](session.md): versions, logins, the heartbeat, characters, entering the game.
   - [`chat.md`](chat.md), [`entities.md`](entities.md) (the entities around us and our points), [`movement.md`](movement.md).
-  - [`inventory.md`](inventory.md), [`combat.md`](combat.md), [`ground-items.md`](ground-items.md), [`shops.md`](shops.md), [`skills.md`](skills.md), [`friends.md`](friends.md), [`mounts.md`](mounts.md), [`upgrades.md`](upgrades.md), [`fishing.md`](fishing.md).
+  - [`inventory.md`](inventory.md), [`combat.md`](combat.md), [`ground-items.md`](ground-items.md), [`shops.md`](shops.md), [`skills.md`](skills.md), [`friends.md`](friends.md), [`mounts.md`](mounts.md), [`upgrades.md`](upgrades.md), [`fishing.md`](fishing.md), [`build.md`](build.md).
 - What the server does with each message, and its rules: `docs/specs/server/`.
 
 ## Encoding

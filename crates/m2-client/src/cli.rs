@@ -304,6 +304,10 @@ pub fn print_event(now: Millis, event: &Event) {
         Event::MountStateChanged => println!("{at} our mount changed"),
         Event::RunSpeedChanged { run_speed } => println!("{at} run speed {run_speed} cm/s"),
         Event::AffectsChanged => println!("{at} what our skills raise changed"),
+        Event::CanBuild => println!("{at} we may build this world"),
+        Event::Placeables => println!("{at} more of what we may place"),
+        Event::Placed { id } => println!("{at} placement {id} placed"),
+        Event::Unplaced { id } => println!("{at} placement {id} taken out"),
         Event::SkillGroupChanged { group } => println!("{at} skill group {group}"),
         Event::SkillChanged { skill, level, .. } => {
             println!("{at} skill {skill}: {}", skill_level_text(*level));

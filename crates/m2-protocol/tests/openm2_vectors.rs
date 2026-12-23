@@ -9,7 +9,7 @@
 
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
-    Affect, Affects, AnswerFriend, AskFriend, CLIENT_MESSAGES, Cast, Channel, Character,
+    Affect, Affects, AnswerFriend, AskFriend, CLIENT_MESSAGES, CanBuild, Cast, Channel, Character,
     CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove, Chat, ChooseSkill,
     ClearQuickSlot, ClientMessage, CreateCharacter, Damage, DropGold, DropItem, Empire, EnterGame,
     EntityDied, EntityEffect, EntityInfo, EntityMount, EntityMove, EntityRemove, EntitySkills,
@@ -17,14 +17,15 @@ use m2_protocol::profile::openm2::{
     Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit, ItemBonus, ItemBoost,
     ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LearnSkillGroup, LeaveGame, LoginRefused,
     MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MountCost, MountOffer, MountState, MoveItem,
-    MoveRefused, Phase, PickUp, Ping, PointValue, Points, PointsChanged, Pong, Projectile,
-    Provider, ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill,
-    RaiseStatus, ReelIn, Refused, RemoveFriend, Restart, RideMount, RunSpeed, SERVER_MESSAGES,
-    SelectCharacter, SendChat, SendWhisper, ServerMessage, SetQuickSlot, SetTarget, ShopBuy,
-    ShopClose, ShopGood, ShopOpened, ShopRefused, ShopSell, SignInOptions, SignedIn, SkillGroup,
-    SkillState, Skills, StableOpened, StartSignIn, SwapQuickSlots, Talk, TargetHealth,
-    TeacherOpened, TicketLogin, TrainMount, Upgrade, UpgradeCost, UpgradeOffer, UseItem,
-    UseItemOnItem, UseItemOnSkill, UseSkill, Welcome, Whisper, WhisperRefused,
+    MoveRefused, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue,
+    Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
+    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
+    Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
+    ServerMessage, SetQuickSlot, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOpened, ShopRefused,
+    ShopSell, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, StableOpened, StartSignIn,
+    SwapQuickSlots, Talk, TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced,
+    Upgrade, UpgradeCost, UpgradeOffer, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Welcome,
+    Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -1793,6 +1794,126 @@ fn key_login() {
 }
 
 #[test]
+fn place() {
+    let wire = concat(&[
+        &[0x1C],                   // frame length = 28
+        &[0x2D],                   // id = 45
+        &[0x00, 0x00, 0x00, 0x00], // id = 0 (a new placement)
+        &[0x00],                   // kind = 0 (a group of one monster)
+        &[0x65, 0x00, 0x00, 0x00], // number = 101
+        &[0x10, 0x27, 0x00, 0x00], // x = 10000
+        &[0x20, 0x4E, 0x00, 0x00], // y = 20000
+        &[0x01, 0x5A, 0x00],       // rotation = Some(90)
+        &[0x05],                   // count = 5
+        &[0xB0, 0x04],             // radius = 1200
+        &[0x3C, 0x00, 0x00, 0x00], // respawn = 60
+    ]);
+    let placement = Placement {
+        id: 0,
+        kind: 0,
+        number: 101,
+        x: 10_000,
+        y: 20_000,
+        rotation: Some(90),
+        count: 5,
+        radius: 1200,
+        respawn: 60,
+    };
+    check_c2s(ClientMessage::Place(Place { placement }), &wire);
+}
+
+#[test]
+fn unplace() {
+    let wire = [
+        0x05, // frame length = 5
+        0x2E, // id = 46
+        0x07, 0x00, 0x00, 0x00, // id = 7
+    ];
+    check_c2s(ClientMessage::Unplace(Unplace { id: 7 }), &wire);
+}
+
+#[test]
+fn can_build() {
+    let wire = [
+        0x03, // frame length = 3
+        0x3B, // id = 59
+        0xE8, 0x03, // most = 1000
+    ];
+    check_s2c(ServerMessage::CanBuild(CanBuild { most: 1000 }), &wire);
+}
+
+#[test]
+fn placed() {
+    let wire = concat(&[
+        &[0x1A],                   // frame length = 26
+        &[0x3C],                   // id = 60
+        &[0x03, 0x00, 0x00, 0x00], // id = 3
+        &[0x02],                   // kind = 2 (an NPC)
+        &[0x51, 0x23, 0x00, 0x00], // number = 9041
+        &[0x9C, 0xFF, 0xFF, 0xFF], // x = -100
+        &[0xC8, 0x00, 0x00, 0x00], // y = 200
+        &[0x00],                   // rotation = None
+        &[0x01],                   // count = 1
+        &[0x00, 0x00],             // radius = 0
+        &[0x00, 0x00, 0x00, 0x00], // respawn = 0
+    ]);
+    let placement = Placement {
+        id: 3,
+        kind: 2,
+        number: 9041,
+        x: -100,
+        y: 200,
+        rotation: None,
+        count: 1,
+        radius: 0,
+        respawn: 0,
+    };
+    check_s2c(ServerMessage::Placed(Placed { placement }), &wire);
+}
+
+#[test]
+fn placeables() {
+    let wire = concat(&[
+        &[0x16],                   // frame length = 22
+        &[0x3E],                   // id = 62
+        &[0x01],                   // kind = 1 (packs)
+        &[0x02, 0x00],             // entries: 2
+        &[0x07, 0x00, 0x00, 0x00], //   number = 7
+        &[0x65, 0x00, 0x00, 0x00], //   look = 101
+        &[0x03],                   //   count = 3
+        &[0x08, 0x00, 0x00, 0x00], //   number = 8
+        &[0x66, 0x00, 0x00, 0x00], //   look = 102
+        &[0x01],                   //   count = 1
+    ]);
+    let placeables = Placeables {
+        kind: 1,
+        entries: vec![
+            Placeable {
+                number: 7,
+                look: 101,
+                count: 3,
+            },
+            Placeable {
+                number: 8,
+                look: 102,
+                count: 1,
+            },
+        ],
+    };
+    check_s2c(ServerMessage::Placeables(placeables), &wire);
+}
+
+#[test]
+fn unplaced() {
+    let wire = [
+        0x05, // frame length = 5
+        0x3D, // id = 61
+        0x03, 0x00, 0x00, 0x00, // id = 3
+    ];
+    check_s2c(ServerMessage::Unplaced(Unplaced { id: 3 }), &wire);
+}
+
+#[test]
 fn fishing() {
     let wire = [
         0x0E, // frame length = 14
@@ -1895,11 +2016,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=44).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=46).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=58).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=62).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -2221,6 +2342,21 @@ fn the_biggest_messages_fit_their_frame_limits() {
         assert!(other.len() < skills.len());
     }
     assert!(frame(&skills, MAX_SERVER_FRAME).is_ok());
+    // A full Placeables is the biggest of all, and still fits.
+    let placeables = ServerMessage::Placeables(Placeables {
+        kind: 0,
+        entries: (0..400)
+            .map(|number| Placeable {
+                number,
+                look: u32::MAX,
+                count: u8::MAX,
+            })
+            .collect(),
+    })
+    .to_bytes()
+    .unwrap();
+    assert_eq!(placeables.len(), 3_604);
+    assert!(frame(&placeables, MAX_SERVER_FRAME).is_ok());
 }
 
 // ---------------------------------------------------------------------------
@@ -2477,6 +2613,21 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
             0..=16
         )
         .prop_map(|boosts| ServerMessage::ItemBoosts(ItemBoosts { boosts })),
+        any::<u16>().prop_map(|most| ServerMessage::CanBuild(CanBuild { most })),
+        placement().prop_map(|placement| ServerMessage::Placed(Placed { placement })),
+        any::<u32>().prop_map(|id| ServerMessage::Unplaced(Unplaced { id })),
+        (
+            any::<u8>(),
+            proptest::collection::vec(
+                any::<(u32, u32, u8)>().prop_map(|(number, look, count)| Placeable {
+                    number,
+                    look,
+                    count
+                }),
+                0..=400
+            )
+        )
+            .prop_map(|(kind, entries)| ServerMessage::Placeables(Placeables { kind, entries })),
     ]
 }
 
@@ -2552,6 +2703,27 @@ fn mount_offer() -> impl Strategy<Value = MountOffer> {
         )
 }
 
+fn placement() -> impl Strategy<Value = Placement> {
+    (
+        any::<(u32, u8, u32, i32, i32)>(),
+        proptest::option::of(any::<u16>()),
+        any::<(u8, u16, u32)>(),
+    )
+        .prop_map(
+            |((id, kind, number, x, y), rotation, (count, radius, respawn))| Placement {
+                id,
+                kind,
+                number,
+                x,
+                y,
+                rotation,
+                count,
+                radius,
+                respawn,
+            },
+        )
+}
+
 fn client_message() -> impl Strategy<Value = ClientMessage> {
     prop_oneof![
         (any::<u16>(), text(64))
@@ -2593,6 +2765,8 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
             .prop_map(|(slot, onto)| ClientMessage::UseItemOnItem(UseItemOnItem { slot, onto })),
         any::<u16>().prop_map(|angle| ClientMessage::Cast(Cast { angle })),
         Just(ClientMessage::ReelIn(ReelIn)),
+        placement().prop_map(|placement| ClientMessage::Place(Place { placement })),
+        any::<u32>().prop_map(|id| ClientMessage::Unplace(Unplace { id })),
         (
             any::<[u8; 32]>(),
             proptest::collection::vec(any::<u8>(), 64)

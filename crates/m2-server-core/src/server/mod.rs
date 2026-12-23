@@ -13,6 +13,7 @@
 //! the ground, drops).
 
 mod auth;
+mod build;
 mod combat;
 mod effects;
 mod fishing;
@@ -306,6 +307,17 @@ pub enum Event {
         /// The command, as the server understood it: `/level 30`.
         command: String,
     },
+    /// A builder changed the world (`docs/specs/server/session.md`, "Build
+    /// mode").
+    Built {
+        /// On which connection.
+        conn: ConnId,
+        /// The builder's account.
+        account: AccountId,
+        /// What changed, as the server understood it: `placed 3: monster
+        /// 101, 5 at (100, 200), radius 800, respawn 60 s`.
+        change: String,
+    },
     /// Two characters became friends.
     FriendsMade {
         /// One character's number.
@@ -584,6 +596,11 @@ impl fmt::Display for Event {
                 "character {character}: {count} of item {vnum} had no place in its bag and were left out"
             ),
             Event::MoveRefused { conn, why } => write!(f, "{conn}: move refused: {why}"),
+            Event::Built {
+                conn,
+                account,
+                change,
+            } => write!(f, "{conn}: builder account {}: {change}", account.0),
             Event::Ignored { conn, message } => write!(f, "{conn}: ignored {message}"),
             Event::StoreFailed { what, error } => write!(f, "storage failed to {what}: {error}"),
             Event::Closed { conn, reason } => write!(f, "{conn}: closed: {reason}"),
@@ -735,6 +752,8 @@ enum Waiter {
     /// Nobody: a friendship between characters of these two accounts
     /// written; a login of either waits for it as for a save.
     Friendship([AccountId; 2]),
+    /// Nobody: the world's placements kept (Build mode).
+    Placements,
 }
 
 /// A ticket given out and not used yet.
@@ -808,6 +827,10 @@ pub struct Server {
     fishers: BTreeSet<ConnId>,
     /// The fires players lit, by player.
     fires: BTreeMap<ConnId, fishing::LitFire>,
+    /// What builders placed in the world (Build mode), by number.
+    placements: BTreeMap<u32, build::Built>,
+    /// The highest placement number given so far.
+    next_placement: u32,
     /// The items on the ground, by vid.
     ground: BTreeMap<u32, GroundItem>,
     /// When ground items stop being owned and when they vanish.
@@ -875,6 +898,8 @@ impl Server {
             next_warps: Millis(0),
             fishers: BTreeSet::new(),
             fires: BTreeMap::new(),
+            placements: BTreeMap::new(),
+            next_placement: 0,
             ground: BTreeMap::new(),
             ground_timers: BTreeSet::new(),
             epoch: 0,
@@ -1044,6 +1069,8 @@ impl Server {
             ClientMessage::StartSignIn(_) => self.start_sign_in(now, conn),
             ClientMessage::ProviderLogin(login) => self.provider_login(now, conn, login),
             ClientMessage::KeyLogin(login) => self.key_login(now, conn, login),
+            ClientMessage::Place(place) => self.place(now, conn, place),
+            ClientMessage::Unplace(unplace) => self.unplace(now, conn, unplace),
         }
     }
 
@@ -1076,6 +1103,15 @@ impl Server {
                 }
                 return;
             }
+            Waiter::Placements => {
+                if let StoreAnswer::PlacementsSaved(Err(error)) = answer {
+                    self.event(Event::StoreFailed {
+                        what: "keep the placements",
+                        error: error.0,
+                    });
+                }
+                return;
+            }
         };
         let Some(state) = self.conns.get_mut(&conn) else {
             return;
@@ -1088,7 +1124,9 @@ impl Server {
             StoreAnswer::LoginChecked(result) => self.login_checked(now, conn, result),
             StoreAnswer::Characters(result) => self.characters_loaded(now, conn, result),
             StoreAnswer::CharacterCreated(result) => self.created(now, conn, result),
-            StoreAnswer::Saved(_) | StoreAnswer::FriendshipWritten(_) => {}
+            StoreAnswer::Saved(_)
+            | StoreAnswer::FriendshipWritten(_)
+            | StoreAnswer::PlacementsSaved(_) => {}
         }
     }
 

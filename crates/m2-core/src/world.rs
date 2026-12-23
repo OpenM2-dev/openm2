@@ -932,6 +932,126 @@ pub struct UpgradeCost {
     pub count: u8,
 }
 
+/// What a placement puts in the world (Build mode,
+/// `docs/specs/protocol/openm2/build.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PlaceKind {
+    /// A group of one monster or stone.
+    Monster,
+    /// A group of packs.
+    Pack,
+    /// An NPC.
+    Npc,
+}
+
+impl PlaceKind {
+    /// The kind on the wire (`Placement`'s `kind`).
+    pub fn wire(self) -> u8 {
+        match self {
+            PlaceKind::Monster => 0,
+            PlaceKind::Pack => 1,
+            PlaceKind::Npc => 2,
+        }
+    }
+
+    /// The kind of a wire number; `None` for one that is none of the three.
+    pub fn from_wire(kind: u8) -> Option<Self> {
+        match kind {
+            0 => Some(PlaceKind::Monster),
+            1 => Some(PlaceKind::Pack),
+            2 => Some(PlaceKind::Npc),
+            _ => None,
+        }
+    }
+}
+
+/// Something placed in the world (Build mode), as the server told it, or
+/// as we ask for it ([`crate::Command::Place`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement {
+    /// Its number in the world; 0 asks for a new one.
+    pub id: u32,
+    /// What it puts in the world.
+    pub kind: PlaceKind,
+    /// The monster's, stone's or NPC's number, or the pack's.
+    pub number: u32,
+    /// Its centre.
+    pub at: Point,
+    /// The way they face, in degrees (0 south, 90 east); each a random way
+    /// without it.
+    pub rotation: Option<u16>,
+    /// How many monsters or packs; 1 for an NPC.
+    pub count: u8,
+    /// The radius of their area, in centimetres; 0 for an NPC.
+    pub radius: u16,
+    /// Seconds from a group's last removal to its return; 0 for an NPC.
+    pub respawn: u32,
+}
+
+/// Which of the palette's lists something placeable is in (Placeables'
+/// kind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PaletteTab {
+    /// 0: monsters.
+    Monsters,
+    /// 1: packs.
+    Packs,
+    /// 2: NPCs.
+    Npcs,
+    /// 3: stones.
+    Stones,
+}
+
+impl PaletteTab {
+    /// The tab of Placeables' kind; `None` for one that is none of the four.
+    pub fn from_wire(kind: u8) -> Option<Self> {
+        match kind {
+            0 => Some(PaletteTab::Monsters),
+            1 => Some(PaletteTab::Packs),
+            2 => Some(PaletteTab::Npcs),
+            3 => Some(PaletteTab::Stones),
+            _ => None,
+        }
+    }
+
+    /// What Place's placement is of this tab: a stone is a group of one
+    /// monster.
+    pub fn place_kind(self) -> PlaceKind {
+        match self {
+            PaletteTab::Monsters | PaletteTab::Stones => PlaceKind::Monster,
+            PaletteTab::Packs => PlaceKind::Pack,
+            PaletteTab::Npcs => PlaceKind::Npc,
+        }
+    }
+}
+
+/// Something our character may place, as the server's content has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placeable {
+    /// Its list.
+    pub tab: PaletteTab,
+    /// What Place names.
+    pub number: u32,
+    /// The monster shown for it: its own number, a pack's leader.
+    pub look: u32,
+    /// How many monsters it puts in the world.
+    pub count: u8,
+}
+
+/// The most placeables a client keeps: no content holds more.
+pub const MAX_PLACEABLES: usize = 20_000;
+
+/// Build mode, while the server lets our character build its world.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Build {
+    /// The most placements the world holds.
+    pub most: u16,
+    /// What we may place, in the server's order: by list, then number.
+    pub placeables: Vec<Placeable>,
+    /// What is placed, by number.
+    pub placements: BTreeMap<u32, Placement>,
+}
+
 /// What upgrading an item of our bag takes, as the server offered it
 /// (`UpgradeOffer`, `docs/specs/protocol/openm2/upgrades.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1213,6 +1333,8 @@ pub struct World {
     /// The rest of our walk while our character walks a path of more than
     /// one leg.
     pub path: Option<Path>,
+    /// Build mode, while the server lets our character build its world.
+    pub build: Option<Build>,
 }
 
 impl World {

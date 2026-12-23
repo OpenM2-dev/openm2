@@ -25,6 +25,9 @@ const EDIT_PADDING: f32 = 3.0;
 const CARET: Colour = [255, 255, 255, 230];
 /// Laid over the slot under the pointer.
 const SLOT_HOVER: Colour = [255, 255, 255, 40];
+/// Laid under the icon of a grid's chosen cell, and its frame.
+const SLOT_CHOSEN: Colour = [255, 210, 110, 70];
+const SLOT_CHOSEN_FRAME: Colour = [255, 210, 110, 255];
 /// Darkens what is left of a cooldown over an icon.
 const COOLING: Colour = [0, 0, 0, 160];
 /// Tints a dimmed item.
@@ -738,6 +741,14 @@ impl Ui {
         }
     }
 
+    /// Marks `cell` of a slot grid as the one chosen (a grid to pick from),
+    /// or none. False if `id` is no slot grid.
+    pub fn set_chosen_slot(&mut self, id: &str, cell: Option<usize>) -> bool {
+        self.slots_mut(id)
+            .map(|slots| slots.chosen = cell)
+            .is_some()
+    }
+
     /// The slot grid and cell under the pointer (the top cell of the item
     /// covering it, if one does).
     pub fn hovered_slot(&self) -> Option<(&str, usize)> {
@@ -774,6 +785,14 @@ impl Ui {
     /// The item the pointer carries.
     pub fn held(&self) -> Option<&SlotItem> {
         self.held.as_ref()
+    }
+
+    /// True while the button `id` is held down with the pointer over it, as
+    /// it draws pressed.
+    pub fn is_pressed(&self, id: &str) -> bool {
+        self.pressed.is_some()
+            && self.pressed == self.hover
+            && self.pressed == self.ids.get(id).copied()
     }
 
     /// True if the pointer is over the node `id`, shown, in the topmost
@@ -1917,6 +1936,10 @@ impl Painter<'_> {
                 self.skin(slots.cell_rect(rect, cell), skin);
             }
         }
+        if let Some(cell) = slots.chosen.filter(|cell| *cell < slots.cells()) {
+            let height = slots.get(cell).map_or(1, |item| item.height);
+            self.chosen(slots.item_rect(rect, cell, height), Some(rect));
+        }
         for (cell, item) in slots.items() {
             let area = slots.item_rect(rect, cell, item.height);
             self.item(area, item, item.dimmed, Some(rect));
@@ -1931,6 +1954,22 @@ impl Painter<'_> {
             let height = slots.get(cell).map_or(1, |item| item.height);
             let lit = slots.item_rect(rect, cell, height);
             self.list.fill(lit, SLOT_HOVER, Some(rect));
+        }
+    }
+
+    /// What marks a grid's chosen cell, under its icon: a light over `area`
+    /// and a frame inside its edges.
+    fn chosen(&mut self, area: Rect, clip: Option<Rect>) {
+        let line = self.hairline();
+        self.list.fill(area, SLOT_CHOSEN, clip);
+        let (right, bottom) = (area.right() - line, area.bottom() - line);
+        for edge in [
+            Rect::new(area.x, area.y, area.w, line),
+            Rect::new(area.x, bottom, area.w, line),
+            Rect::new(area.x, area.y + line, line, area.h - 2.0 * line),
+            Rect::new(right, area.y + line, line, area.h - 2.0 * line),
+        ] {
+            self.list.fill(edge, SLOT_CHOSEN_FRAME, clip);
         }
     }
 

@@ -285,6 +285,10 @@ impl PgStore {
             StoreRequest::RemoveFriendship { characters } => {
                 StoreAnswer::FriendshipWritten(self.remove_friendship(characters).await)
             }
+            // Build mode is a save's: `--building` needs `--save`.
+            StoreRequest::SavePlacements { .. } => StoreAnswer::PlacementsSaved(Err(StoreError(
+                "a database keeps no placements: Build mode needs a save".to_owned(),
+            ))),
         }
     }
 

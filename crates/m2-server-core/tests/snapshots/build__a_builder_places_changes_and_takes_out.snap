@@ -1,0 +1,70 @@
+---
+source: crates/m2-server-core/tests/build.rs
+expression: h.log
+---
+-- alice places two hoppers near her: both see them, storage keeps the list
+@1000 conn#2 sends Place
+   -> send conn#2 EntitySpawn vid=3 (475632, 965992) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=3 (475632, 965992) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=4 (476107, 966436) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=4 (476107, 966436) race=101 speed=100/100
+   -> store #9: keep 1 placements [1]
+   -> send conn#2 Placed 1 kind=0 number=101 (476000, 966100) rotation=Some(90) count=2 radius=500 respawn=10
+   -> event: conn#2: builder account 1: placed 1: monster 101, 2 at (476000, 966100), radius 500, respawn 10 s
+@1000 store answers #9: placements kept: Ok(())
+-- she moves them and makes them three: the old two go, three come
+@1000 conn#2 sends Place
+   -> send conn#2 EntityRemove vid=3
+   -> send conn#4 EntityRemove vid=3
+   -> send conn#2 EntityRemove vid=4
+   -> send conn#4 EntityRemove vid=4
+   -> send conn#2 EntitySpawn vid=5 (474110, 966211) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=5 (474110, 966211) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=6 (473858, 965823) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=6 (473858, 965823) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=7 (473955, 966341) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=7 (473955, 966341) race=101 speed=100/100
+   -> store #10: keep 1 placements [1]
+   -> send conn#2 Placed 1 kind=0 number=101 (474000, 966100) rotation=Some(90) count=3 radius=500 respawn=10
+   -> event: conn#2: builder account 1: placed 1: monster 101, 3 at (474000, 966100), radius 500, respawn 10 s
+@1000 store answers #10: placements kept: Ok(())
+-- an NPC: one, facing the way she asked, with no area or respawn
+@1000 conn#2 sends Place
+   -> send conn#2 EntitySpawn vid=8 (475000, 965000) race=9001 speed=100/100
+   -> send conn#2 EntityInfo vid=8 Trader empire=0 level=0
+   -> send conn#4 EntitySpawn vid=8 (475000, 965000) race=9001 speed=100/100
+   -> send conn#4 EntityInfo vid=8 Trader empire=0 level=0
+   -> store #11: keep 2 placements [1, 2]
+   -> send conn#2 Placed 2 kind=2 number=9001 (475000, 965000) rotation=Some(90) count=1 radius=0 respawn=0
+   -> event: conn#2: builder account 1: placed 2: NPC 9001, 1 at (475000, 965000), radius 0, respawn 0 s
+@1000 store answers #11: placements kept: Ok(())
+-- two packs of three, each a group of its own
+@1000 conn#2 sends Place
+   -> send conn#2 EntitySpawn vid=9 (475231, 967998) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=9 (475231, 967998) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=10 (475365, 968230) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=10 (475365, 968230) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=11 (475239, 967757) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=11 (475239, 967757) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=12 (475292, 967918) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=12 (475292, 967918) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=13 (475161, 967468) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=13 (475161, 967468) race=101 speed=100/100
+   -> send conn#2 EntitySpawn vid=14 (475143, 968372) race=101 speed=100/100
+   -> send conn#4 EntitySpawn vid=14 (475143, 968372) race=101 speed=100/100
+   -> store #12: keep 3 placements [1, 2, 3]
+   -> send conn#2 Placed 3 kind=1 number=7 (475000, 968000) rotation=Some(90) count=2 radius=500 respawn=10
+   -> event: conn#2: builder account 1: placed 3: pack 7, 2 at (475000, 968000), radius 500, respawn 10 s
+@1000 store answers #12: placements kept: Ok(())
+-- she takes the hoppers out
+@1000 conn#2 sends Unplace
+   -> send conn#2 EntityRemove vid=5
+   -> send conn#4 EntityRemove vid=5
+   -> send conn#2 EntityRemove vid=6
+   -> send conn#4 EntityRemove vid=6
+   -> send conn#2 EntityRemove vid=7
+   -> send conn#4 EntityRemove vid=7
+   -> store #13: keep 2 placements [2, 3]
+   -> send conn#2 Unplaced 1
+   -> event: conn#2: builder account 1: took placement 1 out
+@1000 store answers #13: placements kept: Ok(())

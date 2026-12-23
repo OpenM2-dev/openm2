@@ -237,6 +237,18 @@ pub struct Config {
     /// name in lowercase (`docs/specs/server/session.md`, "Game masters");
     /// nobody by default.
     pub game_masters: BTreeSet<String>,
+    /// Whether the game masters may build the world (Build mode,
+    /// `docs/specs/server/session.md`): place monsters, packs and NPCs,
+    /// kept in storage. Off by default; a save's server turns it on.
+    pub building: bool,
+    /// The most placements a world holds.
+    pub max_placements: u16,
+    /// The most monsters or packs one placement puts in the world.
+    pub max_place_count: u8,
+    /// The widest area a placement may have: its radius, in world units.
+    pub max_place_radius: u16,
+    /// The longest a placed group takes to come back, in seconds.
+    pub max_place_respawn: u32,
 }
 
 impl Config {
@@ -400,6 +412,11 @@ impl Default for Config {
             spirit_every: 2_000,
             manashield_share: 50,
             game_masters: BTreeSet::new(),
+            building: false,
+            max_placements: 1_000,
+            max_place_count: 50,
+            max_place_radius: 10_000,
+            max_place_respawn: 86_400,
         }
     }
 }

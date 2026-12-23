@@ -244,11 +244,17 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
         numbers: Arc::default(),
         metrics: Metrics::new(),
     };
+    let placements = store.placements().await;
+    if !placements.is_empty() {
+        tracing::info!(target: "m2_server", "placements: {}", placements.len());
+    }
     let (stop, stop_rx) = oneshot::channel();
     let (done_tx, done) = oneshot::channel();
     tokio::spawn(async move {
         serve(
-            Server::with_content(core, content, seed).started_at(epoch),
+            Server::with_content(core, content, seed)
+                .started_at(epoch)
+                .with_placements(placements),
             store,
             config.providers,
             doors,
@@ -745,6 +751,7 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::SaveCharacter { .. } => "save_character",
         StoreRequest::AddFriendship { .. } => "add_friendship",
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
+        StoreRequest::SavePlacements { .. } => "save_placements",
     }
 }
 

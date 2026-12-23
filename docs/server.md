@@ -303,6 +303,7 @@ openm2-server serve --save local/saves/mine --key-sign-in --owner-key "$(openm2 
 - **One server at a time** holds a save; a second one on the same folder stops at start, saying so.
 - **A save is your data:** copy the folder to keep it, or to move it to another machine. A `world.json` that is damaged, or written by a newer server, is refused and left as it is.
 - **With Postgres too?** No: `--save` and `--memory` each replace the database, and only one store is used.
+- **Build mode:** `--building` lets the game masters (the owner's key with `--owner-key`) build the world from the game: monsters, packs and NPCs placed, moved and taken out while it runs, kept in `world.json` ([`specs/server/session.md`](specs/server/session.md), "Build mode"). It needs `--save`. What was placed stays in the world without it; only the building stops.
 
 ## Run by another program
 A program that starts the server for its player (the launcher for a local save, [`specs/update.md`](specs/update.md), "Local saves"; a script) wants to know when it is ready and to stop it cleanly:
@@ -326,6 +327,7 @@ A program that starts the server for its player (the launcher for a local save, 
 | `OPENM2_KEY_SIGN_IN`, `--key-sign-in` | `false` | devices' own keys may sign in ([Sign-in with a device key](#sign-in-with-a-device-key)) |
 | `OPENM2_OWNER_KEY`, `--owner-key` | none | a device's key, `ed25519:` and 64 hex digits, whose account is a game master; needs `--key-sign-in` |
 | `OPENM2_PROVIDER_<ID>_SECRET` | none | a provider's client secret, for a confidential client; with Docker, in `./local/provider-secrets.env` |
+| `OPENM2_BUILDING`, `--building` | `false` | the game masters may build the world from the game; needs `--save` ([Saves](#saves)) |
 | `OPENM2_GAME_MASTERS`, `--game-masters` | none: nobody | the accounts that may use the game masters' commands, account names separated by commas ([Game masters](#game-masters)); with compose, a line of `.env` |
 | `OPENM2_AUTH_PORT`, `--auth-port` | `11002` | the auth server's port |
 | `OPENM2_GAME_PORT`, `--game-port` | `13001` | the game server's port |

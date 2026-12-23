@@ -15,8 +15,8 @@ use m2_core::{
 use m2_net::Controller;
 use m2_server::store::{FileStore, OpenError, PgStore, SaveError, Store, WORLD_FILE};
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, QuickSlot, StoreAnswer, StoreRequest,
-    StoredFriend, StoredItem, StoredSkill,
+    Account, AccountId, Character, CreateRefusal, PlaceKind, Placement, QuickSlot, StoreAnswer,
+    StoreRequest, StoredFriend, StoredItem, StoredSkill,
 };
 use sqlx::Row as _;
 use support::{As, Harness, Schema};
@@ -368,6 +368,48 @@ fn check_rules(harness: &Harness, store: &Store) {
     assert!(end([mage.id, mage.id]).is_err());
     assert!(add([mage.id, 999_999]).is_err());
     assert!(friends_of(alice, mage.id).is_empty());
+
+    // Placements (Build mode): the whole list in place of the stored one,
+    // read back by number; a save and memory keep them, a database refuses
+    // them and keeps none.
+    let placements = vec![
+        Placement {
+            id: 3,
+            kind: PlaceKind::Pack(7),
+            at: (-100, 300),
+            rotation: None,
+            count: 2,
+            radius: 800,
+            respawn: 60,
+        },
+        Placement {
+            id: 1,
+            kind: PlaceKind::Npc(9001),
+            at: (100, 200),
+            rotation: Some(90),
+            count: 1,
+            radius: 0,
+            respawn: 0,
+        },
+    ];
+    let kept = |placements| match run(StoreRequest::SavePlacements { placements }) {
+        StoreAnswer::PlacementsSaved(result) => result,
+        other => panic!("{other:?}"),
+    };
+    let stored = || harness.runtime.block_on(store.placements());
+    if matches!(store, Store::Postgres(_)) {
+        assert!(kept(placements).is_err());
+        assert!(stored().is_empty());
+    } else {
+        kept(placements.clone()).unwrap();
+        let mut by_number = placements;
+        by_number.sort_by_key(|placement| placement.id);
+        assert_eq!(stored(), by_number);
+        kept(Vec::new()).unwrap();
+        assert!(stored().is_empty());
+        kept(by_number.clone()).unwrap();
+        assert_eq!(stored(), by_number);
+    }
 }
 
 #[test]
@@ -416,8 +458,16 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
     drop(store);
     assert!(dir.join(WORLD_FILE).is_file());
 
+    let text = std::fs::read_to_string(dir.join(WORLD_FILE)).unwrap();
+    assert!(text.contains("\"format\": 2"), "a world with placements");
     let again = FileStore::open(&dir).unwrap();
     assert_eq!(harness.runtime.block_on(again.characters()), characters);
+    let placements = harness.runtime.block_on(again.placements());
+    assert_eq!(
+        placements.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [1, 3],
+        "the two check_rules leaves"
+    );
     let again = Store::File(again);
     let after: Vec<StoreAnswer> = accounts.iter().map(|a| load(&again, *a)).collect();
     assert_eq!(after, before);
@@ -448,10 +498,10 @@ fn a_damaged_or_newer_save_is_refused_and_left_as_it_is() {
     assert!(error.to_string().contains(WORLD_FILE), "{error}");
     assert_eq!(std::fs::read_to_string(&world).unwrap(), "not a save");
 
-    std::fs::write(&world, r#"{"format": 2}"#).unwrap();
+    std::fs::write(&world, r#"{"format": 3}"#).unwrap();
     let error = FileStore::open(&dir).unwrap_err();
     assert!(
-        matches!(error, SaveError::Newer { format: 2, .. }),
+        matches!(error, SaveError::Newer { format: 3, .. }),
         "{error}"
     );
 

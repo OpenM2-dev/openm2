@@ -153,4 +153,5 @@ World {
     friends: {},
     friend_requests: [],
     path: None,
+    build: None,
 }

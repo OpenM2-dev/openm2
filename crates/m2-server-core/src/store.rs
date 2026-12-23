@@ -199,6 +199,70 @@ pub enum StoreRequest {
         /// The two characters' numbers.
         characters: [u32; 2],
     },
+    /// The world's placements (Build mode) as they are now, in place of the
+    /// stored ones, all at once. Kept by a save's folder and the store in
+    /// memory; a database refuses them (`storage.md`, "Placements").
+    SavePlacements {
+        /// Every placement, by number.
+        placements: Vec<Placement>,
+    },
+}
+
+/// What a placement puts in the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceKind {
+    /// A group of this monster or stone.
+    Monster(u32),
+    /// A group of packs of this number.
+    Pack(u32),
+    /// This NPC.
+    Npc(u32),
+}
+
+impl PlaceKind {
+    /// The kind on the wire (`Placement`'s `kind`) and its number.
+    pub fn wire(self) -> (u8, u32) {
+        match self {
+            PlaceKind::Monster(number) => (0, number),
+            PlaceKind::Pack(number) => (1, number),
+            PlaceKind::Npc(number) => (2, number),
+        }
+    }
+
+    /// The kind of `kind` and `number` on the wire; `None` for a kind that
+    /// is none of the three.
+    pub fn from_wire(kind: u8, number: u32) -> Option<Self> {
+        match kind {
+            0 => Some(PlaceKind::Monster(number)),
+            1 => Some(PlaceKind::Pack(number)),
+            2 => Some(PlaceKind::Npc(number)),
+            _ => None,
+        }
+    }
+}
+
+/// Something a builder placed in the world (Build mode), as stored: a
+/// group of a monster or of packs, or an NPC
+/// (`docs/specs/server/session.md`, "Build mode").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement {
+    /// Its number in the world, from 1.
+    pub id: u32,
+    /// What it puts in the world.
+    pub kind: PlaceKind,
+    /// Its centre, in world units (centimetres east and south).
+    pub at: (i32, i32),
+    /// The way they face, in degrees (0 south, 90 east, below 360); each
+    /// a random way without it. An NPC always has one.
+    pub rotation: Option<u16>,
+    /// How many monsters or packs; 1 for an NPC.
+    pub count: u8,
+    /// The radius of the area they stand and stroll in, in world units; 0
+    /// for an NPC.
+    pub radius: u16,
+    /// Seconds from the removal of a group's last monster to its return; 0
+    /// for an NPC.
+    pub respawn: u32,
 }
 
 /// Why a character was not created.
@@ -232,4 +296,6 @@ pub enum StoreAnswer {
     /// The answer to [`StoreRequest::AddFriendship`] and
     /// [`StoreRequest::RemoveFriendship`].
     FriendshipWritten(Result<(), StoreError>),
+    /// The answer to [`StoreRequest::SavePlacements`].
+    PlacementsSaved(Result<(), StoreError>),
 }

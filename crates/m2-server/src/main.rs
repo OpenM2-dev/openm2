@@ -152,6 +152,18 @@ struct ServeArgs {
         default_value = ""
     )]
     game_masters: String,
+    /// Lets the game masters build the world from the game (Build mode:
+    /// monsters, packs and NPCs placed, moved and taken out), kept in the
+    /// save; needs --save.
+    #[arg(
+        long,
+        env = "OPENM2_BUILDING",
+        value_parser = clap::builder::BoolishValueParser::new(),
+        num_args = 0..=1,
+        default_missing_value = "true",
+        default_value = "false"
+    )]
+    building: bool,
     #[command(flatten)]
     tls: TlsArgs,
     #[command(flatten)]
@@ -428,6 +440,14 @@ async fn serve(args: ServeArgs) -> Result<()> {
     // Watched before the store is opened, so a parent that is gone already
     // stops the server.
     let stdin = args.until_stdin_closes.then(stdin_closed).transpose()?;
+    if args.building {
+        if save.is_none() {
+            bail!(
+                "--building (OPENM2_BUILDING) needs --save (OPENM2_SAVE): placements are kept in the save"
+            );
+        }
+        tracing::info!(target: "m2_server", "the game masters may build the world");
+    }
     let (store, world) = if let Some(dir) = save {
         let file = FileStore::open(dir)?;
         tracing::info!(target: "m2_server", "the save: {}", dir.display());
@@ -452,6 +472,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
         core: m2_server_core::Config {
             game_masters,
             key_sign_in: args.key_sign_in,
+            building: args.building,
             ..m2_server_core::Config::default()
         },
         websocket,

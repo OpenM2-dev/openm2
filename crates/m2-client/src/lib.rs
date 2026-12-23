@@ -26,6 +26,9 @@
 mod say;
 mod actors;
 mod affects;
+mod build;
+mod build_button;
+mod build_items;
 mod character;
 mod choose_skill;
 pub mod cli;
@@ -45,6 +48,7 @@ mod minimap;
 mod nametags;
 pub mod net;
 pub mod parts;
+mod pictures;
 pub mod play;
 pub mod player_file;
 mod screens;

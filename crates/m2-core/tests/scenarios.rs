@@ -10,9 +10,9 @@ use std::fmt::Write as _;
 use m2_core::{
     Affect, CharacterChoice, CharacterClass, ChatKind, Command, ConnId, Effect, EntityEffectKind,
     EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind, GOLD_POINT, GOLD_VNUM,
-    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, Point,
-    QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig, SessionError, ShopGood,
-    ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
+    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, PlaceKind,
+    Point, QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig, SessionError,
+    ShopGood, ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
     UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills,
     skill_motion, skill_of_motion, walk_duration, walk_time_percent,
 };
@@ -3282,4 +3282,125 @@ fn a_cast_turns_us_and_the_fishing_steps_keep_the_line() {
             until: Millis(270 + 600_000)
         }]
     );
+}
+
+#[test]
+fn building_keeps_what_is_placed_while_the_server_lets_us() {
+    let mut s = in_game();
+    let hoppers = m2_core::Placement {
+        id: 0,
+        kind: PlaceKind::Monster,
+        number: 101,
+        at: Point::new(START.x + 500, START.y),
+        rotation: None,
+        count: 3,
+        radius: 800,
+        respawn: 60,
+    };
+    // Not before the server says we may.
+    assert_eq!(
+        command(&mut s, 100, Command::Place { placement: hoppers }),
+        ignored("Place", "we may not build")
+    );
+    assert_eq!(
+        command(&mut s, 100, Command::Unplace { id: 1 }),
+        ignored("Unplace", "we may not build")
+    );
+    let wire = |id: u32| msg::Placement {
+        id,
+        kind: 0,
+        number: 101,
+        x: hoppers.at.x,
+        y: hoppers.at.y,
+        rotation: None,
+        count: 3,
+        radius: 800,
+        respawn: 60,
+    };
+    assert_eq!(
+        s.message(
+            110,
+            GAME,
+            ServerMessage::Placed(msg::Placed { placement: wire(1) })
+        ),
+        ignored("Placed", "we may not build")
+    );
+    assert_eq!(
+        s.message(
+            120,
+            GAME,
+            ServerMessage::CanBuild(msg::CanBuild { most: 1_000 })
+        ),
+        vec![Effect::Event(Event::CanBuild)]
+    );
+    let placeables = msg::Placeables {
+        kind: 1,
+        entries: vec![msg::Placeable {
+            number: 7,
+            look: 101,
+            count: 3,
+        }],
+    };
+    assert_eq!(
+        s.message(125, GAME, ServerMessage::Placeables(placeables)),
+        vec![Effect::Event(Event::Placeables)]
+    );
+    assert_eq!(
+        s.session
+            .world()
+            .build
+            .as_ref()
+            .map(|b| b.placeables.clone()),
+        Some(vec![m2_core::Placeable {
+            tab: m2_core::PaletteTab::Packs,
+            number: 7,
+            look: 101,
+            count: 3,
+        }])
+    );
+    let effects = command(&mut s, 130, Command::Place { placement: hoppers });
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::Place(msg::Place { placement: wire(0) })]
+    );
+    assert_eq!(
+        s.message(
+            140,
+            GAME,
+            ServerMessage::Placed(msg::Placed { placement: wire(1) })
+        ),
+        vec![Effect::Event(Event::Placed { id: 1 })]
+    );
+    let build = s.session.world().build.clone().expect("we may build");
+    assert_eq!(build.most, 1_000);
+    assert_eq!(
+        build.placements.get(&1),
+        Some(&m2_core::Placement { id: 1, ..hoppers })
+    );
+    assert_eq!(
+        s.message(
+            150,
+            GAME,
+            ServerMessage::Placed(msg::Placed {
+                placement: msg::Placement { kind: 7, ..wire(2) }
+            })
+        ),
+        ignored("Placed", "a kind that is none")
+    );
+    let effects = command(&mut s, 160, Command::Unplace { id: 1 });
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::Unplace(msg::Unplace { id: 1 })]
+    );
+    assert_eq!(
+        s.message(170, GAME, ServerMessage::Unplaced(msg::Unplaced { id: 1 })),
+        vec![Effect::Event(Event::Unplaced { id: 1 })]
+    );
+    assert_eq!(
+        s.message(180, GAME, ServerMessage::Unplaced(msg::Unplaced { id: 1 })),
+        ignored("Unplaced", "nothing placed has that number")
+    );
+    // A new map or the character list: Build mode ends with the world.
+    s.phase(190, GAME, 2);
+    assert_eq!(s.session.world().build, None);
 }

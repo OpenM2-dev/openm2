@@ -91,7 +91,8 @@ fn is_hex(text: &str, digits: usize) -> bool {
 }
 
 /// The command that starts `server` on `save` for the device whose public
-/// key is `owner`, its game master: devices' keys the only way in, on
+/// key is `owner`, its game master, who may build it (Build mode):
+/// devices' keys the only way in, on
 /// [`LOCAL`] with ports of the system's choosing, the world from `content`
 /// (an empty world without), its ready line on stdout, stopped when its
 /// stdin closes. Its log goes to the save's `server.log`, emptied first.
@@ -110,7 +111,7 @@ pub fn server_command(
         .arg("serve")
         .arg("--save")
         .arg(absolute(&save.folder)?)
-        .args(["--key-sign-in", "--owner-key", owner])
+        .args(["--key-sign-in", "--owner-key", owner, "--building"])
         .args(["--listen", LOCAL, "--auth-port", "0", "--game-port", "0"])
         .args(["--ready-line", "--until-stdin-closes"]);
     if let Some(content) = content {
@@ -501,6 +502,7 @@ mod tests {
                 "--key-sign-in",
                 "--owner-key",
                 owner,
+                "--building",
                 "--listen",
                 "127.0.0.1",
                 "--auth-port",

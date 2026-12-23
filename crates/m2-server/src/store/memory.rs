@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, StoreAnswer, StoreError, StoreRequest,
+    Account, AccountId, Character, CreateRefusal, Placement, StoreAnswer, StoreError, StoreRequest,
     StoredFriend,
 };
 
@@ -27,6 +27,8 @@ pub(crate) struct MemoryData {
     pub(super) friendships: BTreeSet<(u32, u32)>,
     pub(super) next_account: u64,
     pub(super) next_character: u32,
+    /// What builders placed (Build mode), by number.
+    pub(super) placements: Vec<Placement>,
 }
 
 impl MemoryData {
@@ -94,7 +96,18 @@ impl MemoryData {
                     Ok(())
                 })
             }
+            StoreRequest::SavePlacements { mut placements } => {
+                placements.sort_by_key(|placement| placement.id);
+                placements.dedup_by_key(|placement| placement.id);
+                self.placements = placements;
+                StoreAnswer::PlacementsSaved(Ok(()))
+            }
         }
+    }
+
+    /// The world's placements (Build mode), by number.
+    pub(crate) fn placements(&self) -> Vec<Placement> {
+        self.placements.clone()
     }
 
     /// Two characters that exist, the lower number first, as a friendship
@@ -214,6 +227,11 @@ impl MemoryStore {
     fn data(&self) -> std::sync::MutexGuard<'_, MemoryData> {
         // A panic while holding the lock leaves plain data behind; keep going.
         self.data.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The world's placements (Build mode), by number.
+    pub fn placements(&self) -> Vec<Placement> {
+        self.data().placements()
     }
 
     /// The characters stored, with their accounts' numbers (for tests).

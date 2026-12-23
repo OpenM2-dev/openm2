@@ -22,12 +22,14 @@ use m2_render::{Gpu, UiFilter};
 use m2_ui::{Cooldown, ImageId, Label, Length, PointerButton, Rect, Skins, Sprite, Ui, UiEvent};
 
 use crate::affects::AffectsBar;
+use crate::build::{self, BuildAim, BuildList, BuildWindow};
+use crate::build_button;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
-    CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud, INTRO, INVENTORY, LOGIN,
-    MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE, WHISPER, chat_colour, ids,
-    new_ui, printable, ui_key,
+    BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud, INTRO, INVENTORY,
+    LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE, WHISPER, chat_colour,
+    ids, new_ui, printable, ui_key,
 };
 use crate::inventory::Inventory;
 use crate::menu::GameMenu;
@@ -163,6 +165,7 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::WHISPER,
         ids::MESSENGER,
         ids::FRIEND_QUESTION,
+        ids::BUILD,
     ]) {
         ui.set_visible(window, false);
     }
@@ -194,6 +197,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             MENU,
             WHISPER,
             MESSENGER,
+            BUILD,
         ],
     )
 }
@@ -365,6 +369,7 @@ pub(crate) struct PlayInterface {
     upgrade: UpgradeWindow,
     whispers: WhisperWindows,
     friends: FriendsWindow,
+    build: BuildWindow,
     character: CharacterWindow,
     skills: SkillWindow,
     affects: AffectsBar,
@@ -402,6 +407,8 @@ pub(crate) struct PlayInterface {
     minimap_zoom: usize,
     /// The game's own logo, shown in place of the client's.
     logo: Option<RgbaImage>,
+    /// The size in pixels Build mode's button was drawn at; 0 before.
+    build_button: u32,
     actions: Vec<Action>,
 }
 
@@ -426,6 +433,7 @@ impl PlayInterface {
             upgrade: UpgradeWindow::new(),
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
+            build: BuildWindow::new(),
             character: CharacterWindow::new(),
             skills: SkillWindow::new(),
             affects: AffectsBar::new(),
@@ -447,6 +455,7 @@ impl PlayInterface {
             picking: true,
             minimap_zoom: START_ZOOM,
             logo: None,
+            build_button: 0,
             actions: Vec::new(),
         };
         interface.go(Screen::Login);
@@ -468,6 +477,7 @@ impl PlayInterface {
             interface.set_image(gpu, LOGO_PICTURE, logo)?;
         }
         self.gpu = Some(interface);
+        self.build_button = 0;
         Ok(())
     }
 
@@ -506,6 +516,7 @@ impl PlayInterface {
         self.stable.set_items(items.clone());
         self.upgrade.set_items(items.clone());
         self.affects.set_items(items.clone());
+        self.build.set_items(&items);
         self.inventory.set_items(items);
     }
 
@@ -549,7 +560,96 @@ impl PlayInterface {
 
     /// The asset folder's monster names for the target window.
     pub fn set_monsters(&mut self, monsters: Monsters) {
+        self.build.set_monsters(monsters.clone());
         self.hud.monsters = Some(monsters);
+    }
+
+    /// What follows the pointer over the ground while a click there places
+    /// or moves something (Build mode).
+    pub fn build_aim(&self) -> Option<BuildAim> {
+        if self.screen != Screen::Game || !self.game_windows {
+            return None;
+        }
+        self.build.aim(&self.ui)
+    }
+
+    /// A click on the ground at `at` while placing or moving: what to send.
+    pub fn build_clicked_ground(&mut self, at: m2_core::Point) -> Option<Command> {
+        self.build.clicked_ground(&self.ui, at)
+    }
+
+    /// A right click over the world: placing or moving stops. True if it
+    /// did.
+    pub fn build_secondary(&mut self) -> bool {
+        self.screen == Screen::Game && self.build.secondary()
+    }
+
+    /// Opens Build mode's window on `list`, once the server lets us build
+    /// (`play --screenshot --build`).
+    pub fn open_build(&mut self, list: BuildList) {
+        if self.screen == Screen::Game && self.game_windows {
+            self.build.open(&mut self.ui, list);
+        }
+    }
+
+    /// Draws the picture of Build mode's button for the interface's scale,
+    /// once for each.
+    pub fn draw_build_button(&mut self, gpu: &Gpu) -> anyhow::Result<()> {
+        let side = (build::BUTTON * self.ui.scale()).round() as u32;
+        if side != self.build_button
+            && let Some(interface) = &mut self.gpu
+        {
+            let image = build_button::picture(side)?;
+            interface.set_image(gpu, build::BUTTON_PICTURE, &image)?;
+            self.build_button = side;
+        }
+        Ok(())
+    }
+
+    /// The monsters Build mode's window shows on a `width` × `height`
+    /// screen whose pictures were not drawn yet, and the pictures' size in
+    /// pixels; `None` while it lacks none.
+    pub fn build_looks(&mut self, width: u32, height: u32) -> Option<((u32, u32), Vec<u32>)> {
+        if self.screen != Screen::Game || !self.game_windows || !self.ui.is_visible(ids::BUILD) {
+            return None;
+        }
+        self.ui.layout(width as f32, height as f32);
+        self.build.looks(&self.ui)
+    }
+
+    /// Shows `view`, a `width` × `height` picture `play` drew, for monster
+    /// `look` in Build mode's window; without one, that it has none.
+    pub fn set_build_picture(
+        &mut self,
+        gpu: &Gpu,
+        look: u32,
+        view: Option<&wgpu::TextureView>,
+        (width, height): (u32, u32),
+    ) {
+        let Some(view) = view else {
+            self.build.not_pictured(look);
+            return;
+        };
+        let (image, name) = self.build.pictured(look);
+        if let Some(interface) = &mut self.gpu {
+            interface.set_picture(gpu, image, view);
+        }
+        // Icons are drawn at their size times the scale: this one was drawn
+        // for the screen's pixels.
+        let scale = self.ui.scale();
+        let sprite = Sprite {
+            image,
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            size: (width as f32 / scale, height as f32 / scale),
+        };
+        self.ui.set_sprite(&name, sprite);
+    }
+
+    /// The wheel turned `lines` (positive away from the user): Build mode's
+    /// pages, or the log under the pointer. True if the pointer is over a
+    /// window.
+    pub fn wheel(&mut self, lines: f32) -> bool {
+        (self.screen == Screen::Game && self.build.wheel(&self.ui, lines)) || self.ui.wheel(lines)
     }
 
     /// Texts over the world (damage over heads): in the game, with its
@@ -593,6 +693,7 @@ impl PlayInterface {
             self.upgrade.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
+            self.build.reset(&mut self.ui);
             self.character.reset(&mut self.ui);
             self.skills.reset();
             self.menu.reset(&mut self.ui);
@@ -733,6 +834,11 @@ impl PlayInterface {
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
+                    let here = world
+                        .my_entity()
+                        .map(|me| me.track.point(self.hud.now))
+                        .unwrap_or_default();
+                    self.build.update(&mut self.ui, world, here);
                     self.hud.update_taskbar(&mut self.ui, world);
                     self.hud.update_fight(&mut self.ui, world);
                 }
@@ -1045,7 +1151,7 @@ impl PlayInterface {
 
     /// The game's own keys outside fields: I opens the inventory, C the
     /// character window's Character tab, K its Skills tab, M the atlas, R
-    /// gets on or off our mount, 1 to 4 and F1 to F4 use the quickslots of
+    /// gets on or off our mount, B opens Build mode while we may build, 1 to 4 and F1 to F4 use the quickslots of
     /// the page the bar shows. Escape closes the menu (and the
     /// Settings window), else the shop's question, else puts back what the
     /// pointer carries or closes the drop question or the one before
@@ -1078,6 +1184,9 @@ impl PlayInterface {
                 self.actions.push(Action::ToggleRide);
                 return true;
             }
+            Key::Character(c) if c.eq_ignore_ascii_case("b") => {
+                return self.build.toggle(&mut self.ui);
+            }
             Key::Character(c) => match c.as_str() {
                 "1" => 0,
                 "2" => 1,
@@ -1091,6 +1200,9 @@ impl PlayInterface {
             Key::Named(NamedKey::F4) => 7,
             Key::Named(NamedKey::Escape) => {
                 if self.menu.cancel(&mut self.ui) || self.shop.cancel_question(&mut self.ui) {
+                    return true;
+                }
+                if self.build.cancel(&mut self.ui) {
                     return true;
                 }
                 if let Some(command) = self.friends.cancel_question(&mut self.ui) {
@@ -1232,6 +1344,11 @@ impl PlayInterface {
                     {
                         self.actions.extend(command.map(Action::Command));
                     } else if self.screen == Screen::Game
+                        && let Some(commands) = self.build.clicked(&mut self.ui, &id)
+                    {
+                        self.actions
+                            .extend(commands.into_iter().map(Action::Command));
+                    } else if self.screen == Screen::Game
                         && let Some(actions) = self.friends.clicked(&mut self.ui, &id)
                     {
                         for action in actions {
@@ -1258,6 +1375,14 @@ impl PlayInterface {
                             PointerButton::Secondary => self.actions.push(Action::UseSkill(skill)),
                         }
                     }
+                }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button,
+                } if id == ids::BUILD_GRID => {
+                    let command = self.build.pressed(&mut self.ui, cell, button);
+                    self.actions.extend(command.map(Action::Command));
                 }
                 UiEvent::SlotPressed { ref id, cell, .. } if id == ids::SHOP_GOODS => {
                     // What the pointer carries goes onto the shop: sold
@@ -1299,6 +1424,10 @@ impl PlayInterface {
                         self.ui.blur();
                     } else if id == ids::MESSENGER_NAME {
                         self.friends.cancel(&mut self.ui);
+                    } else if id.starts_with("build.") {
+                        // Escape in Build mode's fields only gives the
+                        // keyboard back.
+                        self.ui.blur();
                     } else if id == ids::SERVER_EDIT_NAME || id == ids::SERVER_EDIT_ADDRESS {
                         // Escape in the dialog's fields closes it.
                         if let Some(actions) = self.servers.escape(&mut self.ui) {
@@ -1730,6 +1859,7 @@ mod tests {
             MENU,
             WHISPER,
             MESSENGER,
+            BUILD,
         ] {
             ui.add(&Layout::parse(layout).unwrap()).unwrap();
         }
@@ -2288,6 +2418,19 @@ mod tests {
         assert!(interface.ui.is_visible(ids::MESSENGER));
         assert!(press(&mut interface, NamedKey::Escape));
         assert!(!interface.ui.is_visible(ids::MESSENGER));
+        // The taskbar's hammer opens Build mode's window, and closes it,
+        // while the server lets us build.
+        assert!(!interface.ui.is_visible(ids::TASKBAR_BUILD));
+        world.build = Some(m2_core::Build::default());
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::TASKBAR_BUILD));
+        click(&mut interface, ids::TASKBAR_BUILD);
+        assert!(interface.ui.is_visible(ids::BUILD));
+        click(&mut interface, ids::TASKBAR_BUILD);
+        assert!(!interface.ui.is_visible(ids::BUILD));
+        world.build = None;
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::TASKBAR_BUILD));
         // News from the server are chat lines.
         let notice = Event::FriendNotice {
             name: "Cid".to_owned(),

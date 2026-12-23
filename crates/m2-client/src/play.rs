@@ -93,6 +93,7 @@ use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
 use crate::net::{Asking, Checking, Connection, Pings, Remote, ServerNet, Trust};
 use crate::parts::Assets;
+use crate::pictures;
 use crate::player_file::{DiskFile, PlayerFile, PlayerFiles};
 use crate::screens::{Action, PlayInterface, Progress, Screen};
 use crate::server_list::{ServerAction, ServerRow};
@@ -358,6 +359,10 @@ pub struct PlayArgs {
     /// Character tab, to see the stats the server sent
     #[arg(long, requires = "screenshot")]
     character: bool,
+    /// With --screenshot of the game: open Build mode's window on this
+    /// list, where the server lets us build its world
+    #[arg(long, value_name = "LIST", value_enum, requires = "screenshot")]
+    build: Option<crate::build::BuildList>,
     /// After entering, walk this many metres east and south: DX,DY
     /// (repeatable; each walk starts where the last one ended)
     #[arg(long, value_name = "DX,DY", value_parser = parse_walk, allow_hyphen_values = true)]
@@ -947,6 +952,35 @@ enum Picked {
 /// item on the ground under the pointer (`item`), else the item whose name
 /// is there (`named`), else the entity under it. So an item still lying in
 /// a dead monster's body, or behind someone, is picked up.
+/// The vid of what Build mode shows under the pointer: no server's.
+const PREVIEW_VID: u32 = u32::MAX;
+
+/// What Build mode shows under the pointer at `at`: its monster standing
+/// there, facing its way. An NPC whatever it is, so nothing aims at it.
+fn preview_entity(aim: crate::build::BuildAim, at: Point, now: Millis) -> m2_core::Entity {
+    m2_core::Entity {
+        vid: PREVIEW_VID,
+        kind: m2_core::EntityKind::Npc,
+        race: u16::try_from(aim.look).unwrap_or(0),
+        track: m2_core::Track::still(at, now),
+        angle: aim.angle,
+        z: 0,
+        action: m2_core::MoveKind::Wait,
+        argument: 0,
+        move_speed: 100,
+        attack_speed: 100,
+        state: 0,
+        affects: 0,
+        parts: [0; 4],
+        dead: false,
+        health: None,
+        info: None,
+        mount: 0,
+        skills: Vec::new(),
+        line: None,
+    }
+}
+
 fn picked(
     item: Option<u32>,
     named: Option<u32>,
@@ -1671,7 +1705,8 @@ impl Game {
             let pace = f32::from(entity.move_speed.max(1)) / 100.0;
             let run = model.run.as_ref().and_then(|m| m.speed);
             let speed = run.unwrap_or(RUN_SPEED as f32) * pace;
-            let follow = timed || mine || entity.dead;
+            // Build mode's model under the pointer stays under it.
+            let follow = timed || mine || entity.dead || *vid == PREVIEW_VID;
             let step = f64::from(speed * seconds);
             let ((x, y), chasing) = chase(view.shown, entity.track.at(now), follow, step);
             view.shown = Some((x, y));
@@ -2931,6 +2966,8 @@ struct Client<'a> {
     connection: Option<Connection>,
     drawn: Drawn,
     showcase: Showcase,
+    /// Draws the pictures of Build mode's lists.
+    pictures: pictures::Painter,
     /// The loading screen was drawn once the game began: the map loads next.
     loading_drawn: bool,
     /// Since when the select (or create) screen is up.
@@ -3162,6 +3199,8 @@ impl<'a> Client<'a> {
             connection: None,
             drawn: Drawn::default(),
             showcase: Showcase::default(),
+            // Files made to come late are read as a page's.
+            pictures: pictures::Painter::new(args.assets.as_deref().filter(|_| !args.late_files)),
             loading_drawn: false,
             choosing_since: None,
             last_failure: None,
@@ -3595,6 +3634,28 @@ impl<'a> Client<'a> {
         Ok(())
     }
 
+    /// Draws the picture of Build mode's button, and what its window shows
+    /// and has no picture of yet, for a `width` × `height` screen: one picture a frame, so that the game
+    /// goes on smoothly while a page fills.
+    fn draw_build_pictures(
+        &mut self,
+        gpu: &Gpu,
+        renderer: &Renderer,
+        (width, height): (u32, u32),
+    ) -> Result<()> {
+        self.interface.draw_build_button(gpu)?;
+        let Some((size, looks)) = self.interface.build_looks(width, height) else {
+            return Ok(());
+        };
+        let source = &self.game.source;
+        let drawn = self.pictures.draw(gpu, renderer, source, &looks, size)?;
+        if let Some((look, view)) = drawn {
+            self.interface
+                .set_build_picture(gpu, look, view.as_ref(), size);
+        }
+        Ok(())
+    }
+
     /// The session's world now, and the time, handing on the events the
     /// snapshot took.
     fn world_now(&mut self) -> Option<(World, Millis)> {
@@ -3685,7 +3746,7 @@ impl<'a> Client<'a> {
             .as_ref()
             .map(Connection::snapshot)
             .transpose()?;
-        let (world, now, stage) = match snapshot {
+        let (mut world, now, stage) = match snapshot {
             Some(snapshot) => {
                 for event in &snapshot.events {
                     self.interface.on_event(event);
@@ -3713,6 +3774,17 @@ impl<'a> Client<'a> {
             self.game.map = None;
             self.drawn.map = None;
             self.loading_drawn = false;
+        }
+        // Build mode placing or moving something: its model under the
+        // pointer, on the ground, as an entity of the world drawn.
+        if stage == Some(Stage::InGame)
+            && let Some(aim) = self.interface.build_aim()
+            && let Some((x, y, aspect)) = self.game.pointer
+            && let Some(at) = self.game.ground_at(aspect, x, y)
+        {
+            world
+                .entities
+                .insert(PREVIEW_VID, preview_entity(aim, at, now));
         }
         // In the game, the map loads once the loading screen was drawn.
         let mut ready = false;
@@ -3824,6 +3896,7 @@ impl<'a> Client<'a> {
         }
         if ready && screen == Screen::Game {
             self.update_maps(gpu, &world, now, size)?;
+            self.draw_build_pictures(gpu, renderer, size)?;
         }
         if ready {
             // The effects' textures read this frame, uploaded before the
@@ -4016,9 +4089,14 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
         if args.character && client.interface.screen() == Screen::Game {
             client.interface.open_character(Tab::Status);
         }
+        if let Some(list) = args.build {
+            client.interface.open_build(list);
+        }
         let seconds = last.elapsed().as_secs_f32();
         last = Instant::now();
         let late = client.game.source.folder.late();
+        // Build mode's window shows a picture the frame after it is drawn.
+        let pictured = client.interface.build_looks(width, height).is_none();
         client.frame(
             &gpu,
             &renderer,
@@ -4027,7 +4105,7 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
             seconds,
         )?;
         // A frame that met a file not read yet drew without it.
-        let whole = client.game.source.folder.late() == late;
+        let whole = client.game.source.folder.late() == late && pictured;
         if args.screen != Shot::Login && client.connection.is_none() {
             bail!(
                 "no picture: {}",
@@ -4322,20 +4400,25 @@ impl PlayWindow<'_, '_> {
                 let on_npc = !taken && self.in_game() && self.drop_on_npc();
                 let put_back =
                     !taken && !on_npc && self.in_game() && self.client.interface.world_press();
+                // Build mode placing or moving something: the click is
+                // its.
+                let built = !taken && !on_npc && !put_back && self.in_game() && self.build_press();
                 let mut on_entity = false;
                 if !taken
                     && !on_npc
                     && !put_back
+                    && !built
                     && self.in_game()
                     && let Some(at) = self.cursor
                 {
                     on_entity = self.press_world(at);
                 }
-                self.pressed_at = if taken || on_npc || put_back || on_entity || !self.in_game() {
-                    None
-                } else {
-                    self.cursor
-                };
+                self.pressed_at =
+                    if taken || on_npc || put_back || built || on_entity || !self.in_game() {
+                        None
+                    } else {
+                        self.cursor
+                    };
             }
             (MouseButton::Left, ElementState::Released) => {
                 // An item dragged from the bag and let go off the
@@ -4359,7 +4442,9 @@ impl PlayWindow<'_, '_> {
                 // A right click on the interface uses an item; elsewhere
                 // dragging turns the camera.
                 let taken = self.client.interface.ui.press_secondary();
-                self.turning = !taken && self.in_game();
+                // Build mode placing or moving something stops.
+                let stopped = !taken && self.in_game() && self.client.interface.build_secondary();
+                self.turning = !taken && !stopped && self.in_game();
             }
             (MouseButton::Right, ElementState::Released) => self.turning = false,
             _ => {}
@@ -4462,6 +4547,27 @@ impl PlayWindow<'_, '_> {
         {
             connection.remote.send(Command::MoveTo { path });
         }
+    }
+
+    /// The main button went down on the world while Build mode places or
+    /// moves something: there, on the ground under the pointer. True if
+    /// Build mode took the click, on the ground or not.
+    fn build_press(&mut self) -> bool {
+        if self.client.interface.build_aim().is_none() {
+            return false;
+        }
+        let Some((x, y, aspect)) = self.cursor.and_then(|at| self.spot(at)) else {
+            return true;
+        };
+        let Some(point) = self.client.game.ground_at(aspect, x, y) else {
+            return true;
+        };
+        if let Some(command) = self.client.interface.build_clicked_ground(point)
+            && let Some(connection) = &self.client.connection
+        {
+            connection.remote.send(command);
+        }
+        true
     }
 
     /// The main button went down on the world: on a monster, go for it
@@ -4852,7 +4958,7 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                         wheel_lines(p.y, self.client.interface.ui.scale())
                     }
                 };
-                if self.client.interface.ui.wheel(lines) || !self.in_game() {
+                if self.client.interface.wheel(lines) || !self.in_game() {
                     return;
                 }
                 let camera = &mut self.client.game.camera;

@@ -46,6 +46,12 @@
                 (pos: (534, 24), size: (9, 8), kind: Panel(skin: "quick_page_board")),
                 (id: "taskbar.page", pos: (536, 24), size: (5, 7), kind: Panel(skin: "key_1")),
                 (id: "taskbar.page_down", pos: (534, 33), size: (9, 5), kind: Button(skin: "quick_page_down", text: "")),
+                // Build mode's window, as B opens it: shown, on a wider
+                // taskbar, while the server lets us build (build.rs).
+                (id: "taskbar.build", anchor: TopRight, pos: (152, 12), size: (32, 32), hidden: true,
+                 kind: Button(skin: "picture_button", text: ""), children: [
+                    (size: (Fill(0), Fill(0)), kind: Image(image: "@build")),
+                ]),
                 // The friends list.
                 (id: "taskbar.messenger", anchor: TopRight, pos: (116, 12), size: (32, 32),
                  kind: Button(skin: "messenger_button", text: "")),

@@ -53,6 +53,8 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 42 | Cast | Casts our fishing pole's line toward the water that way. |
 | 43 | ReelIn | Reels our line in: after a bite, to catch what bit; before one, to stop fishing. |
 | 44 | KeyLogin | Signs in with this device's own key, on the auth server: the key and its signature over this connection's nonce and channel binding. |
+| 45 | Place | Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn. |
+| 46 | Unplace | Takes something placed out of the world (Build mode). |
 
 ## Server → client
 
@@ -115,6 +117,10 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 56 | EntitySkills | The skills on a player now, whose looks show on it as the client's assets show them: the whole list whenever it changes, empty when the last ends. |
 | 57 | Fishing | A step of a player's fishing, to everyone who sees it. |
 | 58 | ItemBoosts | What items used raise on our character for now: the whole list whenever it changes, empty when the last ends. |
+| 59 | CanBuild | Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each. |
+| 60 | Placed | Something placed in the world, new or changed, to the players who may build it. |
+| 61 | Unplaced | Something placed is out of the world, to the players who may build it. |
+| 62 | Placeables | What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number. |
 
 ## Message layouts
 
@@ -485,6 +491,22 @@ Signs in with this device's own key, on the auth server: the key and its signatu
 |---|---|---|
 | `public_key` | `[u8; 32]` | The device's Ed25519 public key; the account follows from it. |
 | `signature` | `[u8; 64]` | Ed25519 signature of `m2_protocol::key_sign_in::signed_message`: the nonce from SignInOptions and the connection's TLS channel binding. |
+
+### Place (id 45, client → server)
+
+Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn.
+
+| Field | Type | Description |
+|---|---|---|
+| `placement` | `Placement` | What and where: `id` 0 places a new one, another changes that one. |
+
+### Unplace (id 46, client → server)
+
+Takes something placed out of the world (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `u32` | The placement. |
 
 ### Welcome (id 1, server → client)
 
@@ -1042,6 +1064,39 @@ What items used raise on our character for now: the whole list whenever it chang
 |---|---|---|
 | `boosts` | `list<ItemBoost; 16>` | The points raised, by item. |
 
+### CanBuild (id 59, server → client)
+
+Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each.
+
+| Field | Type | Description |
+|---|---|---|
+| `most` | `u16` | The most placements the world holds. |
+
+### Placed (id 60, server → client)
+
+Something placed in the world, new or changed, to the players who may build it.
+
+| Field | Type | Description |
+|---|---|---|
+| `placement` | `Placement` | The placement as it is now. |
+
+### Unplaced (id 61, server → client)
+
+Something placed is out of the world, to the players who may build it.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `u32` | The placement. |
+
+### Placeables (id 62, server → client)
+
+What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number.
+
+| Field | Type | Description |
+|---|---|---|
+| `kind` | `u8` | 0 monsters, 1 packs, 2 NPCs, 3 stones (placed as Placement's kind 0). |
+| `entries` | `list<Placeable; 400>` | Up to 400 of them; more come in the next. |
+
 ## Structs
 
 ### Character
@@ -1179,3 +1234,29 @@ The mount level a stable trains ours to next, and what it takes.
 | `gold` | `u32` | The gold it costs. |
 | `items` | `list<MountCost; 8>` | The items it uses up. |
 | `skill_points` | `u8` | The horseback skill points reaching it gives. |
+
+### Placeable
+
+Something a builder may place (Build mode), as the server's content has it.
+
+| Field | Type | Description |
+|---|---|---|
+| `number` | `u32` | What Place names: the monster's, stone's or NPC's number, or the pack's. |
+| `look` | `u32` | The monster the client shows for it: its own number, a pack's leader. |
+| `count` | `u8` | How many monsters it puts in the world: 1, or a pack's (at most 255). |
+
+### Placement
+
+Something a builder placed in the world (Build mode): a group of one monster, a group of packs, or an NPC.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `u32` | Its number in the world, 1 up; 0 in Place for a new one. |
+| `kind` | `u8` | 0 a group of one monster or stone, 1 a group of packs, 2 an NPC. |
+| `number` | `u32` | The monster's, stone's or NPC's number, or the pack's, as the content numbers them. |
+| `x` | `i32` | Its centre: centimetres east, as positions are. |
+| `y` | `i32` | Centimetres south. |
+| `rotation` | `opt<u16>` | The way they face, in degrees (0 south, 90 east); none: each a random way. An NPC always has one. |
+| `count` | `u8` | How many monsters or packs; 1 for an NPC. |
+| `radius` | `u16` | The area they stand and stroll in: its radius in centimetres; 0 for an NPC. |
+| `respawn` | `u32` | Seconds from the removal of a group's last monster to its return; 0 for an NPC. |

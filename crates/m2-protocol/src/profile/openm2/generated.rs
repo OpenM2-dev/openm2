@@ -220,6 +220,16 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 44,
         secrets: &[],
     },
+    MessageSpec {
+        name: "Place",
+        id: 45,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Unplace",
+        id: 46,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -507,6 +517,26 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "ItemBoosts",
         id: 58,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "CanBuild",
+        id: 59,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Placed",
+        id: 60,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Unplaced",
+        id: 61,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Placeables",
+        id: 62,
         secrets: &[],
     },
 ];
@@ -931,6 +961,90 @@ impl Encode for MountOffer {
         self.gold.encode(w)?;
         w.list(&self.items, 8, |w, x| x.encode(w))?;
         self.skill_points.encode(w)?;
+        Ok(())
+    }
+}
+
+/// Something a builder may place (Build mode), as the server's content has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeable {
+    /// What Place names: the monster's, stone's or NPC's number, or the pack's.
+    pub number: u32,
+    /// The monster the client shows for it: its own number, a pack's leader.
+    pub look: u32,
+    /// How many monsters it puts in the world: 1, or a pack's (at most 255).
+    pub count: u8,
+}
+
+impl Decode for Placeable {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            number: Decode::decode(r)?,
+            look: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Placeable {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.number.encode(w)?;
+        self.look.encode(w)?;
+        self.count.encode(w)?;
+        Ok(())
+    }
+}
+
+/// Something a builder placed in the world (Build mode): a group of one monster, a group of packs, or an NPC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// Its number in the world, 1 up; 0 in Place for a new one.
+    pub id: u32,
+    /// 0 a group of one monster or stone, 1 a group of packs, 2 an NPC.
+    pub kind: u8,
+    /// The monster's, stone's or NPC's number, or the pack's, as the content numbers them.
+    pub number: u32,
+    /// Its centre: centimetres east, as positions are.
+    pub x: i32,
+    /// Centimetres south.
+    pub y: i32,
+    /// The way they face, in degrees (0 south, 90 east); none: each a random way. An NPC always has one.
+    pub rotation: Option<u16>,
+    /// How many monsters or packs; 1 for an NPC.
+    pub count: u8,
+    /// The area they stand and stroll in: its radius in centimetres; 0 for an NPC.
+    pub radius: u16,
+    /// Seconds from the removal of a group's last monster to its return; 0 for an NPC.
+    pub respawn: u32,
+}
+
+impl Decode for Placement {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: Decode::decode(r)?,
+            kind: Decode::decode(r)?,
+            number: Decode::decode(r)?,
+            x: Decode::decode(r)?,
+            y: Decode::decode(r)?,
+            rotation: r.opt(Decode::decode)?,
+            count: Decode::decode(r)?,
+            radius: Decode::decode(r)?,
+            respawn: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Placement {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.id.encode(w)?;
+        self.kind.encode(w)?;
+        self.number.encode(w)?;
+        self.x.encode(w)?;
+        self.y.encode(w)?;
+        w.opt(&self.rotation, |w, x| x.encode(w))?;
+        self.count.encode(w)?;
+        self.radius.encode(w)?;
+        self.respawn.encode(w)?;
         Ok(())
     }
 }
@@ -2245,6 +2359,60 @@ impl Encode for KeyLogin {
 impl Message for KeyLogin {
     const ID: u16 = 44;
     const NAME: &'static str = "KeyLogin";
+}
+
+/// Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// What and where: `id` 0 places a new one, another changes that one.
+    pub placement: Placement,
+}
+
+impl Decode for Place {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            placement: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Place {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.placement.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Place {
+    const ID: u16 = 45;
+    const NAME: &'static str = "Place";
+}
+
+/// Takes something placed out of the world (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unplace {
+    /// The placement.
+    pub id: u32,
+}
+
+impl Decode for Unplace {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Unplace {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.id.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Unplace {
+    const ID: u16 = 46;
+    const NAME: &'static str = "Unplace";
 }
 
 /// The server speaks the client's protocol: the session goes on.
@@ -4208,6 +4376,118 @@ impl Message for ItemBoosts {
     const NAME: &'static str = "ItemBoosts";
 }
 
+/// Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanBuild {
+    /// The most placements the world holds.
+    pub most: u16,
+}
+
+impl Decode for CanBuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            most: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for CanBuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.most.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for CanBuild {
+    const ID: u16 = 59;
+    const NAME: &'static str = "CanBuild";
+}
+
+/// Something placed in the world, new or changed, to the players who may build it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The placement as it is now.
+    pub placement: Placement,
+}
+
+impl Decode for Placed {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            placement: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Placed {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.placement.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Placed {
+    const ID: u16 = 60;
+    const NAME: &'static str = "Placed";
+}
+
+/// Something placed is out of the world, to the players who may build it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unplaced {
+    /// The placement.
+    pub id: u32,
+}
+
+impl Decode for Unplaced {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Unplaced {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.id.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Unplaced {
+    const ID: u16 = 61;
+    const NAME: &'static str = "Unplaced";
+}
+
+/// What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeables {
+    /// 0 monsters, 1 packs, 2 NPCs, 3 stones (placed as Placement's kind 0).
+    pub kind: u8,
+    /// Up to 400 of them; more come in the next.
+    pub entries: Vec<Placeable>,
+}
+
+impl Decode for Placeables {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            kind: Decode::decode(r)?,
+            entries: r.list(400, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Placeables {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.kind.encode(w)?;
+        w.list(&self.entries, 400, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for Placeables {
+    const ID: u16 = 62;
+    const NAME: &'static str = "Placeables";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -4299,6 +4579,10 @@ pub enum ClientMessage {
     ReelIn(ReelIn),
     /// Signs in with this device's own key, on the auth server: the key and its signature over this connection's nonce and channel binding.
     KeyLogin(KeyLogin),
+    /// Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn.
+    Place(Place),
+    /// Takes something placed out of the world (Build mode).
+    Unplace(Unplace),
 }
 
 impl ClientMessage {
@@ -4349,6 +4633,8 @@ impl ClientMessage {
             42 => Cast::from_bytes(bytes).map(Self::Cast),
             43 => ReelIn::from_bytes(bytes).map(Self::ReelIn),
             44 => KeyLogin::from_bytes(bytes).map(Self::KeyLogin),
+            45 => Place::from_bytes(bytes).map(Self::Place),
+            46 => Unplace::from_bytes(bytes).map(Self::Unplace),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -4399,6 +4685,8 @@ impl ClientMessage {
             Self::Cast(m) => m.to_bytes(),
             Self::ReelIn(m) => m.to_bytes(),
             Self::KeyLogin(m) => m.to_bytes(),
+            Self::Place(m) => m.to_bytes(),
+            Self::Unplace(m) => m.to_bytes(),
         }
     }
 
@@ -4448,6 +4736,8 @@ impl ClientMessage {
             Self::Cast(_) => Cast::ID,
             Self::ReelIn(_) => ReelIn::ID,
             Self::KeyLogin(_) => KeyLogin::ID,
+            Self::Place(_) => Place::ID,
+            Self::Unplace(_) => Unplace::ID,
         }
     }
 
@@ -4497,6 +4787,8 @@ impl ClientMessage {
             Self::Cast(_) => Cast::NAME,
             Self::ReelIn(_) => ReelIn::NAME,
             Self::KeyLogin(_) => KeyLogin::NAME,
+            Self::Place(_) => Place::NAME,
+            Self::Unplace(_) => Unplace::NAME,
         }
     }
 
@@ -4546,6 +4838,8 @@ impl ClientMessage {
             Self::Cast(m) => Self::Cast(m.clone()),
             Self::ReelIn(m) => Self::ReelIn(m.clone()),
             Self::KeyLogin(m) => Self::KeyLogin(m.clone()),
+            Self::Place(m) => Self::Place(m.clone()),
+            Self::Unplace(m) => Self::Unplace(m.clone()),
         }
     }
 }
@@ -4669,6 +4963,14 @@ pub enum ServerMessage {
     Fishing(Fishing),
     /// What items used raise on our character for now: the whole list whenever it changes, empty when the last ends.
     ItemBoosts(ItemBoosts),
+    /// Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each.
+    CanBuild(CanBuild),
+    /// Something placed in the world, new or changed, to the players who may build it.
+    Placed(Placed),
+    /// Something placed is out of the world, to the players who may build it.
+    Unplaced(Unplaced),
+    /// What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number.
+    Placeables(Placeables),
 }
 
 impl ServerMessage {
@@ -4733,6 +5035,10 @@ impl ServerMessage {
             56 => EntitySkills::from_bytes(bytes).map(Self::EntitySkills),
             57 => Fishing::from_bytes(bytes).map(Self::Fishing),
             58 => ItemBoosts::from_bytes(bytes).map(Self::ItemBoosts),
+            59 => CanBuild::from_bytes(bytes).map(Self::CanBuild),
+            60 => Placed::from_bytes(bytes).map(Self::Placed),
+            61 => Unplaced::from_bytes(bytes).map(Self::Unplaced),
+            62 => Placeables::from_bytes(bytes).map(Self::Placeables),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -4797,6 +5103,10 @@ impl ServerMessage {
             Self::EntitySkills(m) => m.to_bytes(),
             Self::Fishing(m) => m.to_bytes(),
             Self::ItemBoosts(m) => m.to_bytes(),
+            Self::CanBuild(m) => m.to_bytes(),
+            Self::Placed(m) => m.to_bytes(),
+            Self::Unplaced(m) => m.to_bytes(),
+            Self::Placeables(m) => m.to_bytes(),
         }
     }
 
@@ -4860,6 +5170,10 @@ impl ServerMessage {
             Self::EntitySkills(_) => EntitySkills::ID,
             Self::Fishing(_) => Fishing::ID,
             Self::ItemBoosts(_) => ItemBoosts::ID,
+            Self::CanBuild(_) => CanBuild::ID,
+            Self::Placed(_) => Placed::ID,
+            Self::Unplaced(_) => Unplaced::ID,
+            Self::Placeables(_) => Placeables::ID,
         }
     }
 
@@ -4923,6 +5237,10 @@ impl ServerMessage {
             Self::EntitySkills(_) => EntitySkills::NAME,
             Self::Fishing(_) => Fishing::NAME,
             Self::ItemBoosts(_) => ItemBoosts::NAME,
+            Self::CanBuild(_) => CanBuild::NAME,
+            Self::Placed(_) => Placed::NAME,
+            Self::Unplaced(_) => Unplaced::NAME,
+            Self::Placeables(_) => Placeables::NAME,
         }
     }
 
@@ -4986,6 +5304,10 @@ impl ServerMessage {
             Self::EntitySkills(m) => Self::EntitySkills(m.clone()),
             Self::Fishing(m) => Self::Fishing(m.clone()),
             Self::ItemBoosts(m) => Self::ItemBoosts(m.clone()),
+            Self::CanBuild(m) => Self::CanBuild(m.clone()),
+            Self::Placed(m) => Self::Placed(m.clone()),
+            Self::Unplaced(m) => Self::Unplaced(m.clone()),
+            Self::Placeables(m) => Self::Placeables(m.clone()),
         }
     }
 }

@@ -154,6 +154,30 @@ fields = [
   { name = "skill_points", type = "u8", doc = "The horseback skill points reaching it gives." },
 ]
 
+[[struct]]
+name = "Placeable"
+doc = "Something a builder may place (Build mode), as the server's content has it."
+fields = [
+  { name = "number", type = "u32", doc = "What Place names: the monster's, stone's or NPC's number, or the pack's." },
+  { name = "look", type = "u32", doc = "The monster the client shows for it: its own number, a pack's leader." },
+  { name = "count", type = "u8", doc = "How many monsters it puts in the world: 1, or a pack's (at most 255)." },
+]
+
+[[struct]]
+name = "Placement"
+doc = "Something a builder placed in the world (Build mode): a group of one monster, a group of packs, or an NPC."
+fields = [
+  { name = "id", type = "u32", doc = "Its number in the world, 1 up; 0 in Place for a new one." },
+  { name = "kind", type = "u8", doc = "0 a group of one monster or stone, 1 a group of packs, 2 an NPC." },
+  { name = "number", type = "u32", doc = "The monster's, stone's or NPC's number, or the pack's, as the content numbers them." },
+  { name = "x", type = "i32", doc = "Its centre: centimetres east, as positions are." },
+  { name = "y", type = "i32", doc = "Centimetres south." },
+  { name = "rotation", type = "opt<u16>", doc = "The way they face, in degrees (0 south, 90 east); none: each a random way. An NPC always has one." },
+  { name = "count", type = "u8", doc = "How many monsters or packs; 1 for an NPC." },
+  { name = "radius", type = "u16", doc = "The area they stand and stroll in: its radius in centimetres; 0 for an NPC." },
+  { name = "respawn", type = "u32", doc = "Seconds from the removal of a group's last monster to its return; 0 for an NPC." },
+]
+
 # ---------------------------------------------------------------------------
 # Client → server
 
@@ -560,6 +584,24 @@ doc = "Signs in with this device's own key, on the auth server: the key and its 
 fields = [
   { name = "public_key", type = "[u8; 32]", doc = "The device's Ed25519 public key; the account follows from it." },
   { name = "signature", type = "[u8; 64]", doc = "Ed25519 signature of `m2_protocol::key_sign_in::signed_message`: the nonce from SignInOptions and the connection's TLS channel binding." },
+]
+
+[[message]]
+name = "Place"
+dir = "c2s"
+id = 45
+doc = "Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn."
+fields = [
+  { name = "placement", type = "Placement", doc = "What and where: `id` 0 places a new one, another changes that one." },
+]
+
+[[message]]
+name = "Unplace"
+dir = "c2s"
+id = 46
+doc = "Takes something placed out of the world (Build mode)."
+fields = [
+  { name = "id", type = "u32", doc = "The placement." },
 ]
 
 # ---------------------------------------------------------------------------
@@ -1175,4 +1217,41 @@ id = 58
 doc = "What items used raise on our character for now: the whole list whenever it changes, empty when the last ends."
 fields = [
   { name = "boosts", type = "list<ItemBoost; 16>", doc = "The points raised, by item." },
+]
+
+[[message]]
+name = "CanBuild"
+dir = "s2c"
+id = 59
+doc = "Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each."
+fields = [
+  { name = "most", type = "u16", doc = "The most placements the world holds." },
+]
+
+[[message]]
+name = "Placed"
+dir = "s2c"
+id = 60
+doc = "Something placed in the world, new or changed, to the players who may build it."
+fields = [
+  { name = "placement", type = "Placement", doc = "The placement as it is now." },
+]
+
+[[message]]
+name = "Unplaced"
+dir = "s2c"
+id = 61
+doc = "Something placed is out of the world, to the players who may build it."
+fields = [
+  { name = "id", type = "u32", doc = "The placement." },
+]
+
+[[message]]
+name = "Placeables"
+dir = "s2c"
+id = 62
+doc = "What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number."
+fields = [
+  { name = "kind", type = "u8", doc = "0 monsters, 1 packs, 2 NPCs, 3 stones (placed as Placement's kind 0)." },
+  { name = "entries", type = "list<Placeable; 400>", doc = "Up to 400 of them; more come in the next." },
 ]

@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use m2_server_core::rules::{MAX_CHARACTERS, valid_character_name};
-use m2_server_core::{Account, AccountId, Character, QuickSlot, StoredItem, StoredSkill};
+use m2_server_core::{
+    Account, AccountId, Character, PlaceKind, Placement, QuickSlot, StoredItem, StoredSkill,
+};
 use serde::{Deserialize, Serialize};
 
 use super::memory::MemoryData;
@@ -18,8 +20,12 @@ pub const WORLD_FILE: &str = "world.json";
 pub const TEMP_FILE: &str = "world.json.tmp";
 /// What a server holds while it runs on the save.
 pub const LOCK_FILE: &str = "world.lock";
-/// The format this server reads and writes.
-pub(crate) const FORMAT: u32 = 1;
+/// The newest format this server reads and writes: 2 holds placements
+/// (Build mode). A world without placements is written in format 1, which
+/// an older server still reads.
+pub(crate) const FORMAT: u32 = 2;
+/// The format of a world without placements.
+const FORMAT_WITHOUT_PLACEMENTS: u32 = 1;
 /// The largest file read, in bytes.
 pub(crate) const MAX_SIZE: u64 = 64 * 1024 * 1024;
 /// The most quickslots' places (four pages of eight).
@@ -54,11 +60,14 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MemoryData, ParseError> {
     if format > FORMAT {
         return Err(ParseError::Newer(format));
     }
-    if format != FORMAT {
+    if format < FORMAT_WITHOUT_PLACEMENTS {
         return Err(damaged(format!("format {format}")));
     }
     let file: WorldFile =
         serde_json::from_slice(bytes).map_err(|error| damaged(error.to_string()))?;
+    if format == FORMAT_WITHOUT_PLACEMENTS && !file.placements.is_empty() {
+        return Err(damaged("placements in a world of format 1".to_owned()));
+    }
     file.into_data().map_err(damaged)
 }
 
@@ -74,6 +83,84 @@ struct WorldFile {
     characters: Vec<CharacterRow>,
     /// Each friendship once, the lower character number first.
     friendships: Vec<[u32; 2]>,
+    /// What builders placed (Build mode), by number; only in format 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    placements: Vec<PlacementRow>,
+}
+
+/// A placement as written: its point in world units, as the server keeps
+/// it (`docs/specs/server/storage.md`, "In a save folder").
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlacementRow {
+    id: u32,
+    /// `monster` (a group of a monster or stone), `pack` or `npc`.
+    kind: String,
+    number: u32,
+    x: i32,
+    y: i32,
+    rotation: Option<u16>,
+    count: u8,
+    radius: u16,
+    respawn: u32,
+}
+
+impl PlacementRow {
+    fn of(placement: &Placement) -> Self {
+        let (kind, number) = match placement.kind {
+            PlaceKind::Monster(number) => ("monster", number),
+            PlaceKind::Pack(number) => ("pack", number),
+            PlaceKind::Npc(number) => ("npc", number),
+        };
+        Self {
+            id: placement.id,
+            kind: kind.to_owned(),
+            number,
+            x: placement.at.0,
+            y: placement.at.1,
+            rotation: placement.rotation,
+            count: placement.count,
+            radius: placement.radius,
+            respawn: placement.respawn,
+        }
+    }
+
+    /// The placement, once its fields fit its kind; else what is wrong.
+    fn into_placement(self) -> Result<Placement, String> {
+        let id = self.id;
+        if id == 0 {
+            return Err("a placement has number 0".to_owned());
+        }
+        let kind = match self.kind.as_str() {
+            "monster" => PlaceKind::Monster(self.number),
+            "pack" => PlaceKind::Pack(self.number),
+            "npc" => PlaceKind::Npc(self.number),
+            other => return Err(format!("placement {id}'s kind {other:?} is none")),
+        };
+        if self.rotation.is_some_and(|rotation| rotation >= 360) {
+            return Err(format!("placement {id}'s rotation is not below 360"));
+        }
+        let fits = match kind {
+            PlaceKind::Npc(_) => {
+                self.rotation.is_some() && self.count == 1 && self.radius == 0 && self.respawn == 0
+            }
+            PlaceKind::Monster(_) | PlaceKind::Pack(_) => self.count >= 1,
+        };
+        if !fits {
+            return Err(format!(
+                "placement {id}'s count, radius, respawn or rotation does not fit its kind"
+            ));
+        }
+        Ok(Placement {
+            id,
+            kind,
+            at: (self.x, self.y),
+            rotation: self.rotation,
+            count: self.count,
+            radius: self.radius,
+            respawn: self.respawn,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -155,7 +242,11 @@ struct SkillRow {
 impl WorldFile {
     fn of(data: &MemoryData) -> Self {
         Self {
-            format: FORMAT,
+            format: if data.placements.is_empty() {
+                FORMAT_WITHOUT_PLACEMENTS
+            } else {
+                FORMAT
+            },
             next_account: data.next_account,
             next_character: data.next_character,
             accounts: data
@@ -238,6 +329,7 @@ impl WorldFile {
                 })
                 .collect(),
             friendships: data.friendships.iter().map(|&(a, b)| [a, b]).collect(),
+            placements: data.placements.iter().map(PlacementRow::of).collect(),
         }
     }
 
@@ -328,6 +420,15 @@ impl WorldFile {
                 return Err(format!("the friendship {a}, {b} is there twice"));
             }
         }
+        let mut numbers = BTreeSet::new();
+        for row in self.placements {
+            let placement = row.into_placement()?;
+            if !numbers.insert(placement.id) {
+                return Err(format!("two placements are number {}", placement.id));
+            }
+            data.placements.push(placement);
+        }
+        data.placements.sort_by_key(|placement| placement.id);
         Ok(data)
     }
 }
@@ -478,8 +579,8 @@ mod tests {
     #[test]
     fn a_newer_format_is_told_apart_from_damage() {
         assert_eq!(
-            parse(br#"{"format": 2, "whatever": true}"#),
-            Err(ParseError::Newer(2))
+            parse(br#"{"format": 3, "whatever": true}"#),
+            Err(ParseError::Newer(3))
         );
         assert!(matches!(parse(b"not json"), Err(ParseError::Damaged(_))));
         assert!(matches!(
@@ -491,6 +592,113 @@ mod tests {
             parse(unknown.as_bytes()),
             Err(ParseError::Damaged(_))
         ));
+    }
+
+    const PLACEMENTS: &str = r#"[
+        {"id": 2, "kind": "npc", "number": 9001, "x": 100, "y": 200, "rotation": 90,
+         "count": 1, "radius": 0, "respawn": 0},
+        {"id": 5, "kind": "pack", "number": 7, "x": -100, "y": 300, "rotation": null,
+         "count": 3, "radius": 800, "respawn": 60}
+    ]"#;
+
+    /// A world of format 2 with these placements.
+    fn placed(placements: &str) -> String {
+        world(HERO)
+            .replacen("\"format\": 1,", "\"format\": 2,", 1)
+            .replace(
+                "\"friendships\": []",
+                &format!("\"friendships\": [], \"placements\": {placements}"),
+            )
+    }
+
+    #[test]
+    fn placements_are_read_and_written_back_in_format_2() {
+        let data = parse(placed(PLACEMENTS).as_bytes()).unwrap();
+        assert_eq!(
+            data.placements,
+            [
+                Placement {
+                    id: 2,
+                    kind: PlaceKind::Npc(9001),
+                    at: (100, 200),
+                    rotation: Some(90),
+                    count: 1,
+                    radius: 0,
+                    respawn: 0,
+                },
+                Placement {
+                    id: 5,
+                    kind: PlaceKind::Pack(7),
+                    at: (-100, 300),
+                    rotation: None,
+                    count: 3,
+                    radius: 800,
+                    respawn: 60,
+                },
+            ]
+        );
+        let written = WorldFile::of(&data);
+        assert_eq!(written.format, 2);
+        let written = serde_json::to_vec(&written).unwrap();
+        assert_eq!(parse(&written).unwrap(), data);
+    }
+
+    #[test]
+    fn a_world_without_placements_stays_in_format_1() {
+        let data = parse(world(HERO).as_bytes()).unwrap();
+        let written = serde_json::to_string(&WorldFile::of(&data)).unwrap();
+        assert!(written.starts_with("{\"format\":1,"), "{written}");
+        assert!(!written.contains("placements"), "{written}");
+        let none = placed("[]");
+        assert_eq!(
+            parse(none.as_bytes()).unwrap(),
+            data,
+            "an empty list in format 2"
+        );
+    }
+
+    #[test]
+    fn placements_that_break_a_rule_are_damage() {
+        let in_format_1 = world(HERO).replace(
+            "\"friendships\": []",
+            &format!("\"friendships\": [], \"placements\": {PLACEMENTS}"),
+        );
+        for (what, broken) in [
+            ("placements in format 1", in_format_1),
+            (
+                "number 0",
+                placed(&PLACEMENTS.replace("\"id\": 5", "\"id\": 0")),
+            ),
+            (
+                "the same number twice",
+                placed(&PLACEMENTS.replace("\"id\": 5", "\"id\": 2")),
+            ),
+            (
+                "an unknown kind",
+                placed(&PLACEMENTS.replace("\"pack\"", "\"tree\"")),
+            ),
+            (
+                "a rotation of 360",
+                placed(&PLACEMENTS.replace("\"rotation\": 90", "\"rotation\": 360")),
+            ),
+            (
+                "an NPC without a rotation",
+                placed(&PLACEMENTS.replace("\"rotation\": 90", "\"rotation\": null")),
+            ),
+            (
+                "two NPCs in one",
+                placed(&PLACEMENTS.replace("\"count\": 1", "\"count\": 2")),
+            ),
+            (
+                "a group of none",
+                placed(&PLACEMENTS.replace("\"count\": 3", "\"count\": 0")),
+            ),
+        ] {
+            assert!(
+                matches!(parse(broken.as_bytes()), Err(ParseError::Damaged(_))),
+                "{what}"
+            );
+        }
     }
 
     #[test]
