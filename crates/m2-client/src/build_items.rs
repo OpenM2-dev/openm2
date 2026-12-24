@@ -5,8 +5,10 @@
 
 use m2_assets::actor::WEAPON;
 use m2_assets::items::Items;
+use m2_ui::Colour;
 
 use crate::interface::text;
+use crate::item_values::value_lines;
 
 /// Item type 2, an armour, a helmet, a shield or something else worn, and
 /// type 9, money, which is given another way (the client's numbering).
@@ -84,7 +86,11 @@ impl Family {
 
 /// The items there are to give, by number.
 #[derive(Debug, Default)]
-pub(crate) struct ItemList(Vec<Family>);
+pub(crate) struct ItemList {
+    families: Vec<Family>,
+    /// The asset folder's items, for what each does.
+    items: Items,
+}
 
 impl ItemList {
     /// The items of `items` that have an icon, but money.
@@ -123,12 +129,15 @@ impl ItemList {
                 },
             });
         }
-        Self(families)
+        Self {
+            families,
+            items: items.clone(),
+        }
     }
 
     /// Those of `kind` whose name or number has `query`, in lower case.
     pub fn find(&self, kind: ItemKind, query: &str) -> Vec<&Family> {
-        self.0
+        self.families
             .iter()
             .filter(|family| kind == ItemKind::All || family.kind == kind)
             .filter(|family| query.is_empty() || family.matches(query))
@@ -137,14 +146,21 @@ impl ItemList {
 
     /// The one whose first number is `first`.
     pub fn get(&self, first: u32) -> Option<&Family> {
-        let at = self.0.binary_search_by_key(&first, |family| family.first);
-        self.0.get(at.ok()?)
+        let at = self
+            .families
+            .binary_search_by_key(&first, |family| family.first);
+        self.families.get(at.ok()?)
+    }
+
+    /// What item `vnum` does, a line each.
+    pub fn values(&self, vnum: u32) -> Vec<(String, Colour)> {
+        value_lines(&self.items, vnum)
     }
 
     /// The one item `vnum` is an upgrade of.
     fn family_of(&self, vnum: u32) -> Option<&Family> {
-        let after = self.0.partition_point(|family| family.first <= vnum);
-        self.0
+        let after = self.families.partition_point(|family| family.first <= vnum);
+        self.families
             .get(after.checked_sub(1)?)
             .filter(|family| vnum - family.first < family.count)
     }
@@ -197,6 +213,7 @@ pub(crate) mod tests {
                 vnum,
                 kind,
                 locale_name: RawStr::from(name.as_str()),
+                values: [if vnum == 27_001 { 300 } else { 0 }, 0, 0, 0, 0, 0],
                 ..ItemRecord::default()
             })
             .collect();

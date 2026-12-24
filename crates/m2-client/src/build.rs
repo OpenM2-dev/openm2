@@ -33,7 +33,6 @@ use crate::build_button;
 use crate::build_items::{ItemKind, ItemList};
 use crate::build_list::{ListWindow, classes};
 use crate::interface::{TOOLTIP_DETAIL, TOOLTIP_TITLE, ids, text};
-use crate::item_values::value_lines;
 use crate::pictures::Shelf;
 
 /// The grid of what we may place, as `build.ron` has it: cells a page.
@@ -223,8 +222,6 @@ enum To {
 pub(crate) struct BuildWindow {
     monsters: Monsters,
     items: ItemList,
-    /// The asset folder's items, for what each does.
-    known: Items,
     /// Which items the list shows, and where one clicked goes.
     kind: ItemKind,
     to: To,
@@ -258,7 +255,6 @@ impl BuildWindow {
         Self {
             monsters: Monsters::default(),
             items: ItemList::default(),
-            known: Items::default(),
             kind: ItemKind::All,
             to: To::Bag,
             wearable: false,
@@ -286,19 +282,16 @@ impl BuildWindow {
     /// The asset folder's items.
     pub fn set_items(&mut self, items: &Items) {
         self.items = ItemList::new(items);
-        self.known = items.clone();
     }
 
     /// Forgets the game (on leaving it); the pictures stay.
     pub fn reset(&mut self, ui: &mut Ui) {
         let monsters = std::mem::take(&mut self.monsters);
         let items = std::mem::take(&mut self.items);
-        let known = std::mem::take(&mut self.known);
         let pictures = std::mem::take(&mut self.pictures);
         *self = Self::new();
         self.monsters = monsters;
         self.items = items;
-        self.known = known;
         self.pictures = pictures;
         ui.set_visible(ids::BUILD, false);
         self.list.close(ui);
@@ -995,7 +988,7 @@ impl BuildWindow {
                 && let Some(item) = self.items.get(first)
             {
                 let vnum = item.vnum(upgrade);
-                lines.extend(value_lines(&self.known, vnum));
+                lines.extend(self.items.values(vnum));
                 if let Some(needs) = build.wearable(vnum) {
                     lines.extend(wearer.needs(needs));
                 }
@@ -1572,7 +1565,9 @@ mod tests {
             lines(&mut ui, 1),
             [lacking("From level 20"), lacking("For Ninja")]
         );
-        assert_eq!(lines(&mut ui, 2), [], "not worn");
+        // Not worn: what it gives, and no needs.
+        let gives = ("Health +300".to_owned(), TOOLTIP_DETAIL);
+        assert_eq!(lines(&mut ui, 2), [gives]);
         // The upgrade a click gives has needs of its own.
         ui.set_text(ids::BUILD_UPGRADE, "9");
         assert_eq!(

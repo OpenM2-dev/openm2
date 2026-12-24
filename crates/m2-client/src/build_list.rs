@@ -530,6 +530,7 @@ impl ListWindow {
         if count > 1 {
             lines.push((format!("{count} pieces"), DETAIL));
         }
+        lines.extend(items.values(vnum));
         match draft {
             Draft::Shop(offers) => {
                 if let Some(price) = offers.get(at)?.price {
@@ -835,7 +836,7 @@ mod tests {
             lines(0),
             ["Sword+0", "For Warrior, Ninja, Sura", "Worn from the start"]
         );
-        assert_eq!(lines(1), ["Red Potion", "For everyone"]);
+        assert_eq!(lines(1), ["Red Potion", "Health +300", "For everyone"]);
         assert_eq!(classes(0b0001_0010), "Warrior (female), Ninja (female)");
         assert_eq!(
             (classes(MEN), classes(WOMEN)),
