@@ -211,7 +211,15 @@ fn items_say_what_the_clients_tables_say() {
             },
             TypeValue::default(),
         ],
-        values: [0, 0, 0, 3, 0, 0],
+        applies: [
+            TypeValue { kind: 8, value: -2 },
+            TypeValue {
+                kind: 17,
+                value: 10,
+            },
+            TypeValue::default(),
+        ],
+        values: [0, 40, 0, 3, 0, 6],
         ..ItemRecord::default()
     };
     let item = ItemFile::from_record(
@@ -221,6 +229,8 @@ fn items_say_what_the_clients_tables_say() {
         None,
     );
     assert_eq!((item.shape, item.level), (Some(3), Some(54)));
+    assert_eq!(item.values, [0, 40, 0, 0, 0, 6], "the shape has its field");
+    assert_eq!(item.bonuses.len(), 2);
     let sword = ItemFile {
         vnum: 19,
         name: "Sword+9".to_owned(),

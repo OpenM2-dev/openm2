@@ -175,6 +175,10 @@ pub struct UiArgs {
     /// shows
     #[arg(long, value_name = "NAME")]
     friend_request: Option<String>,
+    /// With --screen game: where the pointer is in the picture, X,Y in
+    /// pixels, for the tooltip of the item or skill there
+    #[arg(long, value_name = "X,Y", value_parser = parse_place)]
+    pointer: Option<(f32, f32)>,
     /// Size of the window (before the display's scaling) or picture,
     /// WIDTHxHEIGHT
     #[arg(long, default_value = "1280x800", value_parser = crate::cli::parse_size)]
@@ -187,6 +191,14 @@ pub struct UiArgs {
     /// No window: draw one picture into this PNG
     #[arg(long, value_name = "FILE")]
     screenshot: Option<PathBuf>,
+}
+
+/// Reads `X,Y`.
+fn parse_place(text: &str) -> Result<(f32, f32), String> {
+    text.split_once(',')
+        .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
+        .filter(|(x, y): &(f32, f32)| x.is_finite() && y.is_finite())
+        .ok_or_else(|| format!("`{text}` is not a place such as 640,400"))
 }
 
 /// Splits `ID=VALUE`.
@@ -508,6 +520,20 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     character.update(ui, &world);
     skills.update(ui, &world);
     affects.update(ui, &world, Millis(0));
+    if let Some((x, y)) = args.pointer {
+        // What is under it shows once the windows have their places.
+        for id in &args.show {
+            ui.set_visible(id, true);
+        }
+        let (width, height) = args.size;
+        ui.set_scale(args.scale.scale(None));
+        ui.layout(width as f32, height as f32);
+        ui.pointer_moved(x, y);
+        inventory.update(ui, &world);
+        shop.update(ui, &world, None);
+        skills.update(ui, &world);
+        affects.update(ui, &world, Millis(0));
+    }
     Ok(())
 }
 

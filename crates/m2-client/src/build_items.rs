@@ -140,6 +140,27 @@ impl ItemList {
         let at = self.0.binary_search_by_key(&first, |family| family.first);
         self.0.get(at.ok()?)
     }
+
+    /// The one item `vnum` is an upgrade of.
+    fn family_of(&self, vnum: u32) -> Option<&Family> {
+        let after = self.0.partition_point(|family| family.first <= vnum);
+        self.0
+            .get(after.checked_sub(1)?)
+            .filter(|family| vnum - family.first < family.count)
+    }
+
+    /// The name of item `vnum`, else its number.
+    pub fn name(&self, vnum: u32) -> String {
+        self.family_of(vnum).map_or_else(
+            || format!("Item {vnum}"),
+            |family| family.name(vnum - family.first),
+        )
+    }
+
+    /// The icon of item `vnum`.
+    pub fn icon(&self, vnum: u32) -> Option<String> {
+        self.family_of(vnum).map(|family| family.icon.clone())
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +219,11 @@ pub(crate) mod tests {
         let cap = list.get(12_200).unwrap();
         assert_eq!((cap.vnum(7), cap.name(7)), (12_200, "Cap+0".to_owned()));
         assert_eq!(list.get(11), None);
+        // Any item by its own number.
+        assert_eq!(list.name(17), "Sword+7");
+        assert_eq!(list.icon(17).as_deref(), Some("icon/item/10.tga"));
+        assert_eq!((list.name(20), list.icon(20)), ("Item 20".to_owned(), None));
+        assert_eq!(list.name(5), "Item 5");
     }
 
     #[test]

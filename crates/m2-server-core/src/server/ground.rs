@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use m2_content::GOLD_VNUM;
+use m2_content::{GOLD_VNUM, bonus};
 use m2_protocol::profile::openm2::{
     DropItem, GroundItemAdd, GroundItemRemove, ItemOwnership, PickUp, ServerMessage,
 };
@@ -197,6 +197,7 @@ impl Server {
     /// the killer for [`crate::Config::owner_time`]. The gold is the
     /// operator's `[[gold]]` for it (`drops.toml`) by its chance, else its
     /// own range whenever its most is above 0 (openm2: QCX drops no gold).
+    /// A builder's loot for it takes the place of all of these.
     pub(super) fn drop_loot(&mut self, vnum: u32, at: (i32, i32), killer: ConnId, now: Millis) {
         let content = Arc::clone(&self.content);
         let Some(monster) = content.monster(vnum) else {
@@ -205,28 +206,51 @@ impl Server {
         let owner = self
             .player(killer)
             .map(|player| (player.character.id, player.character.name.clone()));
-        let [least, most] = match content.gold(vnum) {
-            Some(gold) if below(&mut self.world_rng, 1_000_000) < gold.chance_ppm() => gold.amount,
-            Some(_) => [0, 0],
-            None => monster.gold,
+        let own = self.own_loot(vnum).cloned();
+        let (gold, chance) = match (&own, content.gold(vnum)) {
+            (Some(loot), _) => (loot.gold, Some(loot.gold_chance)),
+            (None, Some(gold)) => (gold.amount, Some(gold.chance_ppm())),
+            (None, None) => (monster.gold, None),
         };
+        let [least, most] = match chance {
+            Some(chance) if below(&mut self.world_rng, 1_000_000) >= chance => [0, 0],
+            _ => gold,
+        };
+        // What the killer wears may double each.
+        let worn = self.gear(killer).bonuses;
         if most > 0 {
-            let gold = self.roll(least, most);
+            let mut gold = self.roll(least, most);
+            if self.chance(worn.of(bonus::DOUBLE_GOLD)) {
+                gold = gold.saturating_mul(2);
+            }
             if gold > 0 {
                 let place = self.scatter(at);
                 self.lay(Held::new(GOLD_VNUM, 0), gold, place, owner.clone(), now);
             }
         }
-        for drop in content.drops(vnum) {
-            if below(&mut self.world_rng, 1_000_000) < drop.chance_ppm() {
-                let place = self.scatter(at);
-                self.lay(
-                    Held::new(drop.item, drop.count),
-                    0,
-                    place,
-                    owner.clone(),
-                    now,
-                );
+        let drops: Vec<(Held, u32)> = match own {
+            Some(loot) => loot
+                .drops
+                .iter()
+                .map(|drop| (Held::new(drop.item, drop.count), drop.chance))
+                .collect(),
+            None => content
+                .drops(vnum)
+                .iter()
+                .map(|drop| (Held::new(drop.item, drop.count), drop.chance_ppm()))
+                .collect(),
+        };
+        let times = if !drops.is_empty() && self.chance(worn.of(bonus::DOUBLE_DROPS)) {
+            2
+        } else {
+            1
+        };
+        for (item, chance) in drops {
+            if below(&mut self.world_rng, 1_000_000) < chance {
+                for _ in 0..times {
+                    let place = self.scatter(at);
+                    self.lay(item, 0, place, owner.clone(), now);
+                }
             }
         }
     }

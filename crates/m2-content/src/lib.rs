@@ -41,6 +41,7 @@
     clippy::panic
 )]
 
+mod change;
 mod error;
 mod fishing;
 mod formula;
@@ -49,6 +50,7 @@ mod model;
 mod sources;
 mod validate;
 mod walk;
+mod worn;
 mod write;
 
 pub use error::{ContentError, Errors, MAX_ERRORS};
@@ -59,14 +61,13 @@ pub use fishing::{
 pub use formula::{Formula, Function, MAX_FORMULA, Name, ONE, SKILL_POWER, Values, skill_power};
 pub use load::{import_number, parse, parse_packs};
 pub use model::{
-    ATTACK_SPEED_APPLY, Area, BLOCK_APPLY, BOOST_APPLIES, Books, Content, DODGE_APPLY, Drop,
-    GOLD_VNUM, GoldDrop, Good, Group, GroupSpawn, HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost,
-    ItemUse, Level, MAX_STACK, MAX_UPGRADE_LEVEL, MOVE_SPEED_APPLY, Map, Monster, MonsterKind,
-    MountCost, MountFeed, MountGrade, MountLevel, MountParts, MountRules, Mounts, Npc, NpcSpawn,
-    OnFail, Pack, PackMember, Parts, Race, Regen, Rod, STACKABLE, ShopGood, Skill, SkillJob,
-    SkillKind, Smith, SpawnFile, Spawned, Stable, Start, StartItem, Stats, Stones, Teacher,
-    Training, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, shop,
-    wear,
+    Area, BOOST_APPLIES, Books, Content, Drop, GOLD_VNUM, GoldDrop, Good, Group, GroupSpawn,
+    HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost, ItemUse, Level, MAX_STACK, MAX_UPGRADE_LEVEL,
+    Map, Monster, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts,
+    MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts, Race, Regen, Rod,
+    STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile, Spawned, Stable, Start,
+    StartItem, Stats, Stones, Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll,
+    UpgradeSet, Upgrades, WeaponDamage, immune, shop, wear,
 };
 pub use sources::{
     IMPORTED_FILES, IMPORTED_SPAWNS, MAX_FILE_BYTES, MAX_SPAWN_FILES, MAX_TOTAL_BYTES,
@@ -86,6 +87,7 @@ pub use validate::{
 pub use walk::{
     MAX_PATH_SIDE, MAX_WALK_SIDE, PATH_CLEARANCE, SQUARE, WalkError, WalkMap, square_of,
 };
+pub use worn::{Bonuses, bonus};
 pub use write::{Header, IMPORT_MARKER};
 
 /// The format these files are in. Every file starts with `format = 1`.

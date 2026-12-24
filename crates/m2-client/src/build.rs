@@ -13,18 +13,27 @@
 //!   right click, Escape or closing the window ends it.
 //! - **Move** puts what is placed and picked where the next click on the
 //!   ground is. **Apply** sends the fields for it; **Delete** takes it out.
+//! - An **item** goes where the Items list says: into the bag, onto the
+//!   ground at each click there, or into the list of the second window
+//!   (`build_list.rs`): what new characters start with, or the shop or
+//!   drops of the NPC or monster picked when its button was clicked. What
+//!   it needs of its wearer, as the server told it, shows under the
+//!   pointer, and **Wearable** shows only what our character may wear now.
 //! - The server has the last word: what it refuses comes as a line in the
 //!   chat, and the lists follow what it says is placed.
 
 use m2_assets::items::{Items, Monsters};
 use m2_core::{
-    Build, ChatKind, Command, PaletteTab, PlaceKind, Placeable, Placement, Point, World,
+    Build, ChatKind, Command, EconomyOf, PaletteTab, PlaceKind, Placeable, Placement, Point,
+    Wearable, World,
 };
-use m2_ui::{ImageId, Length, PointerButton, Rect, SlotItem, Sprite, Ui};
+use m2_ui::{Colour, ImageId, Length, PointerButton, Rect, SlotItem, Sprite, Ui};
 
 use crate::build_button;
 use crate::build_items::{ItemKind, ItemList};
-use crate::interface::{TOOLTIP_TITLE, ids, text};
+use crate::build_list::{ListWindow, classes};
+use crate::interface::{TOOLTIP_DETAIL, TOOLTIP_TITLE, ids, text};
+use crate::item_values::value_lines;
 use crate::pictures::Shelf;
 
 /// The grid of what we may place, as `build.ron` has it: cells a page.
@@ -52,6 +61,10 @@ const KINDS: [(&str, ItemKind); 4] = [
     (ids::BUILD_KIND_ARMOUR, ItemKind::Armour),
     (ids::BUILD_KIND_OTHER, ItemKind::Other),
 ];
+/// The point number of our level.
+const LEVEL: u8 = 1;
+/// What our character lacks to wear an item, under the pointer.
+const LACKING: Colour = [240, 110, 90, 255];
 /// The fields' values when the window first opens.
 const COUNT: u8 = 5;
 const RADIUS_M: u16 = 8;
@@ -98,6 +111,59 @@ impl BuildList {
     }
 }
 
+/// A shop, a loot or the start to open the second window on (`play
+/// --screenshot --economy`).
+pub(crate) fn economy_of(text: &str) -> Result<EconomyOf, String> {
+    let number = |number: &str| number.parse::<u32>().map_err(|error| error.to_string());
+    match text.split_once(':') {
+        Some(("shop", npc)) => Ok(EconomyOf::Shop(number(npc)?)),
+        Some(("drops", monster)) => Ok(EconomyOf::Loot(number(monster)?)),
+        None if text == "start" => Ok(EconomyOf::Start),
+        _ => Err("shop:NPC, drops:MONSTER or start".to_owned()),
+    }
+}
+
+/// Our character, as what it may wear goes by.
+#[derive(Debug, Clone, Copy)]
+struct Wearer {
+    /// Its class and gender.
+    class: u16,
+    level: u32,
+}
+
+impl Wearer {
+    fn of(world: &World) -> Self {
+        Self {
+            class: world.me.as_ref().map_or(u16::MAX, |me| me.class),
+            level: world.points.get(&LEVEL).copied().unwrap_or(0),
+        }
+    }
+
+    fn high_enough(self, item: &Wearable) -> bool {
+        self.level >= u32::from(item.level)
+    }
+
+    /// Whether it may wear `item` now.
+    fn may_wear(self, item: &Wearable) -> bool {
+        item.suits(self.class) && self.high_enough(item)
+    }
+
+    /// What `item` needs, a line each, those it lacks in red.
+    fn needs(self, item: &Wearable) -> Vec<(String, Colour)> {
+        let colour = |enough: bool| if enough { TOOLTIP_DETAIL } else { LACKING };
+        let mut lines = Vec::new();
+        if item.level > 0 {
+            let line = format!("From level {}", item.level);
+            lines.push((line, colour(self.high_enough(item))));
+        }
+        if item.races != u8::MAX {
+            let line = format!("For {}", classes(item.races));
+            lines.push((line, colour(item.suits(self.class))));
+        }
+        lines
+    }
+}
+
 /// Something a list shows.
 struct Entry {
     picked: Picked,
@@ -128,24 +194,43 @@ enum Aim {
     Place(Placeable),
     /// Moves this placement there.
     Move(u32),
+    /// Lays this many of this item there.
+    Lay(u32, u8),
 }
 
-/// What follows the pointer over the ground while a click there places or
-/// moves something: `play` draws its model there.
+/// What follows the pointer over the ground while a click there places,
+/// moves or lays something: `play` draws its model there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BuildAim {
-    /// The monster shown.
-    pub look: u32,
-    /// The way it faces, in degrees.
-    pub angle: u16,
+pub(crate) enum BuildAim {
+    /// A monster, and the way it faces in degrees.
+    Monster(u32, u16),
+    /// An item.
+    Item(u32),
+}
+
+/// Where an item clicked goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum To {
+    /// Into our bag.
+    Bag,
+    /// Onto the ground, at each click there.
+    Ground,
+    /// Into the second window's list.
+    List,
 }
 
 /// The Build window's state between frames.
 pub(crate) struct BuildWindow {
     monsters: Monsters,
     items: ItemList,
-    /// Which items the list shows.
+    /// The asset folder's items, for what each does.
+    known: Items,
+    /// Which items the list shows, and where one clicked goes.
     kind: ItemKind,
+    to: To,
+    /// True while the items' list shows only what our character may wear.
+    wearable: bool,
+    list: ListWindow,
     tab: Tab,
     page: usize,
     /// What the page shows, by its cells or rows.
@@ -173,7 +258,11 @@ impl BuildWindow {
         Self {
             monsters: Monsters::default(),
             items: ItemList::default(),
+            known: Items::default(),
             kind: ItemKind::All,
+            to: To::Bag,
+            wearable: false,
+            list: ListWindow::default(),
             tab: Tab::List(PaletteTab::Monsters),
             page: 0,
             rows: [None; CELLS],
@@ -197,18 +286,22 @@ impl BuildWindow {
     /// The asset folder's items.
     pub fn set_items(&mut self, items: &Items) {
         self.items = ItemList::new(items);
+        self.known = items.clone();
     }
 
     /// Forgets the game (on leaving it); the pictures stay.
     pub fn reset(&mut self, ui: &mut Ui) {
         let monsters = std::mem::take(&mut self.monsters);
         let items = std::mem::take(&mut self.items);
+        let known = std::mem::take(&mut self.known);
         let pictures = std::mem::take(&mut self.pictures);
         *self = Self::new();
         self.monsters = monsters;
         self.items = items;
+        self.known = known;
         self.pictures = pictures;
         ui.set_visible(ids::BUILD, false);
+        self.list.close(ui);
         self.show_button(ui);
     }
 
@@ -249,11 +342,23 @@ impl BuildWindow {
         }
     }
 
+    /// Opens the second window on `of` too, then picks its first entry once
+    /// it is told: what to ask the server (`play --screenshot --economy`).
+    pub fn open_economy(&mut self, ui: &mut Ui, of: EconomyOf) -> Option<Command> {
+        self.open(ui, BuildList::Items);
+        if self.list.of().is_some() {
+            self.list.pressed(ui, 0, PointerButton::Main);
+            return None;
+        }
+        self.edit(ui, of)
+    }
+
     fn show(&mut self, tab: Tab) {
         self.tab = tab;
         self.page = 0;
-        // Taking items, a click on the ground walks.
-        if tab == Tab::Items {
+        // On the items, a click on the ground walks until one is clicked
+        // to be laid there; on the other lists nothing is laid.
+        if tab == Tab::Items || matches!(self.aim, Some(Aim::Lay(..))) {
             self.aim = None;
         }
         if self.aim.is_none() {
@@ -300,6 +405,9 @@ impl BuildWindow {
     /// The wheel over the window turns the list's pages, a line a page (up
     /// goes back). True if the pointer is over it.
     pub fn wheel(&mut self, ui: &Ui, lines: f32) -> bool {
+        if self.list.wheel(ui, lines) {
+            return true;
+        }
         if !ui.is_hovered(ids::BUILD) {
             return false;
         }
@@ -311,9 +419,14 @@ impl BuildWindow {
         true
     }
 
+    /// A press on a cell of the second window's grid.
+    pub fn list_pressed(&mut self, ui: &mut Ui, cell: usize, button: PointerButton) {
+        self.list.pressed(ui, cell, button);
+    }
+
     /// A press on a cell of the grid picks what it shows, to be placed at
-    /// once: the next click on the ground places it. An item goes into the
-    /// bag: what to send.
+    /// once: the next click on the ground places it. An item goes where
+    /// the list says: what to send.
     pub fn pressed(&mut self, ui: &mut Ui, cell: usize, button: PointerButton) -> Option<Command> {
         if button != PointerButton::Main {
             return None;
@@ -327,9 +440,9 @@ impl BuildWindow {
         None
     }
 
-    /// Asks for the item whose first upgrade is `first`, as many and as
-    /// upgraded as the fields say, as the game masters' command does: the
-    /// server's answer is a chat line.
+    /// The item whose first upgrade is `first`, as many and as upgraded as
+    /// the fields say, goes where the list says. Into the bag as the game
+    /// masters' command puts it: the server's answer is a chat line.
     fn give(&mut self, ui: &Ui, first: u32) -> Option<Command> {
         let count = ui.text(ids::BUILD_GIVE_COUNT).unwrap_or("").trim();
         let Some(count) = count.parse::<u8>().ok().filter(|count| *count > 0) else {
@@ -338,10 +451,70 @@ impl BuildWindow {
         };
         self.status.clear();
         let vnum = self.items.get(first)?.vnum(upgrade(ui));
-        Some(Command::Chat {
-            kind: ChatKind::Talk,
-            text: format!("/item {vnum} {count}"),
-        })
+        match self.to {
+            To::Bag => Some(Command::Chat {
+                kind: ChatKind::Talk,
+                text: format!("/item {vnum} {count}"),
+            }),
+            To::Ground => {
+                self.aim = Some(Aim::Lay(vnum, count));
+                "Click the ground to lay it.".clone_into(&mut self.status);
+                None
+            }
+            To::List => self.list.add(ui, vnum, count),
+        }
+    }
+
+    /// What the shop or drops button opens for what is picked, and its
+    /// name: an NPC's shop, a monster's or stone's drops.
+    fn economy_picked(&self) -> Option<(EconomyOf, String)> {
+        let (kind, number) = match self.picked? {
+            Picked::Placeable(..) => {
+                let placeable = self.picked_placeable()?;
+                (placeable.tab.place_kind(), placeable.number)
+            }
+            Picked::Placement(_) => {
+                let placement = self.picked_placement()?;
+                (placement.kind, placement.number)
+            }
+            Picked::Item(_) => return None,
+        };
+        let of = match kind {
+            PlaceKind::Npc => EconomyOf::Shop(number),
+            PlaceKind::Monster => EconomyOf::Loot(number),
+            // Each of a pack's monsters has its own.
+            PlaceKind::Pack => return None,
+        };
+        Some((of, self.name(number)))
+    }
+
+    /// Opens the second window on `of`, with the items to add to it: what
+    /// to ask the server.
+    fn edit(&mut self, ui: &mut Ui, of: EconomyOf) -> Option<Command> {
+        let name = match of {
+            EconomyOf::Shop(number) | EconomyOf::Loot(number) => self.name(number),
+            EconomyOf::Start => String::new(),
+        };
+        let asked = self.list.open(ui, of, name, self.build.as_ref()?);
+        self.show(Tab::Items);
+        self.to = To::List;
+        self.status.clear();
+        Some(asked)
+    }
+
+    /// Closes the second window: items go into the bag again.
+    fn close_list(&mut self, ui: &mut Ui) -> bool {
+        if self.to == To::List {
+            self.to = To::Bag;
+        }
+        self.list.close(ui)
+    }
+
+    /// Where items clicked go from now on.
+    fn send_items_to(&mut self, to: To) {
+        self.to = to;
+        self.aim = None;
+        self.status.clear();
     }
 
     /// Placing what is picked begins.
@@ -382,17 +555,21 @@ impl BuildWindow {
     fn close(&mut self, ui: &mut Ui) {
         self.aim = None;
         self.status.clear();
+        self.close_list(ui);
         if ui.focused().is_some_and(|id| id.starts_with("build.")) {
             ui.blur();
         }
         ui.set_visible(ids::BUILD, false);
     }
 
-    /// Escape: placing or moving stops, else the window closes. True if it
-    /// did either.
+    /// Escape: placing, moving or laying stops, else the second window
+    /// closes, else this one. True if it did any.
     pub fn cancel(&mut self, ui: &mut Ui) -> bool {
         if self.aim.take().is_some() {
             self.status.clear();
+            return true;
+        }
+        if self.close_list(ui) {
             return true;
         }
         let open = ui.is_visible(ids::BUILD);
@@ -422,23 +599,21 @@ impl BuildWindow {
                     .text(ids::BUILD_FACING)
                     .and_then(|text| text.trim().parse::<u16>().ok())
                     .filter(|degrees| *degrees < 360);
-                Some(BuildAim {
-                    look: placeable.look,
-                    angle: angle(facing),
-                })
+                Some(BuildAim::Monster(placeable.look, angle(facing)))
             }
             Aim::Move(id) => {
                 let placement = self.placement(id)?;
-                Some(BuildAim {
-                    look: self.look_of(placement),
-                    angle: angle(placement.rotation),
-                })
+                Some(BuildAim::Monster(
+                    self.look_of(placement),
+                    angle(placement.rotation),
+                ))
             }
+            Aim::Lay(vnum, _) => Some(BuildAim::Item(vnum)),
         }
     }
 
     /// A click on the ground at `at` while placing or moving: what to send.
-    /// Placing goes on; moving ends.
+    /// Placing and laying go on; moving ends.
     pub fn clicked_ground(&mut self, ui: &Ui, at: Point) -> Option<Command> {
         match self.aim? {
             Aim::Place(placeable) => {
@@ -468,6 +643,7 @@ impl BuildWindow {
                     placement: Placement { at, ..*placement },
                 })
             }
+            Aim::Lay(vnum, count) => Some(Command::LayItem { vnum, count, at }),
         }
     }
 
@@ -496,7 +672,38 @@ impl BuildWindow {
             self.page = 0;
             return Some(Vec::new());
         }
+        if id == ids::BUILD_WEARABLE {
+            self.wearable = !self.wearable;
+            self.page = 0;
+            return Some(Vec::new());
+        }
+        if let Some(command) = self.list.clicked(ui, id) {
+            return Some(command.into_iter().collect());
+        }
         let commands = match id {
+            ids::BUILD_LIST_CLOSE => {
+                self.close_list(ui);
+                Vec::new()
+            }
+            ids::BUILD_ECONOMY => match self.economy_picked() {
+                Some((of, _)) => self.edit(ui, of).into_iter().collect(),
+                None => Vec::new(),
+            },
+            ids::BUILD_TO_BAG => {
+                self.send_items_to(To::Bag);
+                Vec::new()
+            }
+            ids::BUILD_TO_GROUND => {
+                self.send_items_to(To::Ground);
+                Vec::new()
+            }
+            ids::BUILD_TO_START if self.list.of() != Some(EconomyOf::Start) => {
+                self.edit(ui, EconomyOf::Start).into_iter().collect()
+            }
+            ids::BUILD_TO_START | ids::BUILD_TO_LIST => {
+                self.send_items_to(To::List);
+                Vec::new()
+            }
             ids::BUILD_CLOSE => {
                 self.close(ui);
                 Vec::new()
@@ -701,6 +908,7 @@ impl BuildWindow {
         if !ui.is_visible(ids::BUILD) {
             return;
         }
+        self.list.update(ui, build, &self.items);
         let query = ui
             .text(ids::BUILD_SEARCH)
             .unwrap_or("")
@@ -708,11 +916,19 @@ impl BuildWindow {
             .to_lowercase();
         let giving = self.tab == Tab::Items;
         let upgrade = upgrade(ui);
-        let items = if giving {
+        let mut items = if giving {
             self.items.find(self.kind, &query)
         } else {
             Vec::new()
         };
+        let wearer = Wearer::of(world);
+        if self.wearable {
+            items.retain(|item| {
+                build
+                    .wearable(item.vnum(upgrade))
+                    .is_some_and(|item| wearer.may_wear(item))
+            });
+        }
         let entries = self.entries(build, &query);
         // Pictures of what we may place, rows of what is placed.
         let pictured = self.tab != Tab::Placed;
@@ -774,7 +990,17 @@ impl BuildWindow {
             .filter(|(id, _)| *id == ids::BUILD_GRID)
             .and_then(|(_, cell)| grid.get(cell));
         if let Some(entry) = pointed {
-            ui.set_tooltip(vec![(entry.label.clone(), TOOLTIP_TITLE)]);
+            let mut lines = vec![(entry.label.clone(), TOOLTIP_TITLE)];
+            if let Picked::Item(first) = entry.picked
+                && let Some(item) = self.items.get(first)
+            {
+                let vnum = item.vnum(upgrade);
+                lines.extend(value_lines(&self.known, vnum));
+                if let Some(needs) = build.wearable(vnum) {
+                    lines.extend(wearer.needs(needs));
+                }
+            }
+            ui.set_tooltip(lines);
         }
         let picked = match self.picked {
             Some(Picked::Item(first)) if giving => self
@@ -802,6 +1028,23 @@ impl BuildWindow {
         for (id, kind) in KINDS {
             ui.set_latched(id, self.kind == kind);
         }
+        ui.set_latched(ids::BUILD_WEARABLE, self.wearable);
+        // The shop of the NPC picked, or the drops of the monster.
+        let economy = self.economy_picked().filter(|_| !giving);
+        ui.set_visible(ids::BUILD_ECONOMY, economy.is_some());
+        if let Some((of, _)) = economy {
+            let shop = matches!(of, EconomyOf::Shop(_));
+            ui.set_text(ids::BUILD_ECONOMY, if shop { "Shop" } else { "Drops" });
+        }
+        let to_start = self.list.of() == Some(EconomyOf::Start);
+        let other = self.list.of().is_some() && !to_start;
+        let to_list = self.to == To::List;
+        ui.set_latched(ids::BUILD_TO_BAG, self.to == To::Bag);
+        ui.set_latched(ids::BUILD_TO_GROUND, self.to == To::Ground);
+        ui.set_latched(ids::BUILD_TO_START, to_list && to_start);
+        ui.set_latched(ids::BUILD_TO_LIST, to_list && other);
+        ui.set_visible(ids::BUILD_TO_LIST, other);
+        ui.set_text(ids::BUILD_TO_LIST, self.list.word());
         ui.set_visible(ids::BUILD_GIVING, giving);
         ui.set_visible(ids::BUILD_PLACING, !giving);
         ui.set_visible(ids::BUILD_EMPTY, shown.is_empty());
@@ -818,7 +1061,12 @@ impl BuildWindow {
         let status = if !self.status.is_empty() {
             self.status.clone()
         } else if giving {
-            "A click puts it in your bag.".to_owned()
+            match self.to {
+                To::Bag => "A click puts it in your bag.",
+                To::Ground => "Click an item, then the ground.",
+                To::List => "A click adds it to the list.",
+            }
+            .to_owned()
         } else {
             format!("{} of {} placed", build.placements.len(), build.most)
         };
@@ -1193,20 +1441,14 @@ mod tests {
         assert_eq!(window.picked, None, "the right button, or nothing there");
         // A click on a picture is enough; Place stops it and starts again.
         press(&mut window, &mut ui, 1);
-        assert_eq!(window.aim(&ui).map(|aim| aim.look), Some(102));
+        assert_eq!(window.aim(&ui), Some(BuildAim::Monster(102, 0)));
         window.clicked(&mut ui, ids::BUILD_PLACE);
         assert_eq!(window.aim(&ui), None);
         window.clicked(&mut ui, ids::BUILD_PLACE);
-        assert_eq!(window.aim(&ui).map(|aim| aim.look), Some(102));
+        assert_eq!(window.aim(&ui), Some(BuildAim::Monster(102, 0)));
         press(&mut window, &mut ui, 0);
         ui.set_text(ids::BUILD_FACING, "90");
-        assert_eq!(
-            window.aim(&ui),
-            Some(BuildAim {
-                look: 101,
-                angle: 90
-            })
-        );
+        assert_eq!(window.aim(&ui), Some(BuildAim::Monster(101, 90)));
         let at = Point::new(500, 600);
         let placed = Placement {
             id: 0,
@@ -1284,6 +1526,219 @@ mod tests {
         assert_eq!(ui.text(ids::BUILD_PICKED), Some(""));
     }
 
+    /// A world as [`world`], where our character is a warrior (class 0) of
+    /// level 10, the sword is for warriors from level 5 (its +9 from 45)
+    /// and the cap for ninjas from level 20; the potion is not worn.
+    fn world_of_a_warrior() -> World {
+        let mut world = world();
+        world.me = Some(m2_core::Me {
+            vid: 1,
+            name: "Us".to_owned(),
+            class: 0,
+            empire: m2_core::Empire::Shinsoo,
+            position: (0, 0, 0),
+        });
+        world.points.insert(LEVEL, 10);
+        let needs = |vnum, races, level| Wearable { vnum, races, level };
+        world.build.as_mut().unwrap().wearables = vec![
+            needs(10, 0b0001_0001, 5),
+            needs(19, 0b0001_0001, 45),
+            needs(12_200, 0b0010_0010, 20),
+        ];
+        world
+    }
+
+    #[test]
+    fn what_an_item_needs_of_its_wearer_shows_under_the_pointer() {
+        let mut ui = ui();
+        let mut window = opened(&mut ui);
+        window.set_items(&crate::build_items::tests::items());
+        window.clicked(&mut ui, ids::BUILD_TAB_ITEMS);
+        let world = world_of_a_warrior();
+        window.update(&mut ui, &world, Point::default());
+        let mut lines = |ui: &mut Ui, cell: usize| {
+            point(ui, cell);
+            window.update(ui, &world, Point::default());
+            let lines = ui.tooltip().to_vec();
+            lines.into_iter().skip(1).collect::<Vec<_>>()
+        };
+        let enough = |line: &str| (line.to_owned(), TOOLTIP_DETAIL);
+        let lacking = |line: &str| (line.to_owned(), LACKING);
+        assert_eq!(
+            lines(&mut ui, 0),
+            [enough("From level 5"), enough("For Warrior")]
+        );
+        assert_eq!(
+            lines(&mut ui, 1),
+            [lacking("From level 20"), lacking("For Ninja")]
+        );
+        assert_eq!(lines(&mut ui, 2), [], "not worn");
+        // The upgrade a click gives has needs of its own.
+        ui.set_text(ids::BUILD_UPGRADE, "9");
+        assert_eq!(
+            lines(&mut ui, 0),
+            [lacking("From level 45"), enough("For Warrior")]
+        );
+    }
+
+    #[test]
+    fn wearable_shows_only_what_our_character_may_wear_now() {
+        let mut ui = ui();
+        let mut window = opened(&mut ui);
+        window.set_items(&crate::build_items::tests::items());
+        window.clicked(&mut ui, ids::BUILD_TAB_ITEMS);
+        let mut world = world_of_a_warrior();
+        window.clicked(&mut ui, ids::BUILD_WEARABLE);
+        window.update(&mut ui, &world, Point::default());
+        assert_eq!(cells(&window), [Picked::Item(10)]);
+        // With the upgrade asked for, at our level now.
+        ui.set_text(ids::BUILD_UPGRADE, "9");
+        window.update(&mut ui, &world, Point::default());
+        assert_eq!(cells(&window), []);
+        assert!(ui.is_visible(ids::BUILD_EMPTY));
+        world.points.insert(LEVEL, 45);
+        window.update(&mut ui, &world, Point::default());
+        assert_eq!(cells(&window), [Picked::Item(10)]);
+        // Of the kind shown, and for who we are.
+        window.clicked(&mut ui, ids::BUILD_KIND_ARMOUR);
+        window.update(&mut ui, &world, Point::default());
+        assert_eq!(cells(&window), [], "the cap is a ninja's");
+        world.me.as_mut().unwrap().class = 5;
+        window.update(&mut ui, &world, Point::default());
+        assert_eq!(cells(&window), [Picked::Item(12_200)]);
+        // Again: all of them.
+        window.clicked(&mut ui, ids::BUILD_KIND_ALL);
+        window.clicked(&mut ui, ids::BUILD_WEARABLE);
+        window.update(&mut ui, &world, Point::default());
+        assert_eq!(cells(&window).len(), 3);
+    }
+
+    #[test]
+    fn an_item_is_laid_at_each_click_on_the_ground() {
+        let mut ui = ui();
+        let mut window = opened(&mut ui);
+        window.set_items(&crate::build_items::tests::items());
+        window.clicked(&mut ui, ids::BUILD_TAB_ITEMS);
+        window.clicked(&mut ui, ids::BUILD_TO_GROUND);
+        window.update(&mut ui, &world(), Point::default());
+        assert_eq!(
+            ui.text(ids::BUILD_STATUS),
+            Some("Click an item, then the ground.")
+        );
+        ui.set_text(ids::BUILD_GIVE_COUNT, "5");
+        assert_eq!(window.pressed(&mut ui, 2, PointerButton::Main), None);
+        assert_eq!(window.aim(&ui), Some(BuildAim::Item(27_001)));
+        let at = Point::new(500, 600);
+        let laid = Command::LayItem {
+            vnum: 27_001,
+            count: 5,
+            at,
+        };
+        for _ in 0..2 {
+            assert_eq!(window.clicked_ground(&ui, at), Some(laid.clone()));
+        }
+        // Another list, a right click or Escape stops it.
+        window.clicked(&mut ui, ids::BUILD_TAB_NPCS);
+        assert_eq!(window.aim(&ui), None);
+        window.clicked(&mut ui, ids::BUILD_TAB_ITEMS);
+        window.pressed(&mut ui, 2, PointerButton::Main);
+        assert!(window.secondary());
+        window.pressed(&mut ui, 2, PointerButton::Main);
+        assert!(window.cancel(&mut ui) && ui.is_visible(ids::BUILD));
+        assert_eq!(window.aim(&ui), None);
+        window.clicked(&mut ui, ids::BUILD_TO_BAG);
+        assert!(window.pressed(&mut ui, 2, PointerButton::Main).is_some());
+    }
+
+    #[test]
+    fn a_shop_drops_and_the_start_open_beside_the_items() {
+        let mut ui = ui();
+        let mut window = opened(&mut ui);
+        window.set_items(&crate::build_items::tests::items());
+        let show = |window: &mut BuildWindow, ui: &mut Ui, world: &World| {
+            window.update(ui, world, Point::default());
+        };
+        assert!(!ui.is_visible(ids::BUILD_ECONOMY), "nothing picked");
+        press(&mut window, &mut ui, 0);
+        assert!(ui.is_visible(ids::BUILD_ECONOMY));
+        assert_eq!(ui.text(ids::BUILD_ECONOMY), Some("Drops"));
+        // A pack's monsters have drops of their own; an NPC has a shop.
+        window.clicked(&mut ui, ids::BUILD_TAB_PACKS);
+        window.update(&mut ui, &world(), Point::default());
+        press(&mut window, &mut ui, 0);
+        assert!(!ui.is_visible(ids::BUILD_ECONOMY));
+        window.clicked(&mut ui, ids::BUILD_TAB_NPCS);
+        window.update(&mut ui, &world(), Point::default());
+        press(&mut window, &mut ui, 0);
+        assert_eq!(ui.text(ids::BUILD_ECONOMY), Some("Shop"));
+        assert_eq!(
+            window.clicked(&mut ui, ids::BUILD_ECONOMY),
+            Some(vec![Command::AskEconomy(EconomyOf::Shop(9001))])
+        );
+        assert_eq!(window.aim(&ui), None, "nothing is placed meanwhile");
+        let mut world = world();
+        let build = world.build.as_mut().unwrap();
+        let told = m2_core::Told {
+            own: false,
+            what: Vec::new(),
+        };
+        build.shops.insert(9001, told);
+        build.economy_told = 1;
+        show(&mut window, &mut ui, &world);
+        assert!(ui.is_visible(ids::BUILD_LIST) && ui.is_visible(ids::BUILD_GIVING));
+        assert_eq!(ui.text(ids::BUILD_LIST_TITLE), Some("Trader: shop"));
+        assert_eq!(ui.text(ids::BUILD_TO_LIST), Some("Shop"));
+        assert!(ui.is_visible(ids::BUILD_TO_LIST));
+        // An item clicked goes into it.
+        ui.set_text(ids::BUILD_UPGRADE, "3");
+        let offer = m2_core::ShopOffer {
+            vnum: 13,
+            count: 1,
+            price: None,
+        };
+        assert_eq!(
+            window.pressed(&mut ui, 0, PointerButton::Main),
+            Some(Command::SetShop {
+                npc: 9001,
+                offers: Some(vec![offer])
+            })
+        );
+        // The start takes its place; Escape closes it, then the window.
+        assert_eq!(
+            window.clicked(&mut ui, ids::BUILD_TO_START),
+            Some(vec![Command::AskEconomy(EconomyOf::Start)])
+        );
+        show(&mut window, &mut ui, &world);
+        assert!(!ui.is_visible(ids::BUILD_TO_LIST));
+        assert_eq!(window.clicked(&mut ui, ids::BUILD_TO_START), Some(vec![]));
+        assert!(window.cancel(&mut ui));
+        assert!(!ui.is_visible(ids::BUILD_LIST) && ui.is_visible(ids::BUILD));
+        assert!(matches!(
+            window.pressed(&mut ui, 0, PointerButton::Main),
+            Some(Command::Chat { .. })
+        ));
+        // Something placed opens its own as well; closing closes both.
+        window.clicked(&mut ui, ids::BUILD_TAB_PLACED);
+        show(&mut window, &mut ui, &world);
+        window.clicked(&mut ui, ids::BUILD_ROWS[1]);
+        assert_eq!(
+            window.clicked(&mut ui, ids::BUILD_ECONOMY),
+            Some(vec![Command::AskEconomy(EconomyOf::Loot(101))])
+        );
+        window.clicked(&mut ui, ids::BUILD_CLOSE);
+        assert!(!ui.is_visible(ids::BUILD_LIST) && !ui.is_visible(ids::BUILD));
+    }
+
+    #[test]
+    fn what_to_open_is_read_from_the_command_line() {
+        assert_eq!(economy_of("shop:9001"), Ok(EconomyOf::Shop(9001)));
+        assert_eq!(economy_of("drops:101"), Ok(EconomyOf::Loot(101)));
+        assert_eq!(economy_of("start"), Ok(EconomyOf::Start));
+        for wrong in ["shop", "shop:x", "start:1", "gold:5", ""] {
+            assert!(economy_of(wrong).is_err(), "{wrong}");
+        }
+    }
+
     #[test]
     fn something_placed_moves_changes_and_goes() {
         let mut ui = ui();
@@ -1295,13 +1750,7 @@ mod tests {
         assert_eq!(ui.text(ids::BUILD_RADIUS), Some("8"));
         let one = *world().build.unwrap().placements.get(&1).unwrap();
         window.clicked(&mut ui, ids::BUILD_MOVE);
-        assert_eq!(
-            window.aim(&ui),
-            Some(BuildAim {
-                look: 101,
-                angle: 0
-            })
-        );
+        assert_eq!(window.aim(&ui), Some(BuildAim::Monster(101, 0)));
         let at = Point::new(-200, 50);
         assert_eq!(
             window.clicked_ground(&ui, at),

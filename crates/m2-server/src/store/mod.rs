@@ -68,6 +68,15 @@ impl Store {
         }
     }
 
+    /// The world's own economy (Build mode), likewise.
+    pub async fn economy(&self) -> m2_server_core::Economy {
+        match self {
+            Store::Memory(memory) => memory.economy(),
+            Store::File(file) => file.economy().await,
+            Store::Postgres(_) => m2_server_core::Economy::default(),
+        }
+    }
+
     /// Carries out one request.
     pub async fn handle(&self, request: StoreRequest) -> StoreAnswer {
         match self {

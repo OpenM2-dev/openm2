@@ -17,7 +17,7 @@ expression: h.log
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#8 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#12 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
-   -> send conn#4 PointsChanged 7=538 19=180
+   -> send conn#4 PointsChanged 7=538 19=180 21=10
    -> send conn#4 Affects 93:2=20 60s, 93:11=10 60s
    -> send conn#4 EntitySkills vid=4 skills=[93]
    -> send conn#8 EntitySkills vid=4 skills=[93]
@@ -53,7 +53,7 @@ expression: h.log
    -> send conn#8 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#4 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#12 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=180/100
-   -> send conn#8 PointsChanged 19=180
+   -> send conn#8 PointsChanged 19=180 21=10
    -> send conn#8 Affects 91:5=20 39s, 93:2=20 60s, 93:11=10 60s
    -> send conn#8 EntitySkills vid=5 skills=[91, 93]
    -> send conn#4 EntitySkills vid=5 skills=[91, 93]

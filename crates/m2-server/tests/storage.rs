@@ -8,6 +8,7 @@ mod support;
 
 use std::thread;
 
+use m2_content::{Start, StartItem};
 use m2_core::{
     CharacterChoice, CharacterClass, Command, Empire, Event, Millis, NewCharacter, Point, Session,
     Stage,
@@ -15,8 +16,8 @@ use m2_core::{
 use m2_net::Controller;
 use m2_server::store::{FileStore, OpenError, PgStore, SaveError, Store, WORLD_FILE};
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, PlaceKind, Placement, QuickSlot, StoreAnswer,
-    StoreRequest, StoredFriend, StoredItem, StoredSkill,
+    Account, AccountId, Character, CreateRefusal, Economy, KeptDrop, KeptGood, Loot, PlaceKind,
+    Placement, QuickSlot, StoreAnswer, StoreRequest, StoredFriend, StoredItem, StoredSkill,
 };
 use sqlx::Row as _;
 use support::{As, Harness, Schema};
@@ -410,6 +411,64 @@ fn check_rules(harness: &Harness, store: &Store) {
         kept(by_number.clone()).unwrap();
         assert_eq!(stored(), by_number);
     }
+
+    // The world's own economy (Build mode), likewise whole.
+    let economy = economy();
+    let kept = |economy| match run(StoreRequest::SaveEconomy { economy }) {
+        StoreAnswer::EconomySaved(result) => result,
+        other => panic!("{other:?}"),
+    };
+    let stored = || harness.runtime.block_on(store.economy());
+    if matches!(store, Store::Postgres(_)) {
+        assert!(kept(economy).is_err());
+        assert!(stored().is_empty());
+    } else {
+        kept(Economy::default()).unwrap();
+        assert!(stored().is_empty());
+        kept(economy.clone()).unwrap();
+        assert_eq!(stored(), economy);
+    }
+}
+
+/// A shop, one without goods, a monster's loot and a start.
+fn economy() -> Economy {
+    Economy {
+        shops: [
+            (
+                9001,
+                vec![KeptGood {
+                    item: 27_001,
+                    count: 5,
+                    price: 100,
+                }],
+            ),
+            (9002, Vec::new()),
+        ]
+        .into(),
+        loots: [(
+            101,
+            Loot {
+                gold: [1, 9],
+                gold_chance: 500_000,
+                drops: vec![KeptDrop {
+                    item: 10,
+                    count: 1,
+                    chance: 1,
+                }],
+            },
+        )]
+        .into(),
+        start: Some(Start {
+            level: 5,
+            gold: 1_000,
+            items: vec![StartItem {
+                item: 10,
+                count: 1,
+                races: vec![0, 4],
+                wear: true,
+            }],
+        }),
+    }
 }
 
 #[test]
@@ -468,6 +527,7 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
         [1, 3],
         "the two check_rules leaves"
     );
+    assert_eq!(harness.runtime.block_on(again.economy()), economy());
     let again = Store::File(again);
     let after: Vec<StoreAnswer> = accounts.iter().map(|a| load(&again, *a)).collect();
     assert_eq!(after, before);

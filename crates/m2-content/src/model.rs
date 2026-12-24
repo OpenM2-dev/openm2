@@ -241,9 +241,34 @@ pub struct Monster {
     /// one of them, each time its health falls into a lower tenth.
     #[serde(default)]
     pub calls: Vec<u32>,
+    /// What it is and the element it attacks with, as flags in the
+    /// client's numbering: what the bonuses against races and the
+    /// resistances to elements go by ([`crate::Bonuses`]).
+    #[serde(default)]
+    pub race_flags: u32,
+    /// The states that never come on it, as flags in the client's
+    /// numbering ([`Monster::immune_to`]).
+    #[serde(default)]
+    pub immune_flags: u32,
+    /// The chance its bite poisons, in percent.
+    #[serde(default)]
+    pub poison: u8,
+}
+
+/// The immunity flags of a monster (the client's numbering).
+#[allow(missing_docs)]
+pub mod immune {
+    pub const STUN: u32 = 1;
+    pub const SLOW: u32 = 1 << 1;
+    pub const POISON: u32 = 1 << 4;
 }
 
 impl Monster {
+    /// Whether the state of `flag` (one of [`immune`]'s) never comes on it.
+    pub fn immune_to(&self, flag: u32) -> bool {
+        self.immune_flags & flag != 0
+    }
+
     /// [`Monster::to`] in world units (centimetres).
     pub fn to_cm(&self) -> Option<(i32, i32)> {
         self.to.map(|[x, y]| (cm(x), cm(y)))
@@ -386,14 +411,18 @@ const ABILITY: u8 = 7;
 const POTION_AT_ONCE: u8 = 11;
 const CURE: u8 = 12;
 const HIDING: u8 = 13;
+/// The kind of soul stones, which go into other items (the client's
+/// numbering).
+const SOUL_STONE: u8 = 10;
 /// The kind of fishing poles (the client's numbering).
 const ROD: u8 = 13;
 /// How long a hiding item hides its user, in seconds (the original's five
 /// minutes; the item says nothing).
 pub const HIDING_SECONDS: u32 = 300;
 /// The apply kinds an item to use may raise for a while:
-/// strength, dexterity, attack speed and movement speed.
-pub const BOOST_APPLIES: [u8; 4] = [5, 6, 7, 8];
+/// strength, dexterity, attack speed, movement speed, resistance to magic,
+/// attack and defence.
+pub const BOOST_APPLIES: [u8; 7] = [5, 6, 7, 8, 37, 53, 54];
 /// The kind of skill books (the client's numbering).
 const SKILL_BOOK: u8 = 17;
 /// The kind of the books that make a character forget its skills (the
@@ -401,16 +430,6 @@ const SKILL_BOOK: u8 = 17;
 const FORGET_BOOK: u8 = 22;
 /// The limit kind of the lowest level that may use an item.
 const LEVEL_LIMIT: u8 = 1;
-/// The apply kinds of attack speed and movement speed, in percent.
-pub const ATTACK_SPEED_APPLY: u8 = 7;
-/// See [`ATTACK_SPEED_APPLY`].
-pub const MOVE_SPEED_APPLY: u8 = 8;
-/// The apply kinds of the chance to block a melee bite and to dodge a shot,
-/// in percent.
-pub const BLOCK_APPLY: u8 = 27;
-/// See [`BLOCK_APPLY`].
-pub const DODGE_APPLY: u8 = 28;
-
 /// The anti flags of the two sexes and the four classes.
 const ANTI_FEMALE: u32 = 1;
 const ANTI_MALE: u32 = 2;
@@ -469,6 +488,9 @@ pub struct WeaponDamage {
     pub most: u32,
     /// The bonus (value 5).
     pub bonus: u32,
+    /// The least and the most of its magic attack (values 1 and 2), the
+    /// bonus not counted, when it has one.
+    pub magic: Option<(u32, u32)>,
 }
 
 impl Item {
@@ -484,8 +506,12 @@ impl Item {
     }
 
     /// The position it is worn at: the first of its wear flags in
-    /// [`WEAR_FLAGS`]' order; `None` for an item that is not worn.
+    /// [`WEAR_FLAGS`]' order; `None` for an item that is not worn. A soul
+    /// stone's wear flags say what it goes into, not where it is worn.
     pub fn wear_position(&self) -> Option<u8> {
+        if self.kind == SOUL_STONE {
+            return None;
+        }
         WEAR_FLAGS
             .iter()
             .find(|(flag, _)| self.wear_flags & flag != 0)
@@ -527,17 +553,27 @@ impl Item {
         self.anti_flags & (sex | class) != 0
     }
 
+    /// The races that may use it, one bit each: bit `n` for race `n`.
+    pub fn races(&self) -> u8 {
+        (0..8)
+            .filter(|race| !self.refuses(*race))
+            .fold(0, |races, race| races | (1 << race))
+    }
+
     /// A weapon's damage: a roll from value 3 to value 4 and value 5 as a
-    /// bonus (QCX); `None` for what is not a weapon.
+    /// bonus (QCX), and its magic attack from value 1 to value 2; `None`
+    /// for what is not a weapon.
     pub fn weapon_damage(&self) -> Option<WeaponDamage> {
         if self.kind != WEAPON {
             return None;
         }
-        let [_, _, _, least, most, bonus] = self.values.map(|v| u32::try_from(v).unwrap_or(0));
+        let [_, low, high, least, most, bonus] = self.values.map(|v| u32::try_from(v).unwrap_or(0));
+        let (least, most) = (least.min(most), least.max(most));
         Some(WeaponDamage {
-            least: least.min(most),
-            most: least.max(most),
+            least,
+            most,
             bonus,
+            magic: (low.max(high) > 0).then(|| (low.min(high), low.max(high))),
         })
     }
 
@@ -648,15 +684,6 @@ impl Item {
     /// (the client's numbering).
     pub fn forgets_skills(&self) -> bool {
         self.kind == FORGET_BOOK
-    }
-
-    /// The sum of its applies of `kind`.
-    pub fn applied(&self, kind: u8) -> i64 {
-        self.applies
-            .iter()
-            .filter(|apply| apply.kind == kind)
-            .map(|apply| i64::from(apply.value))
-            .sum()
     }
 
     /// The gold one of it sells for in a shop: its sell price, but never

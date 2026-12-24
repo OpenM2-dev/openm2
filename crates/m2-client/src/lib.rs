@@ -29,6 +29,7 @@ mod affects;
 mod build;
 mod build_button;
 mod build_items;
+mod build_list;
 mod character;
 mod choose_skill;
 pub mod cli;
@@ -39,6 +40,7 @@ mod glows;
 mod ground;
 pub mod interface;
 mod inventory;
+mod item_values;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod key;
 pub mod map_folder;

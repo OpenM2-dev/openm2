@@ -15,6 +15,7 @@
 mod auth;
 mod build;
 mod combat;
+mod economy;
 mod effects;
 mod fishing;
 mod friends;
@@ -681,6 +682,8 @@ struct Player {
     cast: Option<Cast>,
     /// What its skills raise for a while.
     buffs: Vec<Buff>,
+    /// The poison of a monster's bite, while it lasts.
+    poisoned: Option<effects::Poisoned>,
     /// Its mount while it is in the game (`mounts.rs`).
     mount: Mount,
     /// Its skills that stay on, by number.
@@ -754,6 +757,8 @@ enum Waiter {
     Friendship([AccountId; 2]),
     /// Nobody: the world's placements kept (Build mode).
     Placements,
+    /// Nobody: the world's own economy kept (Build mode).
+    Economy,
 }
 
 /// A ticket given out and not used yet.
@@ -831,6 +836,8 @@ pub struct Server {
     placements: BTreeMap<u32, build::Built>,
     /// The highest placement number given so far.
     next_placement: u32,
+    /// What builders changed of the shops, the loot and the start.
+    economy: economy::WorldEconomy,
     /// The items on the ground, by vid.
     ground: BTreeMap<u32, GroundItem>,
     /// When ground items stop being owned and when they vanish.
@@ -900,6 +907,7 @@ impl Server {
             fires: BTreeMap::new(),
             placements: BTreeMap::new(),
             next_placement: 0,
+            economy: economy::WorldEconomy::default(),
             ground: BTreeMap::new(),
             ground_timers: BTreeSet::new(),
             epoch: 0,
@@ -1071,6 +1079,11 @@ impl Server {
             ClientMessage::KeyLogin(login) => self.key_login(now, conn, login),
             ClientMessage::Place(place) => self.place(now, conn, place),
             ClientMessage::Unplace(unplace) => self.unplace(now, conn, unplace),
+            ClientMessage::LayItem(lay) => self.lay_item(now, conn, lay),
+            ClientMessage::AskEconomy(ask) => self.ask_economy(now, conn, ask),
+            ClientMessage::SetShop(set) => self.set_shop(now, conn, set),
+            ClientMessage::SetLoot(set) => self.set_loot(now, conn, set),
+            ClientMessage::SetStart(set) => self.set_start(now, conn, set),
         }
     }
 
@@ -1112,6 +1125,15 @@ impl Server {
                 }
                 return;
             }
+            Waiter::Economy => {
+                if let StoreAnswer::EconomySaved(Err(error)) = answer {
+                    self.event(Event::StoreFailed {
+                        what: "keep the economy",
+                        error: error.0,
+                    });
+                }
+                return;
+            }
         };
         let Some(state) = self.conns.get_mut(&conn) else {
             return;
@@ -1126,7 +1148,8 @@ impl Server {
             StoreAnswer::CharacterCreated(result) => self.created(now, conn, result),
             StoreAnswer::Saved(_)
             | StoreAnswer::FriendshipWritten(_)
-            | StoreAnswer::PlacementsSaved(_) => {}
+            | StoreAnswer::PlacementsSaved(_)
+            | StoreAnswer::EconomySaved(_) => {}
         }
     }
 

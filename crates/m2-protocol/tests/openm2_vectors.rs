@@ -9,23 +9,25 @@
 
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
-    Affect, Affects, AnswerFriend, AskFriend, CLIENT_MESSAGES, CanBuild, Cast, Channel, Character,
-    CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove, Chat, ChooseSkill,
-    ClearQuickSlot, ClientMessage, CreateCharacter, Damage, DropGold, DropItem, Empire, EnterGame,
-    EntityDied, EntityEffect, EntityInfo, EntityMount, EntityMove, EntityRemove, EntitySkills,
-    EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged, FriendNotice,
-    Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit, ItemBonus, ItemBoost,
-    ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LearnSkillGroup, LeaveGame, LoginRefused,
-    MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MountCost, MountOffer, MountState, MoveItem,
+    Affect, Affects, AnswerFriend, AskEconomy, AskFriend, CLIENT_MESSAGES, CanBuild, Cast, Channel,
+    Character, CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove,
+    CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CreateCharacter, Damage,
+    DropGold, DropItem, Empire, EnterGame, EntityDied, EntityEffect, EntityInfo, EntityMount,
+    EntityMove, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend,
+    FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd,
+    GroundItemRemove, Hello, Hit, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet,
+    KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME,
+    MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem,
     MoveRefused, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue,
     Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
     QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
     Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
-    ServerMessage, SetQuickSlot, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOpened, ShopRefused,
-    ShopSell, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, StableOpened, StartSignIn,
-    SwapQuickSlots, Talk, TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced,
-    Upgrade, UpgradeCost, UpgradeOffer, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Welcome,
-    Whisper, WhisperRefused,
+    ServerMessage, SetLoot, SetQuickSlot, SetShop, SetStart, SetTarget, ShopBuy, ShopClose,
+    ShopGood, ShopOffer, ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn,
+    SkillGroup, SkillState, Skills, StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots,
+    Talk, TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced, Upgrade,
+    UpgradeCost, UpgradeOffer, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
+    Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -1833,6 +1835,221 @@ fn unplace() {
 }
 
 #[test]
+fn lay_item() {
+    let wire = concat(&[
+        &[0x0E],                   // frame length = 14
+        &[0x2F],                   // id = 47
+        &[0x79, 0x69, 0x00, 0x00], // vnum = 27001
+        &[0x05],                   // count = 5
+        &[0x10, 0x27, 0x00, 0x00], // x = 10000
+        &[0x9C, 0xFF, 0xFF, 0xFF], // y = -100
+    ]);
+    let lay = LayItem {
+        vnum: 27_001,
+        count: 5,
+        x: 10_000,
+        y: -100,
+    };
+    check_c2s(ClientMessage::LayItem(lay), &wire);
+}
+
+#[test]
+fn ask_economy() {
+    let wire = [
+        0x06, // frame length = 6
+        0x30, // id = 48
+        0x01, // kind = 1 (a monster's loot)
+        0x65, 0x00, 0x00, 0x00, // number = 101
+    ];
+    let ask = AskEconomy {
+        kind: 1,
+        number: 101,
+    };
+    check_c2s(ClientMessage::AskEconomy(ask), &wire);
+}
+
+#[test]
+fn set_shop() {
+    let wire = concat(&[
+        &[0x18],                   // frame length = 24
+        &[0x31],                   // id = 49
+        &[0x29, 0x23, 0x00, 0x00], // npc = 9001
+        &[0x01],                   // offers = Some
+        &[0x02, 0x00],             //   2 of them
+        &[0x79, 0x69, 0x00, 0x00], //   vnum = 27001
+        &[0x05],                   //   count = 5
+        &[0x01],                   //   price = Some
+        &[0x64, 0x00, 0x00, 0x00], //     100
+        &[0x0A, 0x00, 0x00, 0x00], //   vnum = 10
+        &[0x01],                   //   count = 1
+        &[0x00],                   //   price = None
+    ]);
+    let set = SetShop {
+        npc: 9001,
+        offers: Some(vec![
+            ShopOffer {
+                vnum: 27_001,
+                count: 5,
+                price: Some(100),
+            },
+            ShopOffer {
+                vnum: 10,
+                count: 1,
+                price: None,
+            },
+        ]),
+    };
+    check_c2s(ClientMessage::SetShop(set), &wire);
+    let wire = [
+        0x06, // frame length = 6
+        0x31, // id = 49
+        0x29, 0x23, 0x00, 0x00, // npc = 9001
+        0x00, // offers = None (the content's again)
+    ];
+    let set = SetShop {
+        npc: 9001,
+        offers: None,
+    };
+    check_c2s(ClientMessage::SetShop(set), &wire);
+}
+
+/// A loot of 10 to 20 gold half the time and one item, and its bytes.
+fn loot() -> (Loot, Vec<u8>) {
+    let wire = concat(&[
+        &[0x0A, 0x00, 0x00, 0x00], // gold_least = 10
+        &[0x14, 0x00, 0x00, 0x00], // gold_most = 20
+        &[0x20, 0xA1, 0x07, 0x00], // gold_chance = 500000
+        &[0x01, 0x00],             // drops: 1
+        &[0x79, 0x69, 0x00, 0x00], //   vnum = 27001
+        &[0x03],                   //   count = 3
+        &[0x10, 0x27, 0x00, 0x00], //   chance = 10000
+    ]);
+    let loot = Loot {
+        gold_least: 10,
+        gold_most: 20,
+        gold_chance: 500_000,
+        drops: vec![LootDrop {
+            vnum: 27_001,
+            count: 3,
+            chance: 10_000,
+        }],
+    };
+    (loot, wire)
+}
+
+#[test]
+fn set_loot() {
+    let (loot, bytes) = loot();
+    let wire = concat(&[
+        &[0x1D],                   // frame length = 29
+        &[0x32],                   // id = 50
+        &[0x65, 0x00, 0x00, 0x00], // monster = 101
+        &[0x01],                   // loot = Some
+        &bytes,
+    ]);
+    let set = SetLoot {
+        monster: 101,
+        loot: Some(loot),
+    };
+    check_c2s(ClientMessage::SetLoot(set), &wire);
+}
+
+/// A start at level 5 with 1,000 gold and a sword for warriors, and its
+/// bytes.
+fn start() -> (Start, Vec<u8>) {
+    let wire = concat(&[
+        &[0x05],                   // level = 5
+        &[0xE8, 0x03, 0x00, 0x00], // gold = 1000
+        &[0x01, 0x00],             // items: 1
+        &[0x0A, 0x00, 0x00, 0x00], //   vnum = 10
+        &[0x01],                   //   count = 1
+        &[0x11],                   //   races = 0 and 4
+        &[0x01],                   //   worn = true
+    ]);
+    let start = Start {
+        level: 5,
+        gold: 1_000,
+        items: vec![StartItem {
+            vnum: 10,
+            count: 1,
+            races: 0b0001_0001,
+            worn: true,
+        }],
+    };
+    (start, wire)
+}
+
+#[test]
+fn set_start() {
+    let (start, bytes) = start();
+    let wire = concat(&[
+        &[0x10], // frame length = 16
+        &[0x33], // id = 51
+        &[0x01], // start = Some
+        &bytes,
+    ]);
+    let set = SetStart { start: Some(start) };
+    check_c2s(ClientMessage::SetStart(set), &wire);
+}
+
+#[test]
+fn shop_stock() {
+    let wire = concat(&[
+        &[0x12],                   // frame length = 18
+        &[0x3F],                   // id = 63
+        &[0x29, 0x23, 0x00, 0x00], // npc = 9001
+        &[0x01],                   // own = true
+        &[0x01, 0x00],             // goods: 1
+        &[0x02],                   //   position = 2
+        &[0x79, 0x69, 0x00, 0x00], //   vnum = 27001
+        &[0x64, 0x00, 0x00, 0x00], //   price = 100
+        &[0x05],                   //   count = 5
+    ]);
+    let stock = ShopStock {
+        npc: 9001,
+        own: true,
+        goods: vec![ShopGood {
+            position: 2,
+            vnum: 27_001,
+            price: 100,
+            count: 5,
+        }],
+    };
+    check_s2c(ServerMessage::ShopStock(stock), &wire);
+}
+
+#[test]
+fn monster_loot() {
+    let (loot, bytes) = loot();
+    let wire = concat(&[
+        &[0x1D],                   // frame length = 29
+        &[0x40],                   // id = 64
+        &[0x65, 0x00, 0x00, 0x00], // monster = 101
+        &[0x00],                   // own = false
+        &bytes,
+    ]);
+    let told = MonsterLoot {
+        monster: 101,
+        own: false,
+        loot,
+    };
+    check_s2c(ServerMessage::MonsterLoot(told), &wire);
+}
+
+#[test]
+fn character_start() {
+    let (start, bytes) = start();
+    let wire = concat(&[
+        &[0x10], // frame length = 16
+        &[0x41], // id = 65
+        &[0x01], // own = true
+        &bytes,
+    ]);
+    let told = CharacterStart { own: true, start };
+    check_s2c(ServerMessage::CharacterStart(told), &wire);
+}
+
+#[test]
 fn can_build() {
     let wire = [
         0x03, // frame length = 3
@@ -1901,6 +2118,26 @@ fn placeables() {
         ],
     };
     check_s2c(ServerMessage::Placeables(placeables), &wire);
+}
+
+#[test]
+fn wearables() {
+    let wire = concat(&[
+        &[0x0F],                   // frame length = 15
+        &[0x42],                   // id = 66
+        &[0x02, 0x00],             // entries: 2
+        &[0x0A, 0x00, 0x00, 0x00], //   vnum = 10
+        &[0x77],                   //   races = 0b0111_0111 (no shaman)
+        &[0x05],                   //   level = 5
+        &[0x0B, 0x00, 0x00, 0x00], //   vnum = 11
+        &[0xFF],                   //   races = 0xFF (everyone)
+        &[0x00],                   //   level = 0 (any)
+    ]);
+    let wearable = |vnum, races, level| Wearable { vnum, races, level };
+    let wearables = Wearables {
+        entries: vec![wearable(10, 0b0111_0111, 5), wearable(11, 0xFF, 0)],
+    };
+    check_s2c(ServerMessage::Wearables(wearables), &wire);
 }
 
 #[test]
@@ -2016,11 +2253,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=46).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=51).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=62).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=66).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -2617,6 +2854,27 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
         placement().prop_map(|placement| ServerMessage::Placed(Placed { placement })),
         any::<u32>().prop_map(|id| ServerMessage::Unplaced(Unplaced { id })),
         (
+            any::<(u32, bool)>(),
+            proptest::collection::vec(
+                any::<(u8, u32, u32, u8)>().prop_map(|(position, vnum, price, count)| ShopGood {
+                    position,
+                    vnum,
+                    price,
+                    count
+                }),
+                0..=40
+            )
+        )
+            .prop_map(|((npc, own), goods)| {
+                ServerMessage::ShopStock(ShopStock { npc, own, goods })
+            }),
+        (any::<(u32, bool)>(), any_loot()).prop_map(|((monster, own), loot)| {
+            ServerMessage::MonsterLoot(MonsterLoot { monster, own, loot })
+        }),
+        (any::<bool>(), any_start()).prop_map(|(own, start)| {
+            ServerMessage::CharacterStart(CharacterStart { own, start })
+        }),
+        (
             any::<u8>(),
             proptest::collection::vec(
                 any::<(u32, u32, u8)>().prop_map(|(number, look, count)| Placeable {
@@ -2628,6 +2886,11 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
             )
         )
             .prop_map(|(kind, entries)| ServerMessage::Placeables(Placeables { kind, entries })),
+        proptest::collection::vec(
+            any::<(u32, u8, u8)>().prop_map(|(vnum, races, level)| Wearable { vnum, races, level }),
+            0..=400
+        )
+        .prop_map(|entries| ServerMessage::Wearables(Wearables { entries })),
     ]
 }
 
@@ -2703,6 +2966,42 @@ fn mount_offer() -> impl Strategy<Value = MountOffer> {
         )
 }
 
+fn any_loot() -> impl Strategy<Value = Loot> {
+    (
+        any::<(u32, u32, u32)>(),
+        proptest::collection::vec(
+            any::<(u32, u8, u32)>().prop_map(|(vnum, count, chance)| LootDrop {
+                vnum,
+                count,
+                chance,
+            }),
+            0..=100,
+        ),
+    )
+        .prop_map(|((gold_least, gold_most, gold_chance), drops)| Loot {
+            gold_least,
+            gold_most,
+            gold_chance,
+            drops,
+        })
+}
+
+fn any_start() -> impl Strategy<Value = Start> {
+    (
+        any::<(u8, u32)>(),
+        proptest::collection::vec(
+            any::<(u32, u8, u8, bool)>().prop_map(|(vnum, count, races, worn)| StartItem {
+                vnum,
+                count,
+                races,
+                worn,
+            }),
+            0..=90,
+        ),
+    )
+        .prop_map(|((level, gold), items)| Start { level, gold, items })
+}
+
 fn placement() -> impl Strategy<Value = Placement> {
     (
         any::<(u32, u8, u32, i32, i32)>(),
@@ -2766,6 +3065,27 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
         any::<u16>().prop_map(|angle| ClientMessage::Cast(Cast { angle })),
         Just(ClientMessage::ReelIn(ReelIn)),
         placement().prop_map(|placement| ClientMessage::Place(Place { placement })),
+        any::<(u32, u8, i32, i32)>().prop_map(|(vnum, count, x, y)| {
+            ClientMessage::LayItem(LayItem { vnum, count, x, y })
+        }),
+        any::<(u8, u32)>()
+            .prop_map(|(kind, number)| ClientMessage::AskEconomy(AskEconomy { kind, number })),
+        (
+            any::<u32>(),
+            proptest::option::of(proptest::collection::vec(
+                any::<(u32, u8, Option<u32>)>().prop_map(|(vnum, count, price)| ShopOffer {
+                    vnum,
+                    count,
+                    price
+                }),
+                0..=40
+            ))
+        )
+            .prop_map(|(npc, offers)| ClientMessage::SetShop(SetShop { npc, offers })),
+        (any::<u32>(), proptest::option::of(any_loot()))
+            .prop_map(|(monster, loot)| ClientMessage::SetLoot(SetLoot { monster, loot })),
+        proptest::option::of(any_start())
+            .prop_map(|start| ClientMessage::SetStart(SetStart { start })),
         any::<u32>().prop_map(|id| ClientMessage::Unplace(Unplace { id })),
         (
             any::<[u8; 32]>(),

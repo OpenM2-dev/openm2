@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Content, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerFriend, AskFriend, ClientMessage, CreateCharacter, LeaveGame, PROTOCOL, Place, Placement,
-    RemoveFriend, SendWhisper, ServerMessage, Unplace,
+    AnswerFriend, AskEconomy, AskFriend, ClientMessage, CreateCharacter, LayItem, LeaveGame, Loot,
+    LootDrop, PROTOCOL, Place, Placement, RemoveFriend, SendWhisper, ServerMessage, SetLoot,
+    SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
 };
 use m2_server_core::{AccountId, Config, ConnId, Event, Input, Listener, SignInRefusal};
 use proptest::prelude::*;
@@ -109,6 +110,13 @@ enum Action {
     Place(usize, u32, u8, u32, (i32, i32), u8, u16),
     /// Unplace.
     Unplace(usize, u32),
+    /// LayItem: an item, a count and a point as Place's.
+    Lay(usize, u32, u8, (i32, i32)),
+    /// AskEconomy: a kind and a number.
+    AskEconomy(usize, u8, u32),
+    /// SetShop, SetLoot or SetStart (0, 1, 2) of a number, to these items
+    /// and counts, or back to the content's.
+    SetEconomy(usize, u8, u32, Option<Vec<(u32, u8)>>),
     /// UseItemOnItem: one place onto another.
     UseOnItem(usize, u16, u16),
     /// Upgrade: by a smith's vid, a scroll's place, both or neither, the
@@ -211,6 +219,22 @@ fn action() -> impl Strategy<Value = Action> {
                 Action::Place(c, id, kind, number, at, count, radius)
             }),
         (0..6usize, 0..4u32).prop_map(|(c, id)| Action::Unplace(c, id)),
+        (
+            0..6usize,
+            item_vnum(),
+            0..4u8,
+            (-3_000..3_000i32, -3_000..3_000i32)
+        )
+            .prop_map(|(c, vnum, count, at)| Action::Lay(c, vnum, count, at)),
+        (0..6usize, 0..3u8, 1000..1009u32)
+            .prop_map(|(c, kind, number)| Action::AskEconomy(c, kind, number)),
+        (
+            0..6usize,
+            0..3u8,
+            1000..1009u32,
+            proptest::option::of(proptest::collection::vec((item_vnum(), 1..3u8), 0..4))
+        )
+            .prop_map(|(c, kind, number, items)| Action::SetEconomy(c, kind, number, items)),
         (0..6usize, slot(), slot()).prop_map(|(c, s, o)| Action::UseOnItem(c, s, o)),
         (
             0..6usize,
@@ -960,6 +984,14 @@ fn check_builders(h: &Harness) {
             ServerMessage::Unplaced(_) => {
                 assert!(builders.contains(conn), "{conn} was told of an unplacing");
             }
+            ServerMessage::ShopStock(_)
+            | ServerMessage::MonsterLoot(_)
+            | ServerMessage::CharacterStart(_) => {
+                assert!(builders.contains(conn), "{conn} was told of the economy");
+            }
+            ServerMessage::Wearables(_) => {
+                assert!(builders.contains(conn), "{conn} was told what items need");
+            }
             _ => {}
         }
     }
@@ -969,6 +1001,60 @@ fn check_builders(h: &Harness) {
             "placement {} untold",
             placement.id
         );
+    }
+    assert_eq!(h.server.economy(), &h.store.economy, "kept as it is");
+}
+
+/// The numbers of the content's items, and of none.
+fn item_vnum() -> impl Strategy<Value = u32> {
+    prop_oneof![3_101..3_111u32, 3_201..3_203u32, Just(1), Just(9_999)]
+}
+
+/// SetShop, SetLoot or SetStart, as `kind` says, with `items`.
+fn set_economy(kind: u8, number: u32, items: Option<Vec<(u32, u8)>>) -> ClientMessage {
+    match kind {
+        0 => ClientMessage::SetShop(SetShop {
+            npc: number,
+            offers: items.map(|items| {
+                let offer = |(vnum, count)| ShopOffer {
+                    vnum,
+                    count,
+                    price: None,
+                };
+                items.into_iter().map(offer).collect()
+            }),
+        }),
+        1 => ClientMessage::SetLoot(SetLoot {
+            monster: number,
+            loot: items.map(|items| {
+                let drop = |(vnum, count)| LootDrop {
+                    vnum,
+                    count,
+                    chance: 500_000,
+                };
+                Loot {
+                    gold_least: 1,
+                    gold_most: 9,
+                    gold_chance: 500_000,
+                    drops: items.into_iter().map(drop).collect(),
+                }
+            }),
+        }),
+        _ => ClientMessage::SetStart(SetStart {
+            start: items.map(|items| {
+                let item = |(vnum, count)| StartItem {
+                    vnum,
+                    count,
+                    races: 0,
+                    worn: false,
+                };
+                Start {
+                    level: 3,
+                    gold: 20,
+                    items: items.into_iter().map(item).collect(),
+                }
+            }),
+        }),
     }
 }
 
@@ -1115,6 +1201,9 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::ReelIn(c)
         | Action::Place(c, ..)
         | Action::Unplace(c, _)
+        | Action::Lay(c, ..)
+        | Action::AskEconomy(c, ..)
+        | Action::SetEconomy(c, ..)
         | Action::UseOnItem(c, ..)
         | Action::Upgrade(c, ..)
         | Action::Skill(c, ..)
@@ -1209,6 +1298,21 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         }
         Action::Unplace(_, id) => {
             h.send(conn, ClientMessage::Unplace(Unplace { id }));
+        }
+        Action::Lay(_, vnum, count, (east, south)) => {
+            let lay = LayItem {
+                vnum,
+                count,
+                x: 475_000 + east,
+                y: 966_100 + south,
+            };
+            h.send(conn, ClientMessage::LayItem(lay));
+        }
+        Action::AskEconomy(_, kind, number) => {
+            h.send(conn, ClientMessage::AskEconomy(AskEconomy { kind, number }));
+        }
+        Action::SetEconomy(_, kind, number, items) => {
+            h.send(conn, set_economy(kind, number, items));
         }
         Action::UseOnItem(_, slot, onto) => h.use_item_on_item(conn, slot, onto),
         Action::Upgrade(_, smith, scroll, slot, vnum) => {

@@ -166,6 +166,7 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::MESSENGER,
         ids::FRIEND_QUESTION,
         ids::BUILD,
+        ids::BUILD_LIST,
     ]) {
         ui.set_visible(window, false);
     }
@@ -589,6 +590,15 @@ impl PlayInterface {
     pub fn open_build(&mut self, list: BuildList) {
         if self.screen == Screen::Game && self.game_windows {
             self.build.open(&mut self.ui, list);
+        }
+    }
+
+    /// Opens Build mode's second window on `of`, once the server lets us
+    /// build (`play --screenshot --economy`).
+    pub fn open_economy(&mut self, of: m2_core::EconomyOf) {
+        if self.screen == Screen::Game && self.game_windows {
+            let command = self.build.open_economy(&mut self.ui, of);
+            self.actions.extend(command.map(Action::Command));
         }
     }
 
@@ -1384,6 +1394,13 @@ impl PlayInterface {
                     let command = self.build.pressed(&mut self.ui, cell, button);
                     self.actions.extend(command.map(Action::Command));
                 }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button,
+                } if id == ids::BUILD_LIST_GRID => {
+                    self.build.list_pressed(&mut self.ui, cell, button);
+                }
                 UiEvent::SlotPressed { ref id, cell, .. } if id == ids::SHOP_GOODS => {
                     // What the pointer carries goes onto the shop: sold
                     // after a question. Else a click on a place buys it.
@@ -1584,6 +1601,12 @@ impl PlayInterface {
                 if let Some(command) = self.friends.submitted(&mut self.ui, text) {
                     self.actions.push(Action::Command(command));
                 }
+            }
+            // Enter in a field of Build mode's second window is its Apply.
+            _ if id.starts_with(ids::BUILD_LIST) => {
+                let commands = self.build.clicked(&mut self.ui, ids::BUILD_LIST_APPLY);
+                self.actions
+                    .extend(commands.into_iter().flatten().map(Action::Command));
             }
             _ => {}
         }

@@ -416,6 +416,7 @@ pub(crate) mod ids {
     pub const BUILD_GIVING: &str = "build.giving";
     pub const BUILD_GIVE_COUNT: &str = "build.give_count";
     pub const BUILD_UPGRADE: &str = "build.upgrade";
+    pub const BUILD_WEARABLE: &str = "build.wearable";
     pub const BUILD_KIND_ALL: &str = "build.kind_all";
     pub const BUILD_KIND_WEAPONS: &str = "build.kind_weapons";
     pub const BUILD_KIND_ARMOUR: &str = "build.kind_armour";
@@ -450,6 +451,35 @@ pub(crate) mod ids {
     pub const BUILD_MOVE: &str = "build.move";
     pub const BUILD_APPLY: &str = "build.apply";
     pub const BUILD_DELETE: &str = "build.delete";
+    pub const BUILD_ECONOMY: &str = "build.economy";
+    pub const BUILD_TO_BAG: &str = "build.to_bag";
+    pub const BUILD_TO_GROUND: &str = "build.to_ground";
+    pub const BUILD_TO_START: &str = "build.to_start";
+    pub const BUILD_TO_LIST: &str = "build.to_list";
+    pub const BUILD_LIST: &str = "build.list";
+    pub const BUILD_LIST_TITLE: &str = "build.list_title";
+    pub const BUILD_LIST_CLOSE: &str = "build.list_close";
+    pub const BUILD_LIST_GRID: &str = "build.list_grid";
+    pub const BUILD_LIST_PICKED: &str = "build.list_picked";
+    pub const BUILD_LIST_PREV: &str = "build.list_prev";
+    pub const BUILD_LIST_PAGE: &str = "build.list_page";
+    pub const BUILD_LIST_NEXT: &str = "build.list_next";
+    pub const BUILD_LIST_ENTRY: &str = "build.list_entry";
+    pub const BUILD_LIST_COUNT: &str = "build.list_count";
+    pub const BUILD_LIST_VALUE_NAME: &str = "build.list_value_name";
+    pub const BUILD_LIST_VALUE_FIELD: &str = "build.list_value_field";
+    pub const BUILD_LIST_VALUE: &str = "build.list_value";
+    pub const BUILD_LIST_LOOT: &str = "build.list_loot";
+    pub const BUILD_LIST_GOLD_LEAST: &str = "build.list_gold_least";
+    pub const BUILD_LIST_GOLD_MOST: &str = "build.list_gold_most";
+    pub const BUILD_LIST_GOLD_CHANCE: &str = "build.list_gold_chance";
+    pub const BUILD_LIST_START: &str = "build.list_start";
+    pub const BUILD_LIST_LEVEL: &str = "build.list_level";
+    pub const BUILD_LIST_GOLD: &str = "build.list_gold";
+    pub const BUILD_LIST_STATUS: &str = "build.list_status";
+    pub const BUILD_LIST_APPLY: &str = "build.list_apply";
+    pub const BUILD_LIST_REMOVE: &str = "build.list_remove";
+    pub const BUILD_LIST_DEFAULT: &str = "build.list_default";
     // intro.ron
     pub const INTRO: &str = "intro";
     pub const LOADING: &str = "loading";
@@ -587,7 +617,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 396] = [
+    pub const ALL: [&str; 426] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -894,6 +924,7 @@ pub(crate) mod ids {
         BUILD_GIVING,
         BUILD_GIVE_COUNT,
         BUILD_UPGRADE,
+        BUILD_WEARABLE,
         BUILD_KIND_ALL,
         BUILD_KIND_WEAPONS,
         BUILD_KIND_ARMOUR,
@@ -924,6 +955,35 @@ pub(crate) mod ids {
         BUILD_MOVE,
         BUILD_APPLY,
         BUILD_DELETE,
+        BUILD_ECONOMY,
+        BUILD_TO_BAG,
+        BUILD_TO_GROUND,
+        BUILD_TO_START,
+        BUILD_TO_LIST,
+        BUILD_LIST,
+        BUILD_LIST_TITLE,
+        BUILD_LIST_CLOSE,
+        BUILD_LIST_GRID,
+        BUILD_LIST_PICKED,
+        BUILD_LIST_PREV,
+        BUILD_LIST_PAGE,
+        BUILD_LIST_NEXT,
+        BUILD_LIST_ENTRY,
+        BUILD_LIST_COUNT,
+        BUILD_LIST_VALUE_NAME,
+        BUILD_LIST_VALUE_FIELD,
+        BUILD_LIST_VALUE,
+        BUILD_LIST_LOOT,
+        BUILD_LIST_GOLD_LEAST,
+        BUILD_LIST_GOLD_MOST,
+        BUILD_LIST_GOLD_CHANCE,
+        BUILD_LIST_START,
+        BUILD_LIST_LEVEL,
+        BUILD_LIST_GOLD,
+        BUILD_LIST_STATUS,
+        BUILD_LIST_APPLY,
+        BUILD_LIST_REMOVE,
+        BUILD_LIST_DEFAULT,
         SERVERS,
         SERVERS_CLOSE,
         SERVER_ROWS[0],
@@ -997,7 +1057,7 @@ const MANA: (u8, u8) = (7, 8);
 
 /// A tooltip's first line, and the others.
 pub(crate) const TOOLTIP_TITLE: Colour = [255, 225, 150, 255];
-const TOOLTIP_DETAIL: Colour = [220, 220, 220, 255];
+pub(crate) const TOOLTIP_DETAIL: Colour = [220, 220, 220, 255];
 
 /// The taskbar's animations: the globe's frames (the looks `globe_1` and
 /// on) and the health and mana fills' (`health_flow_1`, `mana_flow_1` and

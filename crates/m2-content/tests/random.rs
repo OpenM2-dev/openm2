@@ -138,6 +138,7 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
         (any::<u8>(), any::<u8>(), metres(0, 100_000), any::<bool>()),
         (metres(0, 100_000), any::<bool>()),
         proptest::option::of(metres(1, 10_000)),
+        (any::<u32>(), any::<u32>(), 0u8..=100),
     )
         .prop_map(
             move |(
@@ -149,6 +150,7 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
                 (attack_speed, move_speed, attack_range, aggressive),
                 (aggressive_sight, moves),
                 run_speed,
+                (race_flags, immune_flags, poison),
             )| Monster {
                 vnum,
                 name,
@@ -173,6 +175,9 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
                 moves,
                 run_speed,
                 calls: Vec::new(),
+                race_flags,
+                immune_flags,
+                poison,
             },
         )
 }

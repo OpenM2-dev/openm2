@@ -823,6 +823,9 @@ pub enum Event {
     CanBuild,
     /// More of what we may place came; [`World::build`] holds it.
     Placeables,
+    /// More of what the items that are worn need of their wearer came
+    /// (Build mode); [`World::build`] holds it.
+    Wearables,
     /// Something placed is new or changed; [`World::build`] holds it.
     Placed {
         /// Its number.
@@ -833,6 +836,9 @@ pub enum Event {
         /// Its number.
         id: u32,
     },
+    /// The server told what a shop sells, a monster leaves or new
+    /// characters start with (Build mode); [`World::build`] holds it.
+    Economy(crate::world::EconomyOf),
     /// Our character's skill group changed (`skills.md`).
     SkillGroupChanged {
         /// 1 or 2; 0 for none.
@@ -1184,6 +1190,41 @@ pub enum Command {
     Unplace {
         /// Its number.
         id: u32,
+    },
+    /// Lay an item on the ground for anyone to take (Build mode).
+    LayItem {
+        /// Item number.
+        vnum: u32,
+        /// How many.
+        count: u8,
+        /// Where.
+        at: Point,
+    },
+    /// Ask what a shop sells, a monster leaves or new characters start
+    /// with (Build mode): [`Event::Economy`] answers.
+    AskEconomy(crate::world::EconomyOf),
+    /// Say what every NPC of a number sells from now on (Build mode).
+    /// [`Event::Economy`] answers with how it is, after a line why when the
+    /// server refused it; so do the next two.
+    SetShop {
+        /// The NPC's number.
+        npc: u32,
+        /// All it sells, in order; `None` for what the server's content
+        /// says.
+        offers: Option<Vec<crate::world::ShopOffer>>,
+    },
+    /// Say what every monster of a number leaves from now on (Build mode).
+    SetLoot {
+        /// The monster's number.
+        monster: u32,
+        /// Its gold and items; `None` for what the server's content says.
+        loot: Option<crate::world::Loot>,
+    },
+    /// Say what new characters start with from now on (Build mode).
+    SetStart {
+        /// Their level, gold and items; `None` for what the server's
+        /// content says.
+        start: Option<crate::world::StartKit>,
     },
     /// Put the item at bag slot `slot` onto the one at `onto` (in game
     /// only): an upgrade scroll gets an offer, in [`World::upgrade`].
@@ -2019,6 +2060,66 @@ impl Session {
                     self.send_in_game("Unplace", message, out);
                 }
             }
+            Command::LayItem { vnum, count, at } => {
+                let (x, y) = (at.x, at.y);
+                let lay = msg::LayItem { vnum, count, x, y };
+                self.send_building("LayItem", ClientMessage::LayItem(lay), out);
+            }
+            Command::AskEconomy(of) => {
+                let (kind, number) = of.wire();
+                let ask = msg::AskEconomy { kind, number };
+                self.send_building("AskEconomy", ClientMessage::AskEconomy(ask), out);
+            }
+            Command::SetShop { npc, offers } => {
+                let offers = offers.map(|offers| {
+                    offers
+                        .iter()
+                        .map(|offer| msg::ShopOffer {
+                            vnum: offer.vnum,
+                            count: offer.count,
+                            price: offer.price,
+                        })
+                        .collect()
+                });
+                let set = msg::SetShop { npc, offers };
+                self.send_building("SetShop", ClientMessage::SetShop(set), out);
+            }
+            Command::SetLoot { monster, loot } => {
+                let loot = loot.map(|loot| msg::Loot {
+                    gold_least: loot.gold[0],
+                    gold_most: loot.gold[1],
+                    gold_chance: loot.gold_chance,
+                    drops: loot
+                        .drops
+                        .iter()
+                        .map(|drop| msg::LootDrop {
+                            vnum: drop.vnum,
+                            count: drop.count,
+                            chance: drop.chance,
+                        })
+                        .collect(),
+                });
+                let set = msg::SetLoot { monster, loot };
+                self.send_building("SetLoot", ClientMessage::SetLoot(set), out);
+            }
+            Command::SetStart { start } => {
+                let start = start.map(|start| msg::Start {
+                    level: start.level,
+                    gold: start.gold,
+                    items: start
+                        .items
+                        .iter()
+                        .map(|item| msg::StartItem {
+                            vnum: item.vnum,
+                            count: item.count,
+                            races: item.races,
+                            worn: item.worn,
+                        })
+                        .collect(),
+                });
+                let set = msg::SetStart { start };
+                self.send_building("SetStart", ClientMessage::SetStart(set), out);
+            }
             Command::UseItemOnItem { slot, onto } => {
                 if slot < BAG_SLOTS && onto < BAG_SLOTS && slot != onto {
                     let message = ClientMessage::UseItemOnItem(msg::UseItemOnItem { slot, onto });
@@ -2687,6 +2788,98 @@ impl Session {
     }
 
     /// Sends a message for a command that needs to be in game.
+    /// Sends one of Build mode's messages, in game while we may build.
+    fn send_building(&mut self, what: &'static str, message: ClientMessage, out: &mut Vec<Effect>) {
+        if self.world.build.is_none() {
+            out.push(ignored(what, "we may not build"));
+        } else {
+            self.send_in_game(what, message, out);
+        }
+    }
+
+    /// ShopStock, MonsterLoot or CharacterStart: how a shop, a loot or the
+    /// start is, while we may build. Of a number nothing has, it is only
+    /// told: no more are kept than there may be placeables.
+    fn on_economy(&mut self, message: ServerMessage, out: &mut Vec<Effect>) {
+        use crate::world::{EconomyOf, Loot, LootDrop, MAX_PLACEABLES, StartItem, StartKit, Told};
+        let Some(build) = self.world.build.as_mut() else {
+            out.push(ignored("the economy", "we may not build"));
+            return;
+        };
+        let of = match message {
+            ServerMessage::ShopStock(stock) => {
+                let goods = stock
+                    .goods
+                    .iter()
+                    .filter(|good| good.vnum != 0)
+                    .map(|good| ShopGood {
+                        vnum: good.vnum,
+                        price: good.price,
+                        count: good.count,
+                    })
+                    .collect();
+                let told = Told {
+                    own: stock.own,
+                    what: goods,
+                };
+                if build.shops.len() < MAX_PLACEABLES || build.shops.contains_key(&stock.npc) {
+                    build.shops.insert(stock.npc, told);
+                }
+                EconomyOf::Shop(stock.npc)
+            }
+            ServerMessage::MonsterLoot(message) => {
+                let monster = message.monster;
+                let loot = Loot {
+                    gold: [message.loot.gold_least, message.loot.gold_most],
+                    gold_chance: message.loot.gold_chance,
+                    drops: message
+                        .loot
+                        .drops
+                        .iter()
+                        .map(|drop| LootDrop {
+                            vnum: drop.vnum,
+                            count: drop.count,
+                            chance: drop.chance,
+                        })
+                        .collect(),
+                };
+                let told = Told {
+                    own: message.own,
+                    what: loot,
+                };
+                if build.loots.len() < MAX_PLACEABLES || build.loots.contains_key(&monster) {
+                    build.loots.insert(monster, told);
+                }
+                EconomyOf::Loot(monster)
+            }
+            ServerMessage::CharacterStart(message) => {
+                let start = StartKit {
+                    level: message.start.level,
+                    gold: message.start.gold,
+                    items: message
+                        .start
+                        .items
+                        .iter()
+                        .map(|item| StartItem {
+                            vnum: item.vnum,
+                            count: item.count,
+                            races: item.races,
+                            worn: item.worn,
+                        })
+                        .collect(),
+                };
+                build.start = Some(Told {
+                    own: message.own,
+                    what: start,
+                });
+                EconomyOf::Start
+            }
+            _ => return,
+        };
+        build.economy_told += 1;
+        out.push(Effect::Event(Event::Economy(of)));
+    }
+
     /// Placeables: more of what we may place, while we may build.
     fn on_placeables(&mut self, placeables: &msg::Placeables, out: &mut Vec<Effect>) {
         let Some(build) = self.world.build.as_mut() else {
@@ -2713,6 +2906,31 @@ impl Session {
                     }),
             );
         out.push(Effect::Event(Event::Placeables));
+    }
+
+    /// Wearables: more of what the items that are worn need of their
+    /// wearer, while we may build. Kept by number, whatever their order.
+    fn on_wearables(&mut self, wearables: &msg::Wearables, out: &mut Vec<Effect>) {
+        let Some(build) = self.world.build.as_mut() else {
+            out.push(ignored("Wearables", "we may not build"));
+            return;
+        };
+        let room = crate::world::MAX_WEARABLES.saturating_sub(build.wearables.len());
+        build
+            .wearables
+            .extend(
+                wearables
+                    .entries
+                    .iter()
+                    .take(room)
+                    .map(|entry| crate::world::Wearable {
+                        vnum: entry.vnum,
+                        races: entry.races,
+                        level: entry.level,
+                    }),
+            );
+        build.wearables.sort_by_key(|wearable| wearable.vnum);
+        out.push(Effect::Event(Event::Wearables));
     }
 
     /// Placed: a placement new or changed, while we may build.
@@ -2995,7 +3213,11 @@ impl Session {
                 out.push(Effect::Event(Event::CanBuild));
             }
             ServerMessage::Placeables(placeables) => self.on_placeables(&placeables, out),
+            ServerMessage::Wearables(wearables) => self.on_wearables(&wearables, out),
             ServerMessage::Placed(placed) => self.on_placed(&placed.placement, out),
+            message @ (ServerMessage::ShopStock(_)
+            | ServerMessage::MonsterLoot(_)
+            | ServerMessage::CharacterStart(_)) => self.on_economy(message, out),
             ServerMessage::Unplaced(unplaced) => {
                 let removed = self
                     .world

@@ -289,6 +289,9 @@ impl PgStore {
             StoreRequest::SavePlacements { .. } => StoreAnswer::PlacementsSaved(Err(StoreError(
                 "a database keeps no placements: Build mode needs a save".to_owned(),
             ))),
+            StoreRequest::SaveEconomy { .. } => StoreAnswer::EconomySaved(Err(StoreError(
+                "a database keeps no economy: Build mode needs a save".to_owned(),
+            ))),
         }
     }
 

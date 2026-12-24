@@ -34,6 +34,7 @@ use m2_core::{
 use m2_ui::{Colour, Cooldown, PointerButton, SlotItem, Ui, UiEvent};
 
 use crate::interface::{ids, text};
+use crate::item_values::value_lines;
 
 /// Cells of one page of the bag (5 × 9); the bag has two.
 pub(crate) const PAGE_CELLS: u16 = 45;
@@ -733,7 +734,7 @@ impl Inventory {
         }
     }
 
-    /// The lines shown over a cell: the item's name and level, or what an
+    /// The lines shown over a cell: the item's name, level and values, or what an
     /// empty worn slot is for.
     fn tooltip(&self, id: &str, cell: usize) -> Option<Vec<(String, Colour)>> {
         let item = match self.place(id, cell)? {
@@ -766,6 +767,7 @@ impl Inventory {
         }) {
             lines.push((format!("From level {}", level.value), DETAIL_COLOUR));
         }
+        lines.extend(value_lines(&self.items, item.vnum));
         // A fishing pole: its points, the bait on it, and when it is full,
         // who betters it.
         if let Some(info) = info.filter(|info| info.record.kind == ROD) {
@@ -839,7 +841,9 @@ mod tests {
             vnum: 10,
             locale_name: RawStr::from_field("Sword+0 é".as_bytes()),
             size: 2,
+            kind: 1,
             limits: [TypeValue { kind: 1, value: 5 }, TypeValue::default()],
+            values: [0, 0, 0, 13, 15, 0],
             ..ItemRecord::default()
         };
         let potion = ItemRecord {
@@ -1320,7 +1324,10 @@ mod tests {
                 .map(|(text, _)| text)
                 .collect()
         };
-        assert_eq!(names(ids::INVENTORY_BAG, 0), ["Sword+0 é", "From level 5"]);
+        assert_eq!(
+            names(ids::INVENTORY_BAG, 0),
+            ["Sword+0 é", "From level 5", "Attack 13\u{2013}15"]
+        );
         assert_eq!(names(ids::INVENTORY_BAG, 7), ["Red Potion (S)", "5 pieces"]);
         assert_eq!(names(ids::WORN_HEAD, 0), ["Helmet"]);
         assert!(names(ids::INVENTORY_BAG, 30).is_empty());

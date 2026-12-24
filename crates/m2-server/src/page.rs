@@ -18,7 +18,7 @@
 //!   owner's, whatever key it names and with no signature: a page has no TLS
 //!   channel to bind one to, and there is no one else to keep out. The owner
 //!   is the world's game master, and builds it (Build mode: its placements
-//!   are kept in the world's file); no provider is offered.
+//!   and economy are kept in the world's file); no provider is offered.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
@@ -109,11 +109,12 @@ impl PageWorld {
             building: true,
             ..Config::default()
         };
-        let placements = data.placements();
+        let (placements, economy) = (data.placements(), data.economy());
         Ok(Self {
             server: Server::with_content(config, content, seed)
                 .started_at(epoch)
-                .with_placements(placements),
+                .with_placements(placements)
+                .with_economy(economy),
             data,
             owner: Identity {
                 issuer: ISSUER.to_owned(),

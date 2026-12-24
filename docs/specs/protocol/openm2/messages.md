@@ -55,6 +55,11 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 44 | KeyLogin | Signs in with this device's own key, on the auth server: the key and its signature over this connection's nonce and channel binding. |
 | 45 | Place | Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn. |
 | 46 | Unplace | Takes something placed out of the world (Build mode). |
+| 47 | LayItem | Lays an item on the ground for anyone to take (Build mode). |
+| 48 | AskEconomy | Asks what a shop sells, what a monster leaves or what new characters start with (Build mode). |
+| 49 | SetShop | Says what the shop of every NPC of a number sells from now on (Build mode). |
+| 50 | SetLoot | Says what every monster of a number leaves on the ground from now on (Build mode). |
+| 51 | SetStart | Says what new characters start with from now on (Build mode). |
 
 ## Server → client
 
@@ -121,6 +126,10 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 60 | Placed | Something placed in the world, new or changed, to the players who may build it. |
 | 61 | Unplaced | Something placed is out of the world, to the players who may build it. |
 | 62 | Placeables | What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number. |
+| 63 | ShopStock | What an NPC's shop sells: the answer to AskEconomy and SetShop, and to every builder when it changes (Build mode). |
+| 64 | MonsterLoot | What a monster leaves on the ground: the answer to AskEconomy and SetLoot, and to every builder when it changes (Build mode). |
+| 65 | CharacterStart | What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode). |
+| 66 | Wearables | What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number. |
 
 ## Message layouts
 
@@ -507,6 +516,52 @@ Takes something placed out of the world (Build mode).
 | Field | Type | Description |
 |---|---|---|
 | `id` | `u32` | The placement. |
+
+### LayItem (id 47, client → server)
+
+Lays an item on the ground for anyone to take (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `vnum` | `u32` | Item number. |
+| `count` | `u8` | How many, from 1 to the item's stack. |
+| `x` | `i32` | Where: centimetres east, as positions are. |
+| `y` | `i32` | Centimetres south. |
+
+### AskEconomy (id 48, client → server)
+
+Asks what a shop sells, what a monster leaves or what new characters start with (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `kind` | `u8` | 0 a shop (answered with ShopStock), 1 a monster (MonsterLoot), 2 new characters (CharacterStart). |
+| `number` | `u32` | The NPC's or monster's number; 0 for new characters. |
+
+### SetShop (id 49, client → server)
+
+Says what the shop of every NPC of a number sells from now on (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `npc` | `u32` | The NPC's number. |
+| `offers` | `opt<list<ShopOffer; 40>>` | Everything it sells, in order, laid out from the top left; empty: it has no shop. None: what the server's content says again. |
+
+### SetLoot (id 50, client → server)
+
+Says what every monster of a number leaves on the ground from now on (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `monster` | `u32` | The monster's or stone's number. |
+| `loot` | `opt<Loot>` | Its gold and items. None: what the server's content says again. |
+
+### SetStart (id 51, client → server)
+
+Says what new characters start with from now on (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `start` | `opt<Start>` | Their level, gold and items. None: what the server's content says again. |
 
 ### Welcome (id 1, server → client)
 
@@ -1097,6 +1152,43 @@ What a builder may place, of one kind, after CanBuild: as many of these as the c
 | `kind` | `u8` | 0 monsters, 1 packs, 2 NPCs, 3 stones (placed as Placement's kind 0). |
 | `entries` | `list<Placeable; 400>` | Up to 400 of them; more come in the next. |
 
+### ShopStock (id 63, server → client)
+
+What an NPC's shop sells: the answer to AskEconomy and SetShop, and to every builder when it changes (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `npc` | `u32` | The NPC's number. |
+| `own` | `bool` | True when a builder said so, false when the server's content does. |
+| `goods` | `list<ShopGood; 40>` | What it sells, in the order it was said. |
+
+### MonsterLoot (id 64, server → client)
+
+What a monster leaves on the ground: the answer to AskEconomy and SetLoot, and to every builder when it changes (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `monster` | `u32` | The monster's number. |
+| `own` | `bool` | True when a builder said so, false when the server's content does. |
+| `loot` | `Loot` | Its gold and items; the content's first 100. |
+
+### CharacterStart (id 65, server → client)
+
+What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `own` | `bool` | True when a builder said so, false when the server's content does. |
+| `start` | `Start` | Their level, gold and items. |
+
+### Wearables (id 66, server → client)
+
+What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number.
+
+| Field | Type | Description |
+|---|---|---|
+| `entries` | `list<Wearable; 400>` | Up to 400 of them; more come in the next. |
+
 ## Structs
 
 ### Character
@@ -1166,7 +1258,7 @@ A point a skill raises on our character for now.
 | Field | Type | Description |
 |---|---|---|
 | `skill` | `u8` | The skill that raised it. |
-| `point` | `u8` | What it raises: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden, 13 strength, 14 dexterity, 15 vitality, 16 intelligence. |
+| `point` | `u8` | What it raises: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden, 13 strength, 14 dexterity, 15 vitality, 16 intelligence, 17 resistance to magic. |
 | `amount` | `i32` | By how much: percent for speeds and chances, points for grades and the rest. |
 | `seconds` | `u32` | Seconds left, rounded up; 0 while a skill that stays on is on. |
 
@@ -1245,6 +1337,16 @@ Something a builder may place (Build mode), as the server's content has it.
 | `look` | `u32` | The monster the client shows for it: its own number, a pack's leader. |
 | `count` | `u8` | How many monsters it puts in the world: 1, or a pack's (at most 255). |
 
+### Wearable
+
+What an item that is worn needs of its wearer (Build mode), as the server's content has it.
+
+| Field | Type | Description |
+|---|---|---|
+| `vnum` | `u32` | Item number. |
+| `races` | `u8` | Who may wear it: bit `n` for class and gender `n`. |
+| `level` | `u8` | The lowest level that may wear it; 0 for any. |
+
 ### Placement
 
 Something a builder placed in the world (Build mode): a group of one monster, a group of packs, or an NPC.
@@ -1260,3 +1362,55 @@ Something a builder placed in the world (Build mode): a group of one monster, a 
 | `count` | `u8` | How many monsters or packs; 1 for an NPC. |
 | `radius` | `u16` | The area they stand and stroll in: its radius in centimetres; 0 for an NPC. |
 | `respawn` | `u32` | Seconds from the removal of a group's last monster to its return; 0 for an NPC. |
+
+### ShopOffer
+
+Something a builder has an NPC's shop sell (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `vnum` | `u32` | Item number. |
+| `count` | `u8` | How many one purchase gives. |
+| `price` | `opt<u32>` | Gold for the whole stack; none: the item's buy price, else what it sells back for, times the count. |
+
+### LootDrop
+
+An item a monster may leave on the ground when it dies (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `vnum` | `u32` | Item number. |
+| `count` | `u8` | How many. |
+| `chance` | `u32` | Its chance in parts per million: 1 to 1,000,000. |
+
+### Loot
+
+What a monster leaves on the ground when it dies (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `gold_least` | `u32` | The least gold. |
+| `gold_most` | `u32` | The most gold; 0 for none. |
+| `gold_chance` | `u32` | The gold's chance in parts per million: 1 to 1,000,000, any without gold. |
+| `drops` | `list<LootDrop; 100>` | The items, each by its own chance. |
+
+### StartItem
+
+An item new characters start with (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `vnum` | `u32` | Item number. |
+| `count` | `u8` | How many. |
+| `races` | `u8` | Who gets it: bit n for class and gender n (0 to 7). 0 in SetStart: those that may use it, worn if it is worn somewhere. |
+| `worn` | `bool` | They start wearing it, when their level lets them. |
+
+### Start
+
+What new characters start with (Build mode).
+
+| Field | Type | Description |
+|---|---|---|
+| `level` | `u8` | Their level, from 1. |
+| `gold` | `u32` | Their gold. |
+| `items` | `list<StartItem; 90>` | Their items, in the order they go into the bag. |

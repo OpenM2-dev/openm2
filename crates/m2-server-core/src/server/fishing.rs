@@ -72,6 +72,9 @@ fn boost_of(apply: u8) -> Option<Boost> {
         6 => Some(Boost::Dexterity),
         7 => Some(Boost::AttackSpeed),
         8 => Some(Boost::MoveSpeed),
+        37 => Some(Boost::MagicResistance),
+        53 => Some(Boost::AttackGrade),
+        54 => Some(Boost::Defence),
         _ => None,
     }
 }

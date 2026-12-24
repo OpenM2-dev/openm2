@@ -249,6 +249,9 @@ pub struct Config {
     pub max_place_radius: u16,
     /// The longest a placed group takes to come back, in seconds.
     pub max_place_respawn: u32,
+    /// The most NPCs whose shop, and the most monsters whose loot, a
+    /// builder changes in a world.
+    pub max_economy: u16,
 }
 
 impl Config {
@@ -417,6 +420,7 @@ impl Default for Config {
             max_place_count: 50,
             max_place_radius: 10_000,
             max_place_respawn: 86_400,
+            max_economy: 1_000,
         }
     }
 }

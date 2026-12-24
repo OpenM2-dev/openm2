@@ -46,7 +46,10 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 1;
+pub const IMPORT: u32 = 2;
+
+/// Which of a monster's enchantments is its chance to poison.
+const POISON_ENCHANTMENT: usize = 2;
 
 /// How far from a warp or a goto of the spawn lists the import looks for
 /// the portal its map draws for it, in metres. The client's maps draw theirs
@@ -1061,6 +1064,12 @@ fn monster(
         moves: record.ai_flags & 2 == 0,
         run_speed: speeds.of_monster(record.vnum),
         calls,
+        race_flags: record.race_flags,
+        immune_flags: record.immune_flags,
+        poison: record
+            .enchantments
+            .get(POISON_ENCHANTMENT)
+            .map_or(0, |chance| (*chance).min(100)),
     })
 }
 

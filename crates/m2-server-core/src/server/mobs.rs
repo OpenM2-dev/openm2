@@ -284,10 +284,15 @@ fn short_of(from: (i32, i32), to: (i32, i32), keep: i32) -> (i32, i32) {
     )
 }
 
-/// Whether a monster shoots (QCX's battle types: 1 range; and 2 magic,
-/// openm2's choice): its bites are shots.
+/// The battle types of the monsters that shoot (QCX's: 1 range; and 2
+/// magic, openm2's choice).
+pub(super) const ARROW_SHOTS: u8 = 1;
+/// See [`ARROW_SHOTS`].
+pub(super) const MAGIC_SHOTS: u8 = 2;
+
+/// Whether a monster shoots: its bites are shots.
 pub(super) fn shoots(monster: &Monster) -> bool {
-    matches!(monster.battle, 1 | 2)
+    matches!(monster.battle, ARROW_SHOTS | MAGIC_SHOTS)
 }
 
 /// How far `monster` reaches, in world units.
@@ -1469,8 +1474,8 @@ impl Server {
             .map_or(self.mobs.get(&vid).map_or((0, 0), |m| m.at), |p| {
                 p.position(now)
             });
-        let armour = self.gear(target).defence;
-        let damage = self.monster_damage(monster, &character, armour);
+        let gear = self.gear(target);
+        let damage = self.monster_damage(monster, &character, &gear);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
         };
@@ -1480,7 +1485,7 @@ impl Server {
         mob.next_bite = now.plus(every * 100 / u64::from(mob.attack_speed.max(1)));
         let watchers = mob.watchers.clone();
         let target_vid = self.player(target).map(|p| p.vid);
-        let (died, reflected) = self.bitten(target, monster, damage);
+        let (died, reflected) = self.bitten(now, target, monster, damage);
         if died {
             self.fall(target, now);
         }
@@ -1640,6 +1645,7 @@ impl Server {
         let level = self.player(killer).map_or(1, |p| p.character.level);
         if let Some(monster) = content.monster(vnum) {
             let gained = kill_experience(monster.experience, monster.level, level);
+            let gained = self.kill_rewards(killer, gained);
             self.gain_experience(killer, gained);
             self.experience_flies(vid, killer);
         }

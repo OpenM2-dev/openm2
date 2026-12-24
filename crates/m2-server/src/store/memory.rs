@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, Placement, StoreAnswer, StoreError, StoreRequest,
-    StoredFriend,
+    Account, AccountId, Character, CreateRefusal, Economy, Placement, StoreAnswer, StoreError,
+    StoreRequest, StoredFriend,
 };
 
 use super::identity_account_name;
@@ -29,6 +29,8 @@ pub(crate) struct MemoryData {
     pub(super) next_character: u32,
     /// What builders placed (Build mode), by number.
     pub(super) placements: Vec<Placement>,
+    /// What builders changed of the shops, the loot and the start.
+    pub(super) economy: Economy,
 }
 
 impl MemoryData {
@@ -102,12 +104,21 @@ impl MemoryData {
                 self.placements = placements;
                 StoreAnswer::PlacementsSaved(Ok(()))
             }
+            StoreRequest::SaveEconomy { economy } => {
+                self.economy = economy;
+                StoreAnswer::EconomySaved(Ok(()))
+            }
         }
     }
 
     /// The world's placements (Build mode), by number.
     pub(crate) fn placements(&self) -> Vec<Placement> {
         self.placements.clone()
+    }
+
+    /// The world's own economy (Build mode).
+    pub(crate) fn economy(&self) -> Economy {
+        self.economy.clone()
     }
 
     /// Two characters that exist, the lower number first, as a friendship
@@ -232,6 +243,11 @@ impl MemoryStore {
     /// The world's placements (Build mode), by number.
     pub fn placements(&self) -> Vec<Placement> {
         self.data().placements()
+    }
+
+    /// The world's own economy (Build mode).
+    pub fn economy(&self) -> Economy {
+        self.data().economy()
     }
 
     /// The characters stored, with their accounts' numbers (for tests).

@@ -248,13 +248,24 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
     if !placements.is_empty() {
         tracing::info!(target: "m2_server", "placements: {}", placements.len());
     }
+    let economy = store.economy().await;
+    if !economy.is_empty() {
+        tracing::info!(
+            target: "m2_server",
+            "of its own: {} shops, {} monsters' loot, {}",
+            economy.shops.len(),
+            economy.loots.len(),
+            if economy.start.is_some() { "the start" } else { "no start" },
+        );
+    }
     let (stop, stop_rx) = oneshot::channel();
     let (done_tx, done) = oneshot::channel();
     tokio::spawn(async move {
         serve(
             Server::with_content(core, content, seed)
                 .started_at(epoch)
-                .with_placements(placements),
+                .with_placements(placements)
+                .with_economy(economy),
             store,
             config.providers,
             doors,
@@ -752,6 +763,7 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::AddFriendship { .. } => "add_friendship",
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
         StoreRequest::SavePlacements { .. } => "save_placements",
+        StoreRequest::SaveEconomy { .. } => "save_economy",
     }
 }
 

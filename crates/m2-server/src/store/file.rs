@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use m2_server_core::{
-    AccountId, Character, CreateRefusal, Placement, StoreAnswer, StoreError, StoreRequest,
+    AccountId, Character, CreateRefusal, Economy, Placement, StoreAnswer, StoreError, StoreRequest,
 };
 use thiserror::Error;
 
@@ -149,6 +149,11 @@ impl FileStore {
         self.inner.data.lock().await.placements()
     }
 
+    /// The world's own economy (Build mode), as the save keeps it.
+    pub async fn economy(&self) -> Economy {
+        self.inner.data.lock().await.economy()
+    }
+
     /// Carries out one request, in turn with the others: a change is
     /// written to disk before it is answered, and kept only when the write
     /// worked.
@@ -189,6 +194,7 @@ enum Kind {
     Save,
     Friendship,
     Placements,
+    Economy,
 }
 
 impl Kind {
@@ -202,6 +208,7 @@ impl Kind {
                 Kind::Friendship
             }
             StoreRequest::SavePlacements { .. } => Kind::Placements,
+            StoreRequest::SaveEconomy { .. } => Kind::Economy,
         }
     }
 
@@ -214,6 +221,7 @@ impl Kind {
             Kind::Save => StoreAnswer::Saved(Err(StoreError(why))),
             Kind::Friendship => StoreAnswer::FriendshipWritten(Err(StoreError(why))),
             Kind::Placements => StoreAnswer::PlacementsSaved(Err(StoreError(why))),
+            Kind::Economy => StoreAnswer::EconomySaved(Err(StoreError(why))),
         }
     }
 }

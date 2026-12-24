@@ -77,6 +77,8 @@ pub struct Store {
     pub friendships: BTreeSet<(u32, u32)>,
     /// The world's placements (Build mode), as last kept.
     pub placements: Vec<Placement>,
+    /// The world's own economy (Build mode), as last kept.
+    pub economy: m2_server_core::Economy,
     next_character: u32,
 }
 
@@ -176,6 +178,10 @@ impl Store {
             StoreRequest::SavePlacements { placements } => {
                 self.placements = placements;
                 StoreAnswer::PlacementsSaved(Ok(()))
+            }
+            StoreRequest::SaveEconomy { economy } => {
+                self.economy = economy;
+                StoreAnswer::EconomySaved(Ok(()))
             }
         }
     }
@@ -392,7 +398,8 @@ impl Harness {
                     StoreRequest::LoadCharacters { .. } => self.hold_loads,
                     StoreRequest::IdentityLogin { .. }
                     | StoreRequest::CreateCharacter { .. }
-                    | StoreRequest::SavePlacements { .. } => false,
+                    | StoreRequest::SavePlacements { .. }
+                    | StoreRequest::SaveEconomy { .. } => false,
                 };
                 if held {
                     self.held.push((*request, what));
@@ -716,13 +723,14 @@ impl Harness {
     }
 
     /// A new server on the same store, as after a restart, with its time 0
-    /// at Unix time `epoch` and the placements the store kept; the
+    /// at Unix time `epoch` and what the store kept of Build mode; the
     /// connections are gone.
     pub fn restart_server(&mut self, content: Content, epoch: u64) {
         let config = self.server.config().clone();
         self.server = Server::with_content(config, Arc::new(content), SEED)
             .started_at(epoch)
-            .with_placements(self.store.placements.clone());
+            .with_placements(self.store.placements.clone())
+            .with_economy(self.store.economy.clone());
         self.clients.clear();
         self.note(&format!(
             "restarted, time 0 at the epoch +{}s",
@@ -1002,6 +1010,7 @@ fn show_answer(answer: &StoreAnswer) -> String {
         StoreAnswer::Saved(r) => format!("saved: {r:?}"),
         StoreAnswer::FriendshipWritten(r) => format!("friendship written: {r:?}"),
         StoreAnswer::PlacementsSaved(r) => format!("placements kept: {r:?}"),
+        StoreAnswer::EconomySaved(r) => format!("economy kept: {r:?}"),
     }
 }
 
@@ -1071,6 +1080,12 @@ fn show_request(what: &StoreRequest) -> String {
                 .map(|p| p.id.to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
+        ),
+        StoreRequest::SaveEconomy { economy } => format!(
+            "keep the economy: {} shops, {} loots, start {}",
+            economy.shops.len(),
+            economy.loots.len(),
+            economy.start.is_some()
         ),
     }
 }
@@ -1468,6 +1483,14 @@ pub fn show_server_as(message: &ServerMessage, detailed: bool) -> String {
             p.entries
                 .iter()
                 .map(|e| format!("{}:{}x{}", e.number, e.look, e.count))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        ServerMessage::Wearables(w) => format!(
+            "Wearables [{}]",
+            w.entries
+                .iter()
+                .map(|e| format!("{}:{:08b} level {}", e.vnum, e.races, e.level))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

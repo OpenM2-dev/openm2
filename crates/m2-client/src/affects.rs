@@ -37,6 +37,7 @@ pub(crate) fn affect_line(affect: &Affect) -> Option<String> {
         12 => "Hidden from monsters".to_owned(),
         13 => format!("Strength {n:+}"),
         14 => format!("Dexterity {n:+}"),
+        17 => format!("Magic resistance {n}%"),
         _ => return None,
     })
 }

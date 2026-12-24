@@ -1038,8 +1038,121 @@ pub struct Placeable {
     pub count: u8,
 }
 
+/// What a builder may ask about and change (Build mode): a shop, a
+/// monster's loot, or what new characters start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EconomyOf {
+    /// The shop of every NPC of this number.
+    Shop(u32),
+    /// What every monster of this number leaves.
+    Loot(u32),
+    /// What new characters start with.
+    Start,
+}
+
+impl EconomyOf {
+    /// AskEconomy's kind and number.
+    pub fn wire(self) -> (u8, u32) {
+        match self {
+            EconomyOf::Shop(npc) => (0, npc),
+            EconomyOf::Loot(monster) => (1, monster),
+            EconomyOf::Start => (2, 0),
+        }
+    }
+}
+
+/// Something a shop sells, as a builder asks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShopOffer {
+    /// Item number.
+    pub vnum: u32,
+    /// How many one purchase gives.
+    pub count: u8,
+    /// Gold for the whole stack; without it, the item's own price, or what
+    /// it sells back for when it has none.
+    pub price: Option<u32>,
+}
+
+/// An item a monster may leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LootDrop {
+    /// Item number.
+    pub vnum: u32,
+    /// How many.
+    pub count: u8,
+    /// Its chance, in parts per million.
+    pub chance: u32,
+}
+
+/// What a monster leaves on the ground.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Loot {
+    /// The least and the most gold; none when the most is 0.
+    pub gold: [u32; 2],
+    /// The gold's chance, in parts per million.
+    pub gold_chance: u32,
+    /// The items, each by its own chance.
+    pub drops: Vec<LootDrop>,
+}
+
+/// An item new characters start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartItem {
+    /// Item number.
+    pub vnum: u32,
+    /// How many.
+    pub count: u8,
+    /// Who gets it: bit `n` for class and gender `n`. 0 asks for those that
+    /// may use it, worn if it is worn somewhere.
+    pub races: u8,
+    /// Whether they start wearing it.
+    pub worn: bool,
+}
+
+/// What new characters start with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartKit {
+    /// Their level.
+    pub level: u8,
+    /// Their gold.
+    pub gold: u32,
+    /// Their items, in the order they go into the bag.
+    pub items: Vec<StartItem>,
+}
+
+/// A shop, a loot or a start, as the server told a builder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told<T> {
+    /// True when a builder said so, false when the server's content does.
+    pub own: bool,
+    /// What it is.
+    pub what: T,
+}
+
 /// The most placeables a client keeps: no content holds more.
 pub const MAX_PLACEABLES: usize = 20_000;
+
+/// What an item that is worn needs of its wearer, as the server told a
+/// builder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wearable {
+    /// Item number.
+    pub vnum: u32,
+    /// Who may wear it: bit `n` for class and gender `n`.
+    pub races: u8,
+    /// The lowest level that may wear it; 0 for any.
+    pub level: u8,
+}
+
+impl Wearable {
+    /// Whether class and gender `class` ([`Me::class`]) may wear it.
+    pub fn suits(&self, class: u16) -> bool {
+        class < 8 && self.races & (1 << class) != 0
+    }
+}
+
+/// The most wearables a client keeps: no content holds more items.
+pub const MAX_WEARABLES: usize = 131_072;
 
 /// Build mode, while the server lets our character build its world.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1048,8 +1161,28 @@ pub struct Build {
     pub most: u16,
     /// What we may place, in the server's order: by list, then number.
     pub placeables: Vec<Placeable>,
+    /// What the items that are worn need of their wearer, by number; an
+    /// item that is not here is not worn ([`Self::wearable`]).
+    pub wearables: Vec<Wearable>,
     /// What is placed, by number.
     pub placements: BTreeMap<u32, Placement>,
+    /// What the shops we asked about sell, in order, by NPC.
+    pub shops: BTreeMap<u32, Told<Vec<ShopGood>>>,
+    /// What the monsters we asked about leave, by monster.
+    pub loots: BTreeMap<u32, Told<Loot>>,
+    /// What new characters start with, once we asked.
+    pub start: Option<Told<StartKit>>,
+    /// How many times the server told of a shop, a loot or a start: each
+    /// thing we ask or change is told once.
+    pub economy_told: u64,
+}
+
+impl Build {
+    /// What item `vnum` needs of its wearer; `None` if it is not worn.
+    pub fn wearable(&self, vnum: u32) -> Option<&Wearable> {
+        let at = self.wearables.binary_search_by_key(&vnum, |w| w.vnum);
+        self.wearables.get(at.ok()?)
+    }
 }
 
 /// What upgrading an item of our bag takes, as the server offered it

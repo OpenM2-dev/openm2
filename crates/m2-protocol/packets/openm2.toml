@@ -90,7 +90,7 @@ name = "Affect"
 doc = "A point a skill raises on our character for now."
 fields = [
   { name = "skill", type = "u8", doc = "The skill that raised it." },
-  { name = "point", type = "u8", doc = "What it raises: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden, 13 strength, 14 dexterity, 15 vitality, 16 intelligence." },
+  { name = "point", type = "u8", doc = "What it raises: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden, 13 strength, 14 dexterity, 15 vitality, 16 intelligence, 17 resistance to magic." },
   { name = "amount", type = "i32", doc = "By how much: percent for speeds and chances, points for grades and the rest." },
   { name = "seconds", type = "u32", doc = "Seconds left, rounded up; 0 while a skill that stays on is on." },
 ]
@@ -164,6 +164,15 @@ fields = [
 ]
 
 [[struct]]
+name = "Wearable"
+doc = "What an item that is worn needs of its wearer (Build mode), as the server's content has it."
+fields = [
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "races", type = "u8", doc = "Who may wear it: bit `n` for class and gender `n`." },
+  { name = "level", type = "u8", doc = "The lowest level that may wear it; 0 for any." },
+]
+
+[[struct]]
 name = "Placement"
 doc = "Something a builder placed in the world (Build mode): a group of one monster, a group of packs, or an NPC."
 fields = [
@@ -176,6 +185,53 @@ fields = [
   { name = "count", type = "u8", doc = "How many monsters or packs; 1 for an NPC." },
   { name = "radius", type = "u16", doc = "The area they stand and stroll in: its radius in centimetres; 0 for an NPC." },
   { name = "respawn", type = "u32", doc = "Seconds from the removal of a group's last monster to its return; 0 for an NPC." },
+]
+
+[[struct]]
+name = "ShopOffer"
+doc = "Something a builder has an NPC's shop sell (Build mode)."
+fields = [
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "count", type = "u8", doc = "How many one purchase gives." },
+  { name = "price", type = "opt<u32>", doc = "Gold for the whole stack; none: the item's buy price, else what it sells back for, times the count." },
+]
+
+[[struct]]
+name = "LootDrop"
+doc = "An item a monster may leave on the ground when it dies (Build mode)."
+fields = [
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "count", type = "u8", doc = "How many." },
+  { name = "chance", type = "u32", doc = "Its chance in parts per million: 1 to 1,000,000." },
+]
+
+[[struct]]
+name = "Loot"
+doc = "What a monster leaves on the ground when it dies (Build mode)."
+fields = [
+  { name = "gold_least", type = "u32", doc = "The least gold." },
+  { name = "gold_most", type = "u32", doc = "The most gold; 0 for none." },
+  { name = "gold_chance", type = "u32", doc = "The gold's chance in parts per million: 1 to 1,000,000, any without gold." },
+  { name = "drops", type = "list<LootDrop; 100>", doc = "The items, each by its own chance." },
+]
+
+[[struct]]
+name = "StartItem"
+doc = "An item new characters start with (Build mode)."
+fields = [
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "count", type = "u8", doc = "How many." },
+  { name = "races", type = "u8", doc = "Who gets it: bit n for class and gender n (0 to 7). 0 in SetStart: those that may use it, worn if it is worn somewhere." },
+  { name = "worn", type = "bool", doc = "They start wearing it, when their level lets them." },
+]
+
+[[struct]]
+name = "Start"
+doc = "What new characters start with (Build mode)."
+fields = [
+  { name = "level", type = "u8", doc = "Their level, from 1." },
+  { name = "gold", type = "u32", doc = "Their gold." },
+  { name = "items", type = "list<StartItem; 90>", doc = "Their items, in the order they go into the bag." },
 ]
 
 # ---------------------------------------------------------------------------
@@ -602,6 +658,57 @@ id = 46
 doc = "Takes something placed out of the world (Build mode)."
 fields = [
   { name = "id", type = "u32", doc = "The placement." },
+]
+
+[[message]]
+name = "LayItem"
+dir = "c2s"
+id = 47
+doc = "Lays an item on the ground for anyone to take (Build mode)."
+fields = [
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "count", type = "u8", doc = "How many, from 1 to the item's stack." },
+  { name = "x", type = "i32", doc = "Where: centimetres east, as positions are." },
+  { name = "y", type = "i32", doc = "Centimetres south." },
+]
+
+[[message]]
+name = "AskEconomy"
+dir = "c2s"
+id = 48
+doc = "Asks what a shop sells, what a monster leaves or what new characters start with (Build mode)."
+fields = [
+  { name = "kind", type = "u8", doc = "0 a shop (answered with ShopStock), 1 a monster (MonsterLoot), 2 new characters (CharacterStart)." },
+  { name = "number", type = "u32", doc = "The NPC's or monster's number; 0 for new characters." },
+]
+
+[[message]]
+name = "SetShop"
+dir = "c2s"
+id = 49
+doc = "Says what the shop of every NPC of a number sells from now on (Build mode)."
+fields = [
+  { name = "npc", type = "u32", doc = "The NPC's number." },
+  { name = "offers", type = "opt<list<ShopOffer; 40>>", doc = "Everything it sells, in order, laid out from the top left; empty: it has no shop. None: what the server's content says again." },
+]
+
+[[message]]
+name = "SetLoot"
+dir = "c2s"
+id = 50
+doc = "Says what every monster of a number leaves on the ground from now on (Build mode)."
+fields = [
+  { name = "monster", type = "u32", doc = "The monster's or stone's number." },
+  { name = "loot", type = "opt<Loot>", doc = "Its gold and items. None: what the server's content says again." },
+]
+
+[[message]]
+name = "SetStart"
+dir = "c2s"
+id = 51
+doc = "Says what new characters start with from now on (Build mode)."
+fields = [
+  { name = "start", type = "opt<Start>", doc = "Their level, gold and items. None: what the server's content says again." },
 ]
 
 # ---------------------------------------------------------------------------
@@ -1254,4 +1361,45 @@ doc = "What a builder may place, of one kind, after CanBuild: as many of these a
 fields = [
   { name = "kind", type = "u8", doc = "0 monsters, 1 packs, 2 NPCs, 3 stones (placed as Placement's kind 0)." },
   { name = "entries", type = "list<Placeable; 400>", doc = "Up to 400 of them; more come in the next." },
+]
+
+[[message]]
+name = "ShopStock"
+dir = "s2c"
+id = 63
+doc = "What an NPC's shop sells: the answer to AskEconomy and SetShop, and to every builder when it changes (Build mode)."
+fields = [
+  { name = "npc", type = "u32", doc = "The NPC's number." },
+  { name = "own", type = "bool", doc = "True when a builder said so, false when the server's content does." },
+  { name = "goods", type = "list<ShopGood; 40>", doc = "What it sells, in the order it was said." },
+]
+
+[[message]]
+name = "MonsterLoot"
+dir = "s2c"
+id = 64
+doc = "What a monster leaves on the ground: the answer to AskEconomy and SetLoot, and to every builder when it changes (Build mode)."
+fields = [
+  { name = "monster", type = "u32", doc = "The monster's number." },
+  { name = "own", type = "bool", doc = "True when a builder said so, false when the server's content does." },
+  { name = "loot", type = "Loot", doc = "Its gold and items; the content's first 100." },
+]
+
+[[message]]
+name = "CharacterStart"
+dir = "s2c"
+id = 65
+doc = "What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode)."
+fields = [
+  { name = "own", type = "bool", doc = "True when a builder said so, false when the server's content does." },
+  { name = "start", type = "Start", doc = "Their level, gold and items." },
+]
+
+[[message]]
+name = "Wearables"
+dir = "s2c"
+id = 66
+doc = "What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number."
+fields = [
+  { name = "entries", type = "list<Wearable; 400>", doc = "Up to 400 of them; more come in the next." },
 ]

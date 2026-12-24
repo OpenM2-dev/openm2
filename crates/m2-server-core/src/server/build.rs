@@ -12,7 +12,7 @@ use std::sync::Arc;
 use m2_content::{Area, GroupSpawn, MonsterKind, Spawned};
 use m2_protocol::profile::openm2::{
     CanBuild, Place, Placeable, Placeables, Placed, Placement as WirePlacement, ServerMessage,
-    Unplace, Unplaced,
+    Unplace, Unplaced, Wearable, Wearables,
 };
 
 use super::grid::{GroupId, within};
@@ -28,6 +28,8 @@ const STONES: u8 = 3;
 
 /// The most entries one Placeables carries.
 const PLACEABLES_AT_ONCE: usize = 400;
+/// The most entries one Wearables carries.
+const WEARABLES_AT_ONCE: usize = 400;
 
 /// What a placement put in the world.
 #[derive(Debug, Clone)]
@@ -109,7 +111,8 @@ impl Server {
     }
 
     /// A builder entered the game: CanBuild, what it may place (Placeables,
-    /// by kind, by number), then each placement.
+    /// by kind, by number), what the items that are worn need (Wearables,
+    /// by number), then each placement.
     pub(super) fn build_entered(&mut self, conn: ConnId) {
         if !self.may_build(conn) {
             return;
@@ -130,6 +133,10 @@ impl Server {
                     }),
                 );
             }
+        }
+        for chunk in self.wearables().chunks(WEARABLES_AT_ONCE) {
+            let entries = chunk.to_vec();
+            self.send(conn, ServerMessage::Wearables(Wearables { entries }));
         }
         let placed: Vec<WirePlacement> = self
             .placements
@@ -174,6 +181,20 @@ impl Server {
         .into_iter()
         .filter(|(_, entries)| !entries.is_empty())
         .collect()
+    }
+
+    /// What each of the content's items that are worn needs of its wearer,
+    /// by number: what `why_not` (`items.rs`) refuses by.
+    fn wearables(&self) -> Vec<Wearable> {
+        self.content
+            .items()
+            .filter(|item| item.wear_position().is_some())
+            .map(|item| Wearable {
+                vnum: item.vnum,
+                races: item.races(),
+                level: u8::try_from(item.level_limit().max(0)).unwrap_or(u8::MAX),
+            })
+            .collect()
     }
 
     /// Place: something new in the world, or a change to something placed.
@@ -301,18 +322,7 @@ impl Server {
             }
         }
         let at = (asked.x, asked.y);
-        if content.map_at(at).is_none() {
-            return Err("That point is on no map.".to_owned());
-        }
-        let Some(player) = self.player(conn) else {
-            return Err("You are not in the world.".to_owned());
-        };
-        if !within(player.position(now), at, self.config.view_radius) {
-            return Err("That point is too far away.".to_owned());
-        }
-        if !self.open_at(at) {
-            return Err("That point is blocked.".to_owned());
-        }
+        self.reaches(now, conn, at)?;
         let rotation = asked.rotation.map(|degrees| degrees % 360);
         if let PlaceKind::Npc(_) = kind {
             return Ok(Placement {
@@ -351,6 +361,24 @@ impl Server {
             radius: asked.radius,
             respawn: asked.respawn,
         })
+    }
+
+    /// Whether the player on `conn` may put something at `at`: on a map,
+    /// in its view, on open ground. The error is the line it is told.
+    pub(super) fn reaches(&self, now: Millis, conn: ConnId, at: (i32, i32)) -> Result<(), String> {
+        if self.content.map_at(at).is_none() {
+            return Err("That point is on no map.".to_owned());
+        }
+        let Some(player) = self.player(conn) else {
+            return Err("You are not in the world.".to_owned());
+        };
+        if !within(player.position(now), at, self.config.view_radius) {
+            return Err("That point is too far away.".to_owned());
+        }
+        if !self.open_at(at) {
+            return Err("That point is blocked.".to_owned());
+        }
+        Ok(())
     }
 
     /// Puts what `placement` places in the world, shown to the players
@@ -428,7 +456,7 @@ impl Server {
     }
 
     /// `message` to every player in the game who may build.
-    fn tell_builders(&mut self, message: &ServerMessage) {
+    pub(super) fn tell_builders(&mut self, message: &ServerMessage) {
         let builders: Vec<ConnId> = self
             .conns
             .iter()
@@ -442,7 +470,7 @@ impl Server {
     }
 
     /// The event of a builder's change.
-    fn built(&mut self, conn: ConnId, change: String) {
+    pub(super) fn built(&mut self, conn: ConnId, change: String) {
         let Some(account) = self
             .conns
             .get(&conn)

@@ -42,7 +42,7 @@ All integers are little-endian.
 | 78 | 4 | buy price | |
 | 82 | 4 | sell price | |
 | 86 | 10 | limits | 2 × (type u8, value i32) |
-| 96 | 15 | applies (bonuses) | 3 × (type u8, value i32) |
+| 96 | 15 | applies (bonuses) | 3 × (type u8, value i32); the types in [`server/content.md`](../server/content.md), "Bonuses" |
 | 111 | 24 | values | 6 × i32 |
 | 135 | 12 | sockets | 3 × i32 |
 | 147 | 4 | upgrade vnum | Item it upgrades to |
@@ -83,8 +83,8 @@ Limit and apply values are read as signed. QCX reads them unsigned; the bytes ar
 | 76 | 1 | regen percent | |
 | 77 | 2 | defence | |
 | 79 | 4 | AI flags | |
-| 83 | 4 | race flags | |
-| 87 | 4 | immune flags | |
+| 83 | 4 | race flags | bits 0 to 5 animal, undead, devil, half-human, orc, mystic; bits 11 to 16 the element it attacks with: lightning, fire, ice, wind, earth, darkness (the original server's source) |
+| 87 | 4 | immune flags | bit 0 stun, 1 slowness, 4 poison (the original server's source) |
 | 91 | 4 | st, dx, ht, iq | 1 byte each |
 | 95 | 8 | damage range | min u32, max u32 |
 | 103 | 2 | attack speed | i16 |
@@ -92,7 +92,7 @@ Limit and apply values are read as signed. QCX reads them unsigned; the bytes ar
 | 107 | 1 | aggressive percent | |
 | 108 | 2 | aggressive sight | |
 | 110 | 2 | attack range | |
-| 112 | 6 | enchantments | 6 × u8 |
+| 112 | 6 | enchantments | 6 × u8, percent chances of its hits; the third is poison (the original server's source) |
 | 118 | 11 | resists | 11 × u8 |
 | 129 | 4 | resurrection vnum | |
 | 133 | 4 | drop item vnum | |

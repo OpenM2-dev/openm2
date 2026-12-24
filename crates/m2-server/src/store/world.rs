@@ -6,9 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use m2_content::{Start, StartItem};
 use m2_server_core::rules::{MAX_CHARACTERS, valid_character_name};
 use m2_server_core::{
-    Account, AccountId, Character, PlaceKind, Placement, QuickSlot, StoredItem, StoredSkill,
+    Account, AccountId, Character, Economy, KeptDrop, KeptGood, Loot, PlaceKind, Placement,
+    QuickSlot, StoredItem, StoredSkill,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,12 +22,19 @@ pub const WORLD_FILE: &str = "world.json";
 pub const TEMP_FILE: &str = "world.json.tmp";
 /// What a server holds while it runs on the save.
 pub const LOCK_FILE: &str = "world.lock";
-/// The newest format this server reads and writes: 2 holds placements
-/// (Build mode). A world without placements is written in format 1, which
-/// an older server still reads.
+/// The newest format this server reads and writes: 2 holds what builders
+/// made (Build mode: placements, shops, loot and the start). A world
+/// nobody built is written in format 1, which an older server still reads.
 pub(crate) const FORMAT: u32 = 2;
-/// The format of a world without placements.
-const FORMAT_WITHOUT_PLACEMENTS: u32 = 1;
+/// The format of a world nobody built.
+const FORMAT_NOT_BUILT: u32 = 1;
+/// The most goods in a shop, items in a monster's loot and items new
+/// characters start with: as many as their messages carry.
+const MAX_SHOP: usize = 40;
+const MAX_LOOT: usize = 100;
+const MAX_START: usize = 90;
+/// A certain chance, in parts per million.
+const CERTAIN: u32 = 1_000_000;
 /// The largest file read, in bytes.
 pub(crate) const MAX_SIZE: u64 = 64 * 1024 * 1024;
 /// The most quickslots' places (four pages of eight).
@@ -60,13 +69,15 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MemoryData, ParseError> {
     if format > FORMAT {
         return Err(ParseError::Newer(format));
     }
-    if format < FORMAT_WITHOUT_PLACEMENTS {
+    if format < FORMAT_NOT_BUILT {
         return Err(damaged(format!("format {format}")));
     }
     let file: WorldFile =
         serde_json::from_slice(bytes).map_err(|error| damaged(error.to_string()))?;
-    if format == FORMAT_WITHOUT_PLACEMENTS && !file.placements.is_empty() {
-        return Err(damaged("placements in a world of format 1".to_owned()));
+    if format == FORMAT_NOT_BUILT && file.is_built() {
+        return Err(damaged(
+            "placements, shops, loot or a start in a world of format 1".to_owned(),
+        ));
     }
     file.into_data().map_err(damaged)
 }
@@ -86,6 +97,197 @@ struct WorldFile {
     /// What builders placed (Build mode), by number; only in format 2.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     placements: Vec<PlacementRow>,
+    /// The shops builders changed, by NPC; only in format 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shops: Vec<ShopRow>,
+    /// The monsters whose loot builders changed; only in format 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loot: Vec<LootRow>,
+    /// What builders said new characters start with; only in format 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start: Option<StartRow>,
+}
+
+/// What an NPC's shop sells, in order.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShopRow {
+    npc: u32,
+    goods: Vec<GoodRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoodRow {
+    item: u32,
+    count: u8,
+    price: u32,
+}
+
+/// What a monster leaves; chances in parts per million.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LootRow {
+    monster: u32,
+    gold: [u32; 2],
+    gold_chance: u32,
+    drops: Vec<DropRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DropRow {
+    item: u32,
+    count: u8,
+    chance: u32,
+}
+
+/// What new characters start with, as `start.toml` says it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartRow {
+    level: u8,
+    gold: u32,
+    items: Vec<StartItemRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartItemRow {
+    item: u32,
+    count: u8,
+    /// Who gets it, 0 to 7; empty for all.
+    races: Vec<u8>,
+    wear: bool,
+}
+
+/// The rows of `economy`.
+fn economy_rows(economy: &Economy) -> (Vec<ShopRow>, Vec<LootRow>, Option<StartRow>) {
+    let shops = economy
+        .shops
+        .iter()
+        .map(|(npc, goods)| ShopRow {
+            npc: *npc,
+            goods: goods
+                .iter()
+                .map(|good| GoodRow {
+                    item: good.item,
+                    count: good.count,
+                    price: good.price,
+                })
+                .collect(),
+        })
+        .collect();
+    let loot = economy
+        .loots
+        .iter()
+        .map(|(monster, loot)| LootRow {
+            monster: *monster,
+            gold: loot.gold,
+            gold_chance: loot.gold_chance,
+            drops: loot
+                .drops
+                .iter()
+                .map(|drop| DropRow {
+                    item: drop.item,
+                    count: drop.count,
+                    chance: drop.chance,
+                })
+                .collect(),
+        })
+        .collect();
+    let start = economy.start.as_ref().map(|start| StartRow {
+        level: start.level,
+        gold: start.gold,
+        items: start
+            .items
+            .iter()
+            .map(|item| StartItemRow {
+                item: item.item,
+                count: item.count,
+                races: item.races.clone(),
+                wear: item.wear,
+            })
+            .collect(),
+    });
+    (shops, loot, start)
+}
+
+/// The economy of these rows, once each has what its message could carry;
+/// else what is wrong. Whether the content has its items, NPCs and
+/// monsters is the server's to see.
+fn economy_of(
+    shops: Vec<ShopRow>,
+    loot: Vec<LootRow>,
+    start: Option<StartRow>,
+) -> Result<Economy, String> {
+    let mut economy = Economy::default();
+    let chance = |ppm: u32| (1..=CERTAIN).contains(&ppm);
+    for row in shops {
+        let npc = row.npc;
+        if row.goods.len() > MAX_SHOP || row.goods.iter().any(|g| g.item == 0 || g.count == 0) {
+            return Err(format!("the shop of NPC {npc} does not fit a shop"));
+        }
+        let goods = row.goods.iter().map(|good| KeptGood {
+            item: good.item,
+            count: good.count,
+            price: good.price,
+        });
+        if economy.shops.insert(npc, goods.collect()).is_some() {
+            return Err(format!("two shops of NPC {npc}"));
+        }
+    }
+    for row in loot {
+        let monster = row.monster;
+        let drops_fit = row.drops.len() <= MAX_LOOT
+            && row
+                .drops
+                .iter()
+                .all(|drop| drop.item != 0 && drop.count != 0 && chance(drop.chance));
+        if !drops_fit || row.gold[0] > row.gold[1] || !chance(row.gold_chance) {
+            return Err(format!("the loot of monster {monster} does not fit"));
+        }
+        let loot = Loot {
+            gold: row.gold,
+            gold_chance: row.gold_chance,
+            drops: row
+                .drops
+                .iter()
+                .map(|drop| KeptDrop {
+                    item: drop.item,
+                    count: drop.count,
+                    chance: drop.chance,
+                })
+                .collect(),
+        };
+        if economy.loots.insert(monster, loot).is_some() {
+            return Err(format!("the loot of monster {monster} twice"));
+        }
+    }
+    if let Some(row) = start {
+        let items_fit = row.items.len() <= MAX_START
+            && row.items.iter().all(|item| {
+                item.item != 0 && item.count != 0 && item.races.iter().all(|race| *race < 8)
+            });
+        if row.level == 0 || !items_fit {
+            return Err("what new characters start with does not fit".to_owned());
+        }
+        economy.start = Some(Start {
+            level: row.level,
+            gold: row.gold,
+            items: row
+                .items
+                .into_iter()
+                .map(|item| StartItem {
+                    item: item.item,
+                    count: item.count,
+                    races: item.races,
+                    wear: item.wear,
+                })
+                .collect(),
+        });
+    }
+    Ok(economy)
 }
 
 /// A placement as written: its point in world units, as the server keeps
@@ -240,10 +442,19 @@ struct SkillRow {
 }
 
 impl WorldFile {
+    /// Whether builders made anything of it (Build mode).
+    fn is_built(&self) -> bool {
+        !(self.placements.is_empty()
+            && self.shops.is_empty()
+            && self.loot.is_empty()
+            && self.start.is_none())
+    }
+
     fn of(data: &MemoryData) -> Self {
+        let (shops, loot, start) = economy_rows(&data.economy);
         Self {
-            format: if data.placements.is_empty() {
-                FORMAT_WITHOUT_PLACEMENTS
+            format: if data.placements.is_empty() && data.economy.is_empty() {
+                FORMAT_NOT_BUILT
             } else {
                 FORMAT
             },
@@ -330,6 +541,9 @@ impl WorldFile {
                 .collect(),
             friendships: data.friendships.iter().map(|&(a, b)| [a, b]).collect(),
             placements: data.placements.iter().map(PlacementRow::of).collect(),
+            shops,
+            loot,
+            start,
         }
     }
 
@@ -429,6 +643,7 @@ impl WorldFile {
             data.placements.push(placement);
         }
         data.placements.sort_by_key(|placement| placement.id);
+        data.economy = economy_of(self.shops, self.loot, self.start)?;
         Ok(data)
     }
 }
@@ -655,6 +870,67 @@ mod tests {
             data,
             "an empty list in format 2"
         );
+    }
+
+    const SHOPS: &str = r#"[{"npc": 9001, "goods": [{"item": 27001, "count": 5, "price": 100}]},
+        {"npc": 9002, "goods": []}]"#;
+    const LOOT: &str = r#"[{"monster": 101, "gold": [1, 9], "gold_chance": 500000,
+        "drops": [{"item": 10, "count": 1, "chance": 1}]}]"#;
+    const START: &str = r#"{"level": 5, "gold": 1000,
+        "items": [{"item": 10, "count": 1, "races": [0, 4], "wear": true}]}"#;
+
+    /// A world of format 2 with this economy.
+    fn with_economy(shops: &str, loot: &str, start: &str) -> String {
+        placed("[]").replace(
+            "\"placements\": []",
+            &format!("\"shops\": {shops}, \"loot\": {loot}, \"start\": {start}"),
+        )
+    }
+
+    #[test]
+    fn an_economy_is_read_and_written_back_in_format_2() {
+        let data = parse(with_economy(SHOPS, LOOT, START).as_bytes()).unwrap();
+        let economy = &data.economy;
+        assert_eq!(economy.shops.len(), 2);
+        assert_eq!(economy.shops[&9001][0].price, 100);
+        assert_eq!(economy.loots[&101].drops[0].chance, 1);
+        assert_eq!(economy.start.as_ref().unwrap().items[0].races, [0, 4]);
+        let written = WorldFile::of(&data);
+        assert_eq!(written.format, 2);
+        let written = serde_json::to_vec(&written).unwrap();
+        assert_eq!(parse(&written).unwrap(), data);
+    }
+
+    #[test]
+    fn an_economy_that_breaks_a_rule_is_damage() {
+        let shops = |from: &str, to: &str| with_economy(&SHOPS.replace(from, to), LOOT, START);
+        let loot = |from: &str, to: &str| with_economy(SHOPS, &LOOT.replace(from, to), START);
+        let start = |from: &str, to: &str| with_economy(SHOPS, LOOT, &START.replace(from, to));
+        let good = r#"{"item": 10, "count": 1, "price": 1}"#;
+        let crowded = format!("[{}]", vec![good; 41].join(", "));
+        for (what, broken) in [
+            (
+                "a shop in format 1",
+                with_economy(SHOPS, "[]", "null").replace("\"format\": 2,", "\"format\": 1,"),
+            ),
+            ("two shops of one NPC", shops("9002", "9001")),
+            ("a good of none", shops("\"count\": 5", "\"count\": 0")),
+            (
+                "more goods than places",
+                shops("\"goods\": []", &format!("\"goods\": {crowded}")),
+            ),
+            ("the least gold above the most", loot("[1, 9]", "[10, 9]")),
+            ("no chance", loot("\"chance\": 1}", "\"chance\": 0}")),
+            ("more than certain", loot("500000", "1000001")),
+            ("level 0", start("\"level\": 5", "\"level\": 0")),
+            ("a race that is none", start("[0, 4]", "[0, 8]")),
+            ("an unknown field", start("\"wear\"", "\"worn\"")),
+        ] {
+            assert!(
+                matches!(parse(broken.as_bytes()), Err(ParseError::Damaged(_))),
+                "{what}"
+            );
+        }
     }
 
     #[test]

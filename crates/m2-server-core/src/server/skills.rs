@@ -70,6 +70,8 @@ pub(super) enum Boost {
     Strength,
     /// Dexterity, from an item.
     Dexterity,
+    /// Percent less damage from magic shots, from an item.
+    MagicResistance,
 }
 
 impl Boost {
@@ -108,6 +110,7 @@ impl Boost {
             Self::Hidden => 12,
             Self::Strength => 13,
             Self::Dexterity => 14,
+            Self::MagicResistance => 17,
         }
     }
 }
@@ -201,11 +204,14 @@ impl Server {
         let Some(formula) = formula else {
             return 0;
         };
-        let (attack, roll, defence) = fight;
+        let (attack, magic, defence) = fight;
+        // Its stats as items raise them.
+        let Some(c) = self.fighter(conn) else {
+            return 0;
+        };
         let Some(player) = self.player(conn) else {
             return 0;
         };
-        let c = &player.character;
         let values = Values {
             power: self.skill_power(level),
             level: i64::from(c.level) * ONE,
@@ -214,7 +220,7 @@ impl Server {
             ht: i64::from(c.ht) * ONE,
             iq: i64::from(c.iq) * ONE,
             attack: attack * ONE,
-            magic_weapon: i64::from(roll) * ONE,
+            magic_weapon: i64::from(magic) * ONE,
             rating: hit_rating(c.dx, c.level) * 10,
             target_defence: i64::from(defence) * ONE,
             max_hp: i64::from(player.max_hp) * ONE,
@@ -545,7 +551,8 @@ impl Server {
         };
         let gear = self.gear(conn);
         let (attack, roll) = self.player_attack(&character, &gear, 0);
-        let fight = (attack, roll, 0);
+        let magic = self.magic_attack(&gear, roll);
+        let fight = (attack, magic, 0);
         let cost = self
             .work_out(data.sp_cost.as_ref(), conn, level, fight, 0)
             .max(0);
