@@ -327,26 +327,11 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
     }
 
     if let Some(level) = parts.start_level {
-        let highest = if content.levels.is_empty() {
-            MAX_LEVELS
-        } else {
-            content.levels.len() + 1
-        };
-        if level.value == 0 || usize::from(level.value) > highest {
-            ctx.error(
-                &level.loc,
-                format!("level {}: it must be from 1 to {highest}", level.value),
-            );
-        }
+        check_start_level(&mut ctx, &content, &level.loc, level.value);
         content.start.level = level.value;
     }
     if let Some(gold) = parts.start_gold {
-        if gold.value > MAX_START_GOLD {
-            ctx.error(
-                &gold.loc,
-                format!("gold {}: at most {MAX_START_GOLD}", gold.value),
-            );
-        }
+        check_start_gold(&mut ctx, &gold.loc, gold.value);
         content.start.gold = gold.value;
     }
     for item in capped(
@@ -748,6 +733,9 @@ fn check_monster(ctx: &mut Ctx<'_>, monster: &Located<Monster>) {
             ctx.error(loc, "hp_regen's percent is above 100");
         }
     }
+    if m.poison > 100 {
+        ctx.error(loc, "poison is above 100 percent");
+    }
 }
 
 fn check_item(ctx: &mut Ctx<'_>, item: &Located<Item>) {
@@ -848,7 +836,7 @@ fn check_counted(
 }
 
 /// A drop: a monster that can die, an item that exists, and a chance.
-fn check_drop(ctx: &mut Ctx<'_>, content: &Content, drop: &Located<Drop>) -> bool {
+pub(crate) fn check_drop(ctx: &mut Ctx<'_>, content: &Content, drop: &Located<Drop>) -> bool {
     let d = &drop.value;
     let loc = &drop.loc;
     let monster = match content.monster(d.monster) {
@@ -880,7 +868,7 @@ fn check_drop(ctx: &mut Ctx<'_>, content: &Content, drop: &Located<Drop>) -> boo
 
 /// A monster's gold: a monster that dies, an amount from least to most,
 /// most from 1 to [`MAX_GOLD_DROP`], and a chance as a drop's.
-fn check_gold(ctx: &mut Ctx<'_>, content: &Content, gold: &Located<GoldDrop>) -> bool {
+pub(crate) fn check_gold(ctx: &mut Ctx<'_>, content: &Content, gold: &Located<GoldDrop>) -> bool {
     let g = &gold.value;
     let loc = &gold.loc;
     let monster = match content.monster(g.monster) {
@@ -922,9 +910,35 @@ fn check_gold(ctx: &mut Ctx<'_>, content: &Content, gold: &Located<GoldDrop>) ->
     monster && amount && chance
 }
 
+/// The level new characters start at: one there is.
+pub(crate) fn check_start_level(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, level: u8) {
+    let highest = if content.levels.is_empty() {
+        MAX_LEVELS
+    } else {
+        content.levels.len() + 1
+    };
+    if level == 0 || usize::from(level) > highest {
+        ctx.error(
+            loc,
+            format!("level {level}: it must be from 1 to {highest}"),
+        );
+    }
+}
+
+/// The gold new characters start with: at most [`MAX_START_GOLD`].
+pub(crate) fn check_start_gold(ctx: &mut Ctx<'_>, loc: &Loc, gold: u32) {
+    if gold > MAX_START_GOLD {
+        ctx.error(loc, format!("gold {gold}: at most {MAX_START_GOLD}"));
+    }
+}
+
 /// A starting item: an item that exists, races 0 to 7, and worn only if
 /// it is worn somewhere.
-fn check_start_item(ctx: &mut Ctx<'_>, content: &Content, item: &Located<StartItem>) -> bool {
+pub(crate) fn check_start_item(
+    ctx: &mut Ctx<'_>,
+    content: &Content,
+    item: &Located<StartItem>,
+) -> bool {
     let s = &item.value;
     let loc = &item.loc;
     let found = check_counted(ctx, content, loc, s.item, s.count);
@@ -991,7 +1005,7 @@ fn check_skill(ctx: &mut Ctx<'_>, skill: &Located<Skill>) {
 }
 
 /// The places of one shop that goods already cover.
-struct ShopGrid {
+pub(crate) struct ShopGrid {
     taken: [bool; shop::PLACES as usize],
 }
 
@@ -1834,7 +1848,7 @@ fn check_upgrade_set(ctx: &mut Ctx<'_>, content: &Content, set: &Located<Upgrade
 }
 
 /// A good: an NPC, an item with its count, a price, and room in its shop.
-fn check_good(
+pub(crate) fn check_good(
     ctx: &mut Ctx<'_>,
     content: &Content,
     grid: &mut ShopGrid,

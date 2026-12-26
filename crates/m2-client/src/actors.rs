@@ -838,6 +838,57 @@ fn hold(files: &dyn Files, model: &mut ActorModel, path: &str, grip: Grip) {
 /// monster.
 pub(crate) fn load_monster(source: &Source, vnum: u16) -> Result<ActorModel> {
     let files = source.files();
+    let MonsterFiles {
+        data,
+        list,
+        specs,
+        wait,
+    } = read_monster(source, vnum)?;
+    let run = find_monster_motion(&list, &MONSTER_RUN);
+    let mut model = finish(
+        &files,
+        &specs,
+        &wait.into_iter().collect::<Vec<_>>(),
+        &run.into_iter().collect::<Vec<_>>(),
+    )?;
+    place_spheres(&mut model, &data.collisions);
+    model.attached.clone_from(&data.effects);
+    model.smoke.clone_from(&data.smoke);
+    let mut loader = Loader::new(&files, &model.parts);
+    let fight = loader.monster_fight(&list, "");
+    model.notes.append(&mut loader.notes);
+    model.fight = fight;
+    Ok(model)
+}
+
+/// Monster or NPC number `vnum` as it stands, for a picture of it: its
+/// parts and the motion it stands with, none of what moves, fights or can
+/// be hit (its `bounds` neither), so that many are read quickly.
+pub(crate) fn load_standing(source: &Source, vnum: u16) -> Result<ActorModel> {
+    let monster = read_monster(source, vnum)?;
+    let wait: Vec<_> = monster.wait.into_iter().collect();
+    assemble(&source.files(), &monster.specs, &wait, &[])
+}
+
+/// What the asset folder says of a monster: its actor, read.
+struct MonsterFiles {
+    data: RaceData,
+    /// Its motions as a motion list of the motion files' paths.
+    list: Vec<MotionListEntry>,
+    /// Its model.
+    specs: [PartSpec; 1],
+    /// The motion it stands with.
+    wait: Option<String>,
+}
+
+/// The first motion of `list` with one of these names.
+fn find_monster_motion(list: &[MotionListEntry], names: &[&str]) -> Option<String> {
+    find_motion(list, b"", names).map(|path| String::from_utf8_lossy(&path).into_owned())
+}
+
+/// Reads the actor of monster `vnum`.
+fn read_monster(source: &Source, vnum: u16) -> Result<MonsterFiles> {
+    let files = source.files();
     let actor = source
         .index
         .monsters
@@ -847,7 +898,6 @@ pub(crate) fn load_monster(source: &Source, vnum: u16) -> Result<ActorModel> {
         .with_context(|| format!("{FOLDER_FILE} has no actor for monster {vnum}"))?;
     let path = resolve(FOLDER_FILE, actor).map_err(anyhow::Error::msg)?;
     let (file, data) = read_actor(&files, &path)?;
-    // The actor's motions as a motion list of the motion files' paths.
     let list: Vec<MotionListEntry> = file
         .motions
         .iter()
@@ -861,31 +911,18 @@ pub(crate) fn load_monster(source: &Source, vnum: u16) -> Result<ActorModel> {
             })
         })
         .collect();
-    let list_path = String::new();
     let base = data
         .base_model
         .as_ref()
         .with_context(|| format!("monster {vnum} has no base model"))?;
     let specs = [PartSpec::plain(&base.to_string())];
-    let find = |names: &[&str]| {
-        find_motion(&list, list_path.as_bytes(), names)
-            .map(|path| String::from_utf8_lossy(&path).into_owned())
-    };
-    let (wait, run) = (find(&["WAIT"]), find(&MONSTER_RUN));
-    let mut model = finish(
-        &files,
-        &specs,
-        &wait.into_iter().collect::<Vec<_>>(),
-        &run.into_iter().collect::<Vec<_>>(),
-    )?;
-    place_spheres(&mut model, &data.collisions);
-    model.attached.clone_from(&data.effects);
-    model.smoke.clone_from(&data.smoke);
-    let mut loader = Loader::new(&files, &model.parts);
-    let fight = loader.monster_fight(&list, &list_path);
-    model.notes.append(&mut loader.notes);
-    model.fight = fight;
-    Ok(model)
+    let wait = find_monster_motion(&list, &["WAIT"]);
+    Ok(MonsterFiles {
+        data,
+        list,
+        specs,
+        wait,
+    })
 }
 
 /// An item's model on the ground (`ground.rs`): one part, no motions.
@@ -915,9 +952,22 @@ fn read_actor(files: &dyn Files, path: &str) -> Result<(ActorFile, RaceData)> {
     Ok((file, data))
 }
 
+/// Reads the parts and the two motions ([`assemble`]), with the box the
+/// model fills while it stands.
+fn finish(
+    files: &dyn Files,
+    specs: &[PartSpec],
+    wait: &[String],
+    run: &[String],
+) -> Result<ActorModel> {
+    let mut model = assemble(files, specs, wait, run)?;
+    model.bounds = standing_bounds(&model);
+    Ok(model)
+}
+
 /// Reads the parts and the two motions, each the first of its paths that
 /// reads.
-fn finish(
+fn assemble(
     files: &dyn Files,
     specs: &[PartSpec],
     wait: &[String],
@@ -940,7 +990,7 @@ fn finish(
     };
     let wait = motion(wait);
     let run = motion(run);
-    let mut model = ActorModel {
+    Ok(ActorModel {
         held: vec![None; parts.len()],
         parts,
         wait,
@@ -952,9 +1002,7 @@ fn finish(
         smoke: None,
         shine: Vec::new(),
         notes,
-    };
-    model.bounds = standing_bounds(&model);
-    Ok(model)
+    })
 }
 
 /// The box around a model's parts over eight poses of its wait motion (the

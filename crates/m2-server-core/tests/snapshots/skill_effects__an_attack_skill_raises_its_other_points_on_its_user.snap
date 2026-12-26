@@ -20,7 +20,7 @@ expression: h.log
 -- quick hands halve the cooldowns that start from now on, not the one under way
 @4000 conn#4 sends UseSkill 6 target=None
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=150/100
-   -> send conn#4 PointsChanged 7=479
+   -> send conn#4 PointsChanged 7=479 21=50
    -> send conn#4 Affects 6:11=50 60s, 6:8=90 60s
    -> send conn#4 EntitySkills vid=4 skills=[6]
 @4000 conn#4 sends UseSkill 3 target=Some(1)

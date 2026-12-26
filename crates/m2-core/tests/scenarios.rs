@@ -10,9 +10,9 @@ use std::fmt::Write as _;
 use m2_core::{
     Affect, CharacterChoice, CharacterClass, ChatKind, Command, ConnId, Effect, EntityEffectKind,
     EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind, GOLD_POINT, GOLD_VNUM,
-    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, Point,
-    QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig, SessionError, ShopGood,
-    ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
+    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, PlaceKind,
+    Point, QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig, SessionError,
+    ShopGood, ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
     UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills,
     skill_motion, skill_of_motion, walk_duration, walk_time_percent,
 };
@@ -3282,4 +3282,385 @@ fn a_cast_turns_us_and_the_fishing_steps_keep_the_line() {
             until: Millis(270 + 600_000)
         }]
     );
+}
+
+#[test]
+fn building_keeps_what_is_placed_while_the_server_lets_us() {
+    let mut s = in_game();
+    let hoppers = m2_core::Placement {
+        id: 0,
+        kind: PlaceKind::Monster,
+        number: 101,
+        at: Point::new(START.x + 500, START.y),
+        rotation: None,
+        count: 3,
+        radius: 800,
+        respawn: 60,
+    };
+    // Not before the server says we may.
+    assert_eq!(
+        command(&mut s, 100, Command::Place { placement: hoppers }),
+        ignored("Place", "we may not build")
+    );
+    assert_eq!(
+        command(&mut s, 100, Command::Unplace { id: 1 }),
+        ignored("Unplace", "we may not build")
+    );
+    let wire = |id: u32| msg::Placement {
+        id,
+        kind: 0,
+        number: 101,
+        x: hoppers.at.x,
+        y: hoppers.at.y,
+        rotation: None,
+        count: 3,
+        radius: 800,
+        respawn: 60,
+    };
+    assert_eq!(
+        s.message(
+            110,
+            GAME,
+            ServerMessage::Placed(msg::Placed { placement: wire(1) })
+        ),
+        ignored("Placed", "we may not build")
+    );
+    let entries = Vec::new();
+    assert_eq!(
+        s.message(
+            115,
+            GAME,
+            ServerMessage::Wearables(msg::Wearables { entries })
+        ),
+        ignored("Wearables", "we may not build")
+    );
+    assert_eq!(
+        s.message(
+            120,
+            GAME,
+            ServerMessage::CanBuild(msg::CanBuild { most: 1_000 })
+        ),
+        vec![Effect::Event(Event::CanBuild)]
+    );
+    let placeables = msg::Placeables {
+        kind: 1,
+        entries: vec![msg::Placeable {
+            number: 7,
+            look: 101,
+            count: 3,
+        }],
+    };
+    assert_eq!(
+        s.message(125, GAME, ServerMessage::Placeables(placeables)),
+        vec![Effect::Event(Event::Placeables)]
+    );
+    assert_eq!(
+        s.session
+            .world()
+            .build
+            .as_ref()
+            .map(|b| b.placeables.clone()),
+        Some(vec![m2_core::Placeable {
+            tab: m2_core::PaletteTab::Packs,
+            number: 7,
+            look: 101,
+            count: 3,
+        }])
+    );
+    // What the items that are worn need, whatever order they come in.
+    let wearables = |entries: &[(u32, u8, u8)]| {
+        let entry = |&(vnum, races, level): &_| msg::Wearable { vnum, races, level };
+        ServerMessage::Wearables(msg::Wearables {
+            entries: entries.iter().map(entry).collect(),
+        })
+    };
+    for entries in [&[(20, 0xFF, 0)][..], &[(10, 0b0001_0001, 5), (15, 0, 0)]] {
+        assert_eq!(
+            s.message(126, GAME, wearables(entries)),
+            vec![Effect::Event(Event::Wearables)]
+        );
+    }
+    let build = s.session.world().build.clone().expect("we may build");
+    let sword = *build.wearable(10).expect("it is worn");
+    assert_eq!((sword.races, sword.level), (0b0001_0001, 5));
+    assert!(sword.suits(0) && sword.suits(4) && !sword.suits(1) && !sword.suits(8));
+    assert!(build.wearable(15).is_some() && build.wearable(20).is_some());
+    assert_eq!(build.wearable(11), None, "not worn");
+    let effects = command(&mut s, 130, Command::Place { placement: hoppers });
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::Place(msg::Place { placement: wire(0) })]
+    );
+    assert_eq!(
+        s.message(
+            140,
+            GAME,
+            ServerMessage::Placed(msg::Placed { placement: wire(1) })
+        ),
+        vec![Effect::Event(Event::Placed { id: 1 })]
+    );
+    let build = s.session.world().build.clone().expect("we may build");
+    assert_eq!(build.most, 1_000);
+    assert_eq!(
+        build.placements.get(&1),
+        Some(&m2_core::Placement { id: 1, ..hoppers })
+    );
+    assert_eq!(
+        s.message(
+            150,
+            GAME,
+            ServerMessage::Placed(msg::Placed {
+                placement: msg::Placement { kind: 7, ..wire(2) }
+            })
+        ),
+        ignored("Placed", "a kind that is none")
+    );
+    let effects = command(&mut s, 160, Command::Unplace { id: 1 });
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::Unplace(msg::Unplace { id: 1 })]
+    );
+    assert_eq!(
+        s.message(170, GAME, ServerMessage::Unplaced(msg::Unplaced { id: 1 })),
+        vec![Effect::Event(Event::Unplaced { id: 1 })]
+    );
+    assert_eq!(
+        s.message(180, GAME, ServerMessage::Unplaced(msg::Unplaced { id: 1 })),
+        ignored("Unplaced", "nothing placed has that number")
+    );
+    // A new map or the character list: Build mode ends with the world.
+    s.phase(190, GAME, 2);
+    assert_eq!(s.session.world().build, None);
+}
+
+#[test]
+fn a_builder_changes_shops_loot_and_the_start() {
+    use m2_core::{EconomyOf, Loot, LootDrop, ShopOffer, StartItem, StartKit};
+    let mut s = in_game();
+    let of = EconomyOf::Shop(9001);
+    let lay = Command::LayItem {
+        vnum: 27_001,
+        count: 5,
+        at: START,
+    };
+    let offers = Some(vec![ShopOffer {
+        vnum: 10,
+        count: 1,
+        price: Some(7),
+    }]);
+    let loot = Loot {
+        gold: [1, 9],
+        gold_chance: 500_000,
+        drops: vec![LootDrop {
+            vnum: 10,
+            count: 1,
+            chance: 1,
+        }],
+    };
+    let start = StartKit {
+        level: 5,
+        gold: 1_000,
+        items: vec![StartItem {
+            vnum: 10,
+            count: 1,
+            races: 0b0111_0111,
+            worn: true,
+        }],
+    };
+    let wire_loot = msg::Loot {
+        gold_least: 1,
+        gold_most: 9,
+        gold_chance: 500_000,
+        drops: vec![msg::LootDrop {
+            vnum: 10,
+            count: 1,
+            chance: 1,
+        }],
+    };
+    let wire_start = msg::Start {
+        level: 5,
+        gold: 1_000,
+        items: vec![msg::StartItem {
+            vnum: 10,
+            count: 1,
+            races: 0b0111_0111,
+            worn: true,
+        }],
+    };
+    let good = |vnum, position| msg::ShopGood {
+        vnum,
+        price: 7,
+        count: 1,
+        position,
+    };
+    let stock = |own, goods| {
+        ServerMessage::ShopStock(msg::ShopStock {
+            npc: 9001,
+            own,
+            goods,
+        })
+    };
+    // Neither side speaks of it before the server says we may build.
+    for (what, asked) in [
+        ("LayItem", lay.clone()),
+        ("AskEconomy", Command::AskEconomy(of)),
+        (
+            "SetShop",
+            Command::SetShop {
+                npc: 9001,
+                offers: None,
+            },
+        ),
+        (
+            "SetLoot",
+            Command::SetLoot {
+                monster: 101,
+                loot: None,
+            },
+        ),
+        ("SetStart", Command::SetStart { start: None }),
+    ] {
+        assert_eq!(
+            command(&mut s, 100, asked),
+            ignored(what, "we may not build")
+        );
+    }
+    assert_eq!(
+        s.message(110, GAME, stock(false, Vec::new())),
+        ignored("the economy", "we may not build")
+    );
+    let can = ServerMessage::CanBuild(msg::CanBuild { most: 1_000 });
+    s.message(120, GAME, can);
+
+    for (asked, wire) in [
+        (
+            lay,
+            ClientMessage::LayItem(msg::LayItem {
+                vnum: 27_001,
+                count: 5,
+                x: START.x,
+                y: START.y,
+            }),
+        ),
+        (
+            Command::AskEconomy(of),
+            ClientMessage::AskEconomy(msg::AskEconomy {
+                kind: 0,
+                number: 9001,
+            }),
+        ),
+        (
+            Command::AskEconomy(EconomyOf::Start),
+            ClientMessage::AskEconomy(msg::AskEconomy { kind: 2, number: 0 }),
+        ),
+        (
+            Command::SetShop { npc: 9001, offers },
+            ClientMessage::SetShop(msg::SetShop {
+                npc: 9001,
+                offers: Some(vec![msg::ShopOffer {
+                    vnum: 10,
+                    count: 1,
+                    price: Some(7),
+                }]),
+            }),
+        ),
+        (
+            Command::SetLoot {
+                monster: 101,
+                loot: Some(loot.clone()),
+            },
+            ClientMessage::SetLoot(msg::SetLoot {
+                monster: 101,
+                loot: Some(wire_loot.clone()),
+            }),
+        ),
+        (
+            Command::SetStart {
+                start: Some(start.clone()),
+            },
+            ClientMessage::SetStart(msg::SetStart {
+                start: Some(wire_start.clone()),
+            }),
+        ),
+    ] {
+        assert_eq!(sent(&command(&mut s, 130, asked)), vec![wire]);
+    }
+
+    // Lists longer than a message carries are not sent.
+    let offer = ShopOffer {
+        vnum: 10,
+        count: 1,
+        price: None,
+    };
+    let drop = m2_core::LootDrop {
+        vnum: 10,
+        count: 1,
+        chance: 1,
+    };
+    let item = m2_core::StartItem {
+        vnum: 10,
+        count: 1,
+        races: 1,
+        worn: false,
+    };
+    let lists = |more: usize| {
+        let shop = Command::SetShop {
+            npc: 9001,
+            offers: Some(vec![offer; m2_core::MAX_OFFERS + more]),
+        };
+        let loot = Command::SetLoot {
+            monster: 101,
+            loot: Some(m2_core::Loot {
+                gold: [0, 0],
+                gold_chance: 1,
+                drops: vec![drop; m2_core::MAX_LOOT_DROPS + more],
+            }),
+        };
+        let start = Command::SetStart {
+            start: Some(m2_core::StartKit {
+                level: 1,
+                gold: 0,
+                items: vec![item; m2_core::MAX_START_ITEMS + more],
+            }),
+        };
+        [shop, loot, start]
+    };
+    for asked in lists(0) {
+        assert_eq!(sent(&command(&mut s, 135, asked)).len(), 1);
+    }
+    for asked in lists(1) {
+        let effects = command(&mut s, 135, asked);
+        assert!(
+            matches!(effects[..], [Effect::Event(Event::Ignored { .. })]),
+            "{effects:?}"
+        );
+    }
+
+    // What the server tells is kept, by number; each is counted.
+    let told = |of| vec![Effect::Event(Event::Economy(of))];
+    let goods = vec![good(10, 0), good(27_001, 1)];
+    assert_eq!(s.message(140, GAME, stock(true, goods)), told(of));
+    let message = ServerMessage::MonsterLoot(msg::MonsterLoot {
+        monster: 101,
+        own: true,
+        loot: wire_loot,
+    });
+    assert_eq!(s.message(150, GAME, message), told(EconomyOf::Loot(101)));
+    let message = ServerMessage::CharacterStart(msg::CharacterStart {
+        own: false,
+        start: wire_start,
+    });
+    assert_eq!(s.message(160, GAME, message), told(EconomyOf::Start));
+    let build = s.session.world().build.clone().expect("we may build");
+    let shop = &build.shops[&9001];
+    assert!(shop.own);
+    let goods: Vec<_> = shop.what.iter().map(|good| good.vnum).collect();
+    assert_eq!(goods, [10, 27_001]);
+    assert_eq!(build.loots[&101].what, loot);
+    let kept = build.start.clone().expect("told");
+    assert_eq!((kept.own, kept.what), (false, start));
+    for of in [of, EconomyOf::Loot(101), EconomyOf::Start] {
+        assert_eq!(build.told(of), 1, "{of:?}");
+    }
+    assert_eq!(build.told(EconomyOf::Shop(9002)), 0);
 }

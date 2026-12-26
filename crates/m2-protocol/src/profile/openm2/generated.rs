@@ -220,6 +220,41 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 44,
         secrets: &[],
     },
+    MessageSpec {
+        name: "Place",
+        id: 45,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Unplace",
+        id: 46,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "LayItem",
+        id: 47,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AskEconomy",
+        id: 48,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetShop",
+        id: 49,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetLoot",
+        id: 50,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetStart",
+        id: 51,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -509,6 +544,46 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
         id: 58,
         secrets: &[],
     },
+    MessageSpec {
+        name: "CanBuild",
+        id: 59,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Placed",
+        id: 60,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Unplaced",
+        id: 61,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Placeables",
+        id: 62,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "ShopStock",
+        id: 63,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "MonsterLoot",
+        id: 64,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "CharacterStart",
+        id: 65,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Wearables",
+        id: 66,
+        secrets: &[],
+    },
 ];
 
 /// A character of the account, as the character list shows it.
@@ -706,7 +781,7 @@ impl Encode for SkillState {
 pub struct Affect {
     /// The skill that raised it.
     pub skill: u8,
-    /// What it raises: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden, 13 strength, 14 dexterity, 15 vitality, 16 intelligence.
+    /// What it raises: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden, 13 strength, 14 dexterity, 15 vitality, 16 intelligence, 17 resistance to magic.
     pub point: u8,
     /// By how much: percent for speeds and chances, points for grades and the rest.
     pub amount: i32,
@@ -931,6 +1006,278 @@ impl Encode for MountOffer {
         self.gold.encode(w)?;
         w.list(&self.items, 8, |w, x| x.encode(w))?;
         self.skill_points.encode(w)?;
+        Ok(())
+    }
+}
+
+/// Something a builder may place (Build mode), as the server's content has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeable {
+    /// What Place names: the monster's, stone's or NPC's number, or the pack's.
+    pub number: u32,
+    /// The monster the client shows for it: its own number, a pack's leader.
+    pub look: u32,
+    /// How many monsters it puts in the world: 1, or a pack's (at most 255).
+    pub count: u8,
+}
+
+impl Decode for Placeable {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            number: Decode::decode(r)?,
+            look: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Placeable {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.number.encode(w)?;
+        self.look.encode(w)?;
+        self.count.encode(w)?;
+        Ok(())
+    }
+}
+
+/// What an item that is worn needs of its wearer (Build mode), as the server's content has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wearable {
+    /// Item number.
+    pub vnum: u32,
+    /// Who may wear it: bit `n` for class and gender `n`.
+    pub races: u8,
+    /// The lowest level that may wear it; 0 for any.
+    pub level: u8,
+}
+
+impl Decode for Wearable {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vnum: Decode::decode(r)?,
+            races: Decode::decode(r)?,
+            level: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Wearable {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vnum.encode(w)?;
+        self.races.encode(w)?;
+        self.level.encode(w)?;
+        Ok(())
+    }
+}
+
+/// Something a builder placed in the world (Build mode): a group of one monster, a group of packs, or an NPC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// Its number in the world, 1 up; 0 in Place for a new one.
+    pub id: u32,
+    /// 0 a group of one monster or stone, 1 a group of packs, 2 an NPC.
+    pub kind: u8,
+    /// The monster's, stone's or NPC's number, or the pack's, as the content numbers them.
+    pub number: u32,
+    /// Its centre: centimetres east, as positions are.
+    pub x: i32,
+    /// Centimetres south.
+    pub y: i32,
+    /// The way they face, in degrees (0 south, 90 east); none: each a random way. An NPC always has one.
+    pub rotation: Option<u16>,
+    /// How many monsters or packs; 1 for an NPC.
+    pub count: u8,
+    /// The area they stand and stroll in: its radius in centimetres; 0 for an NPC.
+    pub radius: u16,
+    /// Seconds from the removal of a group's last monster to its return; 0 for an NPC.
+    pub respawn: u32,
+}
+
+impl Decode for Placement {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: Decode::decode(r)?,
+            kind: Decode::decode(r)?,
+            number: Decode::decode(r)?,
+            x: Decode::decode(r)?,
+            y: Decode::decode(r)?,
+            rotation: r.opt(Decode::decode)?,
+            count: Decode::decode(r)?,
+            radius: Decode::decode(r)?,
+            respawn: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Placement {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.id.encode(w)?;
+        self.kind.encode(w)?;
+        self.number.encode(w)?;
+        self.x.encode(w)?;
+        self.y.encode(w)?;
+        w.opt(&self.rotation, |w, x| x.encode(w))?;
+        self.count.encode(w)?;
+        self.radius.encode(w)?;
+        self.respawn.encode(w)?;
+        Ok(())
+    }
+}
+
+/// Something a builder has an NPC's shop sell (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopOffer {
+    /// Item number.
+    pub vnum: u32,
+    /// How many one purchase gives.
+    pub count: u8,
+    /// Gold for the whole stack; none: the item's buy price, else what it sells back for, times the count.
+    pub price: Option<u32>,
+}
+
+impl Decode for ShopOffer {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            price: r.opt(Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for ShopOffer {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        w.opt(&self.price, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+/// An item a monster may leave on the ground when it dies (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LootDrop {
+    /// Item number.
+    pub vnum: u32,
+    /// How many.
+    pub count: u8,
+    /// Its chance in parts per million: 1 to 1,000,000.
+    pub chance: u32,
+}
+
+impl Decode for LootDrop {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            chance: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for LootDrop {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        self.chance.encode(w)?;
+        Ok(())
+    }
+}
+
+/// What a monster leaves on the ground when it dies (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loot {
+    /// The least gold.
+    pub gold_least: u32,
+    /// The most gold; 0 for none.
+    pub gold_most: u32,
+    /// The gold's chance in parts per million: 1 to 1,000,000, any without gold.
+    pub gold_chance: u32,
+    /// The items, each by its own chance.
+    pub drops: Vec<LootDrop>,
+}
+
+impl Decode for Loot {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            gold_least: Decode::decode(r)?,
+            gold_most: Decode::decode(r)?,
+            gold_chance: Decode::decode(r)?,
+            drops: r.list(100, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Loot {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.gold_least.encode(w)?;
+        self.gold_most.encode(w)?;
+        self.gold_chance.encode(w)?;
+        w.list(&self.drops, 100, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+/// An item new characters start with (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartItem {
+    /// Item number.
+    pub vnum: u32,
+    /// How many.
+    pub count: u8,
+    /// Who gets it: bit n for class and gender n (0 to 7). 0 in SetStart: those that may use it, worn if it is worn somewhere.
+    pub races: u8,
+    /// They start wearing it, when their level lets them.
+    pub worn: bool,
+}
+
+impl Decode for StartItem {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            races: Decode::decode(r)?,
+            worn: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for StartItem {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        self.races.encode(w)?;
+        self.worn.encode(w)?;
+        Ok(())
+    }
+}
+
+/// What new characters start with (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    /// Their level, from 1.
+    pub level: u8,
+    /// Their gold.
+    pub gold: u32,
+    /// Their items, in the order they go into the bag.
+    pub items: Vec<StartItem>,
+}
+
+impl Decode for Start {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            level: Decode::decode(r)?,
+            gold: Decode::decode(r)?,
+            items: r.list(90, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Start {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.level.encode(w)?;
+        self.gold.encode(w)?;
+        w.list(&self.items, 90, |w, x| x.encode(w))?;
         Ok(())
     }
 }
@@ -2245,6 +2592,219 @@ impl Encode for KeyLogin {
 impl Message for KeyLogin {
     const ID: u16 = 44;
     const NAME: &'static str = "KeyLogin";
+}
+
+/// Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// What and where: `id` 0 places a new one, another changes that one.
+    pub placement: Placement,
+}
+
+impl Decode for Place {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            placement: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Place {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.placement.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Place {
+    const ID: u16 = 45;
+    const NAME: &'static str = "Place";
+}
+
+/// Takes something placed out of the world (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unplace {
+    /// The placement.
+    pub id: u32,
+}
+
+impl Decode for Unplace {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Unplace {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.id.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Unplace {
+    const ID: u16 = 46;
+    const NAME: &'static str = "Unplace";
+}
+
+/// Lays an item on the ground for anyone to take (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayItem {
+    /// Item number.
+    pub vnum: u32,
+    /// How many, from 1 to the item's stack.
+    pub count: u8,
+    /// Where: centimetres east, as positions are.
+    pub x: i32,
+    /// Centimetres south.
+    pub y: i32,
+}
+
+impl Decode for LayItem {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            x: Decode::decode(r)?,
+            y: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for LayItem {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        self.x.encode(w)?;
+        self.y.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for LayItem {
+    const ID: u16 = 47;
+    const NAME: &'static str = "LayItem";
+}
+
+/// Asks what a shop sells, what a monster leaves or what new characters start with (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskEconomy {
+    /// 0 a shop (answered with ShopStock), 1 a monster (MonsterLoot), 2 new characters (CharacterStart).
+    pub kind: u8,
+    /// The NPC's or monster's number; 0 for new characters.
+    pub number: u32,
+}
+
+impl Decode for AskEconomy {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            kind: Decode::decode(r)?,
+            number: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AskEconomy {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.kind.encode(w)?;
+        self.number.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AskEconomy {
+    const ID: u16 = 48;
+    const NAME: &'static str = "AskEconomy";
+}
+
+/// Says what the shop of every NPC of a number sells from now on (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetShop {
+    /// The NPC's number.
+    pub npc: u32,
+    /// Everything it sells, in order, laid out from the top left; empty: it has no shop. None: what the server's content says again.
+    pub offers: Option<Vec<ShopOffer>>,
+}
+
+impl Decode for SetShop {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            npc: Decode::decode(r)?,
+            offers: r.opt(|r| r.list(40, Decode::decode))?,
+        })
+    }
+}
+
+impl Encode for SetShop {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.npc.encode(w)?;
+        w.opt(&self.offers, |w, x| w.list(x, 40, |w, x| x.encode(w)))?;
+        Ok(())
+    }
+}
+
+impl Message for SetShop {
+    const ID: u16 = 49;
+    const NAME: &'static str = "SetShop";
+}
+
+/// Says what every monster of a number leaves on the ground from now on (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetLoot {
+    /// The monster's or stone's number.
+    pub monster: u32,
+    /// Its gold and items. None: what the server's content says again.
+    pub loot: Option<Loot>,
+}
+
+impl Decode for SetLoot {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            monster: Decode::decode(r)?,
+            loot: r.opt(Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for SetLoot {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.monster.encode(w)?;
+        w.opt(&self.loot, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for SetLoot {
+    const ID: u16 = 50;
+    const NAME: &'static str = "SetLoot";
+}
+
+/// Says what new characters start with from now on (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetStart {
+    /// Their level, gold and items. None: what the server's content says again.
+    pub start: Option<Start>,
+}
+
+impl Decode for SetStart {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            start: r.opt(Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for SetStart {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.opt(&self.start, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for SetStart {
+    const ID: u16 = 51;
+    const NAME: &'static str = "SetStart";
 }
 
 /// The server speaks the client's protocol: the session goes on.
@@ -4208,6 +4768,246 @@ impl Message for ItemBoosts {
     const NAME: &'static str = "ItemBoosts";
 }
 
+/// Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanBuild {
+    /// The most placements the world holds.
+    pub most: u16,
+}
+
+impl Decode for CanBuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            most: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for CanBuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.most.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for CanBuild {
+    const ID: u16 = 59;
+    const NAME: &'static str = "CanBuild";
+}
+
+/// Something placed in the world, new or changed, to the players who may build it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The placement as it is now.
+    pub placement: Placement,
+}
+
+impl Decode for Placed {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            placement: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Placed {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.placement.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Placed {
+    const ID: u16 = 60;
+    const NAME: &'static str = "Placed";
+}
+
+/// Something placed is out of the world, to the players who may build it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unplaced {
+    /// The placement.
+    pub id: u32,
+}
+
+impl Decode for Unplaced {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            id: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Unplaced {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.id.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Unplaced {
+    const ID: u16 = 61;
+    const NAME: &'static str = "Unplaced";
+}
+
+/// What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placeables {
+    /// 0 monsters, 1 packs, 2 NPCs, 3 stones (placed as Placement's kind 0).
+    pub kind: u8,
+    /// Up to 400 of them; more come in the next.
+    pub entries: Vec<Placeable>,
+}
+
+impl Decode for Placeables {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            kind: Decode::decode(r)?,
+            entries: r.list(400, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Placeables {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.kind.encode(w)?;
+        w.list(&self.entries, 400, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for Placeables {
+    const ID: u16 = 62;
+    const NAME: &'static str = "Placeables";
+}
+
+/// What an NPC's shop sells: the answer to AskEconomy and SetShop, and to every builder when it changes (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShopStock {
+    /// The NPC's number.
+    pub npc: u32,
+    /// True when a builder said so, false when the server's content does.
+    pub own: bool,
+    /// What it sells, in the order it was said.
+    pub goods: Vec<ShopGood>,
+}
+
+impl Decode for ShopStock {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            npc: Decode::decode(r)?,
+            own: Decode::decode(r)?,
+            goods: r.list(40, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for ShopStock {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.npc.encode(w)?;
+        self.own.encode(w)?;
+        w.list(&self.goods, 40, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for ShopStock {
+    const ID: u16 = 63;
+    const NAME: &'static str = "ShopStock";
+}
+
+/// What a monster leaves on the ground: the answer to AskEconomy and SetLoot, and to every builder when it changes (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonsterLoot {
+    /// The monster's number.
+    pub monster: u32,
+    /// True when a builder said so, false when the server's content does.
+    pub own: bool,
+    /// Its gold and items; the content's first 100.
+    pub loot: Loot,
+}
+
+impl Decode for MonsterLoot {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            monster: Decode::decode(r)?,
+            own: Decode::decode(r)?,
+            loot: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for MonsterLoot {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.monster.encode(w)?;
+        self.own.encode(w)?;
+        self.loot.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for MonsterLoot {
+    const ID: u16 = 64;
+    const NAME: &'static str = "MonsterLoot";
+}
+
+/// What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterStart {
+    /// True when a builder said so, false when the server's content does.
+    pub own: bool,
+    /// Their level, gold and items.
+    pub start: Start,
+}
+
+impl Decode for CharacterStart {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            own: Decode::decode(r)?,
+            start: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for CharacterStart {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.own.encode(w)?;
+        self.start.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for CharacterStart {
+    const ID: u16 = 65;
+    const NAME: &'static str = "CharacterStart";
+}
+
+/// What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wearables {
+    /// Up to 400 of them; more come in the next.
+    pub entries: Vec<Wearable>,
+}
+
+impl Decode for Wearables {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            entries: r.list(400, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Wearables {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.list(&self.entries, 400, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for Wearables {
+    const ID: u16 = 66;
+    const NAME: &'static str = "Wearables";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -4299,6 +5099,20 @@ pub enum ClientMessage {
     ReelIn(ReelIn),
     /// Signs in with this device's own key, on the auth server: the key and its signature over this connection's nonce and channel binding.
     KeyLogin(KeyLogin),
+    /// Places something in the world (Build mode), or changes something placed: moves it, turns it, or changes its count, area or respawn.
+    Place(Place),
+    /// Takes something placed out of the world (Build mode).
+    Unplace(Unplace),
+    /// Lays an item on the ground for anyone to take (Build mode).
+    LayItem(LayItem),
+    /// Asks what a shop sells, what a monster leaves or what new characters start with (Build mode).
+    AskEconomy(AskEconomy),
+    /// Says what the shop of every NPC of a number sells from now on (Build mode).
+    SetShop(SetShop),
+    /// Says what every monster of a number leaves on the ground from now on (Build mode).
+    SetLoot(SetLoot),
+    /// Says what new characters start with from now on (Build mode).
+    SetStart(SetStart),
 }
 
 impl ClientMessage {
@@ -4349,6 +5163,13 @@ impl ClientMessage {
             42 => Cast::from_bytes(bytes).map(Self::Cast),
             43 => ReelIn::from_bytes(bytes).map(Self::ReelIn),
             44 => KeyLogin::from_bytes(bytes).map(Self::KeyLogin),
+            45 => Place::from_bytes(bytes).map(Self::Place),
+            46 => Unplace::from_bytes(bytes).map(Self::Unplace),
+            47 => LayItem::from_bytes(bytes).map(Self::LayItem),
+            48 => AskEconomy::from_bytes(bytes).map(Self::AskEconomy),
+            49 => SetShop::from_bytes(bytes).map(Self::SetShop),
+            50 => SetLoot::from_bytes(bytes).map(Self::SetLoot),
+            51 => SetStart::from_bytes(bytes).map(Self::SetStart),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -4399,6 +5220,13 @@ impl ClientMessage {
             Self::Cast(m) => m.to_bytes(),
             Self::ReelIn(m) => m.to_bytes(),
             Self::KeyLogin(m) => m.to_bytes(),
+            Self::Place(m) => m.to_bytes(),
+            Self::Unplace(m) => m.to_bytes(),
+            Self::LayItem(m) => m.to_bytes(),
+            Self::AskEconomy(m) => m.to_bytes(),
+            Self::SetShop(m) => m.to_bytes(),
+            Self::SetLoot(m) => m.to_bytes(),
+            Self::SetStart(m) => m.to_bytes(),
         }
     }
 
@@ -4448,6 +5276,13 @@ impl ClientMessage {
             Self::Cast(_) => Cast::ID,
             Self::ReelIn(_) => ReelIn::ID,
             Self::KeyLogin(_) => KeyLogin::ID,
+            Self::Place(_) => Place::ID,
+            Self::Unplace(_) => Unplace::ID,
+            Self::LayItem(_) => LayItem::ID,
+            Self::AskEconomy(_) => AskEconomy::ID,
+            Self::SetShop(_) => SetShop::ID,
+            Self::SetLoot(_) => SetLoot::ID,
+            Self::SetStart(_) => SetStart::ID,
         }
     }
 
@@ -4497,6 +5332,13 @@ impl ClientMessage {
             Self::Cast(_) => Cast::NAME,
             Self::ReelIn(_) => ReelIn::NAME,
             Self::KeyLogin(_) => KeyLogin::NAME,
+            Self::Place(_) => Place::NAME,
+            Self::Unplace(_) => Unplace::NAME,
+            Self::LayItem(_) => LayItem::NAME,
+            Self::AskEconomy(_) => AskEconomy::NAME,
+            Self::SetShop(_) => SetShop::NAME,
+            Self::SetLoot(_) => SetLoot::NAME,
+            Self::SetStart(_) => SetStart::NAME,
         }
     }
 
@@ -4546,6 +5388,13 @@ impl ClientMessage {
             Self::Cast(m) => Self::Cast(m.clone()),
             Self::ReelIn(m) => Self::ReelIn(m.clone()),
             Self::KeyLogin(m) => Self::KeyLogin(m.clone()),
+            Self::Place(m) => Self::Place(m.clone()),
+            Self::Unplace(m) => Self::Unplace(m.clone()),
+            Self::LayItem(m) => Self::LayItem(m.clone()),
+            Self::AskEconomy(m) => Self::AskEconomy(m.clone()),
+            Self::SetShop(m) => Self::SetShop(m.clone()),
+            Self::SetLoot(m) => Self::SetLoot(m.clone()),
+            Self::SetStart(m) => Self::SetStart(m.clone()),
         }
     }
 }
@@ -4669,6 +5518,22 @@ pub enum ServerMessage {
     Fishing(Fishing),
     /// What items used raise on our character for now: the whole list whenever it changes, empty when the last ends.
     ItemBoosts(ItemBoosts),
+    /// Our character may build this world (Build mode), sent as it enters: the placements follow, one Placed each.
+    CanBuild(CanBuild),
+    /// Something placed in the world, new or changed, to the players who may build it.
+    Placed(Placed),
+    /// Something placed is out of the world, to the players who may build it.
+    Unplaced(Unplaced),
+    /// What a builder may place, of one kind, after CanBuild: as many of these as the content needs, by number.
+    Placeables(Placeables),
+    /// What an NPC's shop sells: the answer to AskEconomy and SetShop, and to every builder when it changes (Build mode).
+    ShopStock(ShopStock),
+    /// What a monster leaves on the ground: the answer to AskEconomy and SetLoot, and to every builder when it changes (Build mode).
+    MonsterLoot(MonsterLoot),
+    /// What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode).
+    CharacterStart(CharacterStart),
+    /// What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number.
+    Wearables(Wearables),
 }
 
 impl ServerMessage {
@@ -4733,6 +5598,14 @@ impl ServerMessage {
             56 => EntitySkills::from_bytes(bytes).map(Self::EntitySkills),
             57 => Fishing::from_bytes(bytes).map(Self::Fishing),
             58 => ItemBoosts::from_bytes(bytes).map(Self::ItemBoosts),
+            59 => CanBuild::from_bytes(bytes).map(Self::CanBuild),
+            60 => Placed::from_bytes(bytes).map(Self::Placed),
+            61 => Unplaced::from_bytes(bytes).map(Self::Unplaced),
+            62 => Placeables::from_bytes(bytes).map(Self::Placeables),
+            63 => ShopStock::from_bytes(bytes).map(Self::ShopStock),
+            64 => MonsterLoot::from_bytes(bytes).map(Self::MonsterLoot),
+            65 => CharacterStart::from_bytes(bytes).map(Self::CharacterStart),
+            66 => Wearables::from_bytes(bytes).map(Self::Wearables),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -4797,6 +5670,14 @@ impl ServerMessage {
             Self::EntitySkills(m) => m.to_bytes(),
             Self::Fishing(m) => m.to_bytes(),
             Self::ItemBoosts(m) => m.to_bytes(),
+            Self::CanBuild(m) => m.to_bytes(),
+            Self::Placed(m) => m.to_bytes(),
+            Self::Unplaced(m) => m.to_bytes(),
+            Self::Placeables(m) => m.to_bytes(),
+            Self::ShopStock(m) => m.to_bytes(),
+            Self::MonsterLoot(m) => m.to_bytes(),
+            Self::CharacterStart(m) => m.to_bytes(),
+            Self::Wearables(m) => m.to_bytes(),
         }
     }
 
@@ -4860,6 +5741,14 @@ impl ServerMessage {
             Self::EntitySkills(_) => EntitySkills::ID,
             Self::Fishing(_) => Fishing::ID,
             Self::ItemBoosts(_) => ItemBoosts::ID,
+            Self::CanBuild(_) => CanBuild::ID,
+            Self::Placed(_) => Placed::ID,
+            Self::Unplaced(_) => Unplaced::ID,
+            Self::Placeables(_) => Placeables::ID,
+            Self::ShopStock(_) => ShopStock::ID,
+            Self::MonsterLoot(_) => MonsterLoot::ID,
+            Self::CharacterStart(_) => CharacterStart::ID,
+            Self::Wearables(_) => Wearables::ID,
         }
     }
 
@@ -4923,6 +5812,14 @@ impl ServerMessage {
             Self::EntitySkills(_) => EntitySkills::NAME,
             Self::Fishing(_) => Fishing::NAME,
             Self::ItemBoosts(_) => ItemBoosts::NAME,
+            Self::CanBuild(_) => CanBuild::NAME,
+            Self::Placed(_) => Placed::NAME,
+            Self::Unplaced(_) => Unplaced::NAME,
+            Self::Placeables(_) => Placeables::NAME,
+            Self::ShopStock(_) => ShopStock::NAME,
+            Self::MonsterLoot(_) => MonsterLoot::NAME,
+            Self::CharacterStart(_) => CharacterStart::NAME,
+            Self::Wearables(_) => Wearables::NAME,
         }
     }
 
@@ -4986,6 +5883,14 @@ impl ServerMessage {
             Self::EntitySkills(m) => Self::EntitySkills(m.clone()),
             Self::Fishing(m) => Self::Fishing(m.clone()),
             Self::ItemBoosts(m) => Self::ItemBoosts(m.clone()),
+            Self::CanBuild(m) => Self::CanBuild(m.clone()),
+            Self::Placed(m) => Self::Placed(m.clone()),
+            Self::Unplaced(m) => Self::Unplaced(m.clone()),
+            Self::Placeables(m) => Self::Placeables(m.clone()),
+            Self::ShopStock(m) => Self::ShopStock(m.clone()),
+            Self::MonsterLoot(m) => Self::MonsterLoot(m.clone()),
+            Self::CharacterStart(m) => Self::CharacterStart(m.clone()),
+            Self::Wearables(m) => Self::Wearables(m.clone()),
         }
     }
 }

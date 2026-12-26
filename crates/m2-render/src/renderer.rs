@@ -1532,6 +1532,38 @@ impl Offscreen {
         &self.attachments
     }
 
+    /// A copy of what was drawn, to go on showing in the interface
+    /// (`UiRenderer::set_picture`) while the target draws something else:
+    /// one target draws many small pictures, each kept without depth or
+    /// MSAA attachments of its own.
+    pub fn copied(&self, gpu: &Gpu) -> Result<wgpu::TextureView, RenderError> {
+        let (width, height) = self.attachments.size;
+        let size = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let copy = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("picture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("picture"),
+            });
+        encoder.copy_texture_to_texture(self.texture.as_image_copy(), copy.as_image_copy(), size);
+        gpu.queue.submit([encoder.finish()]);
+        gpu.check("copying a picture")?;
+        Ok(copy.create_view(&wgpu::TextureViewDescriptor::default()))
+    }
+
     /// Reads the pixels back.
     pub fn read(&self, gpu: &Gpu) -> Result<RgbaImage, RenderError> {
         let (width, height) = self.attachments.size;

@@ -11,6 +11,7 @@ Each rule says where it comes from, as in `session.md`: **QCX** (Quantum Core X 
 - **Where a group's monsters stand:** each at a random point of its area (its circle or rectangle) on an open square (openm2; QCX picks a random point in its spawn rectangle; "Walls"). They face the group's `rotation`, else a random direction.
 - **Packs** ([`content.md`](content.md), "Pack"): a group of `count` packs is that many groups of the server, each a pack of its own. Its leader stands at a random point of the group's area, the others at random points within **5 m** of it (openm2: QCX puts each monster of a group at its own random point of the spawn rectangle, then up to 5 m from it). That circle of 5 m around the leader's point is the pack's area until it comes back ("A monster's death"). Monsters are placed in the order of the files, a pack's leader first and then its members as written, each taking the next vid.
 - A monster keeps its vid when it dies and comes back (openm2: QCX gives it a new one).
+- **Placements** (Build mode, [`session.md`](session.md)) are put in the world as the content's groups and NPCs are, after them at start, and at once when placed: a group of a monster or stone in a circle of its radius, a group of packs as that many packs, an NPC at its point. Their monsters stroll, fight, die and come back as any. A placement changed or taken out takes its monsters out of the world for good, whatever they are doing.
 - The world's random numbers (points, directions, strolls, damage) come from the server's seed on a stream of their own, so they never change the tickets.
 
 ## View
@@ -34,7 +35,7 @@ Each rule says where it comes from, as in `session.md`: **QCX** (Quantum Core X 
 ## Walls
 - A map's walk mask ([`content.md`](content.md), "Walk masks") holds for everyone on the map (openm2). A map without one is open everywhere, and so is a point on no map (a start off the maps).
 - **Players:** a move that leaves its map, crosses a blocked square or is out of reach is refused ([`session.md`](session.md), "Moving").
-- **Where a group's monsters stand:** a random point of the area on a blocked square is drawn again (16 tries in all, then the centre); a pack's point too, and its members' around it.
+- **Where a group's monsters stand:** a random point of the area on a blocked square, or off the map its centre is on, is drawn again (16 tries in all, then the centre); a pack's point too, and its members' around it.
 - **Strolls** take only directions with a clear line, and so does the way back towards the centre; with none, the monster does not stroll that time ("Strolling").
 - **Chases** go straight to just short of the target when that line is clear, else along the first leg of a path around the blocked squares (`WalkMap::find_path`), its last leg ending short of the target. Each step of the fight looks again; a monster already walking to the same point walks on. A monster with no path to its target gives it up ("Monsters fighting back"). It bites only when no blocked square lies between it and its target.
 - **Going home** follows the path back a leg at a time; a monster with no way home is idle where it stands.
@@ -61,13 +62,14 @@ A player's points ([`entities.md`](../protocol/openm2/entities.md), "Points"): a
 |---|---|---|
 | 1 | level | |
 | 3, 4 | experience, and what the next level needs | 0 and 0 at the highest level |
-| 5, 6 | health, maximum health | start health + 40 × vitality + 36 × level (QCX) |
-| 7, 8 | mana, maximum mana | start mana + 20 × intelligence + 44 × level (QCX) |
+| 5, 6 | health, maximum health | start health + 40 × vitality + 36 × level (QCX), then what is worn ("Bonuses") |
+| 7, 8 | mana, maximum mana | start mana + 20 × intelligence + 44 × level (QCX), then what is worn |
 | 11 | gold | at most 2,000,000,000 (`Config::max_gold`, openm2) |
-| 12 to 15 | strength, vitality, dexterity, intelligence | |
-| 16, 20 | defence | level + vitality × 4 / 5, rounded down, + the worn armour's (Gear) (QCX), + what skills raise (openm2) |
+| 12 to 15 | strength, vitality, dexterity, intelligence | with what worn and used items raise |
+| 16, 20 | defence | level + vitality × 4 / 5, rounded down, + the worn armour's (Gear) (QCX), + what worn items and skills raise (openm2), then the percent worn |
 | 17, 19 | attack speed, movement speed | 100 and 150 (QCX), changed by the worn items (Gear) and skills (openm2) |
-| 18 | attack grade | 2 × level + 2 × strength (openm2: QCX's rule for monsters; its players have 0), + what skills raise (openm2) |
+| 18 | attack grade | 2 × level + 2 × strength (openm2: QCX's rule for monsters; its players have 0), + what worn items and skills raise (openm2) |
+| 21 | casting speed | percent off cooldowns, by worn items and skills, at most 90 (openm2) |
 | 26, 27, 28 | status points, sub-skill points, skill points | sub-skill points 1 |
 | 31 | play time in minutes | |
 
@@ -103,7 +105,27 @@ QCX's rule, in whole thousandths (openm2) so every platform gets the same number
 4. **Defence** is taken off: a monster's is its level + vitality + `defence`, a player's its defence point (with its armour's). Below 0 is 0.
 5. Damage under 3 becomes a random 1 to 5.
 
-No critical or piercing hits (QCX never rolls them).
+What the player wears adds to both sides ("Bonuses").
+
+### Bonuses
+What a player's worn items add ([`content.md`](content.md), "Bonuses", has the numbers), summed over all it wears. The rules are the original server's as known from its source, unless openm2 says otherwise; percents are of whole numbers, rounded down.
+- **Stats** (3 to 6): strength, vitality, dexterity and intelligence count raised everywhere: grades, maxima, hit rating and the skills' formulas. Raising a stat with a point looks only at the character's own.
+- **Maxima:** the percent (69, 70) of the whole, then the flat (1, 2); at least 1. A change of what is worn works them out again: health and mana above them are lost, and nothing is healed. A new character starts with all of both, its starting items' included.
+- **A hit's attack** ("Damage", 3), before the defence: the percent of 64 and 86, then the best of the bonuses against the monster's races (17 to 22), then the one against every monster (63). 53 adds to the attack grade.
+- **After the defence:** a critical hit (15, added to what skills raise) does double; a piercing one (16) adds back what the monster's defence took (Damage flags 17, critical and piercing 49); then the percent of 72.
+- **Skills:** the same bonuses against monsters, on what the formula gives before the defence; critical and piercing with the same chances (openm2); the percent of 71 and of 51 for that one skill. A magic skill's damage also gets 55, then the percent of 85 and 86, and has no defence to pierce.
+- **Magic attack** in the skills' formulas (`mwep`) is a roll of the weapon's own magic attack and its bonus; a weapon without one, and fists, give their attack's roll.
+- **States** from hits that are not a skill's: 12 poisons, 14 slows and 13 stuns, each by its percent, as the skills' states do ("Skill effects"). A monster's `immune_flags` keep them off it, a skill's too.
+- **Health and mana back:** one hit in 10 gives back 23's percent of the health it took as health, and one in 10 24's as mana, skills' hits too; one kill in 10 gives 47's percent of the maximum health and 42's of the maximum mana.
+- **A bite's attack:** 30 % of a monster's attack is its element's when it has one, and the resistance to it (the best that fits) takes its percent off that part. 56 adds to the defence against magic shots.
+- **A bite's damage,** each on what the one before left, at least 1 when it took any: the resistance to arrows (34) or magic (37) off a shot of battle type 1 or 2, at most 90 (openm2's cap); 74, at most 99; then what skills raise. 39 adds to what they reflect; 27 and 28 to "Misses".
+- **Kills:** 66 raises the experience, and 43 is a chance of 30 % more; 44 a chance that the gold is doubled, 45 that everything the monster drops is (openm2: one roll for the lot).
+- **Potions** give 46's percent more; health and mana come back with time by 10's and 11's percent more.
+
+### Poison on players
+A monster with `poison` poisons the player its bite hurts with that percent chance less the player's resistance (41), unless it is poisoned already (the original server's source; the numbers are `Config::poison`'s, as on monsters).
+- It takes 1 % of the maximum health a second for 10 s (Damage flags 2), but never the last health (openm2), and meanwhile health doesn't come back with time; mana does.
+- The player and those that see it get EntityUpdate, `affects` bit 0, when it comes and ends. It ends with its time, a **cure** (an item of kind 3, subtype 12), or death. A cure with nothing to cure is kept: `There is nothing to cure.`
 
 ## Monsters fighting back
 - **Who they fight:** a monster that is hit fights the player who hit it if it fights no one, or if that player has now done it more damage than its target has (QCX). The idle monsters of its group join in against the same player (QCX).
@@ -129,6 +151,7 @@ A stone with `calls` ([`content.md`](content.md), "Monster") calls packs as it l
 - **When:** its health counts in tenths, full health the tenth 10. A hit that leaves it alive in a lower tenth than the one it last called at calls one of its packs, at random (openm2: QCX calls all of a stone's groups each time); once a hit, however many tenths it took (QCX). So the first hit calls, and a stone calls at most 10 times.
 - **Where:** the pack's leader at a random open point within **15 m** of the stone (QCX puts each monster at its own random point within 15 m), the others within 5 m of the leader, as any pack ("Entities and vids"). They take new vids, are shown to the players near, and fight the player who hit the stone at once (QCX).
 - **A group of its own:** the pack fights and strolls as any pack, but never comes back: once its last monster is removed, its monsters leave the world and their vids are free again (openm2).
+- **A stone taken out of the world** (Build mode moves, changes or deletes it) takes what it called with it (openm2).
 - **The stone's death:** the monsters it called that still live fall with it, EntityDied to the players that see them, giving no experience and dropping nothing (QCX); they lie as any corpse, then go.
 - A stone comes back with its group (A monster's death) at full health, and calls again.
 
@@ -150,7 +173,7 @@ A stone with `calls` ([`content.md`](content.md), "Monster") calls packs as it l
 - A character that leaves the game dead is saved dead and enters dead, with the restart window (openm2: QCX fills its health at login).
 
 ## Regeneration
-- Every **3 s** (`Config::regen_every`, from entering or restarting), a living player regains 15 + 5 % of its maximum health and mana standing, 15 + 1 % walking, up to the maxima, and gets PointsChanged when anything changed (QCX).
+- Every **3 s** (`Config::regen_every`, from entering or restarting), a living player regains 15 + 5 % of its maximum health and mana standing, 15 + 1 % walking, up to the maxima, and gets PointsChanged when anything changed (QCX); more by what it wears ("Bonuses"), and no health while poisoned.
 
 ## Items
 Where items are and what the client is told ([`inventory.md`](../protocol/openm2/inventory.md)); item numbers, sizes, flags and values are the content's, in the client's numbering ([`content.md`](content.md), "Items").
@@ -164,6 +187,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
 - **Gear** (QCX): what the worn items give, worked out from them whenever needed:
   - others see the worn armour and weapon: EntityInfo's and EntityUpdate's parts are {armour's number, weapon's number, 0, 0}, and the character list's body part the armour's number;
   - defence + value 1 + 2 × value 5 of each worn armour (item type 2);
+  - what they add ("Bonuses"), a soul stone never being worn;
   - attack speed and movement speed × (100 + the sum of the worn items' applies 7 and 8) / 100, from 1 to 255 (openm2: QCX counts movement only on armour); a walk's duration uses that movement speed;
   - a worn weapon (item type 1) replaces the fists (Damage).
 - **UseItem** {window 1, place}, in game and alive (openm2: QCX lets the dead), else ignored (outside the game the connection closes):
@@ -177,7 +201,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
   - Gear changes answer **EntityUpdate** {vid, parts, movement speed, attack speed, 0, …} to the player and the players that see it, then PointsChanged, then the ItemSets: the old place emptied, the new one, the item that went back (QCX's order). A potion answers ItemSet then PointsChanged, and TargetHealth to those looking at the player; then, to the player and the players that see it, **EntityEffect** for the health it gave back (kind 0) and for the mana (kind 1), as the original server sends them.
 - **MoveItem** {from window and place, to window and place, count}, in game and alive: the whole stack moves (QCX: the count is not read). Into the bag only where all its places are free, its own not counting (openm2: QCX counts them, so a tall item cannot move one row down); onto the body only to an empty position that suits it and that the player may wear (QCX; one it may not wear gets the same line as UseItem, openm2); never from one worn place to another; a stackable item onto the same item tops that stack up to 200 and the rest stays (openm2: QCX refuses). Answer: EntityUpdate and PointsChanged when the gear changed, then ItemSet for the old place and the new one (QCX); refusals are silent (QCX).
 - **Quickslots:** 32, 0 to 31, four pages of eight as the original's taskbar has them (QCX had eight, 0 to 7). **SetQuickSlot** {index, kind, position} holds an item of the bag (kind 1, place below 90) or a skill (kind 2) and is echoed by **QuickSlotSet**; **ClearQuickSlot** by **QuickSlotCleared**; **SwapQuickSlots** by **QuickSlotsSwapped**. Anything else is ignored (openm2: QCX stores any kind and position). Quickslots do not follow moved items (QCX); the dead may change them. They are saved with the character.
-- **Gold** is a checked number up to `Config::max_gold`, never below 0 (openm2).
+- **Gold** is a checked number up to `Config::max_gold`, never below 0 (openm2). What a kill leaves is never more than that in one pile, or no purse could take it.
 - Items and quickslots are saved with the character, in its transaction ([`storage.md`](storage.md)).
 
 ## The ground
@@ -198,11 +222,11 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
 ## A monster's drops
 - When a monster dies, after the killer's experience (openm2: QCX drops no gold and rolls drops from its own tables):
   - gold: the operator's `[[gold]]` for it by its chance, a random amount from its least to its most ([`content.md`](content.md), "Gold"); without one, from its own `gold` range whenever the most is above 0;
-  - each of its drops in `drops.toml` by its chance, with its count ([`content.md`](content.md), "Drops");
+  - each of its drops in `drops.toml` by its chance, with its count ([`content.md`](content.md), "Drops"); where a builder said what the monster leaves (Build mode, [`session.md`](session.md)), that gold and those items instead of the content's;
   - each where it died, up to 50 cm off each way so they do not lie on one point (openm2: QCX puts them on the point), owned by the killer by its name (QCX).
 
 ## Shops
-- **Goods** come from `shops.toml` ([`content.md`](content.md), "Shops"): one shop per NPC number, every NPC of that number has it (QCX). Its places are 5 wide and 8 high; each good takes the first free place, row by row from the top left, with room for its height (the item's size), and covers the places under it (QCX). A good's price is for the whole stack: written in `shops.toml`, else the item's buy price × the count (openm2: QCX takes the buy price once, whatever the count).
+- **Goods** come from `shops.toml` ([`content.md`](content.md), "Shops"), or from a builder (Build mode, [`session.md`](session.md)): one shop per NPC number, every NPC of that number has it (QCX). Its places are 5 wide and 8 high; each good takes the first free place, row by row from the top left, with room for its height (the item's size), and covers the places under it (QCX). A good's price is for the whole stack: written in `shops.toml`, else the item's buy price × the count (openm2: QCX takes the buy price once, whatever the count).
 - **Talk** {vid}, in game and alive: an NPC the player sees, within **5 m** (`Config::talk_reach`; openm2: QCX checks neither and closes the connection for an entity it cannot find). An NPC with goods opens its shop: **ShopOpened** {the NPC's vid, its goods by place: place, number, price, count; empty places left out} (openm2: QCX sends 0 for the vid). It replaces any shop open before. An NPC without goods, or anything else, does nothing.
 - **The open shop** stays the player's until ShopClose, another Talk that opens one, or a purchase or sale when its NPC is gone or more than **12 m** away (`Config::shop_reach`), which forgets it (openm2: QCX keeps it however far the player walks). The server sends no close of its own (QCX); the client closes its window when the NPC leaves its view.
 - **ShopBuy** {place}, in game and alive, with a shop open: the good at that place, the whole stack (QCX):
@@ -223,7 +247,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
   - **The reminder** (openm2): while the character has no group, the line `You can choose your skills now: talk to a teacher of your class.` (`/skillgroup 1 or 2` without teachers) after entering from that level on, and after the level-up or `/level` that reaches it. RaiseSkill without a group says `Choose a skill group first:` and the same way.
 - **Skills** {the skills learned: number, level, grade, `next_read` ("Training")} goes out after entering, after the bag's ItemSets (QCX), and after every point spent; skills not learned are left out (openm2: QCX sent all 255). Levels 1 to 19 are normal, 20 to 29 master, 30 to 39 grand master, 40 perfect master; the grade follows the level (QCX).
 - **Skill points** come with level-ups (Experience and levels). **RaiseSkill** {skill} spends one on a skill, open to every player (openm2: QCX's chat command `/skillup`, for GMs only): the skill must be one of the player's group that the content has, at a character level of at least the skill's `level`, below level 20 (points take a skill to M1; books and soul stones take it further, "Training"). At level 17 a point makes the skill a master at once one time in 4, at 18 one time in 3 (QCX). The player gets PointsChanged, then Skills (QCX's order). Refusals get a line in the chat: no group yet, not a skill it can learn, its level too low, a master's skill, no points left.
-- **A skill's power** at its level, the `k` of its formulas: level × 0.025, so 0.5 at M1 and 1 at a perfect master (`Config::skill_power`; openm2: QCX evaluates no formula). Formulas are worked out in whole thousandths ([`content.md`](content.md), "Formulas"); `atk` is the player's attack against the target (Damage, steps 1 to 3, with its own roll), `mwep` the weapon's roll (openm2: magic weapons' own values are not read yet), `ar` its hit rating / 100, `odef` the target's defence, `chain` how many monsters the use hit before this one, `lv`, `str`, `dex`, `con`, `iq`, `maxhp` and `maxsp` the player's own.
+- **A skill's power** at its level, the `k` of its formulas: level × 0.025, so 0.5 at M1 and 1 at a perfect master (`Config::skill_power`; openm2: QCX evaluates no formula). Formulas are worked out in whole thousandths ([`content.md`](content.md), "Formulas"); `atk` is the player's attack against the target (Damage, steps 1 to 3, with its own roll), `mwep` the magic attack of its weapon ("Bonuses", "Magic attack"), `ar` its hit rating / 100, `odef` the target's defence, `chain` how many monsters the use hit before this one, `lv`, `str`, `dex`, `con`, `iq`, `maxhp` and `maxsp` the player's own.
 - **Using a skill:** the client sends the skill's motion as a move (bit 7 set in the move's kind, relayed to the players around as EntityMove, as any move), then **UseSkill** {skill, target} ([`skills.md`](../protocol/openm2/skills.md)). In game and alive, for a learned skill of the player's group (openm2: QCX only logs it):
   - its cooldown must be over, else "The skill is ready again in N s." in the chat (openm2). The server keeps the cooldown itself and never takes the client's word for it; `play` shows the same cooldown on the skill's icons and does not send an early use, working it out from the client's skill table with the same skill power ([`ui.md`](../ui.md), "Skills"), but a client that sends one anyway is refused here;
   - its mana cost (`sp_cost`, rounded down) must be paid, else "You do not have enough mana." in the chat;
@@ -239,7 +263,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
 ## Skill effects
 What skills do besides their damage and the speeds and grades they raise (openm2's reading of the skill table's words, and openm2's own numbers, `Config`'s, where neither QCX nor the client says).
 - **Affects** {skill, point, amount, seconds} lists what skills raise on the player for now, the user's own and others' on it: the whole list whenever it changes (a use, an end, a toggle), empty when the last ends ([`skills.md`](../protocol/openm2/skills.md), "What skills raise"). The points: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden; 0 for a skill that is on and raises nothing. `seconds` is what is left, rounded up, 0 while a skill that stays on is on. Raised points are not saved: a logout ends them.
-- **Skills used on others:** a skill that neither attacks nor is `selfonly` goes on UseSkill's `target` when that names a living player in game the user sees, within the skill's `target_range` (else `Config::attack_reach`) and a metre more for what moved meanwhile; on the user without a target or with its own vid. A monster or an NPC gets `This skill is used on players.`, a player too far `Too far away.`, and neither costs anything; anyone else is ignored. What it raises goes on the target, worked out with the user's points; the target gets its EntityUpdate, points and Affects. A positive `hp` heals the target up to its maximum: Damage {target, flags 64, the health given} to the target and the user, its points, its health to the players looking at it. `remove_bad_affect` would end the target's states, which players don't have.
+- **Skills used on others:** a skill that neither attacks nor is `selfonly` goes on UseSkill's `target` when that names a living player in game the user sees, within the skill's `target_range` (else `Config::attack_reach`) and a metre more for what moved meanwhile; on the user without a target or with its own vid. A monster or an NPC gets `This skill is used on players.`, a player too far `Too far away.`, and neither costs anything; anyone else is ignored. What it raises goes on the target, worked out with the user's points; the target gets its EntityUpdate, points and Affects. A positive `hp` heals the target up to its maximum: Damage {target, flags 64, the health given} to the target and the user, its points, its health to the players looking at it. `remove_bad_affect` does nothing yet: it would end the target's states, of which a player has only poison ("Poison on players").
 - **More points** skills raise, from any of the user's skills and others' on it:
   - `resist_normal`: a monster's bite takes that percent less, at most 90 (at least 1 when it took any);
   - `manashield`: after resistance, half of a bite (`Config::manashield_share`, 50) is taken from mana instead of health, at the point's value in percent of mana per health point spared (rounded up), as far as the mana pays;
@@ -247,7 +271,7 @@ What skills do besides their damage and the speeds and grades they raise (openm2
   - `reflect_melee`: after the bite, that percent of the health it took goes back to a monster that doesn't shoot, as the player's hit (Damage, the monster's answer or death);
   - `critical`: that percent chance a player's hit or a skill's does double (Damage flags 33);
   - `hit_hp_recover`: that percent of the damage a player's hit does comes back as its health;
-  - `casting_speed`: the cooldowns of skills used meanwhile are that percent shorter, at most 90.
+  - `casting_speed`: the cooldowns of skills used meanwhile are that percent shorter, with what is worn at most 90 (point 21).
 - **Misses** (as the original server has them, its source): a monster's melee bite may be blocked, with the chance the player's worn items' applies of kind 27 (`APPLY_BLOCK`) add up to; a shot (a monster that shoots, "Monsters fighting back") may be dodged, with the chance their applies of kind 28 (`APPLY_DODGE`) and what skills raise of `dodge` add up to; each at most 90 % (openm2's cap). A blocked bite sends Damage {the player, flags 8, 0}, a dodged one flags 4, to the player; nothing is taken and nothing reflected. Players' hits on monsters never miss: monsters have neither chance.
 - **Skills on players, for others to see**: whenever a player's Affects goes out and the skills on it changed since the players that see it were told (those its raised points come from and those it has on, by number), it and the players that see it get **EntitySkills** {vid, skills}, empty when the last ends; a player who comes to see it gets it after its spawn and info when skills are on it ([`entities.md`](../protocol/openm2/entities.md), "Skills on players").
 - **Hiding** (a `selfonly` skill that raises nothing and lasts, Stealth): the user is hidden for its duration (point 12, `affects` bit 4 for the players that see it). Aggressive monsters don't notice it ("Monsters fighting back"), those fighting it give it up at their next step and don't turn on it after another. It ends when the user hits or uses a skill.
@@ -315,12 +339,12 @@ As the original's, checked by the server where the original trusts its client ([
 - **The Fisherman:** a `[[fisher]]` NPC (a shop of its own opens as any shop; without one, Talk answers `Drag a fishing pole full of points from your bag onto the Fisherman to better it.`). GiveItem of a pole of the bag answers UpgradeOffer {the fisher, the place, the pole, its next, gold 0, no items, its value 3, `down` (`kept` when its value 4 is itself or none)}: refused with a line for anything but a pole (`The Fisherman betters only fishing poles.`), a pole without a next one (`This fishing pole cannot be bettered any further.`), one not full (`This fishing pole has N of its M points: catch more fish with it first.`) or no room. Upgrade checks it again ("Upgrades") and rolls: the next pole, else the pole of its value 4 (itself when it names none), with no points or bait either way: `The Fisherman made your pole a NAME.`, `The Fisherman failed: your pole is now a NAME.` or `The Fisherman failed: your NAME starts again with no points.`
 - **Opening:** UseItem of an `[[open]]` item: refused, the item kept, when the bag wouldn't have room for one of what it may give (`There is no room in your bag for what may be inside.`); else one is used up, `below(1000000) / 10000` picks a gift by its chances or nothing, and `Inside the NAME: a NAME.` (`N × NAME`) or `There was nothing inside the NAME.`
 - **The fire:** UseItem of the fire's item lights its NPC 1 m before the player, the way it faces, facing it: refused on a mount (`Get off your mount to light a fire.`), and where the square is blocked, water or not reached straight (`You cannot light a fire here.`), the item kept. One is used up; the player's last fire goes out; `You lit a fire: drop fish onto it to grill them.` The fire is an NPC entity for `seconds`, then EntityRemove. GiveItem of an item of the bag onto a fire within talk reach: a `[[grill]]` item becomes its `into`, the whole stack, in its place (`You grilled N × NAME: NAME.`, or `You grilled the NAME: NAME.`); anything else `Only fish go on the fire.`
-- **Boosts** (type 3): an ability item (subtype 7) whose value 0 is strength (5), dexterity (6), attack speed (7) or movement speed (8) raises it by value 2 for value 1 seconds; a hiding item (subtype 13) hides the player for 300 s, as Stealth does (monsters leave it be; others don't see it); using the same item again starts its time again. One is used up; EntityUpdate, PointsChanged, Affects (the skills' alone) and **ItemBoosts** (the items'). Strength and dexterity count in hits, bites and the points shown. Death ends them with the skills'. A cure (subtype 12) is refused, the item kept, while the player has no bad state (none are given to players yet): `There is nothing to cure.`
+- **Boosts** (type 3): an ability item (subtype 7) whose value 0 is strength (5), dexterity (6), attack speed (7), movement speed (8), resistance to magic (37), attack (53) or defence (54) raises it by value 2 for value 1 seconds; a hiding item (subtype 13) hides the player for 300 s, as Stealth does (monsters leave it be; others don't see it); using the same item again starts its time again. One is used up; EntityUpdate, PointsChanged, Affects (the skills' alone) and **ItemBoosts** (the items'). Strength and dexterity count in hits, bites and the points shown. Death ends them with the skills'. A cure (subtype 12) is refused, the item kept, while the player is not poisoned (the only bad state players get yet): `There is nothing to cure.`
 - **Not yet:** fish lengths, the fishing marble and a premium's better catches, the fishing skill on a quickslot.
 
 ## Not yet
 - Passive, horse and guild skills, prerequisites, raised points kept over a logout, states on players (monsters use no skills), the skill table's splash damage and second amounts where the second point is `NONE`, and what the original shows while a skill cools down.
 - Players' own shops, items that may not be sold, quests at NPCs.
-- Costumes, sockets, bonuses and item applies other than speed; upgrades that keep an item's sockets and bonuses (items have none yet).
+- Costumes, sockets, bonuses of one copy of an item; upgrades that keep an item's sockets and bonuses (items have none yet). The worn bonuses that only fights between players or stamina would use do nothing ([`content.md`](content.md), "Bonuses").
 - No fights between players.
 - Walls are only the walk masks' blocked squares: no slopes, and an aggressive monster that cannot reach a player turns on it again each time it looks around (`docs/roadmap.md`, "Open questions").

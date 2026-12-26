@@ -131,6 +131,7 @@ impl Server {
             return;
         };
         let config = self.config.clone();
+        let worn = self.gear(conn).bonuses;
         let Some(player) = self.player_mut(conn) else {
             return;
         };
@@ -146,7 +147,7 @@ impl Server {
         character.skill_points = character
             .skill_points
             .saturating_add(gained * SKILL_POINTS_PER_LEVEL);
-        let (max_hp, max_sp) = maxima(&config, character);
+        let (max_hp, max_sp) = maxima(&config, character, &worn);
         character.hp = max_hp;
         character.sp = max_sp;
         player.max_hp = max_hp;

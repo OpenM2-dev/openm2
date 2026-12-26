@@ -1,0 +1,184 @@
+// Build mode in `openm2 play` (B, while the server lets us build its
+// world): what we may place and the items we may take, by list, twenty
+// pictures a page, and what is placed, ten rows a page; the count, area,
+// respawn and facing of what we place or change; Place, Move, Apply and
+// Delete; for items, how many, their upgrade and their kind. Skins are in skin.ron; the format is in
+// docs/specs/ui.md ("Build mode"). The ids are what `play` fills in
+// (crates/m2-client/src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            // At the top, beside the whisper envelopes: clear of the chat
+            // below and the inventory on the right.
+            id: "build",
+            anchor: TopLeft,
+            pos: (48, 24),
+            size: (300, 496),
+            hidden: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    (id: "build.title", pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "Build", align: Center, size: 11)),
+                    (id: "build.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                // The lists: what we may place, then what is placed; the
+                // one shown stays pressed.
+                (id: "build.tab_monsters", pos: (12, 46), size: (44, 21), kind: Button(skin: "button", text: "Mobs")),
+                (id: "build.tab_stones", pos: (58, 46), size: (44, 21), kind: Button(skin: "button", text: "Stones")),
+                (id: "build.tab_packs", pos: (104, 46), size: (44, 21), kind: Button(skin: "button", text: "Packs")),
+                (id: "build.tab_npcs", pos: (150, 46), size: (44, 21), kind: Button(skin: "button", text: "NPCs")),
+                (id: "build.tab_items", pos: (196, 46), size: (44, 21), kind: Button(skin: "button", text: "Items")),
+                (id: "build.tab_placed", pos: (242, 46), size: (44, 21), kind: Button(skin: "button", text: "Placed")),
+                // A name or a number shows only what has it.
+                (pos: (12, 74), size: (Fill(12), 22), kind: Panel(skin: "field"), children: [
+                    (id: "build.search", pos: (6, 2), size: (Fill(6), 18), kind: Edit(max_chars: 24)),
+                ]),
+                // What we may place: 5 × 4 pictures of 55 × 57, drawn by
+                // `play` (crates/m2-client/src/pictures.rs), and under them
+                // the name of the one picked.
+                (id: "build.grid", anchor: Top, pos: (0, 102), size: (275, 228), hidden: true, kind: Slots(skin: "slot", columns: 5, rows: 4)),
+                (id: "build.picked", anchor: Top, pos: (0, 333), size: (Fill(14), 18), hidden: true, kind: Text(text: "", align: Center)),
+                // What is placed.
+                (id: "build.row0", pos: (12, 102), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row1", pos: (12, 127), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row2", pos: (12, 152), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row3", pos: (12, 177), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row4", pos: (12, 202), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row5", pos: (12, 227), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row6", pos: (12, 252), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row7", pos: (12, 277), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row8", pos: (12, 302), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.row9", pos: (12, 327), size: (Fill(12), 23), hidden: true, kind: Button(skin: "xlarge_button", text: "")),
+                (id: "build.empty", anchor: Top, pos: (0, 112), size: (Fill(14), 18), kind: Text(text: "Nothing here.", align: Center)),
+                (id: "build.prev", pos: (12, 356), size: (21, 21), hidden: true, kind: Button(skin: "arrow_left", text: "")),
+                (id: "build.page", anchor: Top, pos: (0, 358), size: (100, 18), kind: Text(text: "", align: Center)),
+                (id: "build.next", anchor: TopRight, pos: (12, 356), size: (21, 21), hidden: true, kind: Button(skin: "arrow_right", text: "")),
+                // What is said of a click, or what is wrong with a field.
+                (id: "build.status", pos: (12, 435), size: (Fill(12), 18), kind: Text(text: "", align: Left, size: 11)),
+                // For what stands in the world: how many, the area's radius
+                // in metres, the seconds before a group comes back, the way
+                // they face in degrees (empty: each a random way).
+                (id: "build.placing", pos: (0, 378), size: (300, 118), kind: Group, children: [
+                    (pos: (12, 4), size: (42, 22), kind: Text(text: "Count", align: Left)),
+                    (pos: (54, 4), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.count", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 3)),
+                    ]),
+                    (pos: (96, 4), size: (46, 22), kind: Text(text: "Area m", align: Left)),
+                    (pos: (142, 4), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.radius", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 3)),
+                    ]),
+                    (pos: (184, 4), size: (46, 22), kind: Text(text: "Back s", align: Left)),
+                    (pos: (230, 4), size: (58, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.respawn", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 5)),
+                    ]),
+                    (pos: (12, 30), size: (42, 22), kind: Text(text: "Facing", align: Left)),
+                    (pos: (54, 30), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.facing", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 3)),
+                    ]),
+                    // What the NPC picked sells, or the monster leaves.
+                    (id: "build.economy", pos: (216, 31), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Shop")),
+                    // Place stops placing what is picked, and starts it
+                    // again (a click on a picture starts it, a right click
+                    // or Escape ends it too); Move puts what is placed and
+                    // picked at the next click; Apply sends the fields;
+                    // Delete takes it out.
+                    (id: "build.place", anchor: BottomLeft, pos: (12, 12), size: (61, 21), kind: Button(skin: "button", text: "Place")),
+                    (id: "build.move", anchor: BottomLeft, pos: (80, 12), size: (61, 21), kind: Button(skin: "button", text: "Move")),
+                    (id: "build.apply", anchor: BottomLeft, pos: (148, 12), size: (61, 21), kind: Button(skin: "button", text: "Apply")),
+                    (id: "build.delete", anchor: BottomLeft, pos: (216, 12), size: (61, 21), kind: Button(skin: "button", text: "Delete")),
+                ]),
+                // For items, in their place: how many a click gives, their
+                // upgrade (+0 to +9), whether only what our character may
+                // wear is shown, where one clicked goes (the bag, the
+                // ground, what new characters start with, or the shop or
+                // drops open beside), and which kinds are shown.
+                (id: "build.giving", pos: (0, 378), size: (300, 118), hidden: true, kind: Group, children: [
+                    (pos: (12, 4), size: (42, 22), kind: Text(text: "Count", align: Left)),
+                    (pos: (54, 4), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.give_count", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 3)),
+                    ]),
+                    (pos: (96, 4), size: (66, 22), kind: Text(text: "Upgrade +", align: Left)),
+                    (pos: (162, 4), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.upgrade", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 1)),
+                    ]),
+                    (id: "build.wearable", pos: (216, 4), size: (61, 21), kind: Button(skin: "button", text: "Wearable")),
+                    (id: "build.to_bag", pos: (12, 31), size: (61, 21), kind: Button(skin: "button", text: "Bag")),
+                    (id: "build.to_ground", pos: (80, 31), size: (61, 21), kind: Button(skin: "button", text: "Ground")),
+                    (id: "build.to_start", pos: (148, 31), size: (61, 21), kind: Button(skin: "button", text: "Starter")),
+                    (id: "build.to_list", pos: (216, 31), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Shop")),
+                    (id: "build.kind_all", anchor: BottomLeft, pos: (12, 12), size: (61, 21), kind: Button(skin: "button", text: "All")),
+                    (id: "build.kind_weapons", anchor: BottomLeft, pos: (80, 12), size: (61, 21), kind: Button(skin: "button", text: "Weapons")),
+                    (id: "build.kind_armour", anchor: BottomLeft, pos: (148, 12), size: (61, 21), kind: Button(skin: "button", text: "Armour")),
+                    (id: "build.kind_other", anchor: BottomLeft, pos: (216, 12), size: (61, 21), kind: Button(skin: "button", text: "Other")),
+                ]),
+            ],
+        ),
+        (
+            // What an NPC's shop sells, a monster leaves or new characters
+            // start with, beside the items that are added to it
+            // (crates/m2-client/src/build_list.rs).
+            id: "build.list",
+            anchor: TopLeft,
+            pos: (352, 24),
+            size: (240, 424),
+            hidden: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    (id: "build.list_title", pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "", align: Center, size: 11)),
+                    (id: "build.list_close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                // Its entries, 5 × 5 a page, and the name of the one picked.
+                (id: "build.list_grid", anchor: Top, pos: (0, 46), size: (215, 220), kind: Slots(skin: "slot", columns: 5, rows: 5)),
+                (id: "build.list_picked", anchor: Top, pos: (0, 269), size: (Fill(12), 18), kind: Text(text: "", align: Center)),
+                (id: "build.list_prev", pos: (12, 288), size: (21, 21), hidden: true, kind: Button(skin: "arrow_left", text: "")),
+                (id: "build.list_page", anchor: Top, pos: (0, 290), size: (100, 18), kind: Text(text: "", align: Center)),
+                (id: "build.list_next", anchor: TopRight, pos: (12, 288), size: (21, 21), hidden: true, kind: Button(skin: "arrow_right", text: "")),
+                // The entry picked: how many, and its price or chance.
+                (id: "build.list_entry", pos: (0, 312), size: (240, 24), hidden: true, kind: Group, children: [
+                    (pos: (12, 0), size: (42, 22), kind: Text(text: "Count", align: Left)),
+                    (pos: (54, 0), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_count", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 3)),
+                    ]),
+                    (id: "build.list_value_name", pos: (96, 0), size: (56, 22), kind: Text(text: "Price", align: Left)),
+                    (id: "build.list_value_field", pos: (152, 0), size: (76, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_value", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 10)),
+                    ]),
+                ]),
+                // A monster's gold, from the least to the most, and its
+                // chance in percent.
+                (id: "build.list_loot", pos: (0, 339), size: (240, 24), hidden: true, kind: Group, children: [
+                    (pos: (12, 0), size: (30, 22), kind: Text(text: "Gold", align: Left)),
+                    (pos: (42, 0), size: (60, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_gold_least", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 10)),
+                    ]),
+                    (pos: (104, 0), size: (14, 22), kind: Text(text: "to", align: Center)),
+                    (pos: (120, 0), size: (60, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_gold_most", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 10)),
+                    ]),
+                    (pos: (182, 0), size: (12, 22), kind: Text(text: "%", align: Center)),
+                    (pos: (196, 0), size: (32, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_gold_chance", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 8)),
+                    ]),
+                ]),
+                // The level and gold new characters start with.
+                (id: "build.list_start", pos: (0, 339), size: (240, 24), hidden: true, kind: Group, children: [
+                    (pos: (12, 0), size: (42, 22), kind: Text(text: "Level", align: Left)),
+                    (pos: (54, 0), size: (36, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_level", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 3)),
+                    ]),
+                    (pos: (96, 0), size: (56, 22), kind: Text(text: "Gold", align: Left)),
+                    (pos: (152, 0), size: (76, 22), kind: Panel(skin: "field"), children: [
+                        (id: "build.list_gold", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 10)),
+                    ]),
+                ]),
+                (id: "build.list_status", pos: (12, 367), size: (Fill(12), 18), kind: Text(text: "", align: Left, size: 11)),
+                // Apply sends the fields; Remove takes the entry picked
+                // out; Default makes it what the server's content says.
+                (id: "build.list_apply", anchor: BottomLeft, pos: (12, 12), size: (61, 21), kind: Button(skin: "button", text: "Apply")),
+                (id: "build.list_remove", anchor: BottomLeft, pos: (89, 12), size: (61, 21), kind: Button(skin: "button", text: "Remove")),
+                (id: "build.list_default", anchor: BottomLeft, pos: (167, 12), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Default")),
+            ],
+        ),
+    ],
+)

@@ -1082,7 +1082,8 @@ impl Launcher {
         .await?;
         self.state.borrow_mut().shown = false;
         self.set_class(PLAYING);
-        Ok(())
+        // The keyboard is the game's at once, not from the first click.
+        self.view.focus().map_err(js)
     }
 
     /// The game ended, with why if it failed: a world is saved first, then

@@ -487,9 +487,11 @@ sell_price = 400
 glow = 7                                # the level of the glow it shows worn; 0 when left out
 shine = 100                             # how much it shines worn, 0 to 100; 0 when left out
 points = 10                             # a fishing pole's most points, for its tooltip; 0 when left out
+values = [0, 40, 0, 0, 0, 6]            # what it does, for its tooltip: weapons, armours and items to use only
+bonuses = [{ kind = 7, value = 15 }]    # what it adds worn, at most 3 (server/content.md, "Bonuses")
 ```
 
-Kinds, subtypes and wear flags keep the client's numbering, as the content's items do: the server and the client must mean the same thing. Numbers left out are 0. An item number twice, an empty name, a size past 1 to 3 and a shape on what isn't worn on the body are refused.
+Kinds, subtypes and wear flags keep the client's numbering, as the content's items do: the server and the client must mean the same thing. Numbers left out are 0. An item number twice, an empty name, a size past 1 to 3, a shape on what isn't worn on the body and more than 3 bonuses are refused. `values` are the client's six, but for an armour's shape, which has its own field.
 
 ### Skills
 The skills file (`skills.toml`) says what the client's skill descriptions and skill table say of each skill: what the character window's Skills tab shows and `play` checks before using one ([`ui.md`](ui.md), "Skills").
@@ -556,7 +558,7 @@ A character plays, for a skill at a grade, the first of its motions its actor ha
 - **Checked on the way:** every GLB file is read back; its models, animations and floors must come back with the same tracks and triangles, a mesh effect with the same meshes, frames and corners, and the report gives the largest difference between a track's keys and its GR2 curve, at the knots and between them, relative to the curve's largest control. Every area's attributes are read back from their PNG and must be the same.
 - **It writes nowhere else:** never outside `--out` (one folder level at a time, never through a link), and into a folder that isn't empty only with `--force`, which replaces the files an import writes.
 - **On every processor:** it reads, converts and writes on one thread for each of the machine's processors (`--threads N` for another number). A kind of file is converted whole before the next, as each names only kinds after it: motions, then effects, models, mesh effects, textures and sounds; a model's and a mesh effect's textures with it. The files of a kind are read on the threads, given their places in the folder in their order, then written on the threads, so the folder and the report are the same, byte for byte, however many threads (the CI test imports on one and on four, and with three helpers that get the work as bytes and answer later, as a page's do: `--relayed 3`, hidden).
-- **Its number** goes into `assets.toml` as `import` (`IMPORT` in `crates/m2-import`, 11): raise it with any change to what the import writes from the same client.
+- **Its number** goes into `assets.toml` as `import` (`IMPORT` in `crates/m2-import`, 12): raise it with any change to what the import writes from the same client.
 
 **In a TMP4 client:** 496 actors (the 8 player races', and 488 for the monster list's 1,311 monsters) with 5,498 motions; all 86 maps, at 94 places in the world, with 1,192 areas, 51,232 objects (22,074 models, 12,780 trees, 16,378 effects) and 7 sound spots; the skin's 51 looks, 5,743 items, 66 skills, 1,334 monsters named, 3 pieces of music; 510 effects (44 with mesh effects). That is 6,601 GLB files, 12,083 PNG files and 1,387 sounds, 2.4 GB, in 21 seconds on a laptop with 20 threads (95 seconds on one, release build); `assets check` reads it all back in 5 seconds. Left out, as the client lacks them: models, motions, sounds, textures, effects and objects its files name (`map check` counts the objects); two GR2 files of Granny 2.7, which openm2 doesn't read, and the motions whose animations are among them, don't convert. The tracks' keys are within 2.4 × 10⁻⁵ of their GR2 curves' largest control over 178 million values; the warrior, the shaman, the magic gnoll (whose bones shear) and the wolf skin over their runs within 0.00005 cm of the client's.
 

@@ -8,6 +8,9 @@ use m2_protocol::profile::openm2::{
     EntityEffect, PointValue, Points, PointsChanged, ServerMessage,
 };
 
+use m2_content::{Bonuses, bonus};
+
+use super::items::more_by;
 use super::{Event, Player, Server, Stage};
 use crate::config::Config;
 use crate::store::Character;
@@ -32,6 +35,7 @@ mod point {
     pub const ATTACK_GRADE: usize = 18;
     pub const MOVE_SPEED: usize = 19;
     pub const DEFENCE: usize = 20;
+    pub const CASTING_SPEED: usize = 21;
     pub const STAT_POINTS: usize = 26;
     pub const SUB_SKILL: usize = 27;
     pub const SKILL_POINTS: usize = 28;
@@ -55,15 +59,37 @@ const REGEN_FLAT: u64 = 15;
 const REGEN_STANDING: u64 = 5;
 const REGEN_WALKING: u64 = 1;
 
+/// `stat` raised by `by`, from 0 to the most a byte holds.
+pub(super) fn raised(stat: u8, by: i64) -> u8 {
+    u8::try_from((i64::from(stat) + by).clamp(0, i64::from(u8::MAX))).unwrap_or(stat)
+}
+
 /// A character's maximum health and mana: its class's start values, plus
 /// 40 health per vitality and 36 per level, 20 mana per intelligence and 44
-/// per level (QCX).
-pub(super) fn maxima(config: &Config, character: &Character) -> (u32, u32) {
+/// per level (QCX), its vitality and intelligence as what it wears raises
+/// them; then the percent more it wears, and what it wears flat. At least 1
+/// of each.
+pub(super) fn maxima(config: &Config, character: &Character, worn: &Bonuses) -> (u32, u32) {
     let base = config.class(character.class);
     let level = u32::from(character.level);
-    let max_hp = base.start_hp + 40 * u32::from(character.ht) + 36 * level;
-    let max_sp = base.start_sp + 20 * u32::from(character.iq) + 44 * level;
-    (max_hp, max_sp)
+    let ht = raised(character.ht, worn.of(bonus::VITALITY));
+    let iq = raised(character.iq, worn.of(bonus::INTELLIGENCE));
+    let with = |own: u32, percent: u8, flat: u8| {
+        let most = i64::from(more_by(own, worn.of(percent))) + worn.of(flat);
+        u32::try_from(most.max(1)).unwrap_or(u32::MAX)
+    };
+    (
+        with(
+            base.start_hp + 40 * u32::from(ht) + 36 * level,
+            bonus::MAX_HEALTH_PERCENT,
+            bonus::MAX_HEALTH,
+        ),
+        with(
+            base.start_sp + 20 * u32::from(iq) + 44 * level,
+            bonus::MAX_MANA_PERCENT,
+            bonus::MAX_MANA,
+        ),
+    )
 }
 
 /// A character's defence: its level plus four fifths of its vitality (QCX).
@@ -88,6 +114,31 @@ pub(super) fn kill_experience(experience: u32, monster_level: u8, level: u8) -> 
 }
 
 impl Server {
+    /// Works the maxima of the player on `conn` out again, after a change
+    /// of what it wears: health and mana above them are lost, what it had
+    /// is not healed. The players looking at it are told its health when
+    /// its percent changed.
+    pub(super) fn settle_maxima(&mut self, conn: ConnId) {
+        let worn = self.gear(conn).bonuses;
+        let Some(character) = self.player(conn).map(|player| &player.character) else {
+            return;
+        };
+        let (max_hp, max_sp) = maxima(&self.config, character, &worn);
+        let Some(player) = self.player_mut(conn) else {
+            return;
+        };
+        let before = player.health_percent();
+        player.max_hp = max_hp;
+        player.max_sp = max_sp;
+        player.character.hp = player.character.hp.min(max_hp);
+        player.character.sp = player.character.sp.min(max_sp);
+        let (vid, percent) = (player.vid, player.health_percent());
+        if percent != before {
+            let watchers = self.watchers_of(conn);
+            self.tell_targeters(vid, watchers, percent);
+        }
+    }
+
     /// The experience it takes to go from `level` to the next: the
     /// content's `levels.toml`, else 200·level² + 100·level up to
     /// [`Config::max_level`]. `None` at the highest level.
@@ -120,13 +171,13 @@ impl Server {
         let Some(player) = self.player(conn) else {
             return points;
         };
-        // Strength and dexterity as items raise them.
+        // Its stats as items raise them.
         let Some(boosted) = self.fighter(conn) else {
             return points;
         };
         let character = &boosted;
         let gear = self.gear(conn);
-        let defence = defence(character).saturating_add(gear.defence);
+        let defence = gear.whole_defence(character);
         let next = self.experience_needed(character.level).unwrap_or_default();
         let mut set = |index: usize, value: u32| {
             if let Some(point) = points.get_mut(index) {
@@ -153,6 +204,7 @@ impl Server {
         );
         set(point::MOVE_SPEED, u32::from(gear.move_speed));
         set(point::DEFENCE, defence);
+        set(point::CASTING_SPEED, self.casting(conn));
         set(point::STAT_POINTS, u32::from(character.stat_points));
         set(point::SUB_SKILL, 1);
         set(point::SKILL_POINTS, u32::from(character.skill_points));
@@ -231,7 +283,8 @@ impl Server {
         if self.experience_needed(character.level).is_none() {
             character.exp = 0;
         }
-        let (max_hp, max_sp) = maxima(&self.config, &character);
+        let worn = self.gear(conn).bonuses;
+        let (max_hp, max_sp) = maxima(&self.config, &character, &worn);
         let level = character.level;
         let id = character.id;
         let Some(player) = self.player_mut(conn) else {
@@ -321,7 +374,8 @@ impl Server {
         };
         *stat += 1;
         let value = *stat;
-        let (max_hp, max_sp) = maxima(&self.config, &character);
+        let worn = self.gear(conn).bonuses;
+        let (max_hp, max_sp) = maxima(&self.config, &character, &worn);
         let id = character.id;
         let Some(player) = self.player_mut(conn) else {
             return;
@@ -340,7 +394,8 @@ impl Server {
 
     /// Health and mana come back to the players in game every
     /// [`Config::regen_every`]: 15 and 5 % of the maximum standing, 1 %
-    /// walking (QCX). The dead do not heal.
+    /// walking (QCX), more by what the player wears for each. The dead do
+    /// not heal, and the poisoned only their mana.
     pub(super) fn regenerate(&mut self, now: Millis) {
         let every = self.config.regen_every.max(1);
         let playing: Vec<ConnId> = self
@@ -350,12 +405,13 @@ impl Server {
             .map(|(conn, _)| *conn)
             .collect();
         for conn in playing {
+            if self.player(conn).is_none_or(|p| now < p.next_regen) {
+                continue;
+            }
+            let worn = self.gear(conn).bonuses;
             let Some(player) = self.player_mut(conn) else {
                 continue;
             };
-            if now < player.next_regen {
-                continue;
-            }
             player.next_regen = now.plus(every);
             if !player.alive() {
                 continue;
@@ -365,17 +421,20 @@ impl Server {
             } else {
                 REGEN_STANDING
             };
-            let heal = |value: u32, max: u32| -> u32 {
+            let heal = |value: u32, max: u32, kind: u8| -> u32 {
                 let gain = REGEN_FLAT + u64::from(max) * percent / 100;
-                u32::try_from((u64::from(value) + gain).min(u64::from(max))).unwrap_or(max)
+                let gain = more_by(u32::try_from(gain).unwrap_or(max), worn.of(kind));
+                value.saturating_add(gain).min(max)
             };
             let (hp, sp) = (player.character.hp, player.character.sp);
             let (max_hp, max_sp) = (player.max_hp, player.max_sp);
             if hp >= max_hp && sp >= max_sp {
                 continue;
             }
-            player.character.hp = heal(hp, max_hp).max(hp);
-            player.character.sp = heal(sp, max_sp).max(sp);
+            if player.poisoned.is_none() {
+                player.character.hp = heal(hp, max_hp, bonus::HEALTH_REGEN).max(hp);
+            }
+            player.character.sp = heal(sp, max_sp, bonus::MANA_REGEN).max(sp);
             self.send_points(conn);
         }
     }

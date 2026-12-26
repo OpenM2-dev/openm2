@@ -15,6 +15,7 @@ monsters.toml:15:1: attack_range is 2000; it must be from 0 to 1000
 monsters.toml:21:1: monster number 70000: it must be from 1 to 65535
 monsters.toml:21:1: hp_regen's every is 0; it must be above 0 and at most 3600
 monsters.toml:21:1: hp_regen's percent is above 100
+monsters.toml:38:1: poison is above 100 percent
 items.toml:3:1: item number 0 is not allowed
 items.toml:3:1: size 0: it must be from 1 to 9
 races.toml:3:1: race 9: races are 0 to 7

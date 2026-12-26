@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use m2_content::{Area, Monster, MonsterKind, Spawned};
+use m2_content::{Area, GroupSpawn, Monster, MonsterKind, Spawned};
 use m2_protocol::profile::openm2::{
     Damage, EntityDied, EntityInfo, EntityMove, EntityRemove, EntitySpawn, Flight, Projectile,
     ServerMessage,
@@ -284,10 +284,15 @@ fn short_of(from: (i32, i32), to: (i32, i32), keep: i32) -> (i32, i32) {
     )
 }
 
-/// Whether a monster shoots (QCX's battle types: 1 range; and 2 magic,
-/// openm2's choice): its bites are shots.
+/// The battle types of the monsters that shoot (QCX's: 1 range; and 2
+/// magic, openm2's choice).
+pub(super) const ARROW_SHOTS: u8 = 1;
+/// See [`ARROW_SHOTS`].
+pub(super) const MAGIC_SHOTS: u8 = 2;
+
+/// Whether a monster shoots: its bites are shots.
 pub(super) fn shoots(monster: &Monster) -> bool {
-    matches!(monster.battle, 1 | 2)
+    matches!(monster.battle, ARROW_SHOTS | MAGIC_SHOTS)
 }
 
 /// How far `monster` reaches, in world units.
@@ -302,54 +307,131 @@ impl Server {
     pub(super) fn populate(&mut self) {
         let content = Arc::clone(&self.content);
         for spawn in content.groups() {
-            match spawn.spawned {
-                Spawned::Monster(vnum) => {
-                    let Some(monster) = content.monster(vnum) else {
-                        continue;
-                    };
-                    let id = GroupId(u32::try_from(self.groups.len()).unwrap_or(u32::MAX));
-                    let strolls = spawn.area.narrowest() >= MIN_STROLL_RADIUS;
-                    let mut members = Vec::with_capacity(usize::from(spawn.count));
-                    for _ in 0..spawn.count {
-                        let at = self.random_point(spawn.centre, spawn.area);
-                        let rotation = self.facing(spawn.rotation);
-                        members.push(self.add_mob(monster, Some(id), at, rotation, strolls));
-                    }
-                    self.grid.insert_group(id, spawn.centre);
-                    self.groups.push(Group {
-                        centre: spawn.centre,
-                        area: spawn.area,
-                        roams: None,
-                        members,
-                        caller: None,
-                        rotation: spawn.rotation,
-                        respawn: spawn.respawn_ms,
-                    });
-                }
-                Spawned::Pack(number) => {
-                    for _ in 0..spawn.count {
-                        let id = GroupId(u32::try_from(self.groups.len()).unwrap_or(u32::MAX));
-                        let centre = self.random_point(spawn.centre, spawn.area);
-                        let members = self.place_pack(number, id, centre, spawn.rotation);
-                        self.grid.insert_group(id, centre);
-                        self.groups.push(Group {
-                            centre,
-                            area: Area::Circle(PACK_RADIUS),
-                            roams: Some((spawn.centre, spawn.area)),
-                            members,
-                            caller: None,
-                            rotation: spawn.rotation,
-                            respawn: spawn.respawn_ms,
-                        });
-                    }
-                }
-            }
+            self.spawn_group(spawn);
         }
         for npc in content.npcs() {
             if let Some(monster) = content.monster(npc.monster) {
                 self.add_mob(monster, None, npc.at, npc.rotation, false);
             }
         }
+    }
+
+    /// Puts one group of the content in the world: its monsters at random
+    /// points of its area, or each of its packs at a random point of the
+    /// area, a group of its own, its leader there and the others around
+    /// it. Shown to nobody: the caller shows them. Returns the groups.
+    pub(super) fn spawn_group(&mut self, spawn: &GroupSpawn) -> Vec<GroupId> {
+        let content = Arc::clone(&self.content);
+        match spawn.spawned {
+            Spawned::Monster(vnum) => {
+                let Some(monster) = content.monster(vnum) else {
+                    return Vec::new();
+                };
+                let id = self.new_group(Group {
+                    centre: spawn.centre,
+                    area: spawn.area,
+                    roams: None,
+                    members: Vec::new(),
+                    caller: None,
+                    rotation: spawn.rotation,
+                    respawn: spawn.respawn_ms,
+                });
+                let strolls = spawn.area.narrowest() >= MIN_STROLL_RADIUS;
+                let mut members = Vec::with_capacity(usize::from(spawn.count));
+                for _ in 0..spawn.count {
+                    let at = self.random_point(spawn.centre, spawn.area);
+                    let rotation = self.facing(spawn.rotation);
+                    members.push(self.add_mob(monster, Some(id), at, rotation, strolls));
+                }
+                if let Some(group) = self.groups.get_mut(id.0 as usize) {
+                    group.members = members;
+                }
+                self.grid.insert_group(id, spawn.centre);
+                vec![id]
+            }
+            Spawned::Pack(number) => {
+                let mut ids = Vec::with_capacity(usize::from(spawn.count));
+                for _ in 0..spawn.count {
+                    let centre = self.random_point(spawn.centre, spawn.area);
+                    let id = self.new_group(Group {
+                        centre,
+                        area: Area::Circle(PACK_RADIUS),
+                        roams: Some((spawn.centre, spawn.area)),
+                        members: Vec::new(),
+                        caller: None,
+                        rotation: spawn.rotation,
+                        respawn: spawn.respawn_ms,
+                    });
+                    let members = self.place_pack(number, id, centre, spawn.rotation);
+                    if let Some(group) = self.groups.get_mut(id.0 as usize) {
+                        group.members = members;
+                    }
+                    self.grid.insert_group(id, centre);
+                    ids.push(id);
+                }
+                ids
+            }
+        }
+    }
+
+    /// Group `id`'s monsters, new in the world, are shown to the players
+    /// near, and the aggressive ones look for them.
+    pub(super) fn show_group(&mut self, id: GroupId, now: Millis) {
+        let members = self.members(id);
+        for vid in &members {
+            self.show_mob(*vid, now);
+        }
+        for vid in members {
+            self.look_around(vid, now);
+        }
+    }
+
+    /// Group `id` leaves the world for good, whatever its monsters are
+    /// doing (Build mode took it out): they are removed for the players
+    /// that see them, and their vids and its place are free again.
+    pub(super) fn remove_group(&mut self, id: GroupId) {
+        let Some(group) = self.groups.get_mut(id.0 as usize) else {
+            return;
+        };
+        let (members, centre) = (std::mem::take(&mut group.members), group.centre);
+        group.caller = None;
+        group.roams = None;
+        for vid in members {
+            self.remove_mob(vid);
+        }
+        self.grid.remove_group(id, centre);
+        self.awake.remove(&id);
+        self.group_timers.retain(|&(_, timed)| timed != id);
+        self.spare_groups.push(id);
+    }
+
+    /// Monster or NPC `vid` leaves the world for good: the players that see
+    /// it get EntityRemove (and lose it as their target), and its vid is
+    /// free again. What a stone called goes with it.
+    pub(super) fn remove_mob(&mut self, vid: u32) {
+        self.clear_timer(vid);
+        let called = self
+            .mobs
+            .get_mut(&vid)
+            .map(|mob| std::mem::take(&mut mob.called))
+            .unwrap_or_default();
+        for id in called {
+            self.remove_group(id);
+        }
+        let Some(mob) = self.mobs.get(&vid) else {
+            return;
+        };
+        let (at, watchers, gone) = (mob.at, mob.watchers.clone(), mob.doing == Doing::Gone);
+        for conn in watchers {
+            self.unlink_mob(conn, vid);
+        }
+        if !gone {
+            self.grid.remove_mob(vid, at);
+        }
+        self.mobs.remove(&vid);
+        self.warps.remove(&vid);
+        self.afflicted.remove(&vid);
+        self.vids.remove(&vid);
     }
 
     /// Pack `number`'s monsters, for group `id`: its leader at `centre`,
@@ -583,8 +665,8 @@ impl Server {
         self.show_mob(vid, now);
     }
 
-    /// A random point of the area around `centre` on an open square (the
-    /// centre after [`TRIES`] misses).
+    /// A random point of the area around `centre` on an open square of its
+    /// map (the centre after [`TRIES`] misses).
     fn random_point(&mut self, centre: (i32, i32), area: Area) -> (i32, i32) {
         let (east, south) = match area {
             Area::Circle(radius) => (radius, radius),
@@ -594,6 +676,8 @@ impl Server {
         let (Ok(span_x), Ok(span_y)) = (span(east), span(south)) else {
             return centre;
         };
+        let content = Arc::clone(&self.content);
+        let map = content.map_at(centre);
         for _ in 0..TRIES {
             let dx = i64::from(below(&mut self.world_rng, span_x)) - i64::from(east);
             let dy = i64::from(below(&mut self.world_rng, span_y)) - i64::from(south);
@@ -601,7 +685,8 @@ impl Server {
                 i32::try_from(i64::from(centre.0) + dx).unwrap_or(centre.0),
                 i32::try_from(i64::from(centre.1) + dy).unwrap_or(centre.1),
             );
-            if area.contains(centre, point) && self.open_at(point) {
+            let on_map = map.is_none_or(|map| map.contains_cm(point));
+            if on_map && area.contains(centre, point) && self.open_at(point) {
                 return point;
             }
         }
@@ -1400,8 +1485,8 @@ impl Server {
             .map_or(self.mobs.get(&vid).map_or((0, 0), |m| m.at), |p| {
                 p.position(now)
             });
-        let armour = self.gear(target).defence;
-        let damage = self.monster_damage(monster, &character, armour);
+        let gear = self.gear(target);
+        let damage = self.monster_damage(monster, &character, &gear);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
         };
@@ -1411,7 +1496,7 @@ impl Server {
         mob.next_bite = now.plus(every * 100 / u64::from(mob.attack_speed.max(1)));
         let watchers = mob.watchers.clone();
         let target_vid = self.player(target).map(|p| p.vid);
-        let (died, reflected) = self.bitten(target, monster, damage);
+        let (died, reflected) = self.bitten(now, target, monster, damage);
         if died {
             self.fall(target, now);
         }
@@ -1571,6 +1656,7 @@ impl Server {
         let level = self.player(killer).map_or(1, |p| p.character.level);
         if let Some(monster) = content.monster(vnum) {
             let gained = kill_experience(monster.experience, monster.level, level);
+            let gained = self.kill_rewards(killer, gained);
             self.gain_experience(killer, gained);
             self.experience_flies(vid, killer);
         }

@@ -2,15 +2,15 @@
 //! hits on monsters and the checks on them, the damage rule both ways, a
 //! player's death and its restart.
 
-use m2_content::Monster;
+use m2_content::{Monster, bonus};
 use m2_protocol::profile::openm2::{
     Damage, EntityDied, Hit, ServerMessage, SetTarget, TargetHealth,
 };
 
 use super::grid::within;
 use super::items::Gear;
-use super::mobs::below;
-use super::points::{attack_grade, defence};
+use super::mobs::{MAGIC_SHOTS, below};
+use super::points::attack_grade;
 use super::{Event, Server, Stage};
 use crate::store::Character;
 use crate::time::{ConnId, Millis};
@@ -41,6 +41,24 @@ fn landed(attacker: i64, victim: i64) -> i64 {
 fn attack_value(grade: u32, roll: u32, level: u8, landed: i64) -> i64 {
     let level = 2 * i64::from(level);
     ((i64::from(grade) + i64::from(roll) - level) * landed.max(0)).div_euclid(1000) + level
+}
+
+/// The percent of an element's attack that is the element's: what a
+/// resistance to it takes its own percent off (the original server's
+/// source).
+const ELEMENT_SHARE: i64 = 30;
+
+/// `value` and `percent` of it more, or less below 0, down to nothing.
+pub(super) fn raised_by(value: i64, percent: i64) -> i64 {
+    value.saturating_mul(100 + percent.max(-100)) / 100
+}
+
+/// What the player's items add against `monster` to an attack before its
+/// defence: the best of the bonuses against its races, then the one against
+/// every monster.
+pub(super) fn against(gear: &Gear, monster: &Monster, attack: i64) -> i64 {
+    let attack = raised_by(attack, gear.bonuses.against(monster));
+    raised_by(attack, gear.bonuses.of(bonus::AGAINST_MONSTERS))
 }
 
 /// A monster's defence: its level, vitality and defence (QCX).
@@ -76,14 +94,15 @@ impl Server {
     /// defence, and its weapon's roll. Its weapon rolls its damage and adds
     /// twice its bonus after the hit rating (QCX); without one its fists
     /// count as one of strength to twice its strength (openm2). The roll
-    /// counts twice; skills add to the attack grade.
+    /// counts twice; skills and items add to the attack grade, and items a
+    /// percent of the whole.
     pub(super) fn player_attack(
         &mut self,
         character: &Character,
         gear: &Gear,
         victim: i64,
     ) -> (i64, u32) {
-        let (roll, bonus) = match gear.damage {
+        let (roll, plus) = match gear.damage {
             Some(weapon) => (self.roll(weapon.least, weapon.most), weapon.bonus),
             None => {
                 let st = u32::from(character.st);
@@ -96,12 +115,27 @@ impl Server {
             roll.saturating_mul(2),
             character.level,
             landed,
-        ) + 2 * i64::from(bonus);
+        ) + 2 * i64::from(plus);
+        let more = &gear.bonuses;
+        let attack = raised_by(
+            attack,
+            more.of(bonus::ATTACK_PERCENT) + more.of(bonus::ATTACK_AND_MAGIC_PERCENT),
+        );
         (attack, roll)
     }
 
-    /// The damage a player's hit does to a monster: its attack less the
-    /// monster's defence (QCX).
+    /// The magic attack of a player whose weapon rolled `roll`: a roll of
+    /// the weapon's own and its bonus; `roll` for a weapon without, and for
+    /// fists.
+    pub(super) fn magic_attack(&mut self, gear: &Gear, roll: u32) -> u32 {
+        match gear.damage.and_then(|w| Some((w.magic?, w.bonus))) {
+            Some(((least, most), plus)) => self.roll(least, most).saturating_add(plus),
+            None => roll,
+        }
+    }
+
+    /// The damage a player's hit does to a monster: its attack, with what
+    /// its items add against it, less the monster's defence (QCX).
     pub(super) fn player_damage(
         &mut self,
         character: &Character,
@@ -110,18 +144,20 @@ impl Server {
     ) -> u32 {
         let victim = hit_rating(monster.stats.dx, monster.level);
         let (attack, _) = self.player_attack(character, gear, victim);
-        self.after_defence(attack, monster_defence(monster))
+        self.after_defence(against(gear, monster, attack), monster_defence(monster))
     }
 
     /// The damage a monster's bite does to a player: its grade is twice its
     /// level and twice its strength, its roll its damage range counted
     /// twice, the result times its damage multiplier, less the player's
-    /// defence and its armour's (QCX).
+    /// defence and its armour's (QCX). A resistance to the monster's
+    /// element takes its percent off [`ELEMENT_SHARE`] of the attack, and
+    /// magic defence counts against magic shots.
     pub(super) fn monster_damage(
         &mut self,
         monster: &Monster,
         character: &Character,
-        armour: u32,
+        gear: &Gear,
     ) -> u32 {
         let [least, most] = monster.damage;
         let roll = self.roll(least, most).saturating_mul(2);
@@ -133,7 +169,14 @@ impl Server {
         let attack = attack_value(grade, roll, monster.level, landed)
             .saturating_mul(i64::from(monster.damage_percent()))
             / 100;
-        self.after_defence(attack, defence(character).saturating_add(armour))
+        let resisted = gear.bonuses.resists(monster).clamp(0, 100) * ELEMENT_SHARE;
+        let attack = attack - attack.saturating_mul(resisted) / 10_000;
+        let mut defence = gear.whole_defence(character);
+        if monster.battle == MAGIC_SHOTS {
+            let magic = gear.bonuses.of(bonus::MAGIC_DEFENCE).max(0);
+            defence = defence.saturating_add(u32::try_from(magic).unwrap_or(u32::MAX));
+        }
+        self.after_defence(attack, defence)
     }
 
     /// SetTarget: the player looks at a player or monster it sees and gets
@@ -257,10 +300,10 @@ impl Server {
         self.strike(now, conn, vid, damage, NORMAL_HIT, None);
     }
 
-    /// The player on `conn` takes `damage`: Damage and its points go to it,
-    /// its health to the players looking at it. Returns whether it died;
-    /// the caller then calls [`Server::fall`].
-    pub(super) fn hurt_player(&mut self, conn: ConnId, damage: u32) -> bool {
+    /// The player on `conn` takes `damage` with Damage's `flags`: Damage
+    /// and its points go to it, its health to the players looking at it.
+    /// Returns whether it died; the caller then calls [`Server::fall`].
+    pub(super) fn hurt_player(&mut self, conn: ConnId, damage: u32, flags: u8) -> bool {
         let watchers = self.watchers_of(conn);
         let Some(player) = self.player_mut(conn) else {
             return false;
@@ -271,7 +314,7 @@ impl Server {
             conn,
             ServerMessage::Damage(Damage {
                 vid,
-                flags: NORMAL_HIT,
+                flags,
                 amount: i32::try_from(damage).unwrap_or(i32::MAX),
             }),
         );

@@ -14,7 +14,9 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use m2_server_core::{AccountId, Character, CreateRefusal, StoreAnswer, StoreError, StoreRequest};
+use m2_server_core::{
+    AccountId, Character, CreateRefusal, Economy, Placement, StoreAnswer, StoreError, StoreRequest,
+};
 use thiserror::Error;
 
 use super::memory::MemoryData;
@@ -141,6 +143,17 @@ impl FileStore {
             .collect()
     }
 
+    /// The world's placements (Build mode), as the save keeps them, by
+    /// number: the server starts with them.
+    pub async fn placements(&self) -> Vec<Placement> {
+        self.inner.data.lock().await.placements()
+    }
+
+    /// The world's own economy (Build mode), as the save keeps it.
+    pub async fn economy(&self) -> Economy {
+        self.inner.data.lock().await.economy()
+    }
+
     /// Carries out one request, in turn with the others: a change is
     /// written to disk before it is answered, and kept only when the write
     /// worked.
@@ -180,6 +193,8 @@ enum Kind {
     Create,
     Save,
     Friendship,
+    Placements,
+    Economy,
 }
 
 impl Kind {
@@ -192,6 +207,8 @@ impl Kind {
             StoreRequest::AddFriendship { .. } | StoreRequest::RemoveFriendship { .. } => {
                 Kind::Friendship
             }
+            StoreRequest::SavePlacements { .. } => Kind::Placements,
+            StoreRequest::SaveEconomy { .. } => Kind::Economy,
         }
     }
 
@@ -203,6 +220,8 @@ impl Kind {
             Kind::Create => StoreAnswer::CharacterCreated(Err(CreateRefusal::Unavailable)),
             Kind::Save => StoreAnswer::Saved(Err(StoreError(why))),
             Kind::Friendship => StoreAnswer::FriendshipWritten(Err(StoreError(why))),
+            Kind::Placements => StoreAnswer::PlacementsSaved(Err(StoreError(why))),
+            Kind::Economy => StoreAnswer::EconomySaved(Err(StoreError(why))),
         }
     }
 }

@@ -105,6 +105,7 @@ impl Server {
             self.names.insert(name, conn);
         }
         self.friends_entered(conn);
+        self.build_entered(conn);
         self.event(Event::Entered {
             conn,
             character,

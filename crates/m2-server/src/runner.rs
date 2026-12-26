@@ -244,11 +244,28 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
         numbers: Arc::default(),
         metrics: Metrics::new(),
     };
+    let placements = store.placements().await;
+    if !placements.is_empty() {
+        tracing::info!(target: "m2_server", "placements: {}", placements.len());
+    }
+    let economy = store.economy().await;
+    if !economy.is_empty() {
+        tracing::info!(
+            target: "m2_server",
+            "of its own: {} shops, {} monsters' loot, {}",
+            economy.shops.len(),
+            economy.loots.len(),
+            if economy.start.is_some() { "the start" } else { "no start" },
+        );
+    }
     let (stop, stop_rx) = oneshot::channel();
     let (done_tx, done) = oneshot::channel();
     tokio::spawn(async move {
         serve(
-            Server::with_content(core, content, seed).started_at(epoch),
+            Server::with_content(core, content, seed)
+                .started_at(epoch)
+                .with_placements(placements)
+                .with_economy(economy),
             store,
             config.providers,
             doors,
@@ -406,7 +423,40 @@ struct Core {
     conns: BTreeMap<ConnId, Handle>,
     inputs: mpsc::Sender<Message>,
     tasks: JoinSet<()>,
+    whole_saves: Turns,
     metrics: Metrics,
+}
+
+/// Turns for work that must be done in the order it was asked for, though
+/// each runs in a task of its own.
+#[derive(Default)]
+struct Turns(Option<oneshot::Receiver<()>>);
+
+impl Turns {
+    /// The next turn: it comes once the one before has ended.
+    fn next(&mut self) -> Turn {
+        let (end, ended) = oneshot::channel();
+        Turn {
+            before: self.0.replace(ended),
+            _end: end,
+        }
+    }
+}
+
+/// A turn of [`Turns`]; it ends when it is dropped.
+struct Turn {
+    before: Option<oneshot::Receiver<()>>,
+    _end: oneshot::Sender<()>,
+}
+
+impl Turn {
+    /// Waits for the turn before to end, however it did.
+    async fn come(&mut self) {
+        if let Some(before) = &mut self.before {
+            let _ = before.await;
+            self.before = None;
+        }
+    }
 }
 
 async fn serve(
@@ -430,6 +480,7 @@ async fn serve(
         conns: BTreeMap::new(),
         inputs,
         tasks: JoinSet::new(),
+        whole_saves: Turns::default(),
         metrics: edge.metrics,
     };
     let mut ticker = tokio::time::interval(TICK);
@@ -673,11 +724,22 @@ impl Core {
                 let inputs = self.inputs.clone();
                 let metrics = self.metrics.clone();
                 let kind = request_kind(&what);
+                // What builders made is saved whole each time, so the last
+                // must be the one kept.
+                let mut turn = matches!(
+                    what,
+                    StoreRequest::SavePlacements { .. } | StoreRequest::SaveEconomy { .. }
+                )
+                .then(|| self.whole_saves.next());
                 let span = tracing::info_span!(target: "m2_server", "store", request = kind);
                 self.tasks.spawn(
                     async move {
+                        if let Some(turn) = &mut turn {
+                            turn.come().await;
+                        }
                         let started = Instant::now();
                         let answer = store.handle(what).await;
+                        drop(turn);
                         metrics.stored(kind, started.elapsed().as_secs_f64());
                         let _ = inputs.send(Message::Stored(request, answer)).await;
                     }
@@ -745,6 +807,8 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::SaveCharacter { .. } => "save_character",
         StoreRequest::AddFriendship { .. } => "add_friendship",
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
+        StoreRequest::SavePlacements { .. } => "save_placements",
+        StoreRequest::SaveEconomy { .. } => "save_economy",
     }
 }
 
@@ -879,4 +943,33 @@ async fn write_loop(mut write: WriteHalf<Stream>, mut queue: mpsc::Receiver<Vec<
         }
     }
     let _ = write.shutdown().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::pin;
+    use std::task::{Context, Waker};
+
+    use super::*;
+
+    #[test]
+    fn a_turn_comes_once_the_one_before_has_ended() {
+        let mut turns = Turns::default();
+        let (mut first, mut second, mut third) = (turns.next(), turns.next(), turns.next());
+        let comes = |turn: &mut Turn| {
+            let mut context = Context::from_waker(Waker::noop());
+            pin!(turn.come()).poll(&mut context).is_ready()
+        };
+        // Whichever task runs first, the turns come as they were given.
+        assert!(!comes(&mut third) && !comes(&mut second));
+        assert!(comes(&mut first));
+        assert!(!comes(&mut second), "the first is not over");
+        drop(first);
+        assert!(comes(&mut second) && !comes(&mut third));
+        // One that never came ends as well: nothing waits for ever.
+        drop(second);
+        assert!(comes(&mut third));
+        drop(third);
+        assert!(comes(&mut turns.next()));
+    }
 }

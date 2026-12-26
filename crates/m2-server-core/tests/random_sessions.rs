@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Content, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerFriend, AskFriend, ClientMessage, CreateCharacter, LeaveGame, PROTOCOL, RemoveFriend,
-    SendWhisper, ServerMessage,
+    AnswerFriend, AskEconomy, AskFriend, ClientMessage, CreateCharacter, LayItem, LeaveGame, Loot,
+    LootDrop, PROTOCOL, Place, Placement, RemoveFriend, SendWhisper, ServerMessage, SetLoot,
+    SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
 };
 use m2_server_core::{AccountId, Config, ConnId, Event, Input, Listener, SignInRefusal};
 use proptest::prelude::*;
@@ -104,6 +105,18 @@ enum Action {
     Cast(usize, u16),
     /// ReelIn.
     ReelIn(usize),
+    /// Place: an id (0 for new), a kind, a number, a point this far east
+    /// and south of Shinsoo's start, a count and a radius.
+    Place(usize, u32, u8, u32, (i32, i32), u8, u16),
+    /// Unplace.
+    Unplace(usize, u32),
+    /// LayItem: an item, a count and a point as Place's.
+    Lay(usize, u32, u8, (i32, i32)),
+    /// AskEconomy: a kind and a number.
+    AskEconomy(usize, u8, u32),
+    /// SetShop, SetLoot or SetStart (0, 1, 2) of a number, to these items
+    /// and counts, or back to the content's.
+    SetEconomy(usize, u8, u32, Option<Vec<(u32, u8)>>),
     /// UseItemOnItem: one place onto another.
     UseOnItem(usize, u16, u16),
     /// Upgrade: by a smith's vid, a scroll's place, both or neither, the
@@ -186,6 +199,42 @@ fn action() -> impl Strategy<Value = Action> {
         (0..6usize, 0..12u32, slot()).prop_map(|(c, v, s)| Action::GiveItem(c, v, s)),
         (0..6usize, any::<u16>()).prop_map(|(c, angle)| Action::Cast(c, angle)),
         (0..6usize).prop_map(Action::ReelIn),
+        (
+            0..6usize,
+            0..4u32,
+            prop_oneof![Just(0u8), Just(0), Just(1), Just(2), Just(3)],
+            prop_oneof![
+                Just(1001u32),
+                Just(1002),
+                Just(1003),
+                Just(1004),
+                Just(1),
+                Just(999)
+            ],
+            (-3_000..3_000i32, -3_000..3_000i32),
+            0..4u8,
+            0..1_500u16,
+        )
+            .prop_map(|(c, id, kind, number, at, count, radius)| {
+                Action::Place(c, id, kind, number, at, count, radius)
+            }),
+        (0..6usize, 0..4u32).prop_map(|(c, id)| Action::Unplace(c, id)),
+        (
+            0..6usize,
+            item_vnum(),
+            0..4u8,
+            (-3_000..3_000i32, -3_000..3_000i32)
+        )
+            .prop_map(|(c, vnum, count, at)| Action::Lay(c, vnum, count, at)),
+        (0..6usize, 0..3u8, 1000..1009u32)
+            .prop_map(|(c, kind, number)| Action::AskEconomy(c, kind, number)),
+        (
+            0..6usize,
+            0..3u8,
+            1000..1009u32,
+            proptest::option::of(proptest::collection::vec((item_vnum(), 1..3u8), 0..4))
+        )
+            .prop_map(|(c, kind, number, items)| Action::SetEconomy(c, kind, number, items)),
         (0..6usize, slot(), slot()).prop_map(|(c, s, o)| Action::UseOnItem(c, s, o)),
         (
             0..6usize,
@@ -890,6 +939,7 @@ fn session(mut h: Harness, content: &Content, actions: Vec<Action>) -> Result<()
     check_bags(&h, content);
     check_gold(&h);
     check_skills(&h);
+    check_builders(&h);
     check_friends(&h);
     prop_assert!(h.server.connections() <= conns.len());
     Ok(())
@@ -917,6 +967,97 @@ fn check_skills(h: &Harness) {
     }
 }
 
+/// Checks that placements are told only to connections that may build,
+/// after CanBuild, and that every placement stored was told.
+fn check_builders(h: &Harness) {
+    let mut builders = BTreeSet::new();
+    let mut told = BTreeSet::new();
+    for (conn, packet) in &h.sent {
+        match packet {
+            ServerMessage::CanBuild(_) => {
+                builders.insert(*conn);
+            }
+            ServerMessage::Placed(placed) => {
+                assert!(builders.contains(conn), "{conn} was told of a placement");
+                told.insert(placed.placement.id);
+            }
+            ServerMessage::Unplaced(_) => {
+                assert!(builders.contains(conn), "{conn} was told of an unplacing");
+            }
+            ServerMessage::ShopStock(_)
+            | ServerMessage::MonsterLoot(_)
+            | ServerMessage::CharacterStart(_) => {
+                assert!(builders.contains(conn), "{conn} was told of the economy");
+            }
+            ServerMessage::Wearables(_) => {
+                assert!(builders.contains(conn), "{conn} was told what items need");
+            }
+            _ => {}
+        }
+    }
+    for placement in &h.store.placements {
+        assert!(
+            told.contains(&placement.id),
+            "placement {} untold",
+            placement.id
+        );
+    }
+    assert_eq!(h.server.economy(), &h.store.economy, "kept as it is");
+}
+
+/// The numbers of the content's items, and of none.
+fn item_vnum() -> impl Strategy<Value = u32> {
+    prop_oneof![3_101..3_111u32, 3_201..3_203u32, Just(1), Just(9_999)]
+}
+
+/// SetShop, SetLoot or SetStart, as `kind` says, with `items`.
+fn set_economy(kind: u8, number: u32, items: Option<Vec<(u32, u8)>>) -> ClientMessage {
+    match kind {
+        0 => ClientMessage::SetShop(SetShop {
+            npc: number,
+            offers: items.map(|items| {
+                let offer = |(vnum, count)| ShopOffer {
+                    vnum,
+                    count,
+                    price: None,
+                };
+                items.into_iter().map(offer).collect()
+            }),
+        }),
+        1 => ClientMessage::SetLoot(SetLoot {
+            monster: number,
+            loot: items.map(|items| {
+                let drop = |(vnum, count)| LootDrop {
+                    vnum,
+                    count,
+                    chance: 500_000,
+                };
+                Loot {
+                    gold_least: 1,
+                    gold_most: 9,
+                    gold_chance: 500_000,
+                    drops: items.into_iter().map(drop).collect(),
+                }
+            }),
+        }),
+        _ => ClientMessage::SetStart(SetStart {
+            start: items.map(|items| {
+                let item = |(vnum, count)| StartItem {
+                    vnum,
+                    count,
+                    races: 0,
+                    worn: false,
+                };
+                Start {
+                    level: 3,
+                    gold: 20,
+                    items: items.into_iter().map(item).collect(),
+                }
+            }),
+        }),
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
@@ -933,10 +1074,11 @@ proptest! {
     #[test]
     fn random_sessions_with_monsters_keep_views_straight(actions in proptest::collection::vec(action(), 1..80)) {
         // Alice is a game master: with the teacher in the world,
-        // `/skillgroup` is hers alone.
+        // `/skillgroup` is hers alone, and so is Build mode.
         let config = Config {
             wander_every: [500, 1_500],
             game_masters: std::collections::BTreeSet::from([support::account_of("alice")]),
+            building: true,
             ..Config::default()
         };
         let content = monsters();
@@ -1057,6 +1199,11 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::GiveItem(c, ..)
         | Action::Cast(c, _)
         | Action::ReelIn(c)
+        | Action::Place(c, ..)
+        | Action::Unplace(c, _)
+        | Action::Lay(c, ..)
+        | Action::AskEconomy(c, ..)
+        | Action::SetEconomy(c, ..)
         | Action::UseOnItem(c, ..)
         | Action::Upgrade(c, ..)
         | Action::Skill(c, ..)
@@ -1135,6 +1282,38 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         Action::GiveItem(_, vid, slot) => h.give_item(conn, vid, slot),
         Action::Cast(_, angle) => h.cast(conn, angle),
         Action::ReelIn(_) => h.reel_in(conn),
+        Action::Place(_, id, kind, number, (east, south), count, radius) => {
+            let placement = Placement {
+                id,
+                kind,
+                number,
+                x: 475_000 + east,
+                y: 966_100 + south,
+                rotation: None,
+                count,
+                radius,
+                respawn: 5,
+            };
+            h.send(conn, ClientMessage::Place(Place { placement }));
+        }
+        Action::Unplace(_, id) => {
+            h.send(conn, ClientMessage::Unplace(Unplace { id }));
+        }
+        Action::Lay(_, vnum, count, (east, south)) => {
+            let lay = LayItem {
+                vnum,
+                count,
+                x: 475_000 + east,
+                y: 966_100 + south,
+            };
+            h.send(conn, ClientMessage::LayItem(lay));
+        }
+        Action::AskEconomy(_, kind, number) => {
+            h.send(conn, ClientMessage::AskEconomy(AskEconomy { kind, number }));
+        }
+        Action::SetEconomy(_, kind, number, items) => {
+            h.send(conn, set_economy(kind, number, items));
+        }
         Action::UseOnItem(_, slot, onto) => h.use_item_on_item(conn, slot, onto),
         Action::Upgrade(_, smith, scroll, slot, vnum) => {
             h.upgrade(conn, smith, scroll, slot, vnum);

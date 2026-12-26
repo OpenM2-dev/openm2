@@ -103,7 +103,7 @@ openm2's own: a world played in a browser's page (`m2_server::page`) has no list
   - four characters already.
 - **The slot:** the one asked for if it is free, else the first free one (openm2: QCX ignores it and takes the next).
 - **A new character** (the values are QCX's defaults; an operator can change them in `m2_server_core::Config`):
-  - level 1, or `start.toml`'s level with the status and skill points of the level-ups skipped ([`content.md`](content.md)); no play time, skill group 0;
+  - level 1, or `start.toml`'s (or a builder's, "Build mode") level with the status and skill points of the level-ups skipped ([`content.md`](content.md)); no play time, skill group 0;
   - stats by job (warrior, ninja, sura, shaman = class modulo 4): 6/4/3/3, 4/3/6/3, 5/3/3/5, 3/4/3/6 (strength, vitality, dexterity, intelligence);
   - where it starts, by empire: Shinsoo (475000, 966100), Chunjo (60000, 156000), Jinno (963400, 278200). Each must lie on a map of the client's atlas, or `openm2 play` cannot draw the character.
 - Storage stores it if the name is free (compared without case) and the slot too, and gives it its id. The account takes the character's empire if it had none.
@@ -183,11 +183,34 @@ openm2's own design (QCX has commands of its own for its operators).
 - **Saved** with the character's next save, as a shop's gold and items are: every few minutes and when it leaves; `/gm`'s choice at once.
 - Not yet: moving to another place or map by a command (warps take characters to other maps: [`world.md`](world.md), "Warps"), and commands on other players.
 
+### Build mode
+openm2's own design ([`../protocol/openm2/build.md`](../protocol/openm2/build.md)).
+- **Who:** the game masters of a world that lets them build it (`Config::building`; off by default). A save's server turns it on with `--building` ([`../../server.md`](../../server.md), "Saves"), as the launcher does for local saves, and so does a world in a page, whose owner is its game master.
+- **Entering:** CanBuild with `Config::max_placements` (1,000), then what it may place (Placeables: the content's monsters, packs, NPCs and stones, each kind by number, 400 a message), then what the items that are worn need of their wearer (Wearables: the races that may use each and its level limit, what putting it on is refused by ([`world.md`](world.md)), by number, 400 a message), then a Placed for each placement, by number, after the character's items and skills.
+- **Place**, in the game only, from a builder only; else, or with a kind that is none, the connection closes. Checked in turn, each refusal an info line that changes nothing:
+  - a change's number must be placed: `Nothing placed has number N.`; a new one needs room: `This world holds MOST placements at most.`;
+  - the number must be the content's, of the kind: a monster or stone for a group (`No monster N.`), a pack (`No pack N.`), an NPC (`No NPC N.`);
+  - the point must lie on a map (`That point is on no map.`), within the view radius of where the character is (`That point is too far away.`), on an open square of the map's walk mask (`That point is blocked.`);
+  - an NPC is one, with no area or respawn, facing the rotation asked or south: the count, radius and respawn it carries are not read. A group's count is 1 to `Config::max_place_count` (50: `Place 1 to 50 at a time.`), its radius at most `Config::max_place_radius` (10,000, 100 m: `An area's radius is 100 m at most.`), its respawn at most `Config::max_place_respawn` (86,400 s: `A group comes back 86400 seconds after at most.`). A rotation past 359 is taken modulo 360.
+  
+  Then a new placement takes the next number (one past the highest given, never reused while the server runs); a change keeps its number, and what it put in the world leaves first. What it places comes into the world at once as the content's spawns do ([`world.md`](world.md), "Entities and vids"), shown to the players near; storage keeps the list (`storage.md`, "Placements"), and every builder in the game gets Placed.
+- **Unplace**, likewise in the game and from a builder only: a number not placed gets `Nothing placed has number N.`. Its monsters and NPC leave the world for good, dead or alive: EntityRemove to those who see them, their fights and their group's return ended, their vids free again. Storage keeps the list, and every builder gets Unplaced.
+- **LayItem**, likewise: an item of the content but item 1 (`No item N.`), as many as its stack holds (`NAME comes 1 to STACK at a time.`), at a point as Place's (on a map, near enough, open), while the ground has room (`Config::max_ground_items`: `Too much lies on the ground already.`). It lies there for anyone, and goes after `Config::ground_time`, as one a player dropped ([`world.md`](world.md), "The ground").
+- **The world's economy**, likewise: SetShop, SetLoot and SetStart put a shop, a monster's loot or the start in place of the content's, whole, or (without one) give the content's back. AskEconomy tells how one is.
+  - **The rules** are those of the content's files ([`content.md`](content.md), "Shops", "Drop", "Gold", "Starting items"), so what a builder makes could be written as those files: the items and counts are there, a price is not below what the item sells back for, the goods fit the shop's places, an NPC that teaches, keeps a stable or upgrades has no shop, a chance is above 0 and at most 100 %, the least gold is not above the most. The first rule broken is the info line (`Count 2: it must be from 1 to 1 (item 10 does not stack).`). A shop is an NPC's (`No NPC N.`), loot a monster's or stone's (`No monster N.`).
+  - **Filled in:** an offer without a price gets the item's buy price, or for one without, what it sells back for; a starting item without races goes to those that may use it, worn if it is worn somewhere.
+  - **At most** `Config::max_economy` (1,000) shops and as many monsters' loots are the world's own (`This world changes MOST shops at most.`).
+  - **It holds at once,** for every NPC and monster of the number: the next Talk, the next death, the next character made. Players with such a shop open are sent ShopOpened again. A shop with nothing to sell is none; loot without gold and items leaves nothing; what characters and the ground already hold stays.
+  - **Storage keeps it whole** at each change (`storage.md`, "The economy").
+- **Recorded:** each change is an event: the connection, the account's number and the change as the server read it (`placed 3: monster 101, 5 at (475000, 966100), radius 800, respawn 60 s`, `took placement 3 out`).
+- **At start:** the server puts storage's placements in its world after the content's spawns. One whose number the content lacks, or whose point lies on no map, stays in the list, puts nothing in the world, and can still be changed or taken out. The economy likewise: an item, NPC or monster the content lacks is left out of the world, and stays in what is kept until a builder changes that shop, loot or start.
+- Not yet: buildings and trees ([`../../roadmap.md`](../../roadmap.md), "Next"), and Build mode on servers with a database.
+
 ### Pings
 - Ping every 5 s on a game connection from Welcome on (QCX). Pong is accepted and only shows the client is alive; the server does not ping back after a pong (QCX does).
 
 ### Messages out of turn
-- Every game message before the game closes the connection: SetTarget, Hit, the item and quickslot messages, DropGold, Talk, the shop messages, UseSkill, RaiseSkill, RaiseStatus, Restart ([`world.md`](world.md)), SendWhisper, AskFriend, AnswerFriend and RemoveFriend (above), RideMount and TrainMount ([`world.md`](world.md), "Mounts"), GiveItem, UseItemOnItem and Upgrade ([`world.md`](world.md), "Upgrades").
+- Every game message before the game closes the connection: SetTarget, Hit, the item and quickslot messages, DropGold, Talk, the shop messages, UseSkill, RaiseSkill, RaiseStatus, Restart ([`world.md`](world.md)), SendWhisper, AskFriend, AnswerFriend and RemoveFriend (above), RideMount and TrainMount ([`world.md`](world.md), "Mounts"), GiveItem, UseItemOnItem and Upgrade ([`world.md`](world.md), "Upgrades"), Place, Unplace, LayItem, AskEconomy, SetShop, SetLoot and SetStart ("Build mode", above).
 - Any message out of turn closes the connection: a sign-in on the game server (StartSignIn, ProviderLogin, KeyLogin), a second sign-in while one is checked or after the ticket, a ticket on the auth server, a selection while a character is being created, a move before entering (openm2: QCX checks no phases).
 
 ## Leaving

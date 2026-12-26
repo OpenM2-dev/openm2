@@ -392,6 +392,15 @@ fn write_monster(out: &mut String, m: &Monster) {
         let calls: Vec<String> = m.calls.iter().map(u32::to_string).collect();
         let _ = writeln!(out, "calls = [{}]", calls.join(", "));
     }
+    for (field, value) in [
+        ("race_flags", m.race_flags),
+        ("immune_flags", m.immune_flags),
+        ("poison", u32::from(m.poison)),
+    ] {
+        if value != 0 {
+            let _ = writeln!(out, "{field} = {value}");
+        }
+    }
 }
 
 fn write_item(out: &mut String, i: &Item) {

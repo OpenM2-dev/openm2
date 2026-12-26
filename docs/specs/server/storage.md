@@ -53,12 +53,23 @@ Three stores answer the same requests by the same rules (`crates/m2-server/tests
 | RemoveFriendship {characters} | done, or an error: two characters stop being friends, in either order; one not stored is no error, the same character twice is |
 
 - A failed save is logged; the player plays on.
-- **Saves in order** (openm2): requests run side by side at the edge, so two saves of one character can land in either order (the 5-minute save and the one on leaving). Each save counts one more than the last (`Character::saves`, starting from what storage holds), and storage keeps only a higher count.
+- **Saves in order** (openm2): requests run side by side at the edge, so two saves of one character can land in either order (the 5-minute save and the one on leaving). Each save counts one more than the last (`Character::saves`, starting from what storage holds), and storage keeps only a higher count. What builders made has no such count: SavePlacements and SaveEconomy each carry all of it, so the edge hands them over one at a time, in the order the core asked, and the last is the one kept.
 - **A login waits for its saves** (openm2): while a save of an account is under way, the core holds back loading its characters; they load once the last save has landed, so a player who leaves and logs straight back in finds what it just saved. A friendship's write counts as a save under way of both its characters' accounts.
 
 ## Friends
 openm2's own. A friendship is between two characters, both ways: one record, the lower character number first, so it can never be half. It goes with either character. It is written on its own (AddFriendship, RemoveFriendship) when the players make or end it, never by a save; a character's friends come with it when its account's characters load.
 - **No item in two places** (openm2): a character's items are written only with the character, so storage never holds half a save; and a player who drops something is saved at once ([`world.md`](world.md), "The ground"), so the item has left its storage before anyone can pick it up and be saved with it.
+
+## Placements
+openm2's own: what builders placed in the world (Build mode, [`session.md`](session.md)), the whole list at once.
+- **Each:** its number (from 1), what it puts in the world (a group of a monster or stone, a group of packs, or an NPC, with the content's number), its centre in world units, the way they face in degrees or none, the count, the area's radius in world units and the respawn in seconds.
+- **Kept** by a save's folder and the store in memory: SavePlacements replaces the stored list, and the server reads it at start. A database refuses it (Build mode needs a save) and keeps none.
+- **Written** on its own, never with a save of a character; a failed write is logged, and the world goes on with what it holds.
+
+## The economy
+openm2's own: what builders put in place of the content's shops, drops and start (Build mode, [`session.md`](session.md)), all of it at once.
+- **Each shop:** its NPC's number and its goods in order (item, count, price); one without goods is a shop taken away. **Each monster's loot:** its number, the least and most gold, the gold's chance and its items (item, count, chance), chances in parts per million. **The start**, if there is one: the level, the gold and the items (item, count, the classes and genders that get it, none for all, and whether they wear it).
+- **Kept** as the placements are: SaveEconomy replaces what is stored, the server reads it at start, a database refuses it and keeps none, and a failed write is logged.
 
 ## In a save folder
 openm2's own: a world on the player's own machine needs no database (`docs/server.md`, "Saves").
@@ -67,7 +78,7 @@ openm2's own: a world on the player's own machine needs no database (`docs/serve
 - **`world.json`** is JSON, at most 64 MiB:
   ```json
   {
-    "format": 1,
+    "format": 2,
     "next_account": 1, "next_character": 1,
     "accounts": [{"id": 1, "name": "key:abcdefghijklm", "empire": 3}],
     "identities": [{"issuer": "openm2:key", "subject": "ed25519:…", "account": 1}],
@@ -78,11 +89,19 @@ openm2's own: a world on the player's own machine needs no database (`docs/serve
       "quickslots": [{"index": 0, "kind": 1, "position": 0}],
       "skill_group": 0, "skills": [{"skill": 1, "level": 1, "next_read": 0}], "read_bonus": 0,
       "mount_level": 0, "mount_stamina": 0, "mount_skill_points": 0, "incognito": false}],
-    "friendships": [[1, 2]]
+    "friendships": [],
+    "placements": [{"id": 1, "kind": "monster", "number": 101, "x": 963800, "y": 278200,
+      "rotation": null, "count": 5, "radius": 800, "respawn": 60}],
+    "shops": [{"npc": 9001, "goods": [{"item": 27001, "count": 5, "price": 160}]}],
+    "loot": [{"monster": 101, "gold": [20, 60], "gold_chance": 750000,
+      "drops": [{"item": 27001, "count": 1, "chance": 250000}]}],
+    "start": {"level": 5, "gold": 10000,
+      "items": [{"item": 10, "count": 1, "races": [0, 4], "wear": true}]}
   }
   ```
-  The fields are the ones above ("Accounts", "Characters"), a friendship its two characters, the lower number first. `next_account` and `next_character` are the last numbers given out.
-- **Read at start, and checked** as a database's constraints would: the format (a newer one is refused as newer, an older or missing one as damaged), no unknown field, numbers given out at most up to `next_…`, accounts' and characters' names unique without case, a character's name, slot, class, empire, skill group, read bonus, items (a number and a count in a place of their own), quickslots (0 to 31, each once) and skills (learned once, 1 to 40), identities and friendships naming what is there. A save that breaks a rule is refused with its path and the first rule broken, and left as it is.
+  The fields are the ones above ("Accounts", "Characters", "Placements", "The economy"), a friendship its two characters, the lower number first. `next_account` and `next_character` are the last numbers given out.
+- **Its format:** 2 when builders made anything (placements, shops, loot or a start; each left out when there is none), else 1 with none of them, so a world nobody built still opens on an older server. A server reads both; format 1 with any of them is damaged.
+- **Read at start, and checked** as a database's constraints would: the format (a newer one is refused as newer, an older or missing one as damaged), no unknown field, numbers given out at most up to `next_…`, accounts' and characters' names unique without case, a character's name, slot, class, empire, skill group, read bonus, items (a number and a count in a place of their own), quickslots (0 to 31, each once) and skills (learned once, 1 to 40), identities and friendships naming what is there, placements numbered from 1 and each once, of a kind that is `monster`, `pack` or `npc`, a rotation below 360, an NPC one with a rotation and no area or respawn, a group of at least one, a shop and a loot each once a number, a shop's goods at most its places, goods and items at least one, the least gold not above the most, chances from 1 to 1,000,000, a start's level at least 1 and its classes 0 to 7. A save that breaks a rule is refused with its path and the first rule broken, and left as it is.
 - **Every change is written before it is answered:** the whole save goes to `world.json.tmp`, is synced to the disk, then renamed over `world.json` (on Windows tried again for half a second while another program holds the file), and on Unix the folder is synced too. So the file is always one whole save, this one or the one before; a `world.json.tmp` found at start is a write that never finished, and is deleted. A request that changes nothing (a sign-in of an account that is there, a load, an older save) writes nothing.
 - **A failed write changes nothing:** the request answers an error (a creation "unavailable"), what the server holds stays what is on disk, and the error is logged.
 - **Requests run one at a time**, each with its write: plenty for one machine's players.

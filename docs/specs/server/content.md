@@ -78,11 +78,15 @@ aggressive = false
 aggressive_sight = 10.0   # metres
 moves = true              # false: it never moves
 run_speed = 3.0           # optional: metres a second its run motion covers at movement speed 100
+race_flags = 1            # what it is and the element it attacks with, below; 0 when left out
+immune_flags = 0          # what never comes on it: stun 1, slowness 2, poison 16
+poison = 5                # percent chance its bite poisons, 0 to 100; 0 when left out
 calls = [104, 105, 106]   # optional, stones only: the packs it calls as it loses health
 ```
 - Required: `vnum`, `name`, `kind`. Defaults: `level` 1, `hp` 1, `damage_multiplier` 1, `attack_speed` and `move_speed` 100, `moves` true, the rest 0, false or absent.
 - `kind` decides EntitySpawn's kind ([`entities.md`](../protocol/openm2/entities.md), "Kinds and races"): monster 0, npc 1, stone 2, warp 3, door 4, building 5, horse 8, goto 9.
 - Fights use `level`, `hp`, `hp_regen`, `defence`, `experience`, `damage`, `damage_multiplier`, the stats' `st`, `dx` and `ht`, `attack_speed`, `attack_range`, `aggressive` and `aggressive_sight` ([`world.md`](world.md), "Fighting"). `gold` is the gold it drops when its most is above 0 ([`world.md`](world.md), "A monster's drops"); `rank`, `battle` and `iq` keep the client's numbering for later.
+- `race_flags` keeps the client's numbering: animal 1, undead 2, devil 4, half-human 8, orc 16, mystic 32, and the element it attacks with: lightning 2048, fire 4096, ice 8192, wind 16384, earth 32768, darkness 65536. A monster may have several. The bonuses of worn items count by them ("Bonuses", below); other bits do nothing.
 - Only `monster` and `stone` entries of groups can be fought; only monsters fight back.
 - Without `run_speed` the server times its walks with its own default (4.5 m/s).
 - `calls`: a stone's packs (`packs.toml`), one of which comes each time its health falls into a lower tenth ([`world.md`](world.md), "Stones"); a number may be there more than once, to come more often.
@@ -123,14 +127,51 @@ specular = 0
 | `wear_flags` | where it is worn: head 2, shoes 4, bracelet 8, weapon 16, necklace 32, earrings 64, body 1, shield 256, unique 128, arrows 512, tried in that order |
 | `anti_flags` | who may not use it: female 1, male 2, warrior 4, ninja 8, sura 16, shaman 32 |
 | `limits` | kind 1: the lowest level that may use it |
-| `applies` | kinds 7 and 8: attack and movement speed in percent, while worn |
-| `kind` 1 (weapon) | `values` 3 and 4: its damage roll; value 5: its bonus |
+| `applies` | what it adds while worn ("Bonuses", below) |
+| `kind` 1 (weapon) | `values` 3 and 4: its damage roll; 1 and 2: its magic attack's, when it has one; value 5: its bonus, on both |
 | `kind` 2 (armour) | `values` 1 + 2 × value 5: its defence |
 | `kind` 3, `subtype` 0 (potion) | `values` 0 and 1: the health and mana it gives back |
 | `buy_price`, `sell_price` | a good's price without one of its own (buy price × count); what one sells for, at most the buy price when there is one |
 | `upgrade`, `upgrade_set` | the item it upgrades to, and the set of `upgrades.toml` that says what that takes; 0 for none. An item that names itself or an item that isn't there does not upgrade. Read backwards, `upgrade` also gives the item one goes down to (the lowest number when several name it) and an item's level: how many upgrades lead to it |
 
+- **A soul stone** (kind 10) is not worn, whatever its `wear_flags`: they say what it goes into, not where it is worn. Nothing goes into items yet.
 - Item 1 is gold on the ground (GroundItemAdd's number for it): drops and starting items give gold with their own fields.
+
+#### Bonuses
+An item's `applies`, `{ kind, value }`, add to its wearer while it is worn; the sums of everything worn count ([`world.md`](world.md), "Bonuses", has the rules). The kinds are the client's numbers (`m2_content::bonus`), their meaning as the original server has it (its source):
+
+| Kind | What `value` adds |
+|---|---|
+| 1, 2 | most health, most mana |
+| 3, 4, 5, 6 | vitality, intelligence, strength, dexterity |
+| 7, 8 | attack speed, movement speed, percent |
+| 9 | casting speed: percent off cooldowns |
+| 10, 11 | percent more health and mana coming back with time |
+| 12, 13, 14 | percent chance a hit poisons, stuns, slows |
+| 15, 16 | percent chance of a critical and of a piercing hit |
+| 17 to 22 | percent more against half-humans, animals, orcs, mystics, undead, devils |
+| 23, 24 | percent of a hit's damage back as health, as mana |
+| 27, 28 | percent chance to block a close hit, to dodge a shot |
+| 34, 37 | percent off arrows, off magic |
+| 35, 36, 38, 87, 88, 89 | percent resistance to fire, lightning, wind, ice, earth, darkness |
+| 39 | percent of a close hit reflected |
+| 41 | percentage points off the chance of being poisoned: 20 against a chance of 50 leave 30 |
+| 42, 47 | percent of the most mana, of the most health back from a kill |
+| 43 | percent chance of more experience from a kill |
+| 44, 45 | percent chance of double gold, of double drops |
+| 46 | percent more from potions |
+| 51 | percent more damage of one skill: the skill in the highest 8 bits, then a bit that is 1 for more and 0 for less, then how much |
+| 53, 54, 83 | attack, defence, defence again |
+| 55, 56 | magic attack, magic defence |
+| 63 | percent more against every monster |
+| 64, 65 | percent more attack, defence |
+| 66 | percent more experience |
+| 69, 70 | percent more most health, most mana |
+| 71, 72 | percent more damage of skills, of hits |
+| 74 | percent off the damage of monsters' bites |
+| 85, 86 | percent more magic attack, attack and magic attack |
+
+The others do nothing yet: those for fights between players (25 burning mana, 29 to 33 resistances to weapons, 59 to 62 more against a class, 73 skill resistance, 78 to 81 resistances to a class, 90 and 91 resistances to critical and piercing hits), 58 (stamina, which openm2 has not), and 26, 40, 48 to 50, 52, 57, 67, 68, 75 to 77, 82 and 84, which no item of a TMP4 client has. The content keeps them as they are.
 
 ### Race
 ```toml
@@ -176,7 +217,7 @@ gold = 500                # at most 2,000,000,000
 [[item]]
 item = 19
 races = [0, 4]            # optional: the races (0 to 7) that get it; all without it
-wear = true               # optional: worn from the start, if the race may wear it at level 1
+wear = true               # optional: worn from the start, if the race may wear it at the level above
 
 [[item]]
 item = 27001
@@ -393,7 +434,7 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Names** (content, monsters, items): not empty, at most 64 bytes, no control characters.
 - **Maps:** names unique and as above; base from 0, size above 0, the far corner inside the world (21,474,836.47 m); `walk` a walk mask's path (`walk/<name>.png`) that is in the folder, as large as the map (above), and at most 8,192 m on a side.
 - **Walk masks:** a PNG as above, at most 8,192 pixels on a side; every mask in `walk/` named by a map.
-- **Monsters:** numbers unique, from 1 to 65,535 (EntitySpawn's race is 16 bits); `to` only on warps and gotos, each number from 0 to 21,474,836.47 m; `calls` only on stones, at most 64, each a pack of `packs.toml`; gold and damage least ≤ most; `damage_multiplier` 0 to 1,000; `attack_range` and `aggressive_sight` 0 to 1,000 m; `run_speed` above 0, at most 100 m/s; `hp_regen` every above 0 and at most an hour, percent at most 100.
+- **Monsters:** numbers unique, from 1 to 65,535 (EntitySpawn's race is 16 bits); `to` only on warps and gotos, each number from 0 to 21,474,836.47 m; `calls` only on stones, at most 64, each a pack of `packs.toml`; `poison` 0 to 100; gold and damage least ≤ most; `damage_multiplier` 0 to 1,000; `attack_range` and `aggressive_sight` 0 to 1,000 m; `run_speed` above 0, at most 100 m/s; `hp_regen` every above 0 and at most an hour, percent at most 100.
 - **Items:** numbers unique, not 0; `size` 1 to 9; at most 8 limits and 8 applies.
 - **Races:** 0 to 7, unique; `run_speed` above 0, at most 100 m/s.
 - **Levels:** 1, 2, 3, … in order with none missing; `experience` above 0; at most 254 (a level is a byte on the wire).
@@ -418,7 +459,7 @@ Everything is checked before the server starts, and every problem is listed as `
 `openm2 content import --client <dir> [--keys <file>] --out <dir> [--name <name>] [--force]` writes `content.toml`, `maps.toml`, `monsters.toml`, `items.toml`, `races.toml`, `skills.toml`, the walk masks in `walk/` and `spawns/imported.toml` from the operator's own client (`--keys` or `OPENM2_KEYS` for the proto keys), with `m2_import::content`, which reads the client through its archives and leaves the writing to its caller:
 - **Maps:** each entry of `atlasinfo.txt`; the size is its areas × the map's area size from its `setting.txt` (cell scale × 128), or 25,600 cm without one. A map the atlas lists again at another place (copies of a dungeon) keeps its first place.
 - **Walk masks:** for each map with a `setting.txt` and attribute files, `walk/<last part of its name>.png` (numbered from `-2` when two maps would share a name, in any case). A square is blocked where the attributes (`attr.atr`) under its centre have flag **`0x01`** ([`map.md`](../formats/map.md), "Attributes"), and where no area or attribute file covers it. Maps without attribute files get no mask. In a TMP4 client: 67 masks, about 700 KB.
-- **Monsters:** each `mob_proto` record. The name is the locale name, decoded with the locale's codepage (`locale.cfg`); characters the decoding cannot show become `?`, an empty name becomes `monster <number>`. The type becomes `kind`; numbers 6 and 7 (players) and unknown types are left out, as are numbers 0 and above 65,535. AI flag bit 0 becomes `aggressive`, bit 1 `moves = false` (QCX's meaning, `proto.md`). Gold and damage are put in order; speeds are clamped to 0–255; centimetres become metres; a damage multiplier that is not a number becomes 1.
+- **Monsters:** each `mob_proto` record. The name is the locale name, decoded with the locale's codepage (`locale.cfg`); characters the decoding cannot show become `?`, an empty name becomes `monster <number>`. The type becomes `kind`; numbers 6 and 7 (players) and unknown types are left out, as are numbers 0 and above 65,535. AI flag bit 0 becomes `aggressive`, bit 1 `moves = false` (QCX's meaning, `proto.md`). Gold and damage are put in order; speeds are clamped to 0–255; centimetres become metres; a damage multiplier that is not a number becomes 1. The race and immune flags are kept as they are, and the third enchantment becomes `poison`, at most 100 (`proto.md`); each is written only when it is not 0. In a TMP4 client: 222 monsters with a race, 54 with an element (none with fire), 164 that may poison.
 - **Warps' places:** a warp's or goto's name is a word and two whole numbers, metres east and south (`Yongan_Area 4503 9050`): they become its `to`, as the original's server reads them, a point of the world for a warp and of its own map for a goto. A name without them gives none, and the summary counts those. In a TMP4 client: 213 of 217 warps and gotos (four names glue the word to the first number, as `.233 780`).
 - **A stone's calls:** a stone whose attack speed is above 0 and below its move speed holds there the numbers of the groups it calls, from the first up to, not with, the second (QCX), at most 64: they become `calls`, kept where the folder's `packs.toml` has the pack (the summary lists the others, stone by stone), and its speeds are 100. In a TMP4 client: 40 stones, calling 4 to 13 groups each, 215 different numbers (the 72 speeds the import clamped before were theirs).
 - **Run speeds:** for each monster, the motion `play` moves it with (`RUN` in its motion list, else `WALK`), and for each player race its `general/run.msa`: the motion's `Accumulation` over its `MotionDuration` (or its animation's length), to the centimetre. Monsters without a model or motion get none.

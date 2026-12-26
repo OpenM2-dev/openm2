@@ -4,20 +4,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use m2_content::{
-    ATTACK_SPEED_APPLY, BLOCK_APPLY, Content, DODGE_APPLY, Item, ItemUse, MOVE_SPEED_APPLY,
-    WeaponDamage, wear,
-};
+use m2_content::{Bonuses, Content, Item, ItemUse, WeaponDamage, bonus, wear};
 use m2_protocol::profile::openm2::{
     ClearQuickSlot, EntityUpdate, ItemSet, MoveItem, QuickSlotCleared, QuickSlotSet,
     QuickSlotsSwapped, ServerMessage, SetQuickSlot, SwapQuickSlots, UseItem,
 };
 
-use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION};
+use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION, defence};
 use super::skills::{Boost, Buff};
 use super::{Player, Server, Stage};
 use crate::config::Config;
-use crate::store::{QuickSlot, StoredItem};
+use crate::store::{Character, QuickSlot, StoredItem};
 use crate::time::{ConnId, Millis};
 
 /// The window of the bag and of what is worn (`inventory.md`).
@@ -139,6 +136,22 @@ pub(super) fn item_set(slot: u16, held: Option<Held>) -> ServerMessage {
 }
 
 impl Bag {
+    /// The worn items.
+    pub fn worn_items(&self) -> impl Iterator<Item = &Held> {
+        self.items.range(WORN_FROM..).map(|(_, held)| held)
+    }
+
+    /// What the worn items add, summed.
+    pub fn bonuses(&self, content: &Content) -> Bonuses {
+        let mut worn = Bonuses::default();
+        for held in self.worn_items() {
+            if let Some(item) = content.item(held.vnum) {
+                worn.wear(item);
+            }
+        }
+        worn
+    }
+
     /// A bag of stored items. An item that cannot lie where it was stored
     /// (its places taken or off the bag, or worn where it does not suit)
     /// goes to the first free place; the items with no place at all are
@@ -385,17 +398,23 @@ impl Bag {
         Some(position)
     }
 
-    /// Puts on `count` of item `vnum` straight away, for a new character:
-    /// only at a free position, and only if its race and level may.
+    /// Puts on `count` of item `vnum` straight away, for a new character of
+    /// `race` and `level`: only at a free position, and only if they may.
     /// Returns whether it did.
-    pub fn put_on_new(&mut self, content: &Content, vnum: u32, count: u8, race: u8) -> bool {
+    pub fn put_on_new(
+        &mut self,
+        content: &Content,
+        vnum: u32,
+        count: u8,
+        (race, level): (u8, u8),
+    ) -> bool {
         let Some(item) = content.item(vnum) else {
             return false;
         };
         let Some(position) = self.position_for(item) else {
             return false;
         };
-        if !may_use(item, race, 1) || self.worn(position).is_some() {
+        if !may_use(item, race, level) || self.worn(position).is_some() {
             return false;
         }
         self.items
@@ -411,19 +430,17 @@ pub(super) struct Gear {
     /// see (EntityInfo's parts).
     pub armour: u32,
     pub weapon: u32,
-    /// The defence of the worn armour (QCX).
+    /// The defence of the worn armour (QCX) and what items and skills add.
     pub defence: u32,
     /// Attack and movement speed, after the worn items' applies (QCX).
     pub attack_speed: u8,
     pub move_speed: u8,
     /// The worn weapon's damage; `None` bare-handed.
     pub damage: Option<WeaponDamage>,
-    /// What skills add to the attack grade.
+    /// What items and skills add to the attack grade.
     pub attack_grade: u32,
-    /// The worn items' chances, in percent, to block a monster's melee
-    /// bite and to dodge its shot.
-    pub block: i64,
-    pub dodge: i64,
+    /// What the worn items add, summed.
+    pub bonuses: Bonuses,
 }
 
 impl Gear {
@@ -434,10 +451,18 @@ impl Gear {
     }
 }
 
+impl Gear {
+    /// The defence of `character`, its stats as items raise them: its own,
+    /// what it wears and skills add, and the percent more it wears.
+    pub fn whole_defence(&self, character: &Character) -> u32 {
+        let defence = defence(character).saturating_add(self.defence);
+        more_by(defence, self.bonuses.of(bonus::DEFENCE_PERCENT))
+    }
+}
+
 /// What the worn items of `bag` give, with what skills raise (`buffs`).
 pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Buff]) -> Gear {
     let mut gear = Gear::default();
-    let (mut attack, mut moving) = (0i64, 0i64);
     for (slot, held) in bag.items.range(WORN_FROM..) {
         let (Some(position), Some(item)) = (position_of(*slot), content.item(held.vnum)) else {
             continue;
@@ -450,12 +475,13 @@ pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Bu
             gear.damage = item.weapon_damage();
         }
         gear.defence = gear.defence.saturating_add(item.defence());
-        attack = attack.saturating_add(item.applied(ATTACK_SPEED_APPLY));
-        moving = moving.saturating_add(item.applied(MOVE_SPEED_APPLY));
-        gear.block = gear.block.saturating_add(item.applied(BLOCK_APPLY));
-        gear.dodge = gear.dodge.saturating_add(item.applied(DODGE_APPLY));
+        gear.bonuses.wear(item);
     }
-    let (mut grade, mut defence) = (0i64, 0i64);
+    let worn = &gear.bonuses;
+    let mut attack = worn.of(bonus::ATTACK_SPEED);
+    let mut moving = worn.of(bonus::MOVE_SPEED);
+    let mut grade = worn.of(bonus::ATTACK);
+    let mut defence = worn.of(bonus::DEFENCE) + worn.of(bonus::DEFENCE_TOO);
     for buff in buffs {
         let value = i64::from(buff.value);
         match buff.boost {
@@ -472,6 +498,7 @@ pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Bu
             | Boost::ManaShield
             | Boost::CastingSpeed
             | Boost::Hidden
+            | Boost::MagicResistance
             // The fight's stats (`effects.rs`, `Server::fighter`).
             | Boost::Strength
             | Boost::Dexterity => {}
@@ -482,6 +509,12 @@ pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Bu
     gear.attack_speed = scaled(config.attack_speed, attack);
     gear.move_speed = scaled(config.move_speed, moving);
     gear
+}
+
+/// `value` and `percent` of it more, or less below 0; never below 0.
+pub(super) fn more_by(value: u32, percent: i64) -> u32 {
+    let percent = 100 + percent.clamp(-100, 1_000_000);
+    u32::try_from(i64::from(value).saturating_mul(percent) / 100).unwrap_or(u32::MAX)
 }
 
 /// `base` × (100 + `percent`) / 100, from 1 to 255 (QCX caps it at 255).
@@ -555,14 +588,16 @@ impl Server {
             .map_or(0, |item| part(item.vnum))
     }
 
-    /// The bag of a new character of race `race`: the content's starting
-    /// items for it, worn where they say so and may be, the rest in the
-    /// bag in order; what does not fit is left out.
+    /// The bag of a new character of race `race`: the starting items for
+    /// it, worn where they say so and may be at the level it starts with,
+    /// the rest in the bag in order; what does not fit is left out.
     pub(super) fn starting_items(&self, race: u8) -> Vec<StoredItem> {
         let content = &self.content;
+        let kit = self.start_kit();
+        let who = (race, kit.level.max(1));
         let mut bag = Bag::default();
-        for start in content.start().items.iter().filter(|s| s.for_race(race)) {
-            if start.wear && bag.put_on_new(content, start.item, start.count, race) {
+        for start in kit.items.iter().filter(|s| s.for_race(race)) {
+            if start.wear && bag.put_on_new(content, start.item, start.count, who) {
                 continue;
             }
             let _ = bag.give(content, start.item, start.count);
@@ -606,6 +641,7 @@ impl Server {
         if self.player(conn).is_none() {
             return;
         }
+        self.settle_maxima(conn);
         self.send_update(conn);
         self.send_points(conn);
         self.check_line(conn);
@@ -702,7 +738,7 @@ impl Server {
             Some(ItemUse::Fire) => self.light_fire(now, conn, slot, held),
             Some(ItemUse::Boost(boost)) => self.use_boost(now, conn, slot, held, boost),
             Some(ItemUse::Hide) => self.use_hiding(now, conn, slot, held),
-            Some(ItemUse::Cure) => self.info(conn, "There is nothing to cure."),
+            Some(ItemUse::Cure) => self.use_cure(conn, slot, held),
             None => {}
         }
     }
@@ -779,12 +815,15 @@ impl Server {
         }
     }
 
-    /// Drinks one of the potions at `slot`: health and mana back, up to
-    /// their maxima (openm2: QCX has no potions). A potion that would give
+    /// Drinks one of the potions at `slot`: health and mana back, more by
+    /// what the player wears for potions, up to their maxima (openm2: QCX
+    /// has no potions). A potion that would give
     /// nothing back is kept. What it gave back shows on the player, for it
     /// and the players that see it: health, mana or both.
     fn drink(&mut self, conn: ConnId, slot: u16, held: Held, hp: u32, sp: u32) {
         let watchers = self.watchers_of(conn);
+        let more = self.gear(conn).bonuses.of(bonus::POTIONS);
+        let (hp, sp) = (more_by(hp, more), more_by(sp, more));
         let Some(player) = self.player_mut(conn) else {
             return;
         };
@@ -1132,10 +1171,10 @@ mod tests {
     fn unique_items_take_the_second_place_when_the_first_is_taken() {
         let content = content();
         let mut bag = Bag::default();
-        assert!(bag.put_on_new(&content, 40, 1, 0));
-        assert!(bag.put_on_new(&content, 40, 1, 0));
-        assert!(!bag.put_on_new(&content, 40, 1, 0));
-        assert!(!bag.put_on_new(&content, 10, 1, 0));
+        assert!(bag.put_on_new(&content, 40, 1, (0, 1)));
+        assert!(bag.put_on_new(&content, 40, 1, (0, 1)));
+        assert!(!bag.put_on_new(&content, 40, 1, (0, 1)));
+        assert!(!bag.put_on_new(&content, 10, 1, (0, 1)));
         let places: Vec<u16> = bag.items().map(|(slot, _)| slot).collect();
         assert_eq!(places, [97, 98]);
     }

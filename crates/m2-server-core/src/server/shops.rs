@@ -17,9 +17,9 @@ use crate::time::{ConnId, Millis};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct OpenShop {
     /// The NPC's vid.
-    vid: u32,
+    pub(super) vid: u32,
     /// The NPC's number: whose goods.
-    vnum: u32,
+    pub(super) vnum: u32,
 }
 
 /// ShopRefused's reasons.
@@ -27,7 +27,7 @@ const NOT_ENOUGH_GOLD: u8 = 1;
 const BAG_FULL: u8 = 2;
 
 /// What a shop sells, place by place.
-fn shop_goods(goods: &[m2_content::ShopGood]) -> Vec<msg::ShopGood> {
+pub(super) fn shop_goods(goods: &[m2_content::ShopGood]) -> Vec<msg::ShopGood> {
     let mut goods: Vec<msg::ShopGood> = goods
         .iter()
         .map(|good| msg::ShopGood {
@@ -100,7 +100,7 @@ impl Server {
             );
             return;
         }
-        let goods = content.shop(vnum);
+        let goods = shop_goods(self.shop_of(vnum));
         if goods.is_empty() {
             if content.fishing().is_fisher(vnum) {
                 self.info(
@@ -114,10 +114,7 @@ impl Server {
             return;
         };
         player.shop = Some(OpenShop { vid, vnum });
-        let opened = ShopOpened {
-            vid,
-            goods: shop_goods(goods),
-        };
+        let opened = ShopOpened { vid, goods };
         self.send(conn, ServerMessage::ShopOpened(opened));
     }
 
@@ -154,8 +151,8 @@ impl Server {
             return;
         };
         let content = Arc::clone(&self.content);
-        let Some(good) = content
-            .shop(vnum)
+        let Some(good) = self
+            .shop_of(vnum)
             .iter()
             .find(|good| good.position == buy.position)
             .copied()

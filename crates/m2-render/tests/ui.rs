@@ -203,6 +203,37 @@ fn a_picture_the_renderer_draws_shows_as_a_premultiplied_image() {
 }
 
 #[test]
+fn one_target_draws_many_pictures_each_kept() {
+    let (_turn, gpu) = gpu();
+    let mut ui = UiRenderer::new(&gpu, OFFSCREEN_FORMAT, UiFilter::Sharp).unwrap();
+    let small = Offscreen::for_interface(&gpu, 8, 8).unwrap();
+    for (id, colour) in [(1, [1.0, 0.0, 0.0, 1.0]), (2, [0.0, 1.0, 0.0, 1.0])] {
+        ui.clear(&gpu, small.view(), colour).unwrap();
+        ui.set_picture(&gpu, ImageId(id), &small.copied(&gpu).unwrap());
+    }
+    let target = Offscreen::for_interface(&gpu, SIZE, SIZE).unwrap();
+    ui.clear(&gpu, target.view(), [0.0, 0.0, 1.0, 1.0]).unwrap();
+    let mut list = DrawList::default();
+    for (id, x) in [(1, 0.0), (2, 8.0)] {
+        let sprite = Sprite {
+            image: ImageId(id),
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            size: (8.0, 8.0),
+        };
+        list.sprite(Rect::new(x, 0.0, 8.0, 8.0), &sprite, [255; 4], None);
+    }
+    ui.draw(&gpu, target.view(), (SIZE, SIZE), &list, &[])
+        .unwrap();
+    let image = target.read(&gpu).unwrap();
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2);
+    assert!(
+        near(pixel(&image, 4, 4), [255, 0, 0, 255]),
+        "the first picture, though the target drew another since"
+    );
+    assert!(near(pixel(&image, 12, 4), [0, 255, 0, 255]), "the second");
+}
+
+#[test]
 fn an_interface_alone_is_drawn_over_its_own_colour() {
     let (_turn, gpu) = gpu();
     let mut ui = UiRenderer::new(&gpu, OFFSCREEN_FORMAT, UiFilter::Sharp).unwrap();

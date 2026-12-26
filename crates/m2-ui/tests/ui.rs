@@ -165,8 +165,11 @@ fn bad_layouts_are_refused() {
 fn a_button_clicks_only_when_pressed_and_released_on_it() {
     let mut ui = ui();
     ui.pointer_moved(450.0, 340.0);
+    assert!(!ui.is_pressed("login.ok"));
     assert!(ui.press());
+    assert!(ui.is_pressed("login.ok"));
     ui.pointer_moved(10.0, 10.0);
+    assert!(!ui.is_pressed("login.ok"), "the pointer left it");
     ui.release();
     assert!(ui.take_events().is_empty(), "released elsewhere");
     // a press outside every window is the game's
@@ -682,6 +685,30 @@ fn items_draw_centred_with_their_count_and_the_held_one_follows_the_pointer() {
     ui.set_held(None);
     let list = ui.draw(800.0, 600.0).0.clone();
     assert_eq!(list.quads(), before, "the tooltip box instead of the sword");
+}
+
+#[test]
+fn a_chosen_cell_is_lit_under_its_icon_in_a_frame() {
+    let mut ui = bag();
+    let quads = |ui: &mut Ui| ui.draw(800.0, 600.0).0.quads();
+    let before = quads(&mut ui);
+    assert!(!ui.set_chosen_slot("login", Some(0)), "not slots");
+    assert!(ui.set_chosen_slot("bag.cells", Some(3)));
+    assert_eq!(quads(&mut ui), before + 5, "the light and four edges");
+    let list = ui.draw(800.0, 600.0).0.clone();
+    let lit: Vec<_> = list
+        .batches
+        .iter()
+        .filter(|b| b.texture == TextureRef::White)
+        .flat_map(|b| list.vertices[b.vertices.start as usize..b.vertices.end as usize].chunks(6))
+        .filter(|q| q[0].colour == [255, 210, 110, 70])
+        .map(|q| [q[5].pos[0] - q[0].pos[0], q[5].pos[1] - q[0].pos[1]])
+        .collect();
+    assert_eq!(lit, [[32.0, 32.0]], "the whole cell");
+    for none in [None, Some(99)] {
+        ui.set_chosen_slot("bag.cells", none);
+        assert_eq!(quads(&mut ui), before);
+    }
 }
 
 #[test]

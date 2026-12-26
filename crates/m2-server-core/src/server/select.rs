@@ -147,7 +147,7 @@ impl Server {
         };
         let base = self.config.class(create.class);
         let start = self.config.start(empire);
-        let level = self.content.start().level.max(1);
+        let level = self.start_kit().level.max(1);
         let skipped = u16::from(level - 1);
         let mut character = Character {
             id: 0,
@@ -166,7 +166,7 @@ impl Server {
             hp: 0,
             sp: 0,
             exp: 0,
-            gold: self.content.start().gold.min(self.config.max_gold),
+            gold: self.start_kit().gold.min(self.config.max_gold),
             // A character starting past level 1 has the points of the
             // level-ups it skipped.
             stat_points: skipped * STAT_POINTS_PER_LEVEL,
@@ -184,7 +184,9 @@ impl Server {
             incognito: false,
         };
         // New characters start with all their health and mana.
-        (character.hp, character.sp) = maxima(&self.config, &character);
+        let (bag, _) = Bag::from_stored(&self.content, &character.items);
+        let worn = bag.bonuses(&self.content);
+        (character.hp, character.sp) = maxima(&self.config, &character, &worn);
         self.request(
             conn,
             StoreRequest::CreateCharacter {
@@ -260,10 +262,11 @@ impl Server {
             return;
         };
         let vid = self.take_vid(Holder::Player(conn));
-        let (max_hp, max_sp) = maxima(&self.config, &character);
+        let (bag, lost) = Bag::from_stored(&self.content, &character.items);
+        let worn = bag.bonuses(&self.content);
+        let (max_hp, max_sp) = maxima(&self.config, &character, &worn);
         character.hp = character.hp.min(max_hp);
         character.sp = character.sp.min(max_sp);
-        let (bag, lost) = Bag::from_stored(&self.content, &character.items);
         let quickslots = quickslots_of(&character.quickslots);
         character.items.clear();
         character.quickslots.clear();
@@ -317,6 +320,7 @@ impl Server {
                 cooldowns: BTreeMap::new(),
                 cast: None,
                 buffs: Vec::new(),
+                poisoned: None,
                 mount: Mount::default(),
                 toggles: BTreeMap::new(),
                 skills_shown: Vec::new(),

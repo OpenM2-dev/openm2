@@ -3,11 +3,11 @@
 //! `test_map`.
 
 use m2_content::{
-    Area, Books, Content, Drop, GoldDrop, GroupSpawn, Header, Help, IMPORT_MARKER, ItemUse, Level,
-    Map, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts, MountRules,
-    NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood, SkillJob, SkillKind, Smith, Sources,
-    Spawned, Stable, StartItem, Stones, Teacher, Training, UpgradeCost, UpgradeParts,
-    UpgradeScroll, UpgradeSet, Values, WeaponDamage, parse, parse_packs, wear,
+    Area, Bonuses, Books, Content, Drop, GoldDrop, GroupSpawn, Header, Help, IMPORT_MARKER,
+    ItemUse, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts,
+    MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood, SkillJob, SkillKind,
+    Smith, Sources, Spawned, Stable, StartItem, Stones, Teacher, Training, UpgradeCost,
+    UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage, bonus, parse, parse_packs, wear,
 };
 
 const CONTENT: &str = "format = 1\nname = \"test world\"\n";
@@ -849,7 +849,8 @@ fn items_follow_the_clients_numbering() {
         Some(WeaponDamage {
             least: 5,
             most: 9,
-            bonus: 1
+            bonus: 1,
+            magic: None
         })
     );
     assert_eq!((stick.defence(), stick.potion()), (0, None));
@@ -864,8 +865,10 @@ fn items_follow_the_clients_numbering() {
     let coat = content.item(2003).unwrap();
     assert_eq!(coat.wear_position(), Some(wear::BODY));
     assert_eq!(coat.defence(), 10);
-    assert_eq!(coat.applied(8), 8);
-    assert_eq!(coat.applied(7), 0);
+    let mut worn = Bonuses::default();
+    worn.wear(coat);
+    assert_eq!(worn.of(bonus::MOVE_SPEED), 8);
+    assert_eq!(worn.of(bonus::ATTACK_SPEED), 0);
     assert_eq!(coat.level_limit(), 0);
     // Anti flags 1 (female) and 8 (ninja): male warriors, suras and
     // shamans only.
@@ -1047,6 +1050,7 @@ vnum = 1006
 name = "Lost Stone"
 kind = "stone"
 calls = [5, 99]
+poison = 101
 "#,
         )
         .unwrap();
@@ -2080,7 +2084,7 @@ vnum = 2430
 name = "Grilled Rudd"
 kind = 3
 subtype = 7
-values = [53, 600, 10, 0, 0, 0]
+values = [1, 600, 10, 0, 0, 0]
 "#;
 
 const FISHING: &str = r#"format = 1

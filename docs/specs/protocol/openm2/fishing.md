@@ -12,7 +12,7 @@ openm2's own. Casting a worn fishing pole's line onto water, the bite, reeling i
 
 Fishing's `step`: 0 it cast (or it was fishing already when it came into view), 1 it reeled in before a bite or stopped, 2 a fish bit, 3 it caught something, 4 what bit got away. A client that knows no other number ignores it. The float is where the server checked the water: every client draws it there.
 
-`boosts` is a list of `ItemBoost {item, point, amount, seconds}` (at most 16): the item used, the point raised as Affect's numbers (1 attack speed, 2 movement speed, 12 hidden, 13 strength, 14 dexterity), by how much, and the seconds left. An empty list comes once when the last boost ends; a player that never had one gets none.
+`boosts` is a list of `ItemBoost {item, point, amount, seconds}` (at most 16): the item used, the point raised as Affect's numbers (1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 12 hidden, 13 strength, 14 dexterity, 17 resistance to magic), by how much, and the seconds left. An empty list comes once when the last boost ends; a player that never had one gets none.
 
 ## The flow
 - **The pole:** a fishing pole is worn as the weapon (UseItem). Its sockets in ItemSet say its state: socket 0 its points, socket 2 the bait on it (an item number, 0 for none). Bait is used from the bag (UseItem) and goes onto the worn pole; bait already on it comes back to the bag.

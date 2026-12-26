@@ -5,6 +5,10 @@
 //! carries it out (a database, or memory in tests) and hands the
 //! [`StoreAnswer`] back as an input with the same [`RequestId`].
 
+use std::collections::BTreeMap;
+
+use m2_content::Start;
+
 /// Numbers one store request and its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestId(pub u64);
@@ -199,6 +203,131 @@ pub enum StoreRequest {
         /// The two characters' numbers.
         characters: [u32; 2],
     },
+    /// The world's placements (Build mode) as they are now, in place of the
+    /// stored ones, all at once. Kept by a save's folder and the store in
+    /// memory; a database refuses them (`storage.md`, "Placements").
+    SavePlacements {
+        /// Every placement, by number.
+        placements: Vec<Placement>,
+    },
+    /// The world's own economy (Build mode) as it is now, in place of the
+    /// stored one, all at once. Kept and refused as the placements are
+    /// (`storage.md`, "The economy").
+    SaveEconomy {
+        /// All of it.
+        economy: Economy,
+    },
+}
+
+/// What builders changed of the world's shops, loot and start (Build
+/// mode), in place of what the content says, as stored
+/// (`docs/specs/server/session.md`, "Build mode").
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Economy {
+    /// What the shop of every NPC of a number sells, in order, by the
+    /// NPC's number; empty: it has no shop.
+    pub shops: BTreeMap<u32, Vec<KeptGood>>,
+    /// What every monster of a number leaves, by the monster's number.
+    pub loots: BTreeMap<u32, Loot>,
+    /// What new characters start with.
+    pub start: Option<Start>,
+}
+
+impl Economy {
+    /// True while everything is as the content says.
+    pub fn is_empty(&self) -> bool {
+        self.shops.is_empty() && self.loots.is_empty() && self.start.is_none()
+    }
+}
+
+/// Something a builder's shop sells, as stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptGood {
+    /// The item's number.
+    pub item: u32,
+    /// How many come in one purchase; never 0.
+    pub count: u8,
+    /// The gold the whole stack costs.
+    pub price: u32,
+}
+
+/// What a monster leaves on the ground, as a builder said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loot {
+    /// The least and the most gold; none when the most is 0.
+    pub gold: [u32; 2],
+    /// The gold's chance, in parts per million.
+    pub gold_chance: u32,
+    /// The items, each by its own chance.
+    pub drops: Vec<KeptDrop>,
+}
+
+/// An item a monster may leave, as a builder said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptDrop {
+    /// The item's number.
+    pub item: u32,
+    /// How many; never 0.
+    pub count: u8,
+    /// Its chance, in parts per million; never 0.
+    pub chance: u32,
+}
+
+/// What a placement puts in the world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceKind {
+    /// A group of this monster or stone.
+    Monster(u32),
+    /// A group of packs of this number.
+    Pack(u32),
+    /// This NPC.
+    Npc(u32),
+}
+
+impl PlaceKind {
+    /// The kind on the wire (`Placement`'s `kind`) and its number.
+    pub fn wire(self) -> (u8, u32) {
+        match self {
+            PlaceKind::Monster(number) => (0, number),
+            PlaceKind::Pack(number) => (1, number),
+            PlaceKind::Npc(number) => (2, number),
+        }
+    }
+
+    /// The kind of `kind` and `number` on the wire; `None` for a kind that
+    /// is none of the three.
+    pub fn from_wire(kind: u8, number: u32) -> Option<Self> {
+        match kind {
+            0 => Some(PlaceKind::Monster(number)),
+            1 => Some(PlaceKind::Pack(number)),
+            2 => Some(PlaceKind::Npc(number)),
+            _ => None,
+        }
+    }
+}
+
+/// Something a builder placed in the world (Build mode), as stored: a
+/// group of a monster or of packs, or an NPC
+/// (`docs/specs/server/session.md`, "Build mode").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement {
+    /// Its number in the world, from 1.
+    pub id: u32,
+    /// What it puts in the world.
+    pub kind: PlaceKind,
+    /// Its centre, in world units (centimetres east and south).
+    pub at: (i32, i32),
+    /// The way they face, in degrees (0 south, 90 east, below 360); each
+    /// a random way without it. An NPC always has one.
+    pub rotation: Option<u16>,
+    /// How many monsters or packs; 1 for an NPC.
+    pub count: u8,
+    /// The radius of the area they stand and stroll in, in world units; 0
+    /// for an NPC.
+    pub radius: u16,
+    /// Seconds from the removal of a group's last monster to its return; 0
+    /// for an NPC.
+    pub respawn: u32,
 }
 
 /// Why a character was not created.
@@ -232,4 +361,8 @@ pub enum StoreAnswer {
     /// The answer to [`StoreRequest::AddFriendship`] and
     /// [`StoreRequest::RemoveFriendship`].
     FriendshipWritten(Result<(), StoreError>),
+    /// The answer to [`StoreRequest::SavePlacements`].
+    PlacementsSaved(Result<(), StoreError>),
+    /// The answer to [`StoreRequest::SaveEconomy`].
+    EconomySaved(Result<(), StoreError>),
 }

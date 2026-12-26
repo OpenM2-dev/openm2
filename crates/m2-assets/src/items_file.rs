@@ -28,6 +28,13 @@ const SHAPE_VALUE: usize = 3;
 /// The value of a fishing pole's record that holds its most points.
 const ROD_POINTS_VALUE: usize = 2;
 
+/// The kinds whose values the interface reads: weapons, armours and items
+/// to use.
+const KINDS_WITH_VALUES: std::ops::RangeInclusive<u8> = 1..=3;
+
+/// The most bonuses an item has.
+pub const MAX_BONUSES: usize = 3;
+
 /// Most cells an item is tall in the bag.
 pub const MAX_SIZE: u8 = 3;
 
@@ -112,6 +119,26 @@ pub struct ItemFile {
     /// for its tooltip; 0 for any other item.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub points: u32,
+    /// What it does, in the client's numbering: a weapon's magic attack (1
+    /// and 2), attack (3 and 4) and bonus (5), an armour's defence (1 and
+    /// 5), what an item to use gives (0 to 4). An armour's shape is
+    /// [`Self::shape`], not value 3.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub values: [i32; 6],
+    /// What it adds when worn, at most [`MAX_BONUSES`], in the client's
+    /// numbering (`docs/specs/server/content.md`, "Bonuses").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bonuses: Vec<BonusFile>,
+}
+
+/// A bonus of an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BonusFile {
+    /// What it adds to.
+    pub kind: u8,
+    /// How much.
+    pub value: i32,
 }
 
 impl Default for ItemFile {
@@ -133,6 +160,8 @@ impl Default for ItemFile {
             glow: 0,
             shine: 0,
             points: 0,
+            values: [0; 6],
+            bonuses: Vec::new(),
         }
     }
 }
@@ -156,6 +185,23 @@ impl ItemFile {
             .then(|| record.values.get(SHAPE_VALUE).copied())
             .flatten()
             .and_then(|value| u32::try_from(value).ok());
+        let mut values = if KINDS_WITH_VALUES.contains(&record.kind) {
+            record.values
+        } else {
+            [0; 6]
+        };
+        if let (true, Some(value)) = (shape.is_some(), values.get_mut(SHAPE_VALUE)) {
+            *value = 0;
+        }
+        let bonuses = record
+            .applies
+            .iter()
+            .filter(|bonus| bonus.kind != 0 && bonus.value != 0)
+            .map(|bonus| BonusFile {
+                kind: bonus.kind,
+                value: bonus.value,
+            })
+            .collect();
         Self {
             vnum: record.vnum,
             name,
@@ -180,6 +226,8 @@ impl ItemFile {
             } else {
                 0
             },
+            values,
+            bonuses,
         }
     }
 
@@ -187,7 +235,14 @@ impl ItemFile {
     /// what is written here, the rest 0.
     pub fn to_record(&self) -> ItemRecord {
         let name = RawStr::from_bytes(self.name.as_bytes());
-        let mut values = [0; 6];
+        let mut values = self.values;
+        let mut applies = [TypeValue::default(); MAX_BONUSES];
+        for (apply, bonus) in applies.iter_mut().zip(&self.bonuses) {
+            *apply = TypeValue {
+                kind: bonus.kind,
+                value: bonus.value,
+            };
+        }
         if let (Some(shape), Some(value)) = (self.shape, values.get_mut(SHAPE_VALUE)) {
             *value = i32::try_from(shape).unwrap_or(i32::MAX);
         }
@@ -212,6 +267,7 @@ impl ItemFile {
             buy_price: self.buy_price,
             sell_price: self.sell_price,
             limits,
+            applies,
             values,
             specular: self.shine,
             ..ItemRecord::default()
@@ -228,8 +284,8 @@ impl ItemsFile {
     }
 
     /// Refuses an item number twice, a name that is empty, a size past 1
-    /// to 3, a shape on what isn't worn on the body, and an icon that
-    /// isn't an image.
+    /// to 3, a shape on what isn't worn on the body, more than
+    /// [`MAX_BONUSES`] bonuses, and an icon that isn't an image.
     pub fn check(&self) -> Result<(), String> {
         let mut seen = std::collections::BTreeSet::new();
         for item in &self.items {
@@ -250,6 +306,9 @@ impl ItemsFile {
                 return Err(format!(
                     "{what}: only what is worn on the body (wear flag 1) has a shape"
                 ));
+            }
+            if item.bonuses.len() > MAX_BONUSES {
+                return Err(format!("{what}: more than {MAX_BONUSES} bonuses"));
             }
             if let Some(icon) = &item.icon {
                 ImageRef::parse(icon).map_err(|why| format!("{what}: icon {why}"))?;

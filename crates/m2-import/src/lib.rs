@@ -105,7 +105,7 @@ pub mod work;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other bytes, another layout), so launchers import their
 /// players' clients again (`assets current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 11;
+pub const IMPORT: u32 = 12;
 
 /// Client files converted together: read on the threads, given their
 /// places in order, then written on the threads.

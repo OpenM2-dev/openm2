@@ -24,6 +24,7 @@ use m2_ui::{Colour, SlotItem, Ui};
 use crate::ground::STAND;
 use crate::interface::{chat_colour, ids, text};
 use crate::inventory::{PAGE_CELLS, grouped};
+use crate::item_values::value_lines;
 use crate::walls::{self, Walls};
 
 /// We talk to an NPC once our character is this close to it, in
@@ -406,13 +407,15 @@ impl ShopWindow {
         }
     }
 
-    /// The lines shown over a place of the shop: name, count, price.
+    /// The lines shown over a place of the shop: name, count, the item's
+    /// values, price.
     fn tooltip(&self, cell: usize) -> Option<Vec<(String, Colour)>> {
         let good = self.goods.get(&u8::try_from(cell).ok()?)?;
         let mut lines = vec![(self.name(good.vnum), NAME_COLOUR)];
         if good.count > 1 {
             lines.push((format!("{} pieces", good.count), DETAIL_COLOUR));
         }
+        lines.extend(value_lines(&self.items, good.vnum));
         lines.push((
             format!("Price: {} gold", grouped(good.price)),
             DETAIL_COLOUR,
