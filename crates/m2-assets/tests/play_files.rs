@@ -230,7 +230,8 @@ fn items_say_what_the_clients_tables_say() {
     );
     assert_eq!((item.shape, item.level), (Some(3), Some(54)));
     assert_eq!(item.values, [0, 40, 0, 0, 0, 6], "the shape has its field");
-    assert_eq!(item.bonuses.len(), 2);
+    let bonuses: Vec<_> = item.bonuses.iter().map(|b| (b.kind, b.value)).collect();
+    assert_eq!(bonuses, [(8, -2), (17, 10)]);
     let sword = ItemFile {
         vnum: 19,
         name: "Sword+9".to_owned(),

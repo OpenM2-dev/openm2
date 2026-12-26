@@ -479,6 +479,18 @@ const WEAR_FLAGS: [(u32, u8); 10] = [
     (512, wear::ARROW),
 ];
 
+/// The position an item of `kind` with `wear_flags` is worn at
+/// ([`Item::wear_position`]).
+pub fn wear_position(kind: u8, wear_flags: u32) -> Option<u8> {
+    if kind == SOUL_STONE {
+        return None;
+    }
+    WEAR_FLAGS
+        .iter()
+        .find(|(flag, _)| wear_flags & flag != 0)
+        .map(|(_, position)| *position)
+}
+
 /// What a weapon hits for: a roll from `least` to `most`, and a bonus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeaponDamage {
@@ -509,13 +521,7 @@ impl Item {
     /// [`WEAR_FLAGS`]' order; `None` for an item that is not worn. A soul
     /// stone's wear flags say what it goes into, not where it is worn.
     pub fn wear_position(&self) -> Option<u8> {
-        if self.kind == SOUL_STONE {
-            return None;
-        }
-        WEAR_FLAGS
-            .iter()
-            .find(|(flag, _)| self.wear_flags & flag != 0)
-            .map(|(_, position)| *position)
+        wear_position(self.kind, self.wear_flags)
     }
 
     /// Whether it may be worn at `position`: its own position, and either

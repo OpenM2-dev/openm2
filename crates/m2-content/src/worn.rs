@@ -103,9 +103,10 @@ const ELEMENTS: [(u32, u8); 6] = [
     (1 << 16, bonus::RESIST_DARK),
 ];
 
-/// The sum of the bonuses of what a player wears.
+/// The sum of the bonuses of what a player wears, whole: what order it is
+/// added in makes no difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Bonuses([i32; KINDS]);
+pub struct Bonuses([i64; KINDS]);
 
 impl Default for Bonuses {
     fn default() -> Self {
@@ -119,16 +120,17 @@ impl Bonuses {
     pub fn wear(&mut self, item: &Item) {
         for apply in item.applies.iter().filter(|a| a.kind != bonus::SKILL) {
             if let Some(sum) = self.0.get_mut(usize::from(apply.kind)) {
-                *sum = sum.saturating_add(apply.value);
+                *sum = sum.saturating_add(i64::from(apply.value));
             }
         }
     }
 
-    /// The sum of bonus `kind` (one of [`bonus`]'s numbers).
+    /// The sum of bonus `kind` (one of [`bonus`]'s numbers), at most what
+    /// one bonus may be.
     pub fn of(&self, kind: u8) -> i64 {
         self.0
             .get(usize::from(kind))
-            .map_or(0, |sum| i64::from(*sum))
+            .map_or(0, |sum| (*sum).clamp(i32::MIN.into(), i32::MAX.into()))
     }
 
     /// The percent more a hit does to `monster`: the best of the bonuses
@@ -199,6 +201,16 @@ mod tests {
         assert_eq!(sum.of(bonus::MOVE_SPEED), -2);
         assert_eq!(sum.of(bonus::SKILL), 0, "not a sum");
         assert_eq!(sum.of(200), 0, "no such bonus");
+        // The largest take each other away whatever stands between them.
+        let mut sum = Bonuses::default();
+        for value in [i32::MAX, 10, -i32::MAX] {
+            sum.wear(&item(&[(bonus::ATTACK, value)]));
+        }
+        assert_eq!(sum.of(bonus::ATTACK), 10);
+        for _ in 0..2 {
+            sum.wear(&item(&[(bonus::ATTACK, i32::MAX)]));
+        }
+        assert_eq!(sum.of(bonus::ATTACK), i64::from(i32::MAX));
     }
 
     #[test]

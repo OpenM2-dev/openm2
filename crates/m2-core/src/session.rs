@@ -2070,6 +2070,22 @@ impl Session {
                 let ask = msg::AskEconomy { kind, number };
                 self.send_building("AskEconomy", ClientMessage::AskEconomy(ask), out);
             }
+            Command::SetShop {
+                offers: Some(offers),
+                ..
+            } if offers.len() > crate::world::MAX_OFFERS => {
+                out.push(ignored("SetShop", "more than a shop holds"));
+            }
+            Command::SetLoot {
+                loot: Some(loot), ..
+            } if loot.drops.len() > crate::world::MAX_LOOT_DROPS => {
+                out.push(ignored("SetLoot", "more than a loot holds"));
+            }
+            Command::SetStart { start: Some(start) }
+                if start.items.len() > crate::world::MAX_START_ITEMS =>
+            {
+                out.push(ignored("SetStart", "more than the start holds"));
+            }
             Command::SetShop { npc, offers } => {
                 let offers = offers.map(|offers| {
                     offers
@@ -2876,7 +2892,11 @@ impl Session {
             }
             _ => return,
         };
-        build.economy_told += 1;
+        // As many as are kept, at most: of the others nobody waits.
+        let most = 2 * MAX_PLACEABLES + 1;
+        if build.economy_told.len() < most || build.economy_told.contains_key(&of) {
+            *build.economy_told.entry(of).or_default() += 1;
+        }
         out.push(Effect::Event(Event::Economy(of)));
     }
 

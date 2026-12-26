@@ -48,7 +48,7 @@ EntitySpawn's `kind` says what an entity is, its `race` which one. The values ar
   - The character list's `body_part` is the same armour item number.
 - `move_speed`: 100 is the speed of the entity's run motion. Players have 150, changed by what they wear and by their skills ([`movement.md`](movement.md), "Speed").
 - `attack_speed`: 100 is normal.
-- `affects`: one bit per state shown on the entity (openm2's own numbering): bit 0 poisoned (monsters and players), 1 burning, 2 slowed, 3 stunned (monsters), 4 hidden (players). A monster's change comes as its EntityUpdate. `play` draws the states ([`../../render.md`](../../render.md), "Effects") and leaves a hidden player out.
+- `affects`: one bit per state shown on the entity (openm2's own numbering): bit 0 poisoned (monsters, stones and players), 1 burning, 2 slowed, 3 stunned (monsters), 4 hidden (players). A monster's change comes as its EntityUpdate. `play` draws the states ([`../../render.md`](../../render.md), "Effects") and leaves a hidden player out.
 
 ## Points
 - **Points**, while loading: every point of our character that is not 0, as `point` and `value` pairs. Points left out are 0.

@@ -155,7 +155,7 @@ An item's `applies`, `{ kind, value }`, add to its wearer while it is worn; the 
 | 34, 37 | percent off arrows, off magic |
 | 35, 36, 38, 87, 88, 89 | percent resistance to fire, lightning, wind, ice, earth, darkness |
 | 39 | percent of a close hit reflected |
-| 41 | percent off the chance of being poisoned |
+| 41 | percentage points off the chance of being poisoned: 20 against a chance of 50 leave 30 |
 | 42, 47 | percent of the most mana, of the most health back from a kill |
 | 43 | percent chance of more experience from a kill |
 | 44, 45 | percent chance of double gold, of double drops |
@@ -217,7 +217,7 @@ gold = 500                # at most 2,000,000,000
 [[item]]
 item = 19
 races = [0, 4]            # optional: the races (0 to 7) that get it; all without it
-wear = true               # optional: worn from the start, if the race may wear it at level 1
+wear = true               # optional: worn from the start, if the race may wear it at the level above
 
 [[item]]
 item = 27001

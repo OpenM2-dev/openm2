@@ -398,17 +398,23 @@ impl Bag {
         Some(position)
     }
 
-    /// Puts on `count` of item `vnum` straight away, for a new character:
-    /// only at a free position, and only if its race and level may.
+    /// Puts on `count` of item `vnum` straight away, for a new character of
+    /// `race` and `level`: only at a free position, and only if they may.
     /// Returns whether it did.
-    pub fn put_on_new(&mut self, content: &Content, vnum: u32, count: u8, race: u8) -> bool {
+    pub fn put_on_new(
+        &mut self,
+        content: &Content,
+        vnum: u32,
+        count: u8,
+        (race, level): (u8, u8),
+    ) -> bool {
         let Some(item) = content.item(vnum) else {
             return false;
         };
         let Some(position) = self.position_for(item) else {
             return false;
         };
-        if !may_use(item, race, 1) || self.worn(position).is_some() {
+        if !may_use(item, race, level) || self.worn(position).is_some() {
             return false;
         }
         self.items
@@ -583,13 +589,15 @@ impl Server {
     }
 
     /// The bag of a new character of race `race`: the starting items for
-    /// it, worn where they say so and may be, the rest in the
-    /// bag in order; what does not fit is left out.
+    /// it, worn where they say so and may be at the level it starts with,
+    /// the rest in the bag in order; what does not fit is left out.
     pub(super) fn starting_items(&self, race: u8) -> Vec<StoredItem> {
         let content = &self.content;
+        let kit = self.start_kit();
+        let who = (race, kit.level.max(1));
         let mut bag = Bag::default();
-        for start in self.start_kit().items.iter().filter(|s| s.for_race(race)) {
-            if start.wear && bag.put_on_new(content, start.item, start.count, race) {
+        for start in kit.items.iter().filter(|s| s.for_race(race)) {
+            if start.wear && bag.put_on_new(content, start.item, start.count, who) {
                 continue;
             }
             let _ = bag.give(content, start.item, start.count);
@@ -1163,10 +1171,10 @@ mod tests {
     fn unique_items_take_the_second_place_when_the_first_is_taken() {
         let content = content();
         let mut bag = Bag::default();
-        assert!(bag.put_on_new(&content, 40, 1, 0));
-        assert!(bag.put_on_new(&content, 40, 1, 0));
-        assert!(!bag.put_on_new(&content, 40, 1, 0));
-        assert!(!bag.put_on_new(&content, 10, 1, 0));
+        assert!(bag.put_on_new(&content, 40, 1, (0, 1)));
+        assert!(bag.put_on_new(&content, 40, 1, (0, 1)));
+        assert!(!bag.put_on_new(&content, 40, 1, (0, 1)));
+        assert!(!bag.put_on_new(&content, 10, 1, (0, 1)));
         let places: Vec<u16> = bag.items().map(|(slot, _)| slot).collect();
         assert_eq!(places, [97, 98]);
     }

@@ -44,8 +44,10 @@ run_speed = 3
 vnum = 8001
 name = "Standing Stone"
 kind = "stone"
+level = 5
 hp = 100
 moves = false
+calls = [7]
 
 [[monster]]
 vnum = 9001
@@ -302,6 +304,64 @@ fn placements_come_back_after_a_restart() {
     assert_eq!(spawned(&h, alice, 9001).len(), 1, "the trader");
 }
 
+/// Ticks every 100 ms for `ms` ms.
+fn run_for(h: &mut Harness, ms: u64) {
+    for _ in 0..ms / 100 {
+        h.wait(100);
+        h.tick();
+    }
+}
+
+#[test]
+fn what_a_stone_called_goes_with_it() {
+    let mut h = harness(true);
+    let alice = h.play("alice", "Alice", 1);
+    let near = Placement {
+        count: 1,
+        radius: 0,
+        ..placement(0, 8001, (475_000, 966_300))
+    };
+    place(&mut h, alice, near);
+    let stone = spawned(&h, alice, 8001)[0];
+    for _ in 0..100 {
+        h.attack(alice, stone);
+        run_for(&mut h, 200);
+        if h.server.entities() > 1 {
+            break;
+        }
+    }
+    assert_eq!(h.server.entities(), 4, "the stone and the pack it called");
+    unplace(&mut h, alice, 1);
+    assert_eq!(h.server.entities(), 0, "nothing of it is left");
+}
+
+#[test]
+fn a_group_by_the_edge_stays_on_its_map() {
+    let mut h = harness(true);
+    let alice = h.play("alice", "Alice", 1);
+    // The map ends at 485,600; alice walks to 6 m from it.
+    let mut at = (475_000, 966_100);
+    while at.0 < 485_000 {
+        let next = (at.0 + 1_000, at.1);
+        h.go(alice, at, next);
+        h.tick();
+        at = next;
+    }
+    for _ in 0..3 {
+        let group = Placement {
+            count: 10,
+            radius: 1_500,
+            ..placement(0, 101, at)
+        };
+        place(&mut h, alice, group);
+    }
+    assert_eq!(h.server.entities(), 30);
+    let hoppers = (1..100).filter_map(|vid| h.server.mob_at(vid));
+    let east: Vec<i32> = hoppers.map(|(x, _)| x).collect();
+    assert_eq!(east.len(), 30);
+    assert!(east.iter().all(|x| *x < 485_600), "{east:?}");
+}
+
 #[test]
 fn a_group_taken_out_never_comes_back() {
     let mut h = harness(true);
@@ -318,10 +378,15 @@ fn a_group_taken_out_never_comes_back() {
     let hopper = spawned(&h, alice, 101)[0];
     h.note("alice kills the hopper: once it is removed, its group waits to come back");
     h.attack(alice, hopper);
-    h.wait(10_000);
+    run_for(&mut h, 8_000);
+    let removed = h.sent.iter().any(|(to, message)| {
+        *to == alice && matches!(message, ServerMessage::EntityRemove(gone) if gone.vid == hopper)
+    });
+    assert!(removed, "the hopper lay 5 s and is gone");
+    assert_eq!(spawned(&h, alice, 101).len(), 1, "it is not back yet");
     unplace(&mut h, alice, 1);
     h.sent.clear();
-    h.wait(30_000);
+    run_for(&mut h, 30_000);
     assert!(spawned(&h, alice, 101).is_empty(), "it never comes back");
     assert_eq!(h.server.entities(), 0, "nothing of it is left");
 }

@@ -602,6 +602,12 @@ impl PlayInterface {
         }
     }
 
+    /// Whether what [`Self::open_build`], and with `economy`
+    /// [`Self::open_economy`], opens is there to be drawn.
+    pub fn build_ready(&self, economy: bool) -> bool {
+        self.build.is_ready(&self.ui, economy)
+    }
+
     /// Draws the picture of Build mode's button for the interface's scale,
     /// once for each.
     pub fn draw_build_button(&mut self, gpu: &Gpu) -> anyhow::Result<()> {

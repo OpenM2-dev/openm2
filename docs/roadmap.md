@@ -71,6 +71,8 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **An original sample world** in the repo, under `docs/source-policy.md`, "Original content". It needs a rule that lets it through `just no-assets`.
   - The gate: `play` on our own server with only the sample world, and no Metin2 files on the machine.
 - **Build mode's next steps:** scenery (buildings, trees and props from the asset folder, with the walls they add); and placements marked in the world while the window is open, picked with a click there.
+- **Build mode with more than one player:** ShopBuy names a place of the shop, not what the buyer saw there, so a purchase sent as a builder changes that shop buys what stands there now, at its price. The message could carry the item, count and price the buyer agreed to. A save's own player is alone in it.
+- **A page's world written by a newer openm2:** when a write was cut short and an older version of the page opens the world next, it leaves out the newer copy and goes on from the older file, and its next write loses what the copy had. It could refuse, as it does for a newer `world.json`.
 - **Fuzz targets** for the parsers and the protocol, run in Linux CI (nightly and cargo-fuzz).
 - **The chat window:** the taskbar's other button.
 - **Mounts in the interface:**

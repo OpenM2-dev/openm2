@@ -346,6 +346,12 @@ impl BuildWindow {
         self.edit(ui, of)
     }
 
+    /// Whether the window is open, and with `economy` the second one too,
+    /// what it is about told (`play --screenshot --build`, `--economy`).
+    pub fn is_ready(&self, ui: &Ui, economy: bool) -> bool {
+        ui.is_visible(ids::BUILD) && (!economy || self.list.is_told())
+    }
+
     fn show(&mut self, tab: Tab) {
         self.tab = tab;
         self.page = 0;
@@ -1678,7 +1684,7 @@ mod tests {
             what: Vec::new(),
         };
         build.shops.insert(9001, told);
-        build.economy_told = 1;
+        build.economy_told.insert(EconomyOf::Shop(9001), 1);
         show(&mut window, &mut ui, &world);
         assert!(ui.is_visible(ids::BUILD_LIST) && ui.is_visible(ids::BUILD_GIVING));
         assert_eq!(ui.text(ids::BUILD_LIST_TITLE), Some("Trader: shop"));

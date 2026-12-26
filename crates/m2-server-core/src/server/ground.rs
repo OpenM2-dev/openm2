@@ -223,6 +223,8 @@ impl Server {
             if self.chance(worn.of(bonus::DOUBLE_GOLD)) {
                 gold = gold.saturating_mul(2);
             }
+            // A pile no purse holds could never be taken.
+            let gold = gold.min(self.config.max_gold);
             if gold > 0 {
                 let place = self.scatter(at);
                 self.lay(Held::new(GOLD_VNUM, 0), gold, place, owner.clone(), now);

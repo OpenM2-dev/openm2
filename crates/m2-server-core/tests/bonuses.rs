@@ -417,6 +417,9 @@ fn skills_do_more_by_what_is_worn() {
     assert_eq!(by(2, bonus::MAGIC_ATTACK, 30).1, 230);
     assert_eq!(by(2, bonus::MAGIC_PERCENT, 10).1, 220);
     assert_eq!(by(1, bonus::MAGIC_ATTACK, 30).1, cut.1);
+    // The largest there may be are no more than a number holds.
+    let most = [(bonus::ATTACK, i32::MAX), (bonus::ATTACK_PERCENT, i32::MAX)];
+    assert_eq!(skill_with(1, &most, same).1, cut.1, "its own damage");
     // Casting speed shortens the wait.
     let fast = by(1, bonus::CASTING_SPEED, 30).2;
     assert!(fast.contains("ready again in 7 s"), "{fast}");
@@ -490,6 +493,57 @@ fn kills_bring_more() {
     assert_eq!(kill(&[(bonus::MORE_EXPERIENCE, 100)]), (130, 50, 2));
     assert_eq!(kill(&[(bonus::DOUBLE_GOLD, 100)]), (100, 100, 2));
     assert_eq!(kill(&[(bonus::DOUBLE_DROPS, 100)]), (100, 50, 3));
+}
+
+#[test]
+fn double_gold_is_no_more_than_a_purse_holds() {
+    let config = Config {
+        max_gold: 80,
+        ..Config::default()
+    };
+    let weak = "hp = 1\nmoves = false\n";
+    let mut h = Harness::with_content(config, content(weak, &[(bonus::DOUBLE_GOLD, 100)]));
+    let conn = h.play("alice", "Hero", 1);
+    hits(&mut h, conn, 1);
+    for (vid, _) in h.ground_seen(conn) {
+        h.pick_up(conn, vid);
+    }
+    assert_eq!(h.point(conn, GOLD), 80, "not the 100 nobody could take");
+}
+
+#[test]
+fn who_looks_at_a_player_sees_its_health_against_its_new_maximum() {
+    let mut h = Harness::with_content(
+        Config::default(),
+        content(DUMMY, &[(bonus::MAX_HEALTH, 100)]),
+    );
+    let alice = h.play("alice", "Alice", 1);
+    let vid = h
+        .sent
+        .iter()
+        .find_map(|(to, message)| match message {
+            ServerMessage::MainCharacter(main) if *to == alice => Some(main.vid),
+            _ => None,
+        })
+        .unwrap();
+    let bob = h.play("bob", "Bob", 1);
+    h.set_target(bob, vid);
+    let seen = |h: &Harness| -> Vec<u8> {
+        h.sent
+            .iter()
+            .filter_map(|(to, message)| match message {
+                ServerMessage::TargetHealth(health) if *to == bob => Some(health.percent),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(seen(&h), [100]);
+    h.use_item(alice, HAND);
+    assert_eq!(seen(&h), [100], "whole still, of less");
+    h.use_item(alice, 3);
+    let share = h.point(alice, HP) * 100 / h.point(alice, MAX_HP);
+    assert!(share < 100);
+    assert_eq!(seen(&h), [100, u8::try_from(share).unwrap()]);
 }
 
 #[test]
@@ -654,25 +708,32 @@ fn a_poisonous_bite_until_it_wears_off_or_is_cured() {
 
 #[test]
 fn poison_leaves_the_last_health_and_keeps_it_from_coming_back() {
-    // One bite, then the snake is too far: it sees nothing past 4 m.
     let snake = "hp = 1000000\nmoves = false\ndamage = [0, 0]\nattack_range = 8\naggressive = true\naggressive_sight = 12\npoison = 100\n";
     let (mut h, conn) = warrior(snake, &[], |c| c.hp = 12);
-    run_for(&mut h, 30_000);
-    let taken: Vec<i32> = damage(&h, conn)
-        .iter()
-        .filter(|hit| hit.flags == POISON)
-        .map(|hit| hit.amount)
-        .collect();
-    let bitten: i32 = damage(&h, conn)
-        .iter()
-        .filter(|hit| hit.flags == NORMAL)
-        .map(|hit| hit.amount)
-        .sum();
-    assert!(!taken.is_empty());
-    assert!(
-        taken.iter().sum::<i32>() + bitten >= 11,
-        "nothing came back meanwhile: {taken:?} and {bitten}"
-    );
+    let poisoned = |h: &Harness| affects(h, conn, |vid| vid != FOE) & POISONED != 0;
+    for _ in 0..100 {
+        if !poisoned(&h) {
+            run_for(&mut h, 100);
+        }
+    }
+    assert!(poisoned(&h), "bitten");
+    // Out of the snake's reach: only the poison takes health from here.
+    let bites = |h: &Harness| {
+        let all = damage(h, conn);
+        all.iter().filter(|hit| hit.flags == NORMAL).count()
+    };
+    let bitten = bites(&h);
+    h.go(conn, (475_000, 966_100), (477_000, 966_100));
+    run_for(&mut h, 1_000);
+    assert_eq!(bites(&h), bitten);
+    let taken = damage(&h, conn);
+    assert!(taken.iter().any(|hit| hit.flags == POISON));
+    assert_eq!(taken.iter().map(|hit| hit.amount).sum::<i32>(), 11);
+    assert!(poisoned(&h), "it lasts still");
+    assert_eq!(h.point(conn, HP), 1, "the last is left, and none came back");
+    let died =
+        |(_, message): &(ConnId, ServerMessage)| matches!(message, ServerMessage::EntityDied(_));
+    assert!(!h.sent.iter().any(died));
 }
 
 #[test]

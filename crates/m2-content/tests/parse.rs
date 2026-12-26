@@ -1050,6 +1050,7 @@ vnum = 1006
 name = "Lost Stone"
 kind = "stone"
 calls = [5, 99]
+poison = 101
 "#,
         )
         .unwrap();

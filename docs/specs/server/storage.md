@@ -53,7 +53,7 @@ Three stores answer the same requests by the same rules (`crates/m2-server/tests
 | RemoveFriendship {characters} | done, or an error: two characters stop being friends, in either order; one not stored is no error, the same character twice is |
 
 - A failed save is logged; the player plays on.
-- **Saves in order** (openm2): requests run side by side at the edge, so two saves of one character can land in either order (the 5-minute save and the one on leaving). Each save counts one more than the last (`Character::saves`, starting from what storage holds), and storage keeps only a higher count.
+- **Saves in order** (openm2): requests run side by side at the edge, so two saves of one character can land in either order (the 5-minute save and the one on leaving). Each save counts one more than the last (`Character::saves`, starting from what storage holds), and storage keeps only a higher count. What builders made has no such count: SavePlacements and SaveEconomy each carry all of it, so the edge hands them over one at a time, in the order the core asked, and the last is the one kept.
 - **A login waits for its saves** (openm2): while a save of an account is under way, the core holds back loading its characters; they load once the last save has landed, so a player who leaves and logs straight back in finds what it just saved. A friendship's write counts as a save under way of both its characters' accounts.
 
 ## Friends
@@ -78,7 +78,7 @@ openm2's own: a world on the player's own machine needs no database (`docs/serve
 - **`world.json`** is JSON, at most 64 MiB:
   ```json
   {
-    "format": 1,
+    "format": 2,
     "next_account": 1, "next_character": 1,
     "accounts": [{"id": 1, "name": "key:abcdefghijklm", "empire": 3}],
     "identities": [{"issuer": "openm2:key", "subject": "ed25519:…", "account": 1}],
@@ -89,7 +89,7 @@ openm2's own: a world on the player's own machine needs no database (`docs/serve
       "quickslots": [{"index": 0, "kind": 1, "position": 0}],
       "skill_group": 0, "skills": [{"skill": 1, "level": 1, "next_read": 0}], "read_bonus": 0,
       "mount_level": 0, "mount_stamina": 0, "mount_skill_points": 0, "incognito": false}],
-    "friendships": [[1, 2]],
+    "friendships": [],
     "placements": [{"id": 1, "kind": "monster", "number": 101, "x": 963800, "y": 278200,
       "rotation": null, "count": 5, "radius": 800, "respawn": 60}],
     "shops": [{"npc": 9001, "goods": [{"item": 27001, "count": 5, "price": 160}]}],

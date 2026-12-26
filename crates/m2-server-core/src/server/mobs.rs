@@ -407,9 +407,17 @@ impl Server {
 
     /// Monster or NPC `vid` leaves the world for good: the players that see
     /// it get EntityRemove (and lose it as their target), and its vid is
-    /// free again.
+    /// free again. What a stone called goes with it.
     pub(super) fn remove_mob(&mut self, vid: u32) {
         self.clear_timer(vid);
+        let called = self
+            .mobs
+            .get_mut(&vid)
+            .map(|mob| std::mem::take(&mut mob.called))
+            .unwrap_or_default();
+        for id in called {
+            self.remove_group(id);
+        }
         let Some(mob) = self.mobs.get(&vid) else {
             return;
         };
@@ -657,8 +665,8 @@ impl Server {
         self.show_mob(vid, now);
     }
 
-    /// A random point of the area around `centre` on an open square (the
-    /// centre after [`TRIES`] misses).
+    /// A random point of the area around `centre` on an open square of its
+    /// map (the centre after [`TRIES`] misses).
     fn random_point(&mut self, centre: (i32, i32), area: Area) -> (i32, i32) {
         let (east, south) = match area {
             Area::Circle(radius) => (radius, radius),
@@ -668,6 +676,8 @@ impl Server {
         let (Ok(span_x), Ok(span_y)) = (span(east), span(south)) else {
             return centre;
         };
+        let content = Arc::clone(&self.content);
+        let map = content.map_at(centre);
         for _ in 0..TRIES {
             let dx = i64::from(below(&mut self.world_rng, span_x)) - i64::from(east);
             let dy = i64::from(below(&mut self.world_rng, span_y)) - i64::from(south);
@@ -675,7 +685,8 @@ impl Server {
                 i32::try_from(i64::from(centre.0) + dx).unwrap_or(centre.0),
                 i32::try_from(i64::from(centre.1) + dy).unwrap_or(centre.1),
             );
-            if area.contains(centre, point) && self.open_at(point) {
+            let on_map = map.is_none_or(|map| map.contains_cm(point));
+            if on_map && area.contains(centre, point) && self.open_at(point) {
                 return point;
             }
         }

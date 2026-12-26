@@ -3,7 +3,7 @@
 //! for the tooltips over it in the bag, a shop and the Build window.
 
 use m2_assets::items::Items;
-use m2_content::{BOOST_APPLIES, bonus};
+use m2_content::{BOOST_APPLIES, bonus, wear_position};
 use m2_formats::ItemRecord;
 use m2_ui::Colour;
 
@@ -26,8 +26,6 @@ const RAISES: u8 = 7;
 const POTION_AT_ONCE: u8 = 11;
 const CURE: u8 = 12;
 const HIDES: u8 = 13;
-/// A stone that goes into another item: its wear flags say which.
-const SOUL_STONE: u8 = 10;
 
 /// What item `vnum` does, a line each; none for an item `items` doesn't
 /// have or that says nothing of it.
@@ -41,11 +39,16 @@ pub(crate) fn value_lines(items: &Items, vnum: u32) -> Vec<(String, Colour)> {
         .map(|line| (line, TOOLTIP_DETAIL))
         .collect();
     // What isn't worn adds nothing: a costume, a belt, a soul stone.
-    let worn = record.wear_flags != 0 && record.kind != SOUL_STONE;
+    let worn = wear_position(record.kind, record.wear_flags).is_some();
     for apply in record.applies.iter().filter(|apply| apply.value != 0) {
         match bonus_line(apply.kind, apply.value) {
             Some((line, Works::Here)) if worn => {
-                let colour = if apply.value < 0 { PENALTY } else { BONUS };
+                // A bonus on one skill has the skill in its number too.
+                let amount = match apply.kind {
+                    bonus::SKILL => bonus::one_skill(apply.value).1,
+                    _ => i64::from(apply.value),
+                };
+                let colour = if amount < 0 { PENALTY } else { BONUS };
                 lines.push((line, colour));
             }
             Some((line, Works::BetweenPlayers)) => {
@@ -77,7 +80,9 @@ fn own_values(record: &ItemRecord) -> Vec<String> {
     match (record.kind, record.subtype) {
         (WEAPON, ARROWS) => {}
         (WEAPON, _) => {
-            // The bonus counts as the roll does, on both ends.
+            // The bonus counts as the roll does, on both ends; a number
+            // below 0 counts as 0, as on the server.
+            let [b, c, d, e, f] = [b, c, d, e, f].map(|value| value.max(0));
             for (name, least, most) in [("Attack", d, e), ("Magic attack", b, c)] {
                 if least.max(most) > 0 {
                     lines.push(format!("{name} {}", range(least + f, most + f)));
@@ -92,7 +97,7 @@ fn own_values(record: &ItemRecord) -> Vec<String> {
         }
         (USE, POTION | POTION_AT_ONCE) => {
             let percents = if record.subtype == POTION_AT_ONCE {
-                (d, e)
+                (d.min(100), e.min(100))
             } else {
                 (0, 0)
             };
@@ -184,7 +189,7 @@ fn bonus_line(kind: u8, n: i32) -> Option<(String, Works)> {
         bonus::RESIST_EARTH => format!("Earth resistance {n}%"),
         bonus::RESIST_DARK => format!("Darkness resistance {n}%"),
         bonus::RESIST_POISON => format!("Poison resistance {n}%"),
-        bonus::RESIST_HITS => format!("Damage from hits -{n}%"),
+        bonus::RESIST_HITS => format!("Damage from hits {:+}%", -i64::from(n)),
         bonus::REFLECT => format!("Reflects {n}% of close hits"),
         bonus::MORE_EXPERIENCE => format!("{n}% of kills give more experience"),
         bonus::EXPERIENCE_PERCENT => format!("Experience {n:+}%"),
@@ -212,6 +217,7 @@ fn bonus_line(kind: u8, n: i32) -> Option<(String, Works)> {
 /// The bonuses that do nothing in openm2's world yet: those for fights
 /// between players, and those of what openm2 has not.
 fn elsewhere(kind: u8, n: i32) -> Option<(String, Works)> {
+    let less = -i64::from(n);
     let between = match kind {
         25 => format!("Burns mana {n}% of the time"),
         29 => format!("Sword resistance {n}%"),
@@ -223,13 +229,13 @@ fn elsewhere(kind: u8, n: i32) -> Option<(String, Works)> {
         60 => format!("Against ninjas {n:+}%"),
         61 => format!("Against suras {n:+}%"),
         62 => format!("Against shamans {n:+}%"),
-        73 => format!("Damage from skills -{n}%"),
-        78 => format!("Damage from warriors -{n}%"),
-        79 => format!("Damage from ninjas -{n}%"),
-        80 => format!("Damage from suras -{n}%"),
-        81 => format!("Damage from shamans -{n}%"),
-        90 => format!("Critical hits on you -{n}%"),
-        91 => format!("Piercing hits on you -{n}%"),
+        73 => format!("Damage from skills {less:+}%"),
+        78 => format!("Damage from warriors {less:+}%"),
+        79 => format!("Damage from ninjas {less:+}%"),
+        80 => format!("Damage from suras {less:+}%"),
+        81 => format!("Damage from shamans {less:+}%"),
+        90 => format!("Critical hits on you {less:+}%"),
+        91 => format!("Piercing hits on you {less:+}%"),
         _ => {
             let nowhere = match kind {
                 58 => format!("Most stamina {n:+}"),
@@ -312,6 +318,45 @@ mod tests {
     }
 
     #[test]
+    fn numbers_below_nothing_say_what_they_do() {
+        let ring = |kind, value| {
+            lines(ItemRecord {
+                wear_flags: 128,
+                applies: bonuses(&[(kind, value)]),
+                ..ItemRecord::default()
+            })
+        };
+        let line = |text: &str, colour| vec![(text.to_owned(), colour)];
+        // The skill's number is above the sign: the amount is what counts.
+        assert_eq!(bonus::one_skill(0x1100_0005).1, -5);
+        assert_eq!(
+            ring(bonus::SKILL, 0x1100_0005),
+            line("One skill's damage -5%", PENALTY)
+        );
+        assert_eq!(
+            ring(bonus::RESIST_HITS, 5),
+            line("Damage from hits -5%", BONUS)
+        );
+        assert_eq!(
+            ring(bonus::RESIST_HITS, -5),
+            line("Damage from hits +5%", PENALTY)
+        );
+        assert_eq!(
+            ring(90, -5),
+            line("Critical hits on you +5% (player fights only)", NOTHING)
+        );
+        let bent = ItemRecord {
+            kind: WEAPON,
+            values: [0, -4, 6, 10, 20, -5],
+            ..ItemRecord::default()
+        };
+        assert_eq!(
+            texts(bent),
+            ["Attack 10\u{2013}20", "Magic attack 0\u{2013}6"]
+        );
+    }
+
+    #[test]
     fn what_is_not_worn_adds_nothing() {
         let hair = ItemRecord {
             kind: 28,
@@ -321,12 +366,19 @@ mod tests {
         let line = |text: &str| vec![(text.to_owned(), NOTHING)];
         assert_eq!(lines(hair), line("Most health +500 (no effect)"));
         let stone = ItemRecord {
-            kind: SOUL_STONE,
+            kind: 10,
             wear_flags: 16,
             applies: bonuses(&[(bonus::CRITICAL, 5)]),
             ..ItemRecord::default()
         };
         assert_eq!(lines(stone), line("Critical hits 5% (no effect)"));
+        // Worn nowhere the server has.
+        let belt = ItemRecord {
+            wear_flags: 1024,
+            applies: bonuses(&[(bonus::MAX_HEALTH, 500)]),
+            ..ItemRecord::default()
+        };
+        assert_eq!(lines(belt), line("Most health +500 (no effect)"));
     }
 
     #[test]
@@ -343,6 +395,11 @@ mod tests {
         assert_eq!(
             used(POTION_AT_ONCE, [0, 50, 0, 20, 0, 0]),
             ["Health +20%", "Mana +50"]
+        );
+        assert_eq!(
+            used(POTION_AT_ONCE, [0, 0, 0, 150, 100, 0]),
+            ["Health +100%", "Mana +100%"],
+            "no more than all of it"
         );
         assert_eq!(
             used(RAISES, [7, 600, 25, 0, 0, 0]),

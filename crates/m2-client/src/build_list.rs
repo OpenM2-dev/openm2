@@ -6,7 +6,12 @@
 //! Each change is sent whole, and the server answers each with how it is
 //! now: until every answer is there, the window shows what was asked.
 
-use m2_core::{Build, Command, EconomyOf, Loot, LootDrop, ShopOffer, StartItem, StartKit, Told};
+use std::collections::BTreeMap;
+
+use m2_core::{
+    Build, Command, EconomyOf, Loot, LootDrop, MAX_LOOT_DROPS, MAX_OFFERS, MAX_START_ITEMS,
+    ShopOffer, StartItem, StartKit, Told,
+};
 use m2_ui::{Colour, PointerButton, SlotItem, Ui};
 
 use crate::build_items::ItemList;
@@ -16,10 +21,6 @@ use crate::screens::class_name;
 
 /// The grid's cells, as `build.ron` has it.
 const CELLS: usize = 25;
-/// The most the messages carry: goods, drops and starting items.
-const MOST_GOODS: usize = 40;
-const MOST_DROPS: usize = 100;
-const MOST_ITEMS: usize = 90;
 /// A certain chance, in parts per million: what a new drop has.
 const CERTAIN: u32 = 1_000_000;
 /// Every class and gender, as a starting item's races.
@@ -49,9 +50,9 @@ impl Draft {
     /// The most it holds.
     fn most(&self) -> usize {
         match self {
-            Draft::Shop(_) => MOST_GOODS,
-            Draft::Loot(_) => MOST_DROPS,
-            Draft::Start(_) => MOST_ITEMS,
+            Draft::Shop(_) => MAX_OFFERS,
+            Draft::Loot(_) => MAX_LOOT_DROPS,
+            Draft::Start(_) => MAX_START_ITEMS,
         }
     }
 
@@ -113,10 +114,15 @@ pub(crate) struct ListWindow {
     draft: Option<Draft>,
     /// True while the list is a builder's, not the content's.
     own: bool,
-    /// The answers the server still owes us, and how many it gave by the
-    /// last frame.
-    awaiting: u64,
+    /// How often the server had told of it by the last frame.
     told: u64,
+    /// How often it will have told of each thing we asked about or changed
+    /// once it has answered all of that; kept when the window goes to
+    /// another, whose answers don't count here.
+    due: BTreeMap<EconomyOf, u64>,
+    /// True from Default until the server says what that is: nothing is
+    /// changed meanwhile, or the list it took away would come back.
+    resetting: bool,
     picked: Option<usize>,
     page: usize,
     wheeled: f32,
@@ -135,10 +141,11 @@ impl ListWindow {
         *self = Self {
             of: Some(of),
             name,
-            awaiting: 1,
-            told: build.economy_told,
+            told: build.told(of),
+            due: std::mem::take(&mut self.due),
             ..Self::default()
         };
+        self.expect_answer(of);
         // What we asked before shows until the answer comes.
         self.adopt(ui, build);
         ui.set_visible(ids::BUILD_LIST, true);
@@ -149,7 +156,10 @@ impl ListWindow {
     /// Closes it. True if it was open.
     pub fn close(&mut self, ui: &mut Ui) -> bool {
         let open = self.of.is_some();
-        *self = Self::default();
+        *self = Self {
+            due: std::mem::take(&mut self.due),
+            ..Self::default()
+        };
         if ui
             .focused()
             .is_some_and(|id| id.starts_with(ids::BUILD_LIST))
@@ -158,6 +168,17 @@ impl ListWindow {
         }
         ui.set_visible(ids::BUILD_LIST, false);
         open
+    }
+
+    /// The server will tell of `of` once more than it owes us already.
+    fn expect_answer(&mut self, of: EconomyOf) {
+        let due = self.due.entry(of).or_default();
+        *due = (*due).max(self.told) + 1;
+    }
+
+    /// Whether what it is about has been told.
+    pub fn is_told(&self) -> bool {
+        self.draft.is_some()
     }
 
     /// The word for what it holds: the button that adds to it.
@@ -186,6 +207,10 @@ impl ListWindow {
     /// gold, the level and gold of the start); `None`, with what is wrong
     /// said, when they make no sense or the server has not told yet.
     fn typed(&mut self, ui: &Ui) -> Option<Draft> {
+        if self.resetting {
+            self.status = "Wait for the server's answer.".to_owned();
+            return None;
+        }
         let mut draft = self.draft.clone()?;
         let field = |id: &str| ui.text(id).unwrap_or("").trim().to_owned();
         let whole = |id: &str| field(id).parse::<u32>().ok();
@@ -247,7 +272,7 @@ impl ListWindow {
             _ => return None,
         };
         self.draft = Some(draft);
-        self.awaiting += 1;
+        self.expect_answer(of);
         Some(command)
     }
 
@@ -333,7 +358,8 @@ impl ListWindow {
             ids::BUILD_LIST_REMOVE => self.remove(ui),
             ids::BUILD_LIST_DEFAULT => {
                 self.picked = None;
-                self.awaiting += 1;
+                self.resetting = true;
+                self.expect_answer(of);
                 self.status.clear();
                 Some(match of {
                     EconomyOf::Shop(npc) => Command::SetShop { npc, offers: None },
@@ -437,11 +463,17 @@ impl ListWindow {
         let Some(of) = self.of else {
             return;
         };
-        if build.economy_told != self.told {
-            let answers = build.economy_told.saturating_sub(self.told);
-            self.told = build.economy_told;
-            self.awaiting = self.awaiting.saturating_sub(answers);
-            if self.awaiting == 0 {
+        let told = build.told(of);
+        if told != self.told {
+            if told < self.told {
+                // The world was entered again: the count starts over.
+                self.due.clear();
+            }
+            self.told = told;
+            if self.due.get(&of).is_none_or(|due| told >= *due) {
+                if std::mem::take(&mut self.resetting) {
+                    self.status.clear();
+                }
                 self.adopt(ui, build);
             }
         }
@@ -637,7 +669,7 @@ mod tests {
     /// The server tells what NPC 9001's shop sells.
     fn tell_shop(build: &mut Build, own: bool, what: Vec<ShopGood>) {
         build.shops.insert(9001, Told { own, what });
-        build.economy_told += 1;
+        *build.economy_told.entry(EconomyOf::Shop(9001)).or_default() += 1;
     }
 
     fn set(offers: Vec<ShopOffer>) -> Option<Command> {
@@ -738,6 +770,68 @@ mod tests {
     }
 
     #[test]
+    fn what_is_told_of_something_else_answers_nothing() {
+        let (mut ui, items) = (ui(), list());
+        let mut build = Build::default();
+        let mut window = ListWindow::default();
+        let of = EconomyOf::Shop(9001);
+        window.open(&mut ui, of, "Trader".to_owned(), &build);
+        tell_shop(&mut build, true, vec![good(10, 1, 100)]);
+        window.update(&mut ui, &build, &items);
+        let two = vec![offer(10, 1, Some(100)), offer(17, 1, None)];
+        assert_eq!(window.add(&ui, 17, 1), set(two));
+        // Another builder changes a monster's loot meanwhile.
+        *build.economy_told.entry(EconomyOf::Loot(101)).or_default() += 1;
+        window.update(&mut ui, &build, &items);
+        assert_eq!(icons(&ui).len(), 2, "ours is still to be answered");
+        // Away and back: the answer owed from before is not the last.
+        window.close(&mut ui);
+        window.open(&mut ui, of, "Trader".to_owned(), &build);
+        let three = vec![good(10, 1, 100), good(17, 1, 9)];
+        tell_shop(&mut build, true, three.clone());
+        window.update(&mut ui, &build, &items);
+        assert_eq!(icons(&ui).len(), 1, "the one we asked by opening it is");
+        tell_shop(&mut build, true, three);
+        window.update(&mut ui, &build, &items);
+        assert_eq!(icons(&ui).len(), 2);
+        // In a world entered again the server's count starts over.
+        let mut build = Build::default();
+        window.update(&mut ui, &build, &items);
+        tell_shop(&mut build, true, vec![good(27_001, 1, 1)]);
+        window.update(&mut ui, &build, &items);
+        assert_eq!(icons(&ui), ["icon/item/27001.tga x1"]);
+    }
+
+    #[test]
+    fn nothing_changes_between_default_and_its_answer() {
+        let (mut ui, items) = (ui(), list());
+        let mut build = Build::default();
+        let mut window = ListWindow::default();
+        let of = EconomyOf::Shop(9001);
+        window.open(&mut ui, of, "Trader".to_owned(), &build);
+        tell_shop(&mut build, true, vec![good(10, 1, 100)]);
+        window.update(&mut ui, &build, &items);
+        assert!(!window.is_told() || ui.is_visible(ids::BUILD_LIST_DEFAULT));
+        let default = window.clicked(&mut ui, ids::BUILD_LIST_DEFAULT);
+        assert_eq!(
+            default,
+            Some(Some(Command::SetShop {
+                npc: 9001,
+                offers: None
+            }))
+        );
+        // Added to the list it takes away, it would bring that back.
+        assert_eq!(window.add(&ui, 17, 1), None);
+        window.update(&mut ui, &build, &items);
+        assert_eq!(status(&ui), "Wait for the server's answer.");
+        tell_shop(&mut build, false, vec![good(27_001, 1, 5)]);
+        window.update(&mut ui, &build, &items);
+        assert_eq!(status(&ui), "Every Trader sells these.");
+        let both = vec![offer(27_001, 1, Some(5)), offer(17, 1, None)];
+        assert_eq!(window.add(&ui, 17, 1), set(both));
+    }
+
+    #[test]
     fn a_monsters_gold_and_chances() {
         let (mut ui, items) = (ui(), list());
         let mut build = Build::default();
@@ -823,7 +917,7 @@ mod tests {
             own: true,
             what: start.clone(),
         });
-        build.economy_told += 1;
+        *build.economy_told.entry(EconomyOf::Start).or_default() += 1;
         window.update(&mut ui, &build, &items);
         assert_eq!(ui.text(ids::BUILD_LIST_TITLE), Some("New characters"));
         assert!(ui.is_visible(ids::BUILD_LIST_START) && !ui.is_visible(ids::BUILD_LIST_LOOT));
@@ -861,7 +955,7 @@ mod tests {
     fn a_long_list_has_pages_and_an_end() {
         let (mut ui, items) = (ui(), list());
         let mut build = Build::default();
-        tell_shop(&mut build, true, vec![good(10, 1, 1); MOST_GOODS - 1]);
+        tell_shop(&mut build, true, vec![good(10, 1, 1); MAX_OFFERS - 1]);
         let mut window = ListWindow::default();
         window.open(&mut ui, EconomyOf::Shop(9001), "T".to_owned(), &build);
         window.update(&mut ui, &build, &items);
@@ -869,7 +963,7 @@ mod tests {
         assert!(window.add(&ui, 27_001, 1).is_some());
         window.update(&mut ui, &build, &items);
         assert_eq!(ui.text(ids::BUILD_LIST_PAGE), Some("2 / 2"), "what is new");
-        assert_eq!(icons(&ui).len(), MOST_GOODS - CELLS);
+        assert_eq!(icons(&ui).len(), MAX_OFFERS - CELLS);
         assert_eq!(window.add(&ui, 27_001, 1), None);
         window.update(&mut ui, &build, &items);
         assert_eq!(status(&ui), "It holds 40 at most.");

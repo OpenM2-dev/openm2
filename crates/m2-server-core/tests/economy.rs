@@ -419,6 +419,35 @@ fn new_characters_start_with_what_a_builder_says() {
 }
 
 #[test]
+fn new_characters_wear_what_their_level_may() {
+    let items = format!(
+        "{ITEMS}\n[[item]]\nvnum = 13\nname = \"Shoes\"\nwear_flags = 4\nlimits = [{{ kind = 1, value = 5 }}]\n"
+    );
+    let shoes = |level: u8| -> Vec<u16> {
+        let config = Config {
+            game_masters: BTreeSet::from([account_of("alice")]),
+            building: true,
+            ..Config::default()
+        };
+        let mut h = Harness::with_content(config, content_with(&items));
+        let alice = h.play("alice", "Alice", 1);
+        let start = Start {
+            level,
+            gold: 0,
+            items: vec![start_item(13, 1)],
+        };
+        set_start(&mut h, alice, Some(start));
+        let bob = h.join("bob");
+        h.empire(bob, 1);
+        h.create(bob, 0, "Bob", 0);
+        let made = h.store.characters.values().find(|(_, c)| c.name == "Bob");
+        made.unwrap().1.items.iter().map(|i| i.slot).collect()
+    };
+    assert_eq!(shoes(4), [0], "in the bag: they are for level 5");
+    assert!(shoes(5)[0] >= 90, "worn");
+}
+
+#[test]
 fn an_item_is_laid_on_the_ground_for_anyone() {
     let mut h = harness(true);
     let alice = h.play("alice", "Alice", 1);

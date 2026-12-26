@@ -792,6 +792,15 @@ mod tests {
     }
 
     #[test]
+    fn the_specs_example_is_a_save_that_opens() {
+        let spec = include_str!("../../../../docs/specs/server/storage.md");
+        let (_, example) = spec.split_once("```json").unwrap();
+        let (example, _) = example.split_once("```").unwrap();
+        let data = parse(example.as_bytes()).unwrap();
+        assert_eq!((data.characters.len(), data.placements.len()), (1, 1));
+    }
+
+    #[test]
     fn a_newer_format_is_told_apart_from_damage() {
         assert_eq!(
             parse(br#"{"format": 3, "whatever": true}"#),

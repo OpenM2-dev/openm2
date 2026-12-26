@@ -1061,6 +1061,14 @@ impl EconomyOf {
     }
 }
 
+/// The most a builder's shop sells, a loot's items and the start's: what
+/// their messages carry.
+pub const MAX_OFFERS: usize = 40;
+/// See [`MAX_OFFERS`].
+pub const MAX_LOOT_DROPS: usize = 100;
+/// See [`MAX_OFFERS`].
+pub const MAX_START_ITEMS: usize = 90;
+
 /// Something a shop sells, as a builder asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShopOffer {
@@ -1172,9 +1180,9 @@ pub struct Build {
     pub loots: BTreeMap<u32, Told<Loot>>,
     /// What new characters start with, once we asked.
     pub start: Option<Told<StartKit>>,
-    /// How many times the server told of a shop, a loot or a start: each
-    /// thing we ask or change is told once.
-    pub economy_told: u64,
+    /// How many times the server told of each shop and loot, and of the
+    /// start: each time we ask or change one, it is told once.
+    pub economy_told: BTreeMap<EconomyOf, u64>,
 }
 
 impl Build {
@@ -1182,6 +1190,11 @@ impl Build {
     pub fn wearable(&self, vnum: u32) -> Option<&Wearable> {
         let at = self.wearables.binary_search_by_key(&vnum, |w| w.vnum);
         self.wearables.get(at.ok()?)
+    }
+
+    /// How many times the server told of `of` ([`Self::economy_told`]).
+    pub fn told(&self, of: EconomyOf) -> u64 {
+        self.economy_told.get(&of).copied().unwrap_or(0)
     }
 }
 

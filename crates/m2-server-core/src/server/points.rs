@@ -116,18 +116,26 @@ pub(super) fn kill_experience(experience: u32, monster_level: u8, level: u8) -> 
 impl Server {
     /// Works the maxima of the player on `conn` out again, after a change
     /// of what it wears: health and mana above them are lost, what it had
-    /// is not healed.
+    /// is not healed. The players looking at it are told its health when
+    /// its percent changed.
     pub(super) fn settle_maxima(&mut self, conn: ConnId) {
         let worn = self.gear(conn).bonuses;
         let Some(character) = self.player(conn).map(|player| &player.character) else {
             return;
         };
         let (max_hp, max_sp) = maxima(&self.config, character, &worn);
-        if let Some(player) = self.player_mut(conn) {
-            player.max_hp = max_hp;
-            player.max_sp = max_sp;
-            player.character.hp = player.character.hp.min(max_hp);
-            player.character.sp = player.character.sp.min(max_sp);
+        let Some(player) = self.player_mut(conn) else {
+            return;
+        };
+        let before = player.health_percent();
+        player.max_hp = max_hp;
+        player.max_sp = max_sp;
+        player.character.hp = player.character.hp.min(max_hp);
+        player.character.sp = player.character.sp.min(max_sp);
+        let (vid, percent) = (player.vid, player.health_percent());
+        if percent != before {
+            let watchers = self.watchers_of(conn);
+            self.tell_targeters(vid, watchers, percent);
         }
     }
 

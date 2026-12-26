@@ -219,7 +219,7 @@ impl Server {
             dx: i64::from(c.dx) * ONE,
             ht: i64::from(c.ht) * ONE,
             iq: i64::from(c.iq) * ONE,
-            attack: attack * ONE,
+            attack: attack.saturating_mul(ONE),
             magic_weapon: i64::from(magic) * ONE,
             rating: hit_rating(c.dx, c.level) * 10,
             target_defence: i64::from(defence) * ONE,

@@ -4119,6 +4119,9 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
         let late = client.game.source.folder.late();
         // Build mode's window shows a picture the frame after it is drawn.
         let pictured = client.interface.build_looks(width, height).is_none();
+        // Asked for before the game is entered, it opens once it is.
+        let asked = args.build.is_some() || args.economy.is_some();
+        let opened = !asked || client.interface.build_ready(args.economy.is_some());
         client.frame(
             &gpu,
             &renderer,
@@ -4127,7 +4130,7 @@ fn screenshot(client: &mut Client<'_>, options: GpuOptions, out: &Path) -> Resul
             seconds,
         )?;
         // A frame that met a file not read yet drew without it.
-        let whole = client.game.source.folder.late() == late && pictured;
+        let whole = client.game.source.folder.late() == late && pictured && opened;
         if args.screen != Shot::Login && client.connection.is_none() {
             bail!(
                 "no picture: {}",

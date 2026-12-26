@@ -3586,6 +3586,56 @@ fn a_builder_changes_shops_loot_and_the_start() {
         assert_eq!(sent(&command(&mut s, 130, asked)), vec![wire]);
     }
 
+    // Lists longer than a message carries are not sent.
+    let offer = ShopOffer {
+        vnum: 10,
+        count: 1,
+        price: None,
+    };
+    let drop = m2_core::LootDrop {
+        vnum: 10,
+        count: 1,
+        chance: 1,
+    };
+    let item = m2_core::StartItem {
+        vnum: 10,
+        count: 1,
+        races: 1,
+        worn: false,
+    };
+    let lists = |more: usize| {
+        let shop = Command::SetShop {
+            npc: 9001,
+            offers: Some(vec![offer; m2_core::MAX_OFFERS + more]),
+        };
+        let loot = Command::SetLoot {
+            monster: 101,
+            loot: Some(m2_core::Loot {
+                gold: [0, 0],
+                gold_chance: 1,
+                drops: vec![drop; m2_core::MAX_LOOT_DROPS + more],
+            }),
+        };
+        let start = Command::SetStart {
+            start: Some(m2_core::StartKit {
+                level: 1,
+                gold: 0,
+                items: vec![item; m2_core::MAX_START_ITEMS + more],
+            }),
+        };
+        [shop, loot, start]
+    };
+    for asked in lists(0) {
+        assert_eq!(sent(&command(&mut s, 135, asked)).len(), 1);
+    }
+    for asked in lists(1) {
+        let effects = command(&mut s, 135, asked);
+        assert!(
+            matches!(effects[..], [Effect::Event(Event::Ignored { .. })]),
+            "{effects:?}"
+        );
+    }
+
     // What the server tells is kept, by number; each is counted.
     let told = |of| vec![Effect::Event(Event::Economy(of))];
     let goods = vec![good(10, 0), good(27_001, 1)];
@@ -3607,7 +3657,10 @@ fn a_builder_changes_shops_loot_and_the_start() {
     let goods: Vec<_> = shop.what.iter().map(|good| good.vnum).collect();
     assert_eq!(goods, [10, 27_001]);
     assert_eq!(build.loots[&101].what, loot);
-    let kept = build.start.expect("told");
+    let kept = build.start.clone().expect("told");
     assert_eq!((kept.own, kept.what), (false, start));
-    assert_eq!(build.economy_told, 3);
+    for of in [of, EconomyOf::Loot(101), EconomyOf::Start] {
+        assert_eq!(build.told(of), 1, "{of:?}");
+    }
+    assert_eq!(build.told(EconomyOf::Shop(9002)), 0);
 }
