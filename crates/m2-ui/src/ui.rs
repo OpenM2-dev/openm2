@@ -5,6 +5,8 @@
 //! node id, and draws [`Ui::draw`]'s list each frame. Nothing here reads a
 //! clock or touches the GPU.
 
+mod outline;
+
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use crate::draw::{Colour, DrawList, Sprite, WHITE};
@@ -14,6 +16,8 @@ use crate::layout::{Align, GaugeStart, Kind, Layout, Node};
 use crate::skin::{Skin, Skins};
 use crate::slots::{MAX_CELLS, PointerButton, SlotItem, Slots};
 use crate::text::{Fonts, GlyphPage, line_height};
+
+pub use outline::{OutOfReach, Place, Shown, Shows};
 
 /// Image names starting with this are pictures the application draws (the
 /// character on the select screen), not game paths: `@character`.
@@ -855,6 +859,18 @@ impl Ui {
         match self.node_mut(id) {
             Some(node) => {
                 node.size = size;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Moves a node: its offset from its anchor, in layout pixels, as in the
+    /// layout file; followed at the next layout. False if there is none.
+    pub fn set_pos(&mut self, id: &str, pos: (f32, f32)) -> bool {
+        match self.node_mut(id) {
+            Some(node) => {
+                node.pos = pos;
                 true
             }
             None => false,
@@ -1940,7 +1956,7 @@ impl Painter<'_> {
             let height = slots.get(cell).map_or(1, |item| item.height);
             self.chosen(slots.item_rect(rect, cell, height), Some(rect));
         }
-        for (cell, item) in slots.items() {
+        for (cell, item) in slots.items().filter(|(_, item)| !item.pending) {
             let area = slots.item_rect(rect, cell, item.height);
             self.item(area, item, item.dimmed, Some(rect));
         }

@@ -398,9 +398,11 @@ impl SkillWindow {
                 let at = self.chosen && grade == reached;
                 let shown = SlotItem {
                     icon: skill_icon(&self.skills, skill, grade as u8),
+                    name: self.name(skill),
                     count: 0,
                     height: 1,
                     dimmed: false,
+                    pending: false,
                     cooldown: if at {
                         self.cooldowns.get(&skill).copied()
                     } else {

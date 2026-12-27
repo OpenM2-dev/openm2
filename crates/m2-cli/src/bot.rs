@@ -215,7 +215,7 @@ pub struct BotArgs {
 
 /// `--class` values.
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum ClassArg {
+pub(crate) enum ClassArg {
     WarriorMale,
     WarriorFemale,
     NinjaMale,
@@ -243,7 +243,7 @@ impl From<ClassArg> for CharacterClass {
 
 /// `--empire` values.
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum EmpireArg {
+pub(crate) enum EmpireArg {
     /// Red
     Shinsoo,
     /// Yellow

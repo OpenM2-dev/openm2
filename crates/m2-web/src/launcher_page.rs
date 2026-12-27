@@ -47,6 +47,7 @@ use crate::launcher_draw::{Canvas, Input, listen};
 use crate::model::picture_beside;
 use crate::page::{fetch, js, now, status};
 use crate::play_page::{self, Ended};
+use crate::query;
 use crate::stored::{self, Held};
 use crate::world_files;
 use crate::worlds::Listed;
@@ -819,6 +820,7 @@ impl Launcher {
 
     /// Shows what failed, which Try again does again.
     fn failed(self: &Rc<Self>, what: &str, error: &anyhow::Error, retry: Retry) {
+        crate::agent::over(&format!("{what}: {error:#}"));
         self.state.borrow_mut().retry = retry;
         self.set_stage(Stage::Failed {
             what: what.to_owned(),
@@ -830,6 +832,7 @@ impl Launcher {
 
     /// Shows what failed of the worlds, which Try again does again.
     fn world_failed(self: &Rc<Self>, what: &str, why: Vec<String>, retry: Retry) {
+        crate::agent::over(&format!("{what}: {}", why.join("; ")));
         self.state.borrow_mut().retry = retry;
         self.set_stage(Stage::SaveFailed {
             what: what.to_owned(),
@@ -964,9 +967,9 @@ impl Launcher {
     /// Plays the world `name`: its worker, then the game.
     async fn host(self: Rc<Self>, name: String) {
         if self.state.borrow().played {
-            return self.reload(&format!(
-                "?singleplayer={}",
-                String::from(js_sys::encode_uri_component(&name))
+            return self.reload(&query::world_again(
+                &String::from(js_sys::encode_uri_component(&name)),
+                crate::agent::offered(),
             ));
         }
         {

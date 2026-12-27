@@ -66,6 +66,7 @@ Run everything through `just` from the repo root. CI runs `just check`. Every `o
 | `just openm2 view effect <x.effect.toml> --assets <dir> --screenshot local/x.png` | Play an effect file and draw it at `--time S`, or `--frames N --duration S` in a grid; a `.fly.toml` flies at a target |
 | `just openm2 sound info <file> --client <dir>` | A sound's kind, rate, channels, length and peak (`sound wav`, `sound play`, `sound check`). Agents cannot hear: check numbers, and ask the human to listen |
 | `just openm2 view ui [layout.ron] --assets <dir> --screenshot local/x.png` | Draw interface layouts, or one of `play`'s screens with `--screen login\|select\|create\|loading\|game`, filled in with `--set`, `--value`, `--show`, `--item`, `--skill`, … and scaled with `--ui-scale` (`docs/specs/ui.md`). Use the `verify-visually` skill |
+| `just openm2 agent --assets <dir> --content <dir>` | Lets a coding agent play: an MCP server on stdin and stdout, the game in a window the human can watch and take over, on a throwaway server of this machine; the state and the steps are words (`docs/specs/agent.md`, the `play-the-game` skill). `--no-window` without one; without `--assets`, no game files and no GPU needed |
 | `just openm2 play --host 127.0.0.1 --assets <dir>` | Play in a window on openm2's server: the Servers board, sign-in with a provider, character select and create, then the game (`docs/specs/ui.md` for every window and key, `docs/specs/client.md` for settings and servers). Needs the server's key (`OPENM2_SERVER_KEY`). `--screenshot local/x.png --provider ID [--screen …] [--say …] [--walk …] [--fight] …` draws one picture and logs out |
 
 Game file commands read the user's keys from `--keys <file>` or `OPENM2_KEYS` (`docs/specs/formats/keys.md`). Real client files exist only on the human's machine; agents work with the synthetic data the tests build.
@@ -87,7 +88,7 @@ crates/
   m2-audio/      sound: WAV and MP3 decoded into frames, loudness and side by distance, a map's sound spots, kira output (sounds, loops, music streamed on the desktop and decoded in place in the browser). Owns no clock
   m2-client/     the game's client, a library: `play`'s screens, in a window or a page's canvas (`run_in_page`), the world drawn and heard around our character, the interface's windows, the session (`net.rs`: on a network thread on the desktop, on the page's driver when built for wasm32); the settings files (kept through `player_file.rs`) and the device's key; what the tools share with it (`cli.rs`, `parts.rs`, `surface.rs`, `map_folder.rs`)
     ui/            the layouts of openm2's windows (RON)
-  m2-cli/        the `openm2` binary: inspection tools, game file and model tools, the viewers, the headless bot, `assets import` run from m2-import, and `play`, `view ui` and `key` run from m2-client
+  m2-cli/        the `openm2` binary: inspection tools, game file and model tools, the viewers, the headless bot, `agent` (an MCP server around m2-client's agent), `assets import` run from m2-import, and `play`, `view ui` and `key` run from m2-client
     tests/         end-to-end tests against a scripted server (tests/support/) and synthetic clients; own_server.rs runs the bot on m2-server
   m2-content/    openm2's own game content format: maps, monsters, items, skills, races, levels, drops, starting items, shops, packs and spawns as TOML files, walk masks as PNG; parsing, rules and writing; skills' formulas; straight walks and paths across walk masks. No I/O
   m2-server-core/ openm2's own server as a deterministic state machine: connections' messages, the time and storage answers in; messages, storage requests and events out; the world's monsters and NPCs, fights, deaths and levels, items and the ground, shops, skills, whispers and friends. No I/O, no clock
@@ -109,13 +110,14 @@ docs/
   specs/protocol/openm2/  the protocol: encoding, frames, versions (README), behaviour specs, generated messages.md
   specs/formats/  game file layouts (archives, containers, proto tables, keys.toml, GR2, DDS, TGA, scripts, maps, effects, sounds) and glTF, openm2's own
   specs/client.md the client's settings file (openm2.toml), the player's servers and `openm2 status`
+  specs/agent.md  the game played by an agent: `openm2 agent`, its tools, the state in words, the steps, taking over, `?agent` in a page
   specs/update.md signed manifests, the channel's layout, `openm2 release` and what the launcher does
   specs/assets.md asset folders: paths, images, assets.toml, actor and motion files, effect files, maps (map and area files, the areas' rasters), what `play` needs (skin, items, skills, effects), `play --assets`, `openm2 assets import`, `check` and `current`
   specs/render.md how models are posed, textured, lit and framed; how maps, effects and the interface are drawn
   specs/audio.md  what plays when, how loud and from where; the music
   specs/ui.md     interface layouts, skins, input, text and the in-game windows
   specs/server/   what openm2's own server does (session.md, world.md), stores (storage.md) and reads (content.md)
-.claude/skills/  recipes for repeated tasks: add-message, capture-session, add-format-parser, verify-visually, add-ui-window
+.claude/skills/  recipes for repeated tasks: add-message, capture-session, add-format-parser, verify-visually, play-the-game, add-ui-window
 ```
 
 ## Conventions

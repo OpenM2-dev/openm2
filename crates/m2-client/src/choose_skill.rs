@@ -97,9 +97,11 @@ impl SkillChoiceWindow {
             let known = world.skills.get(&skill);
             let shown = SlotItem {
                 icon: skill_icon(&self.skills, skill, known.map_or(0, |s| s.grade)),
+                name: skill_name(&self.skills, skill),
                 count: 0,
                 height: 1,
                 dimmed: false,
+                pending: false,
                 cooldown: None,
             };
             ui.set_slot(icon, 0, Some(shown));

@@ -8,6 +8,7 @@
 //!
 //! The game itself (`play`, `view ui`, `key`) is `m2-client`'s.
 
+mod agent;
 mod assets;
 mod bot;
 mod content;
@@ -62,6 +63,10 @@ enum Command {
     },
     /// Headless client: log in, enter the game, chat, walk, stay, log out
     Bot(bot::BotArgs),
+    /// Lets a coding agent play: an MCP server on stdin and stdout, with
+    /// the game in a window you can watch and take over, on a throwaway
+    /// server of this machine
+    Agent(agent::AgentArgs),
     /// Play in a window: the map around your character, the monsters near
     /// it; click to walk (or --screenshot for one picture)
     Play(m2_client::play::PlayArgs),
@@ -216,6 +221,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             command: CapCommand::Decode { file },
         } => print!("{}", inspect::decode_capture(&file)?),
         Command::Bot(args) => return bot::run(args),
+        Command::Agent(args) => return agent::run(args),
         Command::Play(args) => return m2_client::play::run(args),
         Command::Status(args) => return status::run(args),
         Command::Key { command } => return m2_client::key::key(command),

@@ -17,6 +17,7 @@ use m2_assets::items::Items;
 use m2_core::{BAG_SLOTS, Command, GOLD_POINT, UpgradeFailure, UpgradeOffer, Window, World};
 use m2_ui::{SlotItem, Ui};
 
+use crate::ground::item_name;
 use crate::interface::{ids, text};
 
 /// The upgrade window's state between frames.
@@ -84,9 +85,11 @@ impl UpgradeWindow {
                 .and_then(|info| info.icon.as_deref())
                 .map(|path| String::from_utf8_lossy(path).into_owned())
                 .unwrap_or_default(),
+            name: item_name(Some(&self.items), vnum),
             count: 1,
             height: info.map_or(1, |info| u16::from(info.record.size.clamp(1, 3))),
             dimmed: false,
+            pending: false,
             cooldown: None,
         }
     }

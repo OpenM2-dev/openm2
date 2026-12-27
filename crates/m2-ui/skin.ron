@@ -432,5 +432,10 @@
         "mana_flow_5": Gauge(fill: "d:/ymir work/ui/pattern/spgauge/05.tga", fallback: (40, 80, 220, 255)),
         "mana_flow_6": Gauge(fill: "d:/ymir work/ui/pattern/spgauge/06.tga", fallback: (40, 80, 220, 255)),
         "mana_flow_7": Gauge(fill: "d:/ymir work/ui/pattern/spgauge/07.tga", fallback: (40, 80, 220, 255)),
+        // An agent that plays, for whoever watches: the strip saying what it
+        // does, its pointer and the mark on what it clicks.
+        "agent_strip": Colour((20, 22, 32, 215)),
+        "agent_pointer": Colour((255, 140, 0, 255)),
+        "agent_mark": Colour((255, 170, 0, 90)),
     },
 )

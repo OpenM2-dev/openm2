@@ -86,6 +86,19 @@ impl Surface {
         Self::start_with(event_loop, titled(title, size), options)
     }
 
+    /// As [`Surface::start`], without taking the keyboard from the window
+    /// that has it: for a game an agent plays, opened while its player
+    /// types elsewhere.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn start_aside(
+        event_loop: &ActiveEventLoop,
+        title: &str,
+        size: (u32, u32),
+        options: GpuOptions,
+    ) -> Result<Opening> {
+        Self::start_with(event_loop, titled(title, size).with_active(false), options)
+    }
+
     /// As [`Surface::start`], in a page's `canvas`: it keeps the size the
     /// page gives it.
     #[cfg(target_arch = "wasm32")]

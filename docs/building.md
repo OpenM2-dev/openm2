@@ -59,4 +59,11 @@ just openm2 play --host 127.0.0.1 --server-key sha256:… --provider key --devic
 # ... or put the settings in openm2.toml beside the program (specs/client.md); `openm2 status` checks a server
 ```
 
+A coding agent can play too, on a throwaway server of its own, while you watch and can take over ([specs/agent.md](specs/agent.md)):
+
+```sh
+cargo build --release -p m2-cli -p m2-server
+claude mcp add openm2 -- target/release/openm2 agent --assets local/assets --content local/content
+```
+
 With Postgres and an OpenID Connect provider, in Docker, and everything else the server does: [server.md](server.md).

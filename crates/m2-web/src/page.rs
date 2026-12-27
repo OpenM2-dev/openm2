@@ -56,6 +56,9 @@ async fn run() -> Result<()> {
     let search = window.location().search().map_err(js)?;
     let params = UrlSearchParams::new_with_str(&search).map_err(js)?;
     let imported = query::imported(|name| params.get(name));
+    if query::agent(|name| params.get(name)) {
+        crate::agent::offer(&window)?;
+    }
     match query::request(|name| params.get(name)).map_err(anyhow::Error::msg)? {
         Some(Request::Model(path)) => {
             let files = Files::asked(&window, imported).await?;

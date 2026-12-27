@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+# An agent's pictures, in its replies (`openm2 agent`).
+base64.workspace = true
 clap = { workspace = true, features = ["env"] }
 glam.workspace = true
 m2-assets.workspace = true
@@ -47,7 +49,6 @@ m2-launcher.workspace = true
 rustls.workspace = true
 # The fake OpenID Connect provider of m2-server's tests, for `bot --provider`.
 aws-lc-rs.workspace = true
-base64.workspace = true
 tokio.workspace = true
 url.workspace = true
 

@@ -71,9 +71,11 @@ A slot grid shows items the application puts in its cells (`set_slot(id, cell, i
 | Field | Meaning |
 |---|---|
 | `icon` | the icon's image, a game path like the layouts' images |
+| `name` | what it is, for whoever [reads the interface](#read-by-a-program); not drawn |
 | `count` | drawn in the bottom right corner when more than 1 |
 | `height` | cells it covers downwards in its column, at least 1 (a sword two cells tall); it sits in its top cell |
 | `dimmed` | drawn darker (the item the pointer carries, left behind in its slot) |
+| `pending` | its icon is still being made (Build mode's pictures): nothing of it is drawn, but whoever reads the interface is told of it |
 | `cooldown` | cooling down (a skill used): what is left in thousandths and the whole seconds left; that part of the icon, from the top, is darkened and the seconds are drawn in its middle |
 
 - **Drawing:** the skin under each cell, then each item's icon at its own size, centred in the cells it covers (smaller if it does not fit), cut at the grid's edge; without the icon's art, a brown square instead. The cell or item under the pointer is lit.
@@ -136,6 +138,12 @@ The application passes pointer and keyboard input in; the interface answers whet
 - **Keys** (only while a field has the keyboard): typed text is inserted at the caret, control characters dropped, at most `max_chars` characters. Backspace and Delete remove a character, Left, Right, Home and End move the caret, Tab moves to the next shown field of the same window (round), Enter sends `UiEvent::Submitted { id, text }`, Escape takes the keyboard away and sends `UiEvent::Cancelled(id)`.
 - **The clipboard**: `paste(text)` inserts text at the caret of the field with the keyboard on one line (line breaks and tabs as spaces, those at its ends left out), then as typed text; `copy()` gives that field's whole text, none from a secret field. `play`'s window and the launcher's call them for Ctrl+V or Shift+Insert and Ctrl+C or Ctrl+Insert while a field has the keyboard (⌘ for Ctrl on macOS; not with Alt, which AltGr is on Windows; the letter typed on a Latin layout, else the one at the key's place on a US keyboard), through the system's clipboard (arboard). `play` in a page uses the browser's (Ctrl or ⌘: the browser pastes with its system's own), which a page reads only in the paste event of the player's paste: the field takes the text at the next frame. A failed clipboard is a note; one with no text pastes nothing.
 - Long text in a field scrolls left so the caret stays inside.
+
+## Read by a program
+A program can play without looking at the picture (`openm2 agent`, [`agent.md`](agent.md)); `outline.rs` tells it what the interface shows and where to click. Nothing there changes the interface: it clicks through `pointer_moved`, `press` and `release`, as a player does.
+
+- **`outline()`** lists every shown node that has an id and something to say, the topmost window first: windows, texts that aren't empty, buttons with their label and whether they are drawn pressed, fields, gauges, sliders, logs, slot grids with their items. Panels and pictures are left out. A secret field says only that it is one.
+- **`spot(id, place)`** gives a point where a click reaches the node: its middle, a cell of its slots, or where a slider has a value; when something covers the middle, the middle of the largest part of it that is free, down to a pixel. Else it says why a player couldn't click it either: no such node, hidden, covered (by what), off the screen, or not for clicks.
 
 ## Text
 - **Fonts** come from the system, beside the one openm2 ships and builds in: Noto Sans Regular (`crates/m2-ui/fonts/`, under the SIL Open Font License). The skin file's first family the system has is used (Tahoma first: the closest to the original client's look); without any of them, the built-in font. A browser's page, which sees no system fonts, uses the built-in font alone (`Fonts::built_in`), as do tests that need text to take room. Without any font at all (`Fonts::empty`, for tests), text takes no space and draws nothing.

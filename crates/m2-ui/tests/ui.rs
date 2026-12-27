@@ -688,6 +688,24 @@ fn items_draw_centred_with_their_count_and_the_held_one_follows_the_pointer() {
 }
 
 #[test]
+fn an_item_whose_icon_is_being_made_is_there_but_not_drawn() {
+    let mut ui = bag();
+    let quads = |ui: &mut Ui| ui.draw(800.0, 600.0).0.quads();
+    let before = quads(&mut ui);
+    let pending = |pending| {
+        Some(SlotItem {
+            pending,
+            ..icon("", 1, 5).unwrap()
+        })
+    };
+    ui.set_slot("bag.cells", 4, pending(true));
+    assert_eq!(quads(&mut ui), before);
+    assert!(ui.slot("bag.cells", 4).is_some());
+    ui.set_slot("bag.cells", 4, pending(false));
+    assert_eq!(quads(&mut ui), before + 1, "the mark of one without art");
+}
+
+#[test]
 fn a_chosen_cell_is_lit_under_its_icon_in_a_frame() {
     let mut ui = bag();
     let quads = |ui: &mut Ui| ui.draw(800.0, 600.0).0.quads();

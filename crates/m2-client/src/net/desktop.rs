@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{Context as _, Result};
-use m2_core::{Command, Session, SessionConfig, SignInProvider};
+use m2_core::{Command, Event, Session, SessionConfig, SignInProvider};
 use m2_net::Net;
 
 use super::{PINGS_AT_ONCE, Publisher, Shared, Snapshot, providers_of};
@@ -99,7 +99,7 @@ impl Connection {
         let mut session = Session::new(config);
         let net = Net::new();
         let remote = net.remote();
-        let shared = Arc::new(Mutex::new(Shared::new()));
+        let shared = Arc::new(Mutex::new(Shared::new(args.agent)));
         let mut publisher = Publisher {
             shared: Arc::clone(&shared),
             browser: !args.no_browser,
@@ -125,6 +125,11 @@ impl Connection {
             thread: Some(thread),
             key,
         })
+    }
+
+    /// Every event since the last call, for the agent that plays.
+    pub(crate) fn heard(&self) -> Vec<Event> {
+        super::heard(&self.shared)
     }
 
     /// The session's state; takes the events not taken yet.

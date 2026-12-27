@@ -350,9 +350,11 @@ impl ShopWindow {
             .unwrap_or_default();
         SlotItem {
             icon,
+            name: self.name(vnum),
             count: u32::from(count),
             height: self.height(vnum),
             dimmed: false,
+            pending: false,
             cooldown: None,
         }
     }
@@ -688,9 +690,11 @@ mod tests {
             ui.slot(ids::SHOP_GOODS, 0),
             Some(&SlotItem {
                 icon: "icon/item/27001.tga".to_owned(),
+                name: "Red Potion (S)".to_owned(),
                 count: 5,
                 height: 1,
                 dimmed: false,
+                pending: false,
                 cooldown: None,
             })
         );
