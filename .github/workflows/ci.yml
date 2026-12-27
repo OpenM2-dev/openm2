@@ -5,7 +5,8 @@ on:
     branches: [main]
   pull_request:
 
-# Read-only token; the workflow needs no secrets.
+# Read-only token, but for the job that tags a release; the workflow needs no
+# secrets.
 permissions:
   contents: read
 
@@ -101,3 +102,29 @@ jobs:
           docker run --rm openm2-server:ci --version
           docker run --rm openm2-server:ci tls key
           docker image ls openm2-server:ci
+
+  # A release is the merge that raises the workspace's version (`just release`):
+  # once everything above has passed on main, this tags it and starts
+  # release.yml. A version that has its tag already is left alone.
+  tag:
+    name: tag a new version
+    needs: [check, server-postgres, server-image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      # To start release.yml: a tag made with this token starts nothing.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tag it and start the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: bash deploy/tag-release.sh

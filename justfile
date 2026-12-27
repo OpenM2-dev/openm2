@@ -56,6 +56,10 @@ deny:
 changelog *args:
     cargo xtask changelog {{args}}
 
+# Open a release's pull request: the version raised on a branch from main, committed and pushed (`just release 0.24.0`; `--local` only stages it). Merging it releases that version. Only when the human asks
+release *args:
+    cargo xtask release {{args}}
+
 # The third-party notices the Windows release ships with, into target/THIRD-PARTY-NOTICES.txt (--out FILE, --package NAME, --target TRIPLE)
 notices *args:
     cargo xtask notices {{args}}

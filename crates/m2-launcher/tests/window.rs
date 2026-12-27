@@ -9,11 +9,18 @@ use m2_launcher::window::{Host, Look, SaveRow, Stage, load_look, new_ui, render,
 use m2_launcher_ui::WindowLook;
 use m2_ui::Fonts;
 
+// The GPU one test at a time, as `m2-render`'s own drawing tests take it.
+#[path = "../../m2-render/tests/turn/mod.rs"]
+mod turn;
+
 /// Draws `stage` in `look` at scale 1 and decodes it.
 fn drawn(look: &Look, stage: &Stage) -> (Vec<u8>, impl Fn(u32, u32) -> [u8; 4]) {
     let mut ui = new_ui(look, Fonts::empty(), Host::DESKTOP).unwrap();
     show(&mut ui, stage, look, Host::DESKTOP);
+    // `render` makes a GPU and drops it: held until that is done.
+    let turn = turn::take();
     let (png, _) = render(&mut ui, look, 1.0, false).unwrap_or_else(|error| panic!("{error:#}"));
+    drop(turn);
     let image = m2_render::png::decode(&png).unwrap();
     assert_eq!((image.width(), image.height()), (640, 400));
     (png, move |x, y| image.pixel(x, y).unwrap())

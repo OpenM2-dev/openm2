@@ -39,6 +39,7 @@ Run everything through `just` from the repo root. CI runs `just check`. Every `o
 | `just deny` | cargo-deny: advisories, licenses, bans, sources |
 | `just notices` | The third-party notices the Windows release ships, into `target/THIRD-PARTY-NOTICES.txt`; `just check` writes them too, so a package without a licence text fails there, not at the release |
 | `just changelog [TAG]` | A release's changelog as Markdown: the commit subjects since the previous `v*` tag, grouped into Features, Fixes and Other changes (`--from REF` for another start); the release's notes start with it |
+| `just release X.Y.Z [--local]` | A release's pull request: the workspace's version raised on `chore/release-X.Y.Z` from `origin/main`, committed, pushed and opened with the notes the release will have; `--local` stops with it staged. It commits and pushes, so **only when the human asks**. Needs `gh`; with `GH_TOKEN` set, it pushes as that account |
 | `just preflight` | Report missing tools |
 | `just openm2 <args>` | Run the CLI, e.g. `just openm2 messages --dir s2c` |
 | `just openm2 message decode --dir s2c <hex>` | Split hex bytes into frames and decode each message |
@@ -148,7 +149,7 @@ docs/
   - A new license in `deny.toml` is a design choice: record it in `docs/architecture.md`'s Design choices.
   - Upgrade one dependency at a time.
 - **Docs follow code:** a behaviour change updates the matching spec in `docs/specs/` in the same change.
-- **Releases:** a tag `vX.Y.Z`, the workspace's version, runs `.github/workflows/release.yml`, which publishes the server's image to GHCR and the Windows client to a GitHub Release, whose notes start with the changelog since the previous tag (`just changelog`). The human raises the version and pushes the tag; agents never tag.
+- **Releases:** a tag `vX.Y.Z`, the workspace's version, runs `.github/workflows/release.yml`, which publishes the server's image to GHCR and the Windows client to a GitHub Release, whose notes start with the changelog since the previous tag (`just changelog`). The human merges the pull request that raises the version (`just release X.Y.Z`); once `main`'s checks pass, CI makes the tag and starts the release (`ci.yml`, `tag`: `deploy/tag-release.sh`). So merging a raised version is releasing it. Agents never tag.
 
 ## Recipe: add a message
 Use the `add-message` skill (`.claude/skills/add-message/SKILL.md`). In short:
