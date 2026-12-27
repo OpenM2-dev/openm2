@@ -28,7 +28,7 @@ use m2_core::{Command, Event, Millis, Session, SessionError, SignInProvider, Sta
 use m2_net::Controller;
 use web_time::Instant;
 
-use crate::cli::print_event;
+use crate::cli::{log_event, print_event};
 use crate::screens::failure_text;
 use crate::servers::{Answer, AskError};
 
@@ -57,11 +57,18 @@ struct Shared {
     failure: Option<SessionError>,
     /// Events the screens react to, not yet taken.
     events: Vec<Event>,
+    /// Every event, not yet taken, for the agent that plays; none without
+    /// one.
+    heard: Option<Vec<Event>>,
 }
 
+/// The most events kept for an agent that doesn't take them: the oldest
+/// go.
+const MOST_HEARD: usize = 10_000;
+
 impl Shared {
-    /// Nothing seen yet.
-    fn new() -> Self {
+    /// Nothing seen yet; every event is kept for an agent if `agent`.
+    fn new(agent: bool) -> Self {
         Self {
             world: World::default(),
             stage: Stage::Idle,
@@ -70,6 +77,7 @@ impl Shared {
             error: None,
             failure: None,
             events: Vec::new(),
+            heard: agent.then(Vec::new),
         }
     }
 
@@ -93,6 +101,15 @@ pub(crate) struct Snapshot {
     pub(crate) now: Millis,
     pub(crate) finished: bool,
     pub(crate) events: Vec<Event>,
+}
+
+/// Every event since the last call, for the agent that plays.
+fn heard(shared: &Mutex<Shared>) -> Vec<Event> {
+    shared
+        .lock()
+        .ok()
+        .and_then(|mut shared| shared.heard.as_mut().map(std::mem::take))
+        .unwrap_or_default()
 }
 
 /// The session's state; takes the events not taken yet.
@@ -148,7 +165,22 @@ struct Publisher {
 
 impl Controller for Publisher {
     fn on_event(&mut self, now: Millis, event: &Event) -> Vec<Command> {
-        print_event(now, event);
+        let mut agent = false;
+        if let Ok(mut shared) = self.shared.lock()
+            && let Some(heard) = &mut shared.heard
+        {
+            agent = true;
+            if heard.len() >= MOST_HEARD {
+                heard.drain(..MOST_HEARD / 2);
+            }
+            heard.push(event.clone());
+        }
+        // An agent's replies go to stdout.
+        if agent {
+            log_event(now, event);
+        } else {
+            print_event(now, event);
+        }
         // The screens react to these (whispers refused and friends' news
         // become chat lines), the world's actors flinch at damage, walks end
         // where the server put us back, monsters' shots and the experience
@@ -310,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_session_that_ended_says_why_in_words() {
-        let mut shared = Shared::new();
+        let mut shared = Shared::new(false);
         shared.stage = Stage::LoggedOut;
         assert_eq!(shared.ended_why(), None);
         shared.stage = Stage::Leaving;

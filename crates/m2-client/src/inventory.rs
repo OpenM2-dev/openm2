@@ -568,6 +568,7 @@ impl Inventory {
             .unwrap_or_default();
         SlotItem {
             icon,
+            name: self.name(item.vnum),
             count: u32::from(item.count),
             height: info.map_or(1, |info| u16::from(info.record.size.clamp(1, 3))),
             dimmed,
@@ -799,6 +800,7 @@ impl Inventory {
 fn skill_item(shown: &SkillShown, dimmed: bool) -> SlotItem {
     SlotItem {
         icon: shown.icon.clone(),
+        name: shown.name.clone(),
         count: 0,
         height: 1,
         dimmed,
@@ -931,6 +933,7 @@ mod tests {
             bag(&ui, 0),
             Some(SlotItem {
                 icon: "icon/item/00010.tga".to_owned(),
+                name: "Sword+0 é".to_owned(),
                 count: 1,
                 height: 2,
                 dimmed: false,

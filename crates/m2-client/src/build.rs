@@ -974,6 +974,7 @@ impl BuildWindow {
                     None => entry.icon.clone(),
                 };
                 Some(SlotItem {
+                    name: entry.label.clone(),
                     count: u32::from(entry.count),
                     ..SlotItem::new(icon)
                 })

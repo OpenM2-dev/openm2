@@ -493,6 +493,7 @@ impl ListWindow {
                 .as_ref()
                 .and_then(|draft| draft.item(first + cell))
                 .map(|(vnum, count)| SlotItem {
+                    name: items.name(vnum),
                     count: u32::from(count),
                     ..SlotItem::new(items.icon(vnum).unwrap_or_default())
                 });

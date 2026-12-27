@@ -41,6 +41,9 @@
 //! what lies around for `--pick-up`), then logs out. That is how agents
 //! and tests look at it.
 
+mod agent;
+mod hands;
+
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -75,11 +78,13 @@ use m2_ui::Label;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use winit::event::{ElementState, KeyEvent, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{UserAttentionType, WindowId};
 
+use self::agent::Seat;
+use self::hands::Hands;
 use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, Shining};
 use crate::character::Tab;
 use crate::cli::{parse_walk, shown};
@@ -102,7 +107,7 @@ use crate::settings::Settings;
 use crate::shop::{self, Talker};
 use crate::skills;
 use crate::source::{GameEffect, Music, NumberPaths, SkillLookPaths, Source, WorldMap};
-use crate::steer::{Steering, Way};
+use crate::steer::Steering;
 use crate::surface::{Opening, Surface};
 use crate::walls::{self, Walls};
 use crate::world_effects::{Loop, MotionClock, WorldEffects};
@@ -157,6 +162,11 @@ const CLICK_SLOP: f64 = 5.0;
 const REACH: f32 = 100_000.0;
 /// The camera looks at this point above the character's feet.
 const EYE_HEIGHT: f32 = 120.0;
+/// How long a frame takes at least when nobody sees it: a game an agent
+/// plays, without a window or with its window covered.
+const UNSEEN_FRAME: Duration = Duration::from_millis(33);
+/// A window that wasn't asked to redraw for this long is out of sight.
+const OUT_OF_SIGHT: Duration = Duration::from_millis(250);
 /// `--screenshot` gives up if its screen has not come after this long.
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How many times, at most, the client is made while the files its start
@@ -205,10 +215,10 @@ const POISON_HIT: u8 = 2;
 /// The point of what our casting speed takes off cooldowns, in percent
 /// (`entities.md`, "Points").
 const CASTING_SPEED: u8 = 21;
-const DODGED: u8 = 4;
-const BLOCKED: u8 = 8;
+pub(crate) const DODGED: u8 = 4;
+pub(crate) const BLOCKED: u8 = 8;
 const CRITICAL: u8 = 32;
-const HEAL: u8 = 64;
+pub(crate) const HEAL: u8 = 64;
 const BURNING_HIT: u8 = 128;
 /// The states drawn on entities with a game effect, and
 /// the bone each plays on, turning with it, as the client's scripts attach
@@ -239,7 +249,7 @@ enum Shot {
 #[derive(Debug, Args)]
 pub struct PlayArgs {
     #[command(flatten)]
-    server: crate::cli::ServerArgs,
+    pub(crate) server: crate::cli::ServerArgs,
     /// Sign in at once with the server's provider of this id, in the
     /// system's browser (the login screen has a button per provider);
     /// --screenshot signs in with it (default: the settings file's)
@@ -397,6 +407,9 @@ pub struct PlayArgs {
     /// Cut), at the nearest monster if there is one
     #[arg(long, value_name = "SKILL")]
     skill: Option<u8>,
+    /// An agent plays ([`run_for_agent`]).
+    #[arg(skip)]
+    pub(crate) agent: bool,
 }
 
 /// The map we are on, read around where we stood.
@@ -2681,17 +2694,9 @@ impl Game {
         scale: f32,
         now: Millis,
     ) -> (Vec<Label>, ItemNames) {
-        let (w, h) = (width as f32, height.max(1) as f32);
-        let view_proj = self.camera.view_proj(w / h);
-        // Where a point of the scene is on the screen, if in front.
-        let screen = |point: Vec3| {
-            let clip = view_proj * point.extend(1.0);
-            if clip.w <= 0.0 {
-                return None;
-            }
-            let ndc = clip.truncate() / clip.w;
-            Some(((ndc.x + 1.0) * 0.5 * w, (1.0 - ndc.y) * 0.5 * h))
-        };
+        let size = (width as f32, height.max(1) as f32);
+        let view_proj = self.camera.view_proj(size.0 / size.1);
+        let screen = |point: Vec3| projected(view_proj, point, size);
         // Items lying together: their names over the tallest, stacked.
         let spots: Vec<Vec3> = self.item_bodies.iter().map(|b| b.feet).collect();
         let stacks = ground::stacked(&spots);
@@ -2829,6 +2834,12 @@ impl Game {
         self.to_world(hit)
     }
 
+    /// Where a point of the scene is in a view of this size, in pixels, if
+    /// in front of the camera.
+    fn on_screen(&self, point: Vec3, size: (f32, f32)) -> Option<(f32, f32)> {
+        projected(self.camera.view_proj(size.0 / size.1), point, size)
+    }
+
     fn scene(&self) -> Option<Scene> {
         let map = self.map.as_ref()?;
         Some(m2_scene::scene(&map.loaded, self.camera, self.fog))
@@ -2850,6 +2861,17 @@ impl Game {
             world.entities.len().saturating_sub(1)
         ))
     }
+}
+
+/// Where a point of the scene is in a view of `w` × `h` pixels drawn
+/// through `view_proj`, if in front of the camera.
+fn projected(view_proj: Mat4, point: Vec3, (w, h): (f32, f32)) -> Option<(f32, f32)> {
+    let clip = view_proj * point.extend(1.0);
+    if clip.w <= 0.0 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some(((ndc.x + 1.0) * 0.5 * w, (1.0 - ndc.y) * 0.5 * h))
 }
 
 /// What starts or ends an entity's one-shot motion this frame.
@@ -3016,6 +3038,15 @@ struct Client<'a> {
     pings: Option<Pings>,
     /// The check of a server being joined.
     checking: Option<Checking>,
+    /// The player's pointer and keys.
+    hands: Hands,
+    /// The size of the view last drawn, in pixels.
+    view: (u32, u32),
+    /// The agent that plays, if one does.
+    agent: Option<Seat>,
+    /// This frame is a picture an agent asked for: nothing of the agent
+    /// shows in it.
+    pictured: bool,
 }
 
 /// The skills' cooldown and mana cost formulas and their targets' ranges
@@ -3230,6 +3261,10 @@ impl<'a> Client<'a> {
             server: None,
             pings: None,
             checking: None,
+            hands: Hands::default(),
+            view: (0, 0),
+            agent: None,
+            pictured: false,
         })
     }
 
@@ -3468,6 +3503,11 @@ impl<'a> Client<'a> {
         let Some(row) = self.interface.server_row(at).cloned() else {
             return;
         };
+        if self.agent.is_some() && !row.address.on_this_machine() {
+            self.interface
+                .server_status("An agent plays only on servers of this machine.");
+            return;
+        }
         self.interface.server_status(&format!(
             "Reaching {}...",
             crate::interface::printable(&row.name)
@@ -3752,6 +3792,8 @@ impl<'a> Client<'a> {
         seconds: f32,
     ) -> Result<FrameEnd> {
         let size = attachments.size();
+        self.view = size;
+        self.game.pointer = self.pointer();
         let snapshot = self
             .connection
             .as_ref()
@@ -3899,6 +3941,7 @@ impl<'a> Client<'a> {
                 }
                 Action::Quit => return Ok(FrameEnd::Quit),
                 Action::Settings(settings) => self.change_settings(settings),
+                Action::GiveBack => self.agent_given(),
             }
         }
 
@@ -3952,6 +3995,7 @@ impl<'a> Client<'a> {
                 renderer.draw(gpu, attachments, view, &Scene::new(self.game.camera), &[])?;
             }
         }
+        self.show_agent(!self.pictured);
         self.interface
             .draw(gpu, &self.game.source.files(), view, size)?;
 
@@ -4002,8 +4046,9 @@ fn logo_from(png: &[u8]) -> Result<m2_formats::RgbaImage> {
 /// How long changed settings wait before they are written.
 const SAVE_SETTINGS_AFTER: Duration = Duration::from_millis(500);
 
-/// Runs `play`.
-pub fn run(mut args: PlayArgs) -> Result<ExitCode> {
+/// Fills in what the flags leave to the settings file, and checks the
+/// rest.
+fn resolve(args: &mut PlayArgs) -> Result<()> {
     let (config, named) = args.server.resolve_for_list()?;
     if named {
         args.official = Some(
@@ -4020,13 +4065,19 @@ pub fn run(mut args: PlayArgs) -> Result<ExitCode> {
             "which asset folder? Give --assets, or `assets` in the settings file (openm2.toml); `openm2 assets import` makes one of your client"
         );
     }
-    args.provider = args.provider.or(config.provider);
+    args.provider = args.provider.take().or(config.provider);
     if !(args.radius > 0.0 && args.radius.is_finite()) {
         bail!("--radius must be more than 0 metres");
     }
     if !(args.stay.is_finite() && args.stay >= 0.0) {
         bail!("--stay must be a number of seconds, 0 or more");
     }
+    Ok(())
+}
+
+/// Runs `play`.
+pub fn run(mut args: PlayArgs) -> Result<ExitCode> {
+    resolve(&mut args)?;
     let folder = AssetFolder::new(args.assets.clone().context("no asset folder")?);
     let late = LateOnce::new(folder.clone());
     let player = PlayerFiles {
@@ -4259,6 +4310,123 @@ fn window(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
     }
 }
 
+/// The program's windows, one game's after another: a program has one
+/// event loop, made for the first.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct Windows(Option<EventLoop<()>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Windows {
+    fn event_loop(&mut self) -> Result<&mut EventLoop<()>> {
+        if self.0.is_none() {
+            self.0 = Some(EventLoop::new().context("opening a window")?);
+        }
+        self.0.as_mut().context("no event loop")
+    }
+}
+
+/// `play`'s settings from its flags, as the command line gives them.
+pub fn args_from(flags: &[std::ffi::OsString]) -> Result<PlayArgs> {
+    use clap::FromArgMatches as _;
+    let command = PlayArgs::augment_args(clap::Command::new("play"));
+    let words = std::iter::once("play".into()).chain(flags.iter().cloned());
+    let matches = command.try_get_matches_from(words)?;
+    Ok(PlayArgs::from_arg_matches(&matches)?)
+}
+
+/// `play` for an agent (`docs/specs/agent.md`): signed in at once with the
+/// device's key to the game's own server, with `character` (made first if
+/// the account lacks it), or to the select screen without one; in a window
+/// of `windows`, where the player sees the agent play and may take over, or
+/// without a window. Returns once the game ended: the agent asked for it,
+/// or the player closed it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_for_agent(
+    mut args: PlayArgs,
+    character: Option<m2_core::NewCharacter>,
+    windows: Option<&mut Windows>,
+    requests: crate::agent::Requests,
+) -> Result<()> {
+    resolve(&mut args)?;
+    args.agent = true;
+    let folder = AssetFolder::new(args.assets.clone().context("no asset folder")?);
+    let player = PlayerFiles {
+        settings: args.settings.clone().map(on_disk),
+        servers: None,
+    };
+    let mut client = Client::new(&args, &|| Box::new(folder.clone()), player)?;
+    client.agent = Some(Seat::new(requests, windows.is_some()));
+    let options = GpuOptions {
+        software: args.software,
+        ..GpuOptions::default()
+    };
+    client.enter_official()?;
+    let character = character.map_or(CharacterChoice::Ask, CharacterChoice::Create);
+    client.connect(SessionConfig::device_key(), character);
+    if let Some(net) = &client.server {
+        client.providers = Some(Asking::start(net));
+    }
+    let result = match windows {
+        Some(windows) => show(&mut client, options, windows),
+        None => unseen(&mut client, options),
+    };
+    client.save_settings(true);
+    client.end_session();
+    client.agent_ended(&match &result {
+        Ok(()) => "the game was closed: `start` begins another".to_owned(),
+        Err(error) => format!("the game failed: {error:#}"),
+    });
+    result
+}
+
+/// A game an agent plays, in a window.
+#[cfg(not(target_arch = "wasm32"))]
+fn show(client: &mut Client<'_>, options: GpuOptions, windows: &mut Windows) -> Result<()> {
+    use winit::platform::run_on_demand::EventLoopExtRunOnDemand as _;
+    if let Some(audio) = open_audio(client.args, client.settings) {
+        client.game.sounds = WorldSounds::new(Some(audio), client.game.source.hit_sounds());
+    }
+    let mut app = PlayWindow::new(client, options);
+    let ran = windows.event_loop()?.run_app_on_demand(&mut app);
+    if let Some(surface) = &app.surface {
+        // The window goes with the next one's events: out of sight now.
+        surface.window.set_visible(false);
+    }
+    ran.context("running the window")?;
+    app.error.map_or(Ok(()), Err)
+}
+
+/// A game an agent plays, without a window.
+#[cfg(not(target_arch = "wasm32"))]
+fn unseen(client: &mut Client<'_>, options: GpuOptions) -> Result<()> {
+    let gpu = Gpu::headless(options)?;
+    let renderer = Renderer::new(&gpu, OFFSCREEN_FORMAT, gpu.sample_count(OFFSCREEN_FORMAT))?;
+    client.attach(&gpu, OFFSCREEN_FORMAT)?;
+    let (width, height) = client.args.size;
+    let target = Offscreen::new(&gpu, &renderer, width, height)?;
+    let mut last = Instant::now();
+    loop {
+        if client.agent_turn() {
+            return Ok(());
+        }
+        let seconds = last.elapsed().as_secs_f32().min(0.25);
+        last = Instant::now();
+        let end = client.frame(
+            &gpu,
+            &renderer,
+            target.attachments(),
+            target.view(),
+            seconds,
+        )?;
+        if end == FrameEnd::Quit {
+            return Ok(());
+        }
+        client.agent_picture(&gpu, &renderer, (width, height));
+        thread::sleep(UNSEEN_FRAME.saturating_sub(last.elapsed()));
+    }
+}
+
 /// What a web page gives `play`: the canvas it plays in, and what the
 /// page does once the game ends.
 #[cfg(target_arch = "wasm32")]
@@ -4278,6 +4446,8 @@ pub struct Page {
     /// `logo` on the desktop. One that doesn't read is noted, and the
     /// client's shows.
     pub logo: Option<Vec<u8>>,
+    /// What an agent that plays asks (`crate::agent`); none without one.
+    pub agent: Option<crate::agent::Requests>,
 }
 
 /// `play` in a web page, from the Servers board or in the page's own
@@ -4289,18 +4459,21 @@ pub struct Page {
 /// first click or key, as browsers want.
 #[cfg(target_arch = "wasm32")]
 pub async fn run_in_page<S: Future<Output = ()>>(
-    args: PlayArgs,
+    mut args: PlayArgs,
     store: &dyn Fn() -> Box<dyn AssetStore>,
     settled: impl Fn() -> S,
     player: PlayerFiles,
     mut page: Page,
 ) -> Result<()> {
     use winit::platform::web::EventLoopExtWebSys as _;
+    let agent = page.agent.take();
+    args.agent = agent.is_some();
     // The page's event loop wants a window that lives as long as it does:
     // the page's.
     let args: &'static PlayArgs = Box::leak(Box::new(args));
     let client = Client::new_in_page(args, store, settled, player).await?;
     let client: &'static mut Client<'static> = Box::leak(Box::new(client));
+    client.agent = agent.map(|requests| Seat::new(requests, true));
     client.game.sounds = WorldSounds::new(None, client.game.source.hit_sounds());
     if let Some(png) = page.logo.take() {
         match logo_from(&png) {
@@ -4327,10 +4500,7 @@ pub async fn run_in_page<S: Future<Output = ()>>(
 /// WebSocket (`wss://HOST[:PORT]`).
 #[cfg(target_arch = "wasm32")]
 pub fn page_args(official: Option<(String, String)>) -> Result<PlayArgs> {
-    use clap::FromArgMatches as _;
-    let command = PlayArgs::augment_args(clap::Command::new("play"));
-    let matches = command.try_get_matches_from(["play"])?;
-    let mut args = PlayArgs::from_arg_matches(&matches)?;
+    let mut args = args_from(&[])?;
     if let Some((name, address)) = official {
         args.server.host = address;
         args.official = Some(name);
@@ -4338,27 +4508,7 @@ pub fn page_args(official: Option<(String, String)>) -> Result<PlayArgs> {
     Ok(args)
 }
 
-/// The digit of a digit key of the main rows, 1 to 9, by its place on the
-/// keyboard.
-fn digit_of(key: PhysicalKey) -> Option<u8> {
-    let PhysicalKey::Code(code) = key else {
-        return None;
-    };
-    let digit = match code {
-        KeyCode::Digit1 => 1,
-        KeyCode::Digit2 => 2,
-        KeyCode::Digit3 => 3,
-        KeyCode::Digit4 => 4,
-        KeyCode::Digit5 => 5,
-        KeyCode::Digit6 => 6,
-        KeyCode::Digit7 => 7,
-        KeyCode::Digit8 => 8,
-        KeyCode::Digit9 => 9,
-        _ => return None,
-    };
-    Some(digit)
-}
-
+/// The window the game plays in, or the page's canvas.
 struct PlayWindow<'c, 'a> {
     size: (u32, u32),
     options: GpuOptions,
@@ -4367,17 +4517,10 @@ struct PlayWindow<'c, 'a> {
     /// The window, until its GPU comes (in a browser, later).
     opening: Option<Opening>,
     title: String,
-    cursor: Option<PhysicalPosition<f64>>,
-    /// Where the left button went down on the ground, for telling a click
-    /// from a drag.
-    pressed_at: Option<PhysicalPosition<f64>>,
-    /// True while the right button turns the camera.
-    turning: bool,
-    /// The modifier keys held: with Shift, digits 1 to 4 choose the
-    /// quickslot bar's page; with Ctrl, fields paste and copy.
-    held: ModifiersState,
     clipboard: Box<dyn Clipboard>,
     last_frame: Option<Instant>,
+    /// When the window last showed a frame.
+    seen: Option<Instant>,
     error: Option<anyhow::Error>,
     /// The audio opens at the player's first click or key, as a browser
     /// lets a page start its sound.
@@ -4385,6 +4528,11 @@ struct PlayWindow<'c, 'a> {
     /// The page played in.
     #[cfg(target_arch = "wasm32")]
     page: Option<Page>,
+    /// Where the player's pointer is, while an agent moves the game's.
+    cursor: Option<PhysicalPosition<f64>>,
+    /// What a game an agent plays draws into while its window is out of
+    /// sight.
+    hidden: Option<Offscreen>,
 }
 
 impl<'c, 'a> PlayWindow<'c, 'a> {
@@ -4397,85 +4545,20 @@ impl<'c, 'a> PlayWindow<'c, 'a> {
             surface: None,
             opening: None,
             title: String::new(),
-            cursor: None,
-            pressed_at: None,
-            turning: false,
-            held: ModifiersState::empty(),
             clipboard: crate::clipboard::clipboard(),
             last_frame: None,
+            seen: None,
             error: None,
             audio_waits: false,
             #[cfg(target_arch = "wasm32")]
             page: None,
+            cursor: None,
+            hidden: None,
         }
     }
 }
 
 impl PlayWindow<'_, '_> {
-    /// A mouse button went down or up.
-    fn mouse_input(&mut self, button: MouseButton, state: ElementState) {
-        match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => {
-                // A click on the interface is not a walk, nor one that
-                // puts back what the pointer carries, nor one on an
-                // entity.
-                let taken = self.client.interface.ui.press();
-                // An item of the bag let go over an NPC asks it about
-                // upgrading the item.
-                let on_npc = !taken && self.in_game() && self.drop_on_npc();
-                let put_back =
-                    !taken && !on_npc && self.in_game() && self.client.interface.world_press();
-                // Build mode placing or moving something: the click is
-                // its.
-                let built = !taken && !on_npc && !put_back && self.in_game() && self.build_press();
-                let mut on_entity = false;
-                if !taken
-                    && !on_npc
-                    && !put_back
-                    && !built
-                    && self.in_game()
-                    && let Some(at) = self.cursor
-                {
-                    on_entity = self.press_world(at);
-                }
-                self.pressed_at =
-                    if taken || on_npc || put_back || built || on_entity || !self.in_game() {
-                        None
-                    } else {
-                        self.cursor
-                    };
-            }
-            (MouseButton::Left, ElementState::Released) => {
-                // An item dragged from the bag and let go off the
-                // windows, over an NPC, asks it about upgrading it; over
-                // anything else it stays on the pointer, for a click.
-                let off_windows = self
-                    .cursor
-                    .is_some_and(|at| !self.client.interface.ui.is_over(at.x as f32, at.y as f32));
-                self.client.interface.ui.release();
-                if off_windows && self.in_game() && self.drop_on_npc() {
-                    self.pressed_at = None;
-                }
-                self.client.game.fighter.button_up();
-                if let (Some(down), Some(up)) = (self.pressed_at.take(), self.cursor)
-                    && (down.x - up.x).hypot(down.y - up.y) <= CLICK_SLOP
-                {
-                    self.click(up);
-                }
-            }
-            (MouseButton::Right, ElementState::Pressed) => {
-                // A right click on the interface uses an item; elsewhere
-                // dragging turns the camera.
-                let taken = self.client.interface.ui.press_secondary();
-                // Build mode placing or moving something stops.
-                let stopped = !taken && self.in_game() && self.client.interface.build_secondary();
-                self.turning = !taken && !stopped && self.in_game();
-            }
-            (MouseButton::Right, ElementState::Released) => self.turning = false,
-            _ => {}
-        }
-    }
-
     /// The player clicked or pressed a key: the audio opens if it waits
     /// for that.
     fn first_press(&mut self) {
@@ -4492,8 +4575,6 @@ impl PlayWindow<'_, '_> {
         let seconds = self
             .last_frame
             .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.25));
-        self.last_frame = Some(now);
-        self.client.game.pointer = self.pointer();
         self.clipboard.arrived(&mut self.client.interface.ui);
         let Some(surface) = &mut self.surface else {
             return Ok(());
@@ -4501,6 +4582,12 @@ impl PlayWindow<'_, '_> {
         let Some((frame, view)) = surface.frame()? else {
             return Ok(());
         };
+        self.last_frame = Some(now);
+        self.seen = Some(now);
+        if self.client.agent_turn() {
+            event_loop.exit();
+            return Ok(());
+        }
         let end = self.client.frame(
             &surface.gpu,
             &surface.renderer,
@@ -4509,6 +4596,8 @@ impl PlayWindow<'_, '_> {
             seconds,
         )?;
         surface.present(frame);
+        self.client
+            .agent_picture(&surface.gpu, &surface.renderer, surface.attachments.size());
         if std::mem::take(&mut self.client.come_back) {
             // Back from the browser: to the front, or (when the system
             // keeps the browser in front) a flash in the taskbar.
@@ -4518,7 +4607,12 @@ impl PlayWindow<'_, '_> {
                 .window
                 .request_user_attention(Some(UserAttentionType::Informational));
         }
-        let title = format!("openm2: {}", self.client.title);
+        let by = if self.client.agent.is_some() {
+            " (an agent plays)"
+        } else {
+            ""
+        };
+        let title = format!("openm2{by}: {}", self.client.title);
         if title != self.title {
             surface.window.set_title(&title);
             self.title = title;
@@ -4529,265 +4623,92 @@ impl PlayWindow<'_, '_> {
         Ok(())
     }
 
-    fn in_game(&self) -> bool {
-        self.client.interface.screen() == Screen::Game
-    }
-
-    /// A spot of the view for a pointer position: `x`, `y` from −1 to 1,
-    /// y up, and the view's aspect.
-    fn spot(&self, at: PhysicalPosition<f64>) -> Option<(f32, f32, f32)> {
-        let surface = self.surface.as_ref()?;
+    /// A frame of a game an agent plays while its window is out of sight
+    /// (covered, minimised, in another tab): systems stop asking such a
+    /// window to redraw, and the game goes on all the same.
+    fn frame_unseen(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let Some(surface) = &self.surface else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let seconds = self
+            .last_frame
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f32().min(0.25));
+        self.last_frame = Some(now);
+        if self.client.agent_turn() {
+            event_loop.exit();
+            return Ok(());
+        }
+        let (gpu, renderer) = (&surface.gpu, &surface.renderer);
         let (width, height) = surface.attachments.size();
-        let x = (at.x / f64::from(width.max(1))) as f32 * 2.0 - 1.0;
-        let y = 1.0 - (at.y / f64::from(height.max(1))) as f32 * 2.0;
-        Some((x, y, surface.aspect()))
-    }
-
-    /// A click on the ground: walk there around the walls, leaving any
-    /// fight.
-    fn click(&mut self, at: PhysicalPosition<f64>) {
-        if self.reel_in_instead() {
-            return;
-        }
-        let Some((x, y, aspect)) = self.spot(at) else {
-            return;
+        let target = match self.hidden.take() {
+            Some(target) if target.attachments().size() == (width, height) => target,
+            _ => Offscreen::new(gpu, renderer, width, height)?,
         };
-        let Some(to) = self.client.game.ground_at(aspect, x, y) else {
-            return;
-        };
-        let Some((world, now)) = self.client.world_now() else {
-            return;
-        };
-        let Some(me) = world.my_entity() else {
-            return;
-        };
-        let game = &mut self.client.game;
-        game.fighter.stop();
-        game.gatherer.stop();
-        game.talker.stop();
-        game.charging = None;
-        let path = walls::path(game.walls(), me.track.point(now), to);
-        if let Some(connection) = &self.client.connection
-            && !path.is_empty()
-        {
-            connection.remote.send(Command::MoveTo { path });
-        }
-    }
-
-    /// The main button went down on the world while Build mode places,
-    /// moves or lays something: there, on the ground under the pointer. True if
-    /// Build mode took the click, on the ground or not.
-    fn build_press(&mut self) -> bool {
-        if self.client.interface.build_aim().is_none() {
-            return false;
-        }
-        let Some((x, y, aspect)) = self.cursor.and_then(|at| self.spot(at)) else {
-            return true;
-        };
-        let Some(point) = self.client.game.ground_at(aspect, x, y) else {
-            return true;
-        };
-        if let Some(command) = self.client.interface.build_clicked_ground(point)
-            && let Some(connection) = &self.client.connection
-        {
-            connection.remote.send(command);
-        }
-        true
-    }
-
-    /// The main button went down on the world: on a monster, go for it
-    /// (`fight.rs`); on an item on the ground, go and pick it up
-    /// (`ground.rs`); on an NPC, go and talk to it (`shop.rs`); on anyone
-    /// else, choose them. True if it was on an entity or an item.
-    fn press_world(&mut self, at: PhysicalPosition<f64>) -> bool {
-        let Some((x, y, aspect)) = self.spot(at) else {
-            return false;
-        };
-        let Some((world, now)) = self.client.world_now() else {
-            return false;
-        };
-        let Some(me) = world.me.as_ref().map(|me| me.vid) else {
-            return false;
-        };
-        let named = self
+        let end = self
             .client
-            .interface
-            .ui
-            .label_at(at.x as f32, at.y as f32)
-            .and_then(|label| self.client.game.item_names.item(label));
-        let game = &mut self.client.game;
-        let Some(picked) = game.picked_at(me, aspect, (x, y), named) else {
-            return false;
-        };
-        game.charging = None;
-        match picked {
-            Picked::Item(vid) if world.ground.contains_key(&vid) => {
-                game.fighter.stop();
-                game.talker.stop();
-                game.gatherer.go_for(vid);
+            .frame(gpu, renderer, target.attachments(), target.view(), seconds)?;
+        self.hidden = Some(target);
+        self.client.agent_picture(gpu, renderer, (width, height));
+        if end == FrameEnd::Quit {
+            event_loop.exit();
+        }
+        Ok(())
+    }
+
+    /// What the player does in the window while an agent has the game: a
+    /// click or a key takes the game over, and does nothing else; the wheel
+    /// looks closer; the pointer is only followed. True if `event` was one
+    /// of these.
+    fn watched(&mut self, event: &WindowEvent) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => self.cursor = Some(*position),
+            WindowEvent::KeyboardInput { event, .. } => {
+                let held = matches!(
+                    event.logical_key,
+                    Key::Named(
+                        NamedKey::Shift
+                            | NamedKey::Control
+                            | NamedKey::Alt
+                            | NamedKey::AltGraph
+                            | NamedKey::Super
+                    )
+                );
+                if event.state == ElementState::Pressed && !held {
+                    self.take_over();
+                }
             }
-            Picked::Entity(vid) => match world.entities.get(&vid) {
-                Some(entity) if can_fight(entity) => {
-                    game.gatherer.stop();
-                    game.talker.stop();
-                    game.fighter.press_on(vid);
+            WindowEvent::MouseInput { state, .. } => {
+                if *state == ElementState::Pressed {
+                    self.take_over();
                 }
-                Some(entity) if entity.kind == EntityKind::Npc && !entity.dead => {
-                    game.fighter.stop();
-                    game.gatherer.stop();
-                    game.talker.go_to(vid);
-                }
-                Some(_) => {
-                    game.gatherer.stop();
-                    game.talker.stop();
-                    game.fighter.chose_target(now);
-                    if let Some(connection) = &self.client.connection {
-                        connection.remote.send(Command::Target { vid });
-                    }
-                }
-                None => return false,
-            },
-            Picked::Item(_) => return false,
-        }
-        true
-    }
-
-    /// The main button went down on the world, or a drag from the bag ended
-    /// there, while the pointer carries an item of the bag: over a living
-    /// NPC, the item goes back to its place and our character walks up to
-    /// the NPC to ask it about upgrading the item (`upgrade.rs`). True if it
-    /// did.
-    fn drop_on_npc(&mut self) -> bool {
-        let Some(at) = self.cursor else {
-            return false;
-        };
-        let Some(vid) = self.npc_at(at) else {
-            return false;
-        };
-        let Some(slot) = self.client.interface.drop_on_npc() else {
-            return false;
-        };
-        let game = &mut self.client.game;
-        game.charging = None;
-        game.fighter.stop();
-        game.gatherer.stop();
-        game.talker.go_to_upgrade(vid, slot);
-        true
-    }
-
-    /// Where the pointer is over the world, in the game and off the
-    /// windows, as a spot of the view (what is under it shows its ring).
-    fn pointer(&self) -> Option<(f32, f32, f32)> {
-        if !self.in_game() {
-            return None;
-        }
-        let at = self.cursor?;
-        if self.client.interface.ui.is_over(at.x as f32, at.y as f32) {
-            return None;
-        }
-        self.spot(at)
-    }
-
-    /// The living NPC under the pointer at `at`, if there is one.
-    fn npc_at(&mut self, at: PhysicalPosition<f64>) -> Option<u32> {
-        let (x, y, aspect) = self.spot(at)?;
-        let (world, _) = self.client.world_now()?;
-        let me = world.me.as_ref()?.vid;
-        let vid = self.client.game.entity_at(me, aspect, x, y)?;
-        world
-            .entities
-            .get(&vid)
-            .filter(|entity| entity.kind == EntityKind::Npc && !entity.dead)
-            .map(|_| vid)
-    }
-
-    /// Space with a fishing pole in hand, on foot: reels the
-    /// line in if it is out, else casts toward the water 6 m out, from
-    /// where we face then 10° to either side in turn up to 180°; with none
-    /// a notice says so. Returns whether Space was fishing's.
-    fn fishing_key(&mut self) -> bool {
-        let Some((world, now)) = self.client.world_now() else {
-            return false;
-        };
-        let game = &mut self.client.game;
-        if world.riding() || !game.holds_pole(&world) {
-            return false;
-        }
-        let Some(me) = world.my_entity().filter(|me| !me.dead) else {
-            return true;
-        };
-        game.fighter.stop();
-        game.gatherer.stop();
-        game.talker.stop();
-        game.charging = None;
-        let command = if me.line.is_some() {
-            Some(Command::ReelIn)
-        } else {
-            game.cast_angle(me.track.point(now), me.angle)
-                .map(|angle| Command::Cast { angle })
-        };
-        match (command, &self.client.connection) {
-            (Some(command), Some(connection)) => {
-                connection.remote.send(command);
             }
-            (None, _) => self
-                .client
-                .interface
-                .notice("There is no water close enough to fish."),
-            _ => {}
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = self.lines(*delta);
+                self.client.zoom(lines);
+            }
+            WindowEvent::ModifiersChanged(_)
+            | WindowEvent::Focused(false)
+            | WindowEvent::CursorLeft { .. } => {}
+            _ => return false,
         }
         true
     }
 
-    /// A move key or a click on the ground while our line is out reels it
-    /// in instead of walking, at most every [`REEL_GAP`].
-    /// Returns whether it did.
-    fn reel_in_instead(&mut self) -> bool {
-        let Some((world, _)) = self.client.world_now() else {
-            return false;
-        };
-        if world.my_entity().is_none_or(|me| me.line.is_none()) {
-            return false;
+    /// The player takes the game over from the agent.
+    fn take_over(&mut self) {
+        self.first_press();
+        self.client.agent_taken();
+        if let Some(at) = self.cursor {
+            self.client.pointer_moved(at);
         }
-        let game = &mut self.client.game;
-        if game.reeled_at.is_some_and(|at| at.elapsed() < REEL_GAP) {
-            return true;
-        }
-        game.reeled_at = Some(Instant::now());
-        if let Some(connection) = &self.client.connection {
-            connection.remote.send(Command::ReelIn);
-        }
-        true
     }
 
-    /// Space went down: attack the foe, else the target if it can be
-    /// fought, else where we face; with a fishing pole, fishing.
-    fn attack_key(&mut self) {
-        if self.fishing_key() {
-            return;
-        }
-        let target = self.client.world_now().and_then(|(world, _)| {
-            world
-                .target
-                .filter(|vid| world.entities.get(vid).is_some_and(can_fight))
-        });
-        self.client.game.gatherer.stop();
-        self.client.game.talker.stop();
-        self.client.game.fighter.key_down(target);
-    }
-
-    /// A movement key went down: the keys lead our character, leaving any
-    /// fight, pick-up or talk (`steer.rs`).
-    fn move_key(&mut self, way: Way) {
-        if self.reel_in_instead() {
-            return;
-        }
-        let game = &mut self.client.game;
-        if game.steering.press(way) {
-            game.fighter.stop();
-            game.gatherer.stop();
-            game.talker.stop();
-            game.charging = None;
+    /// The wheel's turn in lines.
+    fn lines(&self, delta: MouseScrollDelta) -> f32 {
+        match delta {
+            MouseScrollDelta::LineDelta(_, y) => y,
+            MouseScrollDelta::PixelDelta(p) => wheel_lines(p.y, self.client.interface.ui.scale()),
         }
     }
 
@@ -4831,7 +4752,11 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
             None => Surface::start(event_loop, "openm2", self.size, self.options),
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let started = Surface::start(event_loop, "openm2", self.size, self.options);
+        let started = if self.client.agent.is_some() {
+            Surface::start_aside(event_loop, "openm2", self.size, self.options)
+        } else {
+            Surface::start(event_loop, "openm2", self.size, self.options)
+        };
         match started {
             Ok(opening) => {
                 self.opening = Some(opening);
@@ -4850,10 +4775,30 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
         };
         self.client.save_settings(true);
         self.client.end_session();
+        self.client.agent_ended("the game ended");
         (page.ended)(self.error.take());
     }
 
+    /// A game an agent plays goes on while its window is out of sight.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.client.agent.is_none() || self.surface.is_none() {
+            return;
+        }
+        let long = |since: Option<Instant>, most| since.is_none_or(|at| at.elapsed() >= most);
+        if long(self.seen, OUT_OF_SIGHT)
+            && long(self.last_frame, UNSEEN_FRAME)
+            && let Err(error) = self.frame_unseen(event_loop)
+        {
+            self.fail(event_loop, error);
+            return;
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + UNSEEN_FRAME));
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.client.agent_plays() && self.watched(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -4876,10 +4821,7 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                     surface.window.request_redraw();
                 }
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.held = modifiers.state();
-                self.client.interface.set_alt(self.held.alt_key());
-            }
+            WindowEvent::ModifiersChanged(modifiers) => self.client.modifiers(modifiers.state()),
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -4897,7 +4839,8 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                 }
                 // A field's paste and copy.
                 if self.client.interface.ui.focused().is_some()
-                    && let Some(shortcut) = Shortcut::of(&logical_key, physical_key, self.held)
+                    && let Some(shortcut) =
+                        Shortcut::of(&logical_key, physical_key, self.client.hands.held)
                 {
                     if let Some(note) = self
                         .clipboard
@@ -4907,28 +4850,11 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                     }
                     return;
                 }
-                // Shift and a digit: the key's place, as Shift changes
-                // what it types.
-                if self.held.shift_key()
-                    && let Some(digit) = digit_of(physical_key)
-                    && self.client.interface.page_key(digit)
+                if self
+                    .client
+                    .key_down(&logical_key, physical_key, text.as_deref())
                 {
-                    return;
-                }
-                if self.client.interface.key(&logical_key, text.as_deref()) || !self.in_game() {
-                    return;
-                }
-                match logical_key {
-                    Key::Named(NamedKey::Escape) => event_loop.exit(),
-                    Key::Named(NamedKey::Space) => self.attack_key(),
-                    Key::Character(c) if c.eq_ignore_ascii_case("f") => {
-                        self.client.game.fog = !self.client.game.fog;
-                    }
-                    key => {
-                        if let Some(way) = Way::of(&key) {
-                            self.move_key(way);
-                        }
-                    }
+                    event_loop.exit();
                 }
             }
             WindowEvent::KeyboardInput {
@@ -4939,55 +4865,23 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                         ..
                     },
                 ..
-            } => {
-                if logical_key == Key::Named(NamedKey::Space) {
-                    self.client.game.fighter.key_up();
-                } else if let Some(way) = Way::of(&logical_key) {
-                    self.client.game.steering.release(way);
-                }
-            }
+            } => self.client.key_up(&logical_key),
             // Keys and buttons let go of elsewhere.
-            WindowEvent::Focused(false) => {
-                self.held = ModifiersState::empty();
-                self.client.interface.set_alt(false);
-                self.client.game.fighter.key_up();
-                self.client.game.fighter.button_up();
-                self.client.game.steering.release_all();
-            }
+            WindowEvent::Focused(false) => self.client.let_go(),
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == ElementState::Pressed {
                     self.first_press();
                 }
-                self.mouse_input(button, state);
+                self.client.mouse_input(button, state);
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.turning
-                    && let Some(last) = self.cursor
-                {
-                    let camera = &mut self.client.game.camera;
-                    camera.yaw -= (position.x - last.x) as f32 * TURN;
-                    camera.pitch =
-                        (camera.pitch + (position.y - last.y) as f32 * TURN).clamp(0.05, 1.5);
-                }
                 self.cursor = Some(position);
-                self.client
-                    .interface
-                    .ui
-                    .pointer_moved(position.x as f32, position.y as f32);
+                self.client.pointer_moved(position);
             }
             WindowEvent::CursorLeft { .. } => self.client.interface.ui.pointer_left(),
             WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => {
-                        wheel_lines(p.y, self.client.interface.ui.scale())
-                    }
-                };
-                if self.client.interface.wheel(lines) || !self.in_game() {
-                    return;
-                }
-                let camera = &mut self.client.game.camera;
-                camera.distance = (camera.distance * 0.9f32.powf(lines)).clamp(300.0, 10_000.0);
+                let lines = self.lines(delta);
+                self.client.wheel(lines);
             }
             _ => {}
         }

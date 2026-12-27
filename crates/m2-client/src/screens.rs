@@ -27,9 +27,9 @@ use crate::build_button;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
-    BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud, INTRO, INVENTORY,
-    LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE, WHISPER, chat_colour,
-    ids, new_ui, printable, ui_key,
+    AGENT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud, INTRO,
+    INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE, WHISPER,
+    chat_colour, ids, new_ui, printable, ui_key,
 };
 use crate::inventory::Inventory;
 use crate::menu::GameMenu;
@@ -199,6 +199,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             WHISPER,
             MESSENGER,
             BUILD,
+            AGENT,
         ],
     )
 }
@@ -245,6 +246,8 @@ pub(crate) enum Action {
     Quit,
     /// The player changed the settings: apply and keep them.
     Settings(Settings),
+    /// The player gives the game back to the agent that plays it.
+    GiveBack,
 }
 
 /// The create screen's choices, as indexes into [`CLASSES`] and
@@ -1343,6 +1346,9 @@ impl PlayInterface {
     pub fn take_actions(&mut self) -> Vec<Action> {
         for event in self.ui.take_events() {
             match event {
+                UiEvent::Clicked(id) if id == ids::AGENT_GIVE => {
+                    self.actions.push(Action::GiveBack);
+                }
                 UiEvent::Clicked(id) => {
                     if self.screen == Screen::Game
                         && let Some(action) = self.menu.clicked(&mut self.ui, &id)
@@ -1889,6 +1895,7 @@ mod tests {
             WHISPER,
             MESSENGER,
             BUILD,
+            AGENT,
         ] {
             ui.add(&Layout::parse(layout).unwrap()).unwrap();
         }

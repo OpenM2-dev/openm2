@@ -14,6 +14,10 @@
 //! import makes for the game ([`source`], the built-in skin and the client's
 //! text in [`interface`]).
 //!
+//! A program may play in the player's place ([`agent`]): it is told what
+//! the game shows in words, and its steps go the way the player's clicks
+//! and keys go.
+//!
 //! What the game reads and keeps goes through small interfaces, so that a
 //! client other than the desktop's can give its own: the asset folder's
 //! files (`m2_assets::AssetStore`, under [`parts::Files`]), the player's
@@ -26,6 +30,7 @@
 mod say;
 mod actors;
 mod affects;
+pub mod agent;
 mod build;
 mod build_button;
 mod build_items;

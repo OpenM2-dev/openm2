@@ -57,9 +57,17 @@ pub(crate) const WHISPER: &str = include_str!("../ui/whisper.ron");
 pub(crate) const MESSENGER: &str = include_str!("../ui/messenger.ron");
 /// Build mode: what we may place and what is placed.
 pub(crate) const BUILD: &str = include_str!("../ui/build.ron");
+/// An agent that plays, as whoever watches sees it.
+pub(crate) const AGENT: &str = include_str!("../ui/agent.ron");
 
 /// Node ids of the built-in layouts that `play` fills in, shows and reads.
 pub(crate) mod ids {
+    // agent.ron
+    pub const AGENT_STRIP: &str = "agent.strip";
+    pub const AGENT_TEXT: &str = "agent.text";
+    pub const AGENT_GIVE: &str = "agent.give";
+    pub const AGENT_MARK: &str = "agent.mark";
+    pub const AGENT_POINTER: &str = "agent.pointer";
     // game.ron
     pub const CHAT: &str = "chat";
     pub const CHAT_LOG: &str = "chat.log";
@@ -617,7 +625,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 426] = [
+    pub const ALL: [&str; 431] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -798,6 +806,11 @@ pub(crate) mod ids {
         SETTINGS_SIZE_VALUE,
         SETTINGS_NAMES,
         SETTINGS_BACK,
+        AGENT_STRIP,
+        AGENT_TEXT,
+        AGENT_GIVE,
+        AGENT_MARK,
+        AGENT_POINTER,
         INTRO,
         LOADING,
         LOADING_TEXT,
@@ -1048,12 +1061,12 @@ pub(crate) mod ids {
 }
 
 /// Point numbers (`docs/specs/protocol/openm2/entities.md`, "Points").
-const LEVEL: u8 = 1;
+pub(crate) const LEVEL: u8 = 1;
 /// Our experience in the level, and what the next level needs (0 at the
 /// highest level).
-const EXPERIENCE: (u8, u8) = (3, 4);
-const HEALTH: (u8, u8) = (5, 6);
-const MANA: (u8, u8) = (7, 8);
+pub(crate) const EXPERIENCE: (u8, u8) = (3, 4);
+pub(crate) const HEALTH: (u8, u8) = (5, 6);
+pub(crate) const MANA: (u8, u8) = (7, 8);
 
 /// A tooltip's first line, and the others.
 pub(crate) const TOOLTIP_TITLE: Colour = [255, 225, 150, 255];

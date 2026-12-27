@@ -177,6 +177,15 @@ impl ServerAddress {
             && self.game_port == other.game_port
     }
 
+    /// True for a server on this machine, by its address.
+    pub fn on_this_machine(&self) -> bool {
+        self.host.eq_ignore_ascii_case("localhost")
+            || self
+                .host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    }
+
     /// False: only a page serves a world of its own.
     pub fn is_local(&self) -> bool {
         false
@@ -230,6 +239,13 @@ impl ServerAddress {
     /// makes one: [`ServerAddress::parse`] never gives it.
     pub fn local(name: &str, port: LocalPort) -> Self {
         Self(WebAddress::local(name, port))
+    }
+
+    /// True for a server on this machine, by its address: a world the page
+    /// serves itself, or a WebSocket without TLS, which is only for this
+    /// machine.
+    pub fn on_this_machine(&self) -> bool {
+        self.is_local() || self.place().starts_with("ws://")
     }
 
     /// True for a world the page serves itself. It is never kept in the
@@ -723,6 +739,21 @@ mod tests {
 
     fn address(text: &str) -> ServerAddress {
         ServerAddress::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_server_of_this_machine_is_told_by_its_address() {
+        for here in ["127.0.0.1", "127.0.0.9:1:2", "[::1]:1:2", "LocalHost"] {
+            assert!(address(here).on_this_machine(), "{here}");
+        }
+        for there in [
+            "play.example.net",
+            "localhost.example.net",
+            "10.0.0.1",
+            "[::2]:1:2",
+        ] {
+            assert!(!address(there).on_this_machine(), "{there}");
+        }
     }
 
     #[test]

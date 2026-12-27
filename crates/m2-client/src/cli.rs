@@ -205,15 +205,32 @@ pub fn stamp(now: Millis) -> String {
 
 /// Prints an event as a log line, the way `bot` and `play` show the session.
 pub fn print_event(now: Millis, event: &Event) {
+    write_event(&mut std::io::stdout().lock(), now, event);
+}
+
+/// As [`print_event`], on stderr: for a program whose stdout carries
+/// something else (`openm2 agent`).
+pub fn log_event(now: Millis, event: &Event) {
+    write_event(&mut std::io::stderr().lock(), now, event);
+}
+
+fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
+    /// A line of the log; one that can't be written is lost, as the rest
+    /// of a log is then.
+    macro_rules! line {
+        ($($text:tt)*) => {{
+            let _ = writeln!(out, $($text)*);
+        }};
+    }
     let at = stamp(now);
     match event {
         Event::Welcomed {
             server,
             protocol,
             name,
-        } => println!("{at} {server}: {} speaks protocol {protocol}", shown(name)),
-        Event::Phase { server, phase } => println!("{at} {server}: phase {phase:?}"),
-        Event::SignInOptions(offer) => println!(
+        } => line!("{at} {server}: {} speaks protocol {protocol}", shown(name)),
+        Event::Phase { server, phase } => line!("{at} {server}: phase {phase:?}"),
+        Event::SignInOptions(offer) => line!(
             "{at} auth: {} provider(s){}{}",
             offer.providers.len(),
             offer
@@ -223,11 +240,11 @@ pub fn print_event(now: Millis, event: &Event) {
                 .collect::<String>(),
             if offer.key { ", and devices' keys" } else { "" }
         ),
-        Event::LoggedIn => println!("{at} auth: logged in"),
+        Event::LoggedIn => line!("{at} auth: logged in"),
         Event::CharacterList(list) => {
-            println!("{at} game: {} character(s)", list.len());
+            line!("{at} game: {} character(s)", list.len());
             for c in list {
-                println!(
+                line!(
                     "{at}   slot {}: {} (level {})",
                     c.slot,
                     shown(&c.name),
@@ -244,103 +261,107 @@ pub fn print_event(now: Millis, event: &Event) {
                 Some(empire) => format!(" in {empire:?}"),
                 None => String::new(),
             };
-            println!("{at} game: creating {} ({class:?}){empire}", shown(name));
+            line!("{at} game: creating {} ({class:?}){empire}", shown(name));
         }
-        Event::Created(c) => println!("{at} game: created {} in slot {}", shown(&c.name), c.slot),
+        Event::Created(c) => line!("{at} game: created {} in slot {}", shown(&c.name), c.slot),
         Event::CreateRefused { error } => {
-            println!(
+            line!(
                 "{at} game: {}",
                 SessionError::CreateRefused { error: *error }
             );
         }
         Event::Selected { slot, name } => {
-            println!("{at} game: playing slot {slot}: {}", shown(name));
+            line!("{at} game: playing slot {slot}: {}", shown(name));
         }
         Event::EnteredGame(me) => match me {
-            Some(me) => println!("{at} game: entered as {} (vid {})", shown(&me.name), me.vid),
-            None => println!("{at} game: entered"),
+            Some(me) => line!("{at} game: entered as {} (vid {})", shown(&me.name), me.vid),
+            None => line!("{at} game: entered"),
         },
-        Event::LeftGame => println!("{at} game: left the game for the character list"),
+        Event::LeftGame => line!("{at} game: left the game for the character list"),
         Event::EntityAppeared {
             vid,
             kind,
             race,
             at: point,
-        } => println!(
+        } => line!(
             "{at} {kind:?} {race} (vid {vid}) appeared at ({}, {})",
-            point.x, point.y
+            point.x,
+            point.y
         ),
-        Event::EntityLeft { vid } => println!("{at} vid {vid} left"),
+        Event::EntityLeft { vid } => line!("{at} vid {vid} left"),
         Event::GroundItemAppeared {
             vid,
             vnum,
             at: point,
-        } => println!(
+        } => line!(
             "{at} item {vnum} (vid {vid}) lies at ({}, {})",
-            point.x, point.y
+            point.x,
+            point.y
         ),
-        Event::GroundItemLeft { vid } => println!("{at} item vid {vid} is gone from the ground"),
-        Event::ShopOpened { vid } => println!("{at} the shop of vid {vid} opened"),
-        Event::ShopClosed => println!("{at} the shop closed"),
+        Event::GroundItemLeft { vid } => line!("{at} item vid {vid} is gone from the ground"),
+        Event::ShopOpened { vid } => line!("{at} the shop of vid {vid} opened"),
+        Event::ShopClosed => line!("{at} the shop closed"),
         Event::ShopRefused(ShopRefusal::NotEnoughGold) => {
-            println!("{at} shop: not enough gold");
+            line!("{at} shop: not enough gold");
         }
-        Event::ShopRefused(ShopRefusal::BagFull) => println!("{at} shop: no room in the bag"),
+        Event::ShopRefused(ShopRefusal::BagFull) => line!("{at} shop: no room in the bag"),
         Event::ShopRefused(ShopRefusal::Other(reason)) => {
-            println!("{at} shop: refused (reason {reason})");
+            line!("{at} shop: refused (reason {reason})");
         }
-        Event::TeacherOpened { vid } => println!("{at} the teacher vid {vid} opened"),
-        Event::TeacherClosed => println!("{at} the teacher closed"),
+        Event::TeacherOpened { vid } => line!("{at} the teacher vid {vid} opened"),
+        Event::TeacherClosed => line!("{at} the teacher closed"),
         Event::SkillChoiceOpened { slot } => {
-            println!("{at} the item in slot {slot} offers skills to train");
+            line!("{at} the item in slot {slot} offers skills to train");
         }
-        Event::SkillChoiceClosed => println!("{at} the skill choice closed"),
-        Event::StableOpened { vid } => println!("{at} the stable of vid {vid} opened"),
-        Event::StableClosed => println!("{at} the stable closed"),
-        Event::UpgradeOffered { slot } => println!("{at} an upgrade of slot {slot} offered"),
-        Event::UpgradeClosed => println!("{at} the upgrade offer closed"),
-        Event::MountChanged { vid, look: 0 } => println!("{at} vid {vid} is on foot"),
-        Event::MountChanged { vid, look } => println!("{at} vid {vid} rides a {look}"),
-        Event::MountStateChanged => println!("{at} our mount changed"),
-        Event::RunSpeedChanged { run_speed } => println!("{at} run speed {run_speed} cm/s"),
-        Event::AffectsChanged => println!("{at} what our skills raise changed"),
-        Event::CanBuild => println!("{at} we may build this world"),
-        Event::Placeables => println!("{at} more of what we may place"),
-        Event::Wearables => println!("{at} more of what worn items need"),
-        Event::Placed { id } => println!("{at} placement {id} placed"),
-        Event::Unplaced { id } => println!("{at} placement {id} taken out"),
-        Event::Economy(of) => println!("{at} told of {of:?}"),
-        Event::SkillGroupChanged { group } => println!("{at} skill group {group}"),
+        Event::SkillChoiceClosed => line!("{at} the skill choice closed"),
+        Event::StableOpened { vid } => line!("{at} the stable of vid {vid} opened"),
+        Event::StableClosed => line!("{at} the stable closed"),
+        Event::UpgradeOffered { slot } => line!("{at} an upgrade of slot {slot} offered"),
+        Event::UpgradeClosed => line!("{at} the upgrade offer closed"),
+        Event::MountChanged { vid, look: 0 } => line!("{at} vid {vid} is on foot"),
+        Event::MountChanged { vid, look } => line!("{at} vid {vid} rides a {look}"),
+        Event::MountStateChanged => line!("{at} our mount changed"),
+        Event::RunSpeedChanged { run_speed } => line!("{at} run speed {run_speed} cm/s"),
+        Event::AffectsChanged => line!("{at} what our skills raise changed"),
+        Event::CanBuild => line!("{at} we may build this world"),
+        Event::Placeables => line!("{at} more of what we may place"),
+        Event::Wearables => line!("{at} more of what worn items need"),
+        Event::Placed { id } => line!("{at} placement {id} placed"),
+        Event::Unplaced { id } => line!("{at} placement {id} taken out"),
+        Event::Economy(of) => line!("{at} told of {of:?}"),
+        Event::SkillGroupChanged { group } => line!("{at} skill group {group}"),
         Event::SkillChanged { skill, level, .. } => {
-            println!("{at} skill {skill}: {}", skill_level_text(*level));
+            line!("{at} skill {skill}: {}", skill_level_text(*level));
         }
-        Event::Arrived(point) => println!("{at} arrived at ({}, {})", point.x, point.y),
+        Event::Arrived(point) => line!("{at} arrived at ({}, {})", point.x, point.y),
         Event::MoveRefused(point) => {
-            println!("{at} move refused: back at ({}, {})", point.x, point.y);
+            line!("{at} move refused: back at ({}, {})", point.x, point.y);
         }
         Event::Damaged { vid, amount, flags } => {
-            println!("{at} vid {vid} took {amount} damage (flags {flags:#04x})");
+            line!("{at} vid {vid} took {amount} damage (flags {flags:#04x})");
         }
-        Event::Died { vid } => println!("{at} vid {vid} died"),
+        Event::Died { vid } => line!("{at} vid {vid} died"),
         Event::Shot {
             shooter,
             target,
             at: aim,
-        } => println!(
+        } => line!(
             "{at} vid {shooter} shot at vid {target} at ({}, {})",
-            aim.x, aim.y
+            aim.x,
+            aim.y
         ),
         Event::Flight { kind, from, to } => {
-            println!("{at} {kind:?} flies from vid {from} to vid {to}");
+            line!("{at} {kind:?} flies from vid {from} to vid {to}");
         }
-        Event::EntityEffect { kind, vid } => println!("{at} vid {vid} shows {kind:?}"),
+        Event::EntityEffect { kind, vid } => line!("{at} vid {vid} shows {kind:?}"),
         Event::Fishing { vid, step, float } => {
-            println!(
+            line!(
                 "{at} vid {vid} fishing {step:?}, float at ({}, {})",
-                float.x, float.y
+                float.x,
+                float.y
             );
         }
-        Event::Chat(line) => println!(
+        Event::Chat(line) => line!(
             "{at} chat {:?}{}: {}",
             line.kind,
             if line.mine { " (mine)" } else { "" },
@@ -349,8 +370,8 @@ pub fn print_event(now: Millis, event: &Event) {
         // Never what was whispered: `play`'s lines go to the launcher's
         // game.log.
         Event::Whisper { name, line } => match line.kind {
-            WhisperKind::Sent => println!("{at} whispered to {}", shown(name)),
-            WhisperKind::Received => println!("{at} a whisper from {}", shown(name)),
+            WhisperKind::Sent => line!("{at} whispered to {}", shown(name)),
+            WhisperKind::Received => line!("{at} a whisper from {}", shown(name)),
             WhisperKind::Refused(_) => {}
         },
         Event::WhisperRefused { name, reason } => {
@@ -359,17 +380,17 @@ pub fn print_event(now: Millis, event: &Event) {
                 WhisperRefusal::TooMany => "too many whispers".to_owned(),
                 WhisperRefusal::Other(reason) => format!("reason {reason}"),
             };
-            println!("{at} the whisper to {} did not go out: {why}", shown(name));
+            line!("{at} the whisper to {} did not go out: {why}", shown(name));
         }
-        Event::Friends => println!("{at} friends listed"),
+        Event::Friends => line!("{at} friends listed"),
         Event::FriendChanged { name, change } => {
-            println!("{at} friend {}: {change:?}", shown(name));
+            line!("{at} friend {}: {change:?}", shown(name));
         }
-        Event::FriendAsked { name } => println!("{at} {} asks to be our friend", shown(name)),
+        Event::FriendAsked { name } => line!("{at} {} asks to be our friend", shown(name)),
         Event::FriendNotice { name, notice } => {
-            println!("{at} friend request, {}: {notice:?}", shown(name));
+            line!("{at} friend request, {}: {notice:?}", shown(name));
         }
-        Event::LoggedOut => println!("{at} logged out"),
+        Event::LoggedOut => line!("{at} logged out"),
         // Printed once at the end from `Session::error`.
         Event::Failed(_) => {}
         Event::Ignored { what, why } => tracing::debug!(what, why, "ignored"),

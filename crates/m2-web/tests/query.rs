@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use m2_scene::{MapParts, Viewpoint};
-use m2_web::query::{MapRequest, Request, imported, request};
+use m2_web::query::{MapRequest, Request, agent, imported, request, this_machine};
 
 fn ask(query: &[(&str, &str)]) -> Result<Option<Request>, String> {
     let params: HashMap<&str, &str> = query.iter().copied().collect();
@@ -142,4 +142,23 @@ fn singleplayer_lists_the_worlds_or_plays_one() {
         ask(&[("singleplayer", " My world ")]),
         Ok(Some(Request::Singleplayer(Some("My world".to_owned()))))
     );
+}
+
+#[test]
+fn an_agent_plays_only_when_asked_and_only_on_this_machine() {
+    let asked =
+        |value: Option<&str>| agent(|name| value.filter(|_| name == "agent").map(str::to_owned));
+    assert!(asked(Some("")) && asked(Some("1")));
+    assert!(!asked(None) && !asked(Some("0")));
+    for host in ["127.0.0.1", "localhost", "[::1]"] {
+        assert!(this_machine(host), "{host}");
+    }
+    for host in [
+        "web.example.org",
+        "localhost.example.org",
+        "127.0.0.1.example.org",
+        "",
+    ] {
+        assert!(!this_machine(host), "{host}");
+    }
 }

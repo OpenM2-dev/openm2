@@ -71,10 +71,17 @@ pub(crate) async fn play(
         settings: Some(Box::new(BrowserFile::SETTINGS)),
         servers: Some(Box::new(BrowserFile::SERVERS)),
     };
+    // An agent plays only in the page's own worlds.
+    let agent = world.is_some().then(crate::agent::requests).flatten();
+    let ended: Ended = Box::new(move |error| {
+        crate::agent::over();
+        ended(error);
+    });
     let page = Page {
         canvas,
         ended,
         world,
+        agent,
         logo: logo(&window).await,
     };
     run_in_page(

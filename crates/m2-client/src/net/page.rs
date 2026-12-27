@@ -80,7 +80,7 @@ impl Connection {
     /// so this runs soon after the player's click. A page keeps no capture,
     /// and signs in with a key only to a world of its own.
     pub(crate) fn start(
-        _args: &PlayArgs,
+        args: &PlayArgs,
         net: ServerNet,
         config: SessionConfig,
         _login: u32,
@@ -89,7 +89,7 @@ impl Connection {
         if key && !net.address.is_local() {
             bail!("a page cannot sign in with the device's key: sign in with a provider");
         }
-        let shared = Arc::new(Mutex::new(Shared::new()));
+        let shared = Arc::new(Mutex::new(Shared::new(args.agent)));
         let publisher = Publisher {
             shared: Arc::clone(&shared),
         };
@@ -100,6 +100,11 @@ impl Connection {
             shared,
             key,
         })
+    }
+
+    /// Every event since the last call, for the agent that plays.
+    pub(crate) fn heard(&self) -> Vec<Event> {
+        super::heard(&self.shared)
     }
 
     /// The session's state; takes the events not taken yet.

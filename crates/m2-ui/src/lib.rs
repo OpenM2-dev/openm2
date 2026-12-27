@@ -9,7 +9,8 @@
 //! - [`skin`]: the skin file ([`Skins`]): how boards, bars, buttons and
 //!   gauges look, by name, with fallback colours; the font.
 //! - [`ui`]: [`Ui`], the windows' state, input ([`Key`], [`UiEvent`]) and
-//!   drawing, with texts over the game's picture ([`Label`]).
+//!   drawing, with texts over the game's picture ([`Label`]); what they show
+//!   in words ([`Shown`]) and where to click it ([`Place`]).
 //! - [`slots`]: what item slots hold and the pointer carries
 //!   ([`SlotItem`]).
 //! - [`text`]: fonts (the system's, and openm2's own, Noto Sans), shaping,
@@ -44,4 +45,6 @@ pub use layout::{Align, GaugeStart, Kind, Layout, Node};
 pub use skin::{Font, Skin, Skins};
 pub use slots::{Cooldown, PointerButton, SlotItem};
 pub use text::{Fonts, GlyphPage, PAGE_SIZE};
-pub use ui::{Key, Label, LabelImage, PICTURE_PREFIX, Ui, UiEvent};
+pub use ui::{
+    Key, Label, LabelImage, OutOfReach, PICTURE_PREFIX, Place, Shown, Shows, Ui, UiEvent,
+};

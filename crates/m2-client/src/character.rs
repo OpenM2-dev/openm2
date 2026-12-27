@@ -18,7 +18,7 @@ use crate::inventory::grouped;
 use crate::screens::job_name;
 
 /// The points the window shows (`entities.md`, "Points").
-mod point {
+pub(crate) mod point {
     pub const LEVEL: u8 = 1;
     pub const EXP: u8 = 3;
     pub const NEXT_EXP: u8 = 4;

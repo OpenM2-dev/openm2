@@ -1,0 +1,43 @@
+// What whoever watches an agent play sees of it (`play/agent.rs`): the strip
+// saying what it does, with the button that gives it the game back once the
+// player took it, a mark on what it clicks, and its pointer. They take no
+// clicks but the button's, and the agent is told nothing of them.
+(
+    windows: [
+        (
+            id: "agent.mark",
+            size: (10, 10),
+            hidden: true,
+            click_through: true,
+            kind: Group,
+            children: [
+                (size: (Fill(0), Fill(0)), kind: Panel(skin: "agent_mark")),
+            ],
+        ),
+        (
+            id: "agent.strip",
+            anchor: Top,
+            pos: (0, 56),
+            size: (460, 28),
+            hidden: true,
+            click_through: true,
+            kind: Group,
+            children: [
+                (size: (Fill(0), Fill(0)), kind: Panel(skin: "agent_strip")),
+                (id: "agent.text", pos: (10, 6), size: (Fill(10), 16), kind: Text(text: "")),
+                (id: "agent.give", anchor: TopRight, pos: (6, 3), size: (88, 21), hidden: true, kind: Button(skin: "large_button", text: "Give back")),
+            ],
+        ),
+        (
+            id: "agent.pointer",
+            size: (17, 17),
+            hidden: true,
+            click_through: true,
+            kind: Group,
+            children: [
+                (pos: (7, 0), size: (3, 17), kind: Panel(skin: "agent_pointer")),
+                (pos: (0, 7), size: (17, 3), kind: Panel(skin: "agent_pointer")),
+            ],
+        ),
+    ],
+)

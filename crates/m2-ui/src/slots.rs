@@ -17,6 +17,10 @@ pub const MAX_CELLS: usize = 1024;
 pub struct SlotItem {
     /// Image of the icon: a game path, like the layouts' images.
     pub icon: String,
+    /// What it is, in words, for whoever reads the interface instead of
+    /// looking at it ([`crate::Ui::outline`]); it isn't drawn. Empty if
+    /// nobody said.
+    pub name: String,
     /// The number drawn in its corner when it is more than 1.
     pub count: u32,
     /// Cells it covers downwards, at least 1.
@@ -33,6 +37,7 @@ impl SlotItem {
     pub fn new(icon: impl Into<String>) -> Self {
         Self {
             icon: icon.into(),
+            name: String::new(),
             count: 1,
             height: 1,
             dimmed: false,

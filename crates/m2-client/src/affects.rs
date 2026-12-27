@@ -9,6 +9,7 @@ use m2_assets::skills::Skills;
 use m2_core::{Affect, ItemBoost, Millis, World};
 use m2_ui::{Colour, Cooldown, SlotItem, Ui};
 
+use crate::ground::item_name;
 use crate::interface::ids;
 use crate::skills::{skill_icon, skill_name};
 
@@ -109,6 +110,7 @@ impl AffectsBar {
                 let seconds = seconds_left(Some(boost.until), now).unwrap_or(0);
                 let item = SlotItem {
                     icon,
+                    name: item_name(Some(&self.items), boost.item),
                     count: 0,
                     height: 1,
                     dimmed: false,
@@ -126,6 +128,7 @@ impl AffectsBar {
                     .max();
                 SlotItem {
                     icon: skill_icon(&self.skills, *skill, grade),
+                    name: skill_name(&self.skills, *skill),
                     count: 0,
                     height: 1,
                     dimmed: false,

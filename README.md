@@ -145,7 +145,7 @@ In the game, `/where` says where your character stands, as spawn files write it:
 
 Found a bug, or have an idea? Open an [issue](https://github.com/OpenM2-dev/openm2/issues), or talk to us on [Discord](https://discord.gg/ZFzyGby7xd). Testers are as welcome as code.
 
-openm2 is built to be maintained mostly by coding agents: small crates with one job each, fast deterministic tests, and one command, `just check`, that says whether a change is good. Start with [AGENTS.md](AGENTS.md), which has the rules and every command, and [docs/building.md](docs/building.md).
+openm2 is built to be maintained mostly by coding agents: small crates with one job each, fast deterministic tests, and one command, `just check`, that says whether a change is good. An agent can play the game too, to try what it changed: [`openm2 agent`](docs/specs/agent.md) tells it the game in words and takes its steps, while you watch and can take over. Start with [AGENTS.md](AGENTS.md), which has the rules and every command, and [docs/building.md](docs/building.md).
 
 ## Security
 

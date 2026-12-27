@@ -43,6 +43,8 @@
 //!   (`m2_client::play`) in the page's canvas `view`, its files read from
 //!   the import in the background as it asks for them, the player's
 //!   settings and servers kept in the browser's storage.
+//! - `agent`, in the browser only: `window.openm2` with `?agent`, for a
+//!   program that plays a world of the page's (`m2_client::agent`).
 //! - `hosting`, `world_files` and `server_worker`, in the browser only:
 //!   the worlds kept in the browser's storage under `worlds/`, listed, made
 //!   and deleted; one played in the page's game, the server core serving it
@@ -59,6 +61,8 @@
     clippy::panic
 )]
 
+#[cfg(target_arch = "wasm32")]
+mod agent;
 pub mod blocks;
 pub mod bundles;
 #[cfg(target_arch = "wasm32")]
