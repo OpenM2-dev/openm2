@@ -125,6 +125,13 @@ impl Alone {
         }
     }
 
+    /// Off any errand. A skill that was used still hits.
+    fn off_errands(&mut self) {
+        self.fighter.stop();
+        self.talker.stop();
+        self.gatherer.stop();
+    }
+
     fn me(&self) -> Result<(&Entity, Millis), String> {
         self.now
             .as_ref()
@@ -222,7 +229,7 @@ impl Player for Alone {
     }
 
     fn begin(&mut self, errand: Errand) -> Result<(), String> {
-        self.stop();
+        self.off_errands();
         match errand {
             Errand::Walk(to) => return self.send(Command::MoveTo { path: vec![to] }),
             Errand::Attack(vid) => self.fighter.go_for(vid),
@@ -242,13 +249,17 @@ impl Player for Alone {
     }
 
     fn stop(&mut self) {
-        self.fighter = Swings::default();
-        self.talker.stop();
-        self.gatherer.stop();
+        self.off_errands();
+        // The walk under way is the session's.
+        let _ = self.send(Command::Stop);
     }
 
     fn skill(&mut self, skill: u8, at: Option<u32>) -> Result<(), String> {
         let (me, now) = self.me()?;
+        let learned = self.now.as_ref().and_then(|(w, _)| w.skills.get(&skill));
+        if learned.is_none_or(|skill| skill.level == 0) {
+            return Err(format!("skill {skill} is not learned"));
+        }
         let here = me.track.point(now);
         let target = at.or_else(|| self.now.as_ref().and_then(|(world, _)| world.target));
         let foe = target.and_then(|vid| {
@@ -301,8 +312,14 @@ struct Swings {
 
 impl Swings {
     fn go_for(&mut self, vid: u32) {
+        self.stop();
+        self.foe = Some(vid);
+    }
+
+    /// Off the foe. A skill used before still hits when its time comes.
+    fn stop(&mut self) {
         *self = Self {
-            foe: Some(vid),
+            skill: self.skill.take(),
             ..Self::default()
         };
     }
@@ -373,5 +390,27 @@ impl Swings {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_skills_hit_comes_though_another_errand_began() {
+        let mut swings = Swings {
+            skill: Some((1, 7, Millis(500))),
+            ..Swings::default()
+        };
+        swings.go_for(8);
+        swings.stop();
+        let world = World::default();
+        assert_eq!(swings.frame(&world, Millis(499)), []);
+        assert_eq!(
+            swings.frame(&world, Millis(500)),
+            [Command::Hit { vid: 7, skill: 1 }]
+        );
+        assert_eq!(swings.frame(&world, Millis(501)), []);
     }
 }

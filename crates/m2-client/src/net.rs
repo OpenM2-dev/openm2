@@ -214,7 +214,17 @@ impl Controller for Publisher {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn sign_in(&mut self, provider: &str, url: &str) -> bool {
-        println!("to sign in ({}), open: {url}", crate::cli::shown(provider));
+        let line = format!("to sign in ({}), open: {url}", crate::cli::shown(provider));
+        // An agent's replies go to stdout.
+        if self
+            .shared
+            .lock()
+            .is_ok_and(|shared| shared.heard.is_some())
+        {
+            say!("{line}");
+        } else {
+            println!("{line}");
+        }
         if self.browser
             && let Err(error) = desktop::open_browser(url)
         {

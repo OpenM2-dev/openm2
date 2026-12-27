@@ -89,6 +89,7 @@ impl UpgradeWindow {
             count: 1,
             height: info.map_or(1, |info| u16::from(info.record.size.clamp(1, 3))),
             dimmed: false,
+            pending: false,
             cooldown: None,
         }
     }

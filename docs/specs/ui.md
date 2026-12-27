@@ -75,6 +75,7 @@ A slot grid shows items the application puts in its cells (`set_slot(id, cell, i
 | `count` | drawn in the bottom right corner when more than 1 |
 | `height` | cells it covers downwards in its column, at least 1 (a sword two cells tall); it sits in its top cell |
 | `dimmed` | drawn darker (the item the pointer carries, left behind in its slot) |
+| `pending` | its icon is still being made (Build mode's pictures): nothing of it is drawn, but whoever reads the interface is told of it |
 | `cooldown` | cooling down (a skill used): what is left in thousandths and the whole seconds left; that part of the icon, from the top, is darkened and the seconds are drawn in its middle |
 
 - **Drawing:** the skin under each cell, then each item's icon at its own size, centred in the cells it covers (smaller if it does not fit), cut at the grid's edge; without the icon's art, a brown square instead. The cell or item under the pointer is lit.
@@ -142,7 +143,7 @@ The application passes pointer and keyboard input in; the interface answers whet
 A program can play without looking at the picture (`openm2 agent`, [`agent.md`](agent.md)); `outline.rs` tells it what the interface shows and where to click. Nothing there changes the interface: it clicks through `pointer_moved`, `press` and `release`, as a player does.
 
 - **`outline()`** lists every shown node that has an id and something to say, the topmost window first: windows, texts that aren't empty, buttons with their label and whether they are drawn pressed, fields, gauges, sliders, logs, slot grids with their items. Panels and pictures are left out. A secret field says only that it is one.
-- **`spot(id, place)`** gives a point where a click reaches the node: its middle, a cell of its slots, or where a slider has a value; another point of it when a window covers the middle. Else it says why a player couldn't click it either: no such node, hidden, covered (by what), off the screen, or not for clicks.
+- **`spot(id, place)`** gives a point where a click reaches the node: its middle, a cell of its slots, or where a slider has a value; when something covers the middle, the middle of the largest part of it that is free, down to a pixel. Else it says why a player couldn't click it either: no such node, hidden, covered (by what), off the screen, or not for clicks.
 
 ## Text
 - **Fonts** come from the system, beside the one openm2 ships and builds in: Noto Sans Regular (`crates/m2-ui/fonts/`, under the SIL Open Font License). The skin file's first family the system has is used (Tahoma first: the closest to the original client's look); without any of them, the built-in font. A browser's page, which sees no system fonts, uses the built-in font alone (`Fonts::built_in`), as do tests that need text to take room. Without any font at all (`Fonts::empty`, for tests), text takes no space and draws nothing.

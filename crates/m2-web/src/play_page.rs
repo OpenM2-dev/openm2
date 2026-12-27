@@ -74,7 +74,7 @@ pub(crate) async fn play(
     // An agent plays only in the page's own worlds.
     let agent = world.is_some().then(crate::agent::requests).flatten();
     let ended: Ended = Box::new(move |error| {
-        crate::agent::over();
+        crate::agent::over("the game ended");
         ended(error);
     });
     let page = Page {

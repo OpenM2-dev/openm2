@@ -8,9 +8,6 @@ use super::{Ui, Widget, knob_size};
 use crate::geometry::Rect;
 use crate::slots::SlotItem;
 
-/// Points tried along each side of a node for one that isn't covered.
-const TRIES: u8 = 5;
-
 /// A shown node with an id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
@@ -196,8 +193,9 @@ impl Ui {
     }
 
     /// A point of the screen where a click reaches the node `id`, at
-    /// `place` of it: its middle, or where that is covered another point of
-    /// it that isn't. As placed by the last [`Ui::layout`] or [`Ui::draw`].
+    /// `place` of it: its middle, or where that is covered the middle of a
+    /// part of it that isn't, however narrow. As placed by the last
+    /// [`Ui::layout`] or [`Ui::draw`].
     /// Fails, saying why, where a player couldn't click it either.
     pub fn spot(&self, id: &str, place: Place) -> Result<(f32, f32), OutOfReach> {
         let name = || id.to_owned();
@@ -215,10 +213,10 @@ impl Ui {
         if !node.widget.is_interactive() {
             return Err(OutOfReach::NotForClicks(name()));
         }
-        let points = match (place, &node.widget) {
-            (Place::Middle, _) => points_of(node.rect),
+        let rect = match (place, &node.widget) {
+            (Place::Middle, _) => node.rect,
             (Place::Cell(cell), Widget::Slots(slots)) if cell < slots.cells() => {
-                points_of(slots.cell_rect(node.rect, cell))
+                slots.cell_rect(node.rect, cell)
             }
             (Place::Cell(cell), _) => return Err(OutOfReach::NoCell { id: name(), cell }),
             (Place::Value(value), Widget::Slider { knob, .. }) => {
@@ -230,20 +228,32 @@ impl Ui {
                     0.0
                 };
                 let x = rect.x + width / 2.0 + value * (rect.w - width).max(0.0);
-                vec![(x, rect.y + rect.h / 2.0)]
+                // This place of it and no other.
+                Rect::new(x, rect.y + rect.h / 2.0, 0.0, 0.0)
             }
             (Place::Value(_), _) => return Err(OutOfReach::NoSlider(name())),
         };
-        let mut over = None;
-        for (x, y) in points {
-            if !self.screen.contains(x, y) {
-                continue;
-            }
+        let reached = |(x, y): (f32, f32)| {
             let hit = self.hit(x, y);
-            if hit.and_then(|(_, node)| node) == Some(index) {
-                return Ok((x, y));
+            (hit.and_then(|(_, node)| node) == Some(index), hit)
+        };
+        let middle = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        let mut over = None;
+        if self.screen.contains(middle.0, middle.1) {
+            let (reaches, hit) = reached(middle);
+            if reaches {
+                return Ok(middle);
             }
-            over = over.or(Some(hit));
+            over = Some(hit);
+        }
+        if !over.is_some_and(|hit| self.covered(index, rect, hit)) {
+            for part in self.parts(rect) {
+                let (reaches, hit) = reached(part);
+                if reaches {
+                    return Ok(part);
+                }
+                over = over.or(Some(hit));
+            }
         }
         let Some(over) = over else {
             return Err(OutOfReach::OffScreen(name()));
@@ -255,16 +265,59 @@ impl Ui {
             by: by.unwrap_or_else(|| "a window".to_owned()),
         })
     }
+
+    /// Whether the window of `hit` is another than the node `index`'s and
+    /// takes every click on `rect` itself, so that no part of it is free:
+    /// the usual case of a covered node.
+    fn covered(&self, index: usize, rect: Rect, hit: Option<(usize, Option<usize>)>) -> bool {
+        let window = match hit {
+            Some((window, None)) if !self.path_to(index).contains(&window) => {
+                self.nodes.get(window)
+            }
+            _ => None,
+        };
+        window.is_some_and(|window| {
+            let same = window.rect.intersect(&rect);
+            !window.click_through && same.w >= rect.w && same.h >= rect.h
+        })
+    }
+
+    /// The middles of the parts the edges of other nodes cut `rect` into,
+    /// what is off the screen left out, the largest part first. A click
+    /// anywhere in one part reaches the same node.
+    fn parts(&self, rect: Rect) -> Vec<(f32, f32)> {
+        let rect = rect.intersect(&self.screen);
+        let (mut across, mut down) = (vec![rect.x, rect.right()], vec![rect.y, rect.bottom()]);
+        for (at, node) in self.nodes.iter().enumerate() {
+            // Only these take clicks, or keep what is in them from some.
+            let counts = node.widget.is_interactive()
+                || !node.children.is_empty()
+                || self.windows.contains(&at);
+            let over = node.rect.intersect(&rect);
+            if node.hidden || !counts || over.is_empty() {
+                continue;
+            }
+            across.extend([over.x, over.right()]);
+            down.extend([over.y, over.bottom()]);
+        }
+        let (across, down) = (spans(across), spans(down));
+        let mut parts: Vec<(f32, (f32, f32))> = across
+            .iter()
+            .flat_map(|(x, w)| down.iter().map(move |(y, h)| (w * h, (*x, *y))))
+            .collect();
+        parts.sort_by(|a, b| b.0.total_cmp(&a.0));
+        parts.into_iter().map(|(_, middle)| middle).collect()
+    }
 }
 
-/// The points of `rect` to try: its middle, then a grid over it.
-fn points_of(rect: Rect) -> Vec<(f32, f32)> {
-    let mut points = vec![(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)];
-    let part = |n: u8| (f32::from(n) + 0.5) / f32::from(TRIES);
-    for row in 0..TRIES {
-        for column in 0..TRIES {
-            points.push((rect.x + rect.w * part(column), rect.y + rect.h * part(row)));
-        }
-    }
-    points
+/// The middle and the length of each span between two of `edges` next to
+/// each other. Those under a pixel are left out: no pointer finds them.
+fn spans(mut edges: Vec<f32>) -> Vec<(f32, f32)> {
+    edges.sort_by(f32::total_cmp);
+    edges
+        .iter()
+        .zip(edges.iter().skip(1))
+        .filter(|(from, to)| *to - *from >= 1.0)
+        .map(|(from, to)| ((from + to) / 2.0, to - from))
+        .collect()
 }

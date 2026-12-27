@@ -572,6 +572,7 @@ impl Inventory {
             count: u32::from(item.count),
             height: info.map_or(1, |info| u16::from(info.record.size.clamp(1, 3))),
             dimmed,
+            pending: false,
             cooldown: None,
         }
     }
@@ -804,6 +805,7 @@ fn skill_item(shown: &SkillShown, dimmed: bool) -> SlotItem {
         count: 0,
         height: 1,
         dimmed,
+        pending: false,
         cooldown: None,
     }
 }
@@ -937,6 +939,7 @@ mod tests {
                 count: 1,
                 height: 2,
                 dimmed: false,
+                pending: false,
                 cooldown: None,
             })
         );

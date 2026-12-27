@@ -1956,7 +1956,7 @@ impl Painter<'_> {
             let height = slots.get(cell).map_or(1, |item| item.height);
             self.chosen(slots.item_rect(rect, cell, height), Some(rect));
         }
-        for (cell, item) in slots.items() {
+        for (cell, item) in slots.items().filter(|(_, item)| !item.pending) {
             let area = slots.item_rect(rect, cell, item.height);
             self.item(area, item, item.dimmed, Some(rect));
         }

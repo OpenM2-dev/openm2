@@ -2533,7 +2533,7 @@ impl Game {
                 remote.send(command);
             }
             Ok(None) => {}
-            Err(why) => println!("skill {} not used: {why}", charge.skill),
+            Err(why) => say!("skill {} not used: {why}", charge.skill),
         }
     }
 

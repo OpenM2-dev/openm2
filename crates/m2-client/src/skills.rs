@@ -402,6 +402,7 @@ impl SkillWindow {
                     count: 0,
                     height: 1,
                     dimmed: false,
+                    pending: false,
                     cooldown: if at {
                         self.cooldowns.get(&skill).copied()
                     } else {

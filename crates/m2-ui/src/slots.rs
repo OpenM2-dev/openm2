@@ -27,6 +27,9 @@ pub struct SlotItem {
     pub height: u16,
     /// Drawn darker (the item the pointer carries, left behind in its slot).
     pub dimmed: bool,
+    /// Its icon is still being made: nothing of it is drawn, but it is
+    /// there for whoever reads the interface.
+    pub pending: bool,
     /// Cooling down (a skill used): darkened by what is left, with the
     /// seconds left on it.
     pub cooldown: Option<Cooldown>,
@@ -41,6 +44,7 @@ impl SlotItem {
             count: 1,
             height: 1,
             dimmed: false,
+            pending: false,
             cooldown: None,
         }
     }

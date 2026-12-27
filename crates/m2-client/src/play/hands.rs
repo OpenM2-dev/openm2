@@ -464,6 +464,8 @@ impl Client<'_> {
     /// Every key and button is let go of: they come up elsewhere.
     pub(super) fn let_go(&mut self) {
         self.modifiers(ModifiersState::empty());
+        self.hands.pressed_at = None;
+        self.hands.turning = false;
         self.game.fighter.key_up();
         self.game.fighter.button_up();
         self.game.steering.release_all();

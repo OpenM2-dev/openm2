@@ -1,7 +1,7 @@
 //! The interface told in words ([`Ui::outline`]) and the points where a
 //! click reaches a node ([`Ui::spot`]), without fonts.
 
-use m2_ui::{Fonts, Layout, OutOfReach, Place, Shown, Shows, Skins, SlotItem, Ui, UiEvent};
+use m2_ui::{Fonts, Layout, OutOfReach, Place, Rect, Shown, Shows, Skins, SlotItem, Ui, UiEvent};
 
 const SKINS: &str = r#"(
     font: (families: ["Tahoma"], size: 12),
@@ -166,6 +166,54 @@ fn a_spot_is_where_a_click_reaches_the_node() {
             ]
         ),
         "{events:?}"
+    );
+}
+
+#[test]
+fn a_narrow_part_left_free_is_found() {
+    let mut ui = ui();
+    // The cover leaves 2 pixels of the button's left end free, then a line
+    // of 1 at its bottom.
+    for (cover, free) in [
+        ((2.0, 0.0), Rect::new(0.0, 60.0, 2.0, 20.0)),
+        ((-20.0, -121.0), Rect::new(0.0, 79.0, 60.0, 1.0)),
+    ] {
+        ui.set_pos("cover", cover);
+        ui.layout(400.0, 300.0);
+        let (x, y) = ui.spot("board.ok", Place::Middle).unwrap();
+        assert!(free.contains(x, y), "{cover:?}: {x}, {y}");
+    }
+    // Off the screen but for its left 5 pixels, and the cover elsewhere.
+    ui.set_pos("cover", (0.0, 200.0));
+    ui.set_pos("board", (395.0, 0.0));
+    ui.layout(400.0, 300.0);
+    let (x, _) = ui.spot("board.wide", Place::Middle).unwrap();
+    assert!((395.0..400.0).contains(&x), "{x}");
+    ui.set_pos("board", (400.0, 0.0));
+    ui.layout(400.0, 300.0);
+    assert_eq!(
+        ui.spot("board.wide", Place::Middle),
+        Err(OutOfReach::OffScreen("board.wide".to_owned()))
+    );
+}
+
+#[test]
+fn a_node_wider_than_what_holds_it_is_clicked_inside_it() {
+    const LAYOUT: &str = r#"(windows: [
+        (id: "w", size: (200, 100), kind: Panel(skin: "dark"), children: [
+            (size: (20, 20), kind: Group, children: [
+                (id: "w.long", size: (100, 20), kind: Button(skin: "button", text: "Long")),
+            ]),
+        ]),
+    ])"#;
+    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), Fonts::empty());
+    ui.add(&Layout::parse(LAYOUT).unwrap()).unwrap();
+    ui.layout(400.0, 300.0);
+    let (x, _) = ui.spot("w.long", Place::Middle).unwrap();
+    assert!(x < 20.0, "{x}");
+    assert_eq!(
+        click(&mut ui, "w.long", Place::Middle),
+        [UiEvent::Clicked("w.long".to_owned())]
     );
 }
 

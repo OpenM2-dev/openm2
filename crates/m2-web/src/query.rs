@@ -143,6 +143,13 @@ pub fn agent(param: impl Fn(&str) -> Option<String>) -> bool {
     param("agent").is_some_and(|v| v != "0")
 }
 
+/// The query that plays the world `name` (encoded for an address), with an
+/// agent if one plays on the page that asks.
+pub fn world_again(name: &str, agent: bool) -> String {
+    let agent = if agent { "&agent" } else { "" };
+    format!("?singleplayer={name}{agent}")
+}
+
 /// True if a page from `host` (an address's name, without its port) is
 /// served from this machine.
 pub fn this_machine(host: &str) -> bool {

@@ -145,6 +145,22 @@ impl Agent {
         self.ask("do", json!({ "steps": steps }))
     }
 
+    /// Takes a call back.
+    fn cancel(&mut self, id: u64) {
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": id},
+        }));
+    }
+
+    /// Where the character stands, in the state's words.
+    fn place(&mut self) -> String {
+        let state = self.ask("look", json!({})).unwrap();
+        let (_, place) = state.split_once(" at ").unwrap();
+        place.split_whitespace().next().unwrap().to_owned()
+    }
+
     /// Closes its stdin, as a client that goes does; how it ends.
     fn close(mut self) -> ExitStatus {
         self.stdin = None;
@@ -248,6 +264,8 @@ fn an_agent_plays_on_our_own_server_without_the_games_files() {
         .steps(&["walk 2,0", "use 80", "walk 2,0"])
         .unwrap_err();
     has(&wrong, &["step 2 of 3 (`use 80`) failed: slot 80 is empty"]);
+    let skill = agent.steps(&["skill 1", "walk 2,0"]).unwrap_err();
+    has(&skill, &["(`skill 1`) failed: skill 1 is not learned"]);
     let window = agent.steps(&["click menu.settings"]).unwrap_err();
     has(&window, &["there are no windows"]);
     let none = agent.steps(&["walk 2,0", "fly"]).unwrap_err();
@@ -255,12 +273,20 @@ fn an_agent_plays_on_our_own_server_without_the_games_files() {
 
     // A step taken back ends at once; what comes after goes on.
     let waiting = agent.call("do", json!({"steps": ["wait 60"]}));
-    agent.send(&json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/cancelled",
-        "params": {"requestId": waiting},
-    }));
+    agent.cancel(waiting);
     assert_eq!(agent.reply(waiting), Err("cancelled".to_owned()));
+
+    // A walk taken back ends where the character is, not where it went.
+    let from = agent.place();
+    let walking = agent.call("do", json!({"steps": ["walk 40,0"]}));
+    std::thread::sleep(Duration::from_millis(1_500));
+    agent.cancel(walking);
+    assert_eq!(agent.reply(walking), Err("cancelled".to_owned()));
+    std::thread::sleep(Duration::from_millis(300));
+    let stopped = agent.place();
+    assert_ne!(stopped, from);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(agent.place(), stopped);
 
     // Another game ends this one; the server knows the character.
     let again = agent
@@ -273,6 +299,12 @@ fn an_agent_plays_on_our_own_server_without_the_games_files() {
     );
     let none = agent.ask("look", json!({})).unwrap_err();
     has(&none, &["no game is running"]);
+
+    // A start is taken back like any call.
+    let starting = agent.call("start", json!({"name": "Ann", "empire": "jinno"}));
+    agent.cancel(starting);
+    let why = agent.reply(starting).unwrap_err();
+    has(&why, &["the game did not begin: cancelled"]);
 
     // The client goes in the middle of a game.
     agent.ask("start", json!({"name": "Ann"})).unwrap();

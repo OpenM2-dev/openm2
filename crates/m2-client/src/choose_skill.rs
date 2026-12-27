@@ -101,6 +101,7 @@ impl SkillChoiceWindow {
                 count: 0,
                 height: 1,
                 dimmed: false,
+                pending: false,
                 cooldown: None,
             };
             ui.set_slot(icon, 0, Some(shown));

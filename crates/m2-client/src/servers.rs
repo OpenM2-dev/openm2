@@ -242,10 +242,9 @@ impl ServerAddress {
     }
 
     /// True for a server on this machine, by its address: a world the page
-    /// serves itself, or a WebSocket without TLS, which is only for this
-    /// machine.
+    /// serves itself, or a WebSocket of this machine's, with TLS or without.
     pub fn on_this_machine(&self) -> bool {
-        self.is_local() || self.place().starts_with("ws://")
+        self.0.is_this_machine()
     }
 
     /// True for a world the page serves itself. It is never kept in the

@@ -992,18 +992,20 @@ impl News {
     }
 
     fn damage(&mut self, of: u32, who: String, amount: i32) {
-        for entry in &mut self.entries {
-            if let Entry::Damage { vid, amounts, .. } = entry
-                && *vid == of
-            {
-                amounts.push(amount);
-                return;
-            }
-        }
+        let before = self
+            .entries
+            .iter()
+            .position(|entry| matches!(entry, Entry::Damage { vid, .. } if *vid == of));
+        let mut amounts = match before.map(|at| self.entries.remove(at)) {
+            Some(Entry::Damage { amounts, .. }) => amounts,
+            _ => Vec::new(),
+        };
+        amounts.push(amount);
+        // Where the newest are: the oldest are left out.
         self.entries.push(Entry::Damage {
             who,
             vid: of,
-            amounts: vec![amount],
+            amounts,
         });
     }
 
@@ -1340,7 +1342,7 @@ mod tests {
         assert!(news.mentions("DIED") && !news.mentions("gold"));
         assert_eq!(
             news.tell(),
-            "7 monster 101 took 55 damage (30 25)\nyou took 4 damage\n\
+            "you took 4 damage\n7 monster 101 took 55 damage (30 25)\n\
              a hit on 7 monster 101 missed\n7 monster 101 died"
         );
         assert_eq!(news.tell(), "", "told once");
@@ -1357,5 +1359,15 @@ mod tests {
             news.note(&hit(7, 10, 0), Some(&world), &names);
         }
         assert_eq!(news.tell(), "7 monster 101 took 120 damage in 12 hits");
+        // One hit before much else and after it is still told.
+        news.note(&hit(7, 10, 0), Some(&world), &names);
+        for n in 0..=MOST_NEWS {
+            news.say(format!("thing {n}"));
+        }
+        news.note(&hit(7, 20, 0), Some(&world), &names);
+        assert!(
+            news.tell()
+                .ends_with("7 monster 101 took 30 damage (10 20)")
+        );
     }
 }

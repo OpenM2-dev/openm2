@@ -112,6 +112,7 @@ pub(crate) trait Player {
     fn key(&mut self, key: &Press, down: bool) -> Result<(), String>;
     /// Types into the field that has the keyboard, in place of what is there
     /// if `replace`.
+    /// Fails with [`NO_FIELD`] without one, or where it didn't take all.
     fn type_text(&mut self, text: &str, replace: bool) -> Result<(), String>;
     /// Says a line in the chat.
     fn say(&mut self, text: &str) -> Result<(), String>;
@@ -134,6 +135,9 @@ pub(crate) trait Player {
     /// Asks something of the session.
     fn send(&mut self, command: Command) -> Result<(), String>;
 }
+
+/// Why text can't be typed where no field has the keyboard.
+pub(crate) const NO_FIELD: &str = "no field has the keyboard: click one first";
 
 /// What the caller does after a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -540,7 +544,14 @@ impl Runner {
                     player
                         .type_text(&text, true)
                         .map(|()| Progress::Done)
-                        .map_err(|_| "it is no field".to_owned())
+                        .map_err(|why| {
+                            // It was clicked just now.
+                            if why == NO_FIELD {
+                                "it is no field".to_owned()
+                            } else {
+                                why
+                            }
+                        })
                 }
             },
             Step::Drag { from, to } => match now.phase {
@@ -1120,7 +1131,10 @@ mod tests {
         }
         fn type_text(&mut self, text: &str, replace: bool) -> Result<(), String> {
             if !replace {
-                return Err("no field".to_owned());
+                return Err(NO_FIELD.to_owned());
+            }
+            if text.len() > 8 {
+                return Err("it took only 8".to_owned());
             }
             self.did.push(format!("fill {text}"));
             Ok(())
@@ -1339,6 +1353,19 @@ mod tests {
         let told = heard.borrow();
         assert!(text(&told[0]).contains("the player gave the game back"));
         assert_eq!(player.did.last().map(String::as_str), Some("say hi"));
+    }
+
+    #[test]
+    fn a_field_too_short_for_the_text_is_told() {
+        let (mut runner, asks, heard) = runner();
+        let mut player = Fake {
+            spots: vec!["menu"],
+            ..Fake::in_game()
+        };
+        ask(&asks, &heard, steps(&["fill menu 123456789"]));
+        turn_until(&mut runner, &mut player, &heard, 1);
+        let told = heard.borrow();
+        assert!(text(&told[0]).contains("failed: it took only 8"));
     }
 
     #[test]

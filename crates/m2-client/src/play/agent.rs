@@ -13,7 +13,7 @@ use std::time::Duration;
 use m2_core::{Command, Event, Millis, Point, World};
 use m2_formats::RgbaImage;
 use m2_render::{Gpu, Offscreen, Renderer};
-use m2_ui::{Place, Shown};
+use m2_ui::{Place, Shown, Ui};
 use web_time::Instant;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton};
@@ -21,7 +21,7 @@ use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, NativeKeyCode, Phy
 
 use super::Client;
 use crate::agent::report::Names;
-use crate::agent::run::{Errand, Missed, Player, Runner, Turn};
+use crate::agent::run::{Errand, Missed, NO_FIELD, Player, Runner, Turn};
 use crate::agent::steps::{Press, Target};
 use crate::agent::{Reply, Requests};
 use crate::interface::ids;
@@ -588,16 +588,7 @@ impl Player for Acting<'_, '_, '_> {
     }
 
     fn type_text(&mut self, text: &str, replace: bool) -> Result<(), String> {
-        let ui = &mut self.client.interface.ui;
-        let field = ui
-            .focused()
-            .map(str::to_owned)
-            .ok_or("no field has the keyboard: click one first")?;
-        if replace {
-            ui.set_text(&field, "");
-        }
-        ui.text_input(text);
-        Ok(())
+        typed(&mut self.client.interface.ui, text, replace)
     }
 
     /// As a player says it: Enter opens the chat's line, Enter sends it.
@@ -691,6 +682,8 @@ impl Player for Acting<'_, '_, '_> {
         }
         self.client.let_go();
         self.off_errands();
+        // The walk under way is the session's.
+        let _ = self.send(Command::Stop);
     }
 
     fn skill(&mut self, skill: u8, at: Option<u32>) -> Result<(), String> {
@@ -710,6 +703,25 @@ impl Player for Acting<'_, '_, '_> {
             _ => Err("no session runs".to_owned()),
         }
     }
+}
+
+/// Types `text` into the field with the keyboard, in place of what is there
+/// if `replace`. Fails if the field didn't take all of it.
+fn typed(ui: &mut Ui, text: &str, replace: bool) -> Result<(), String> {
+    let field = ui.focused().map(str::to_owned).ok_or(NO_FIELD)?;
+    if replace {
+        ui.set_text(&field, "");
+    }
+    let length = |ui: &Ui| ui.text(&field).map_or(0, |text| text.chars().count());
+    let before = length(ui);
+    ui.text_input(text);
+    let (took, all) = (length(ui).saturating_sub(before), text.chars().count());
+    if took < all {
+        return Err(format!(
+            "`{field}` took only {took} of the {all} characters"
+        ));
+    }
+    Ok(())
 }
 
 /// Why the interface has no spot to click.
@@ -733,6 +745,28 @@ mod tests {
     fn numbered() -> RgbaImage {
         let pixels = (0..20u8).flat_map(|n| [n, 0, 0, 255]).collect();
         RgbaImage::from_pixels(5, 4, pixels).unwrap()
+    }
+
+    #[test]
+    fn text_a_field_has_no_room_for_is_told() {
+        const FIELD: &str =
+            r#"(windows: [(id: "name", size: (100, 20), kind: Edit(max_chars: 8))])"#;
+        let skins = m2_ui::Skins::parse(
+            r#"(font: (families: ["Tahoma"], size: 12), text_colour: (0, 0, 0, 255), skins: {})"#,
+        );
+        let mut ui = Ui::new(skins.unwrap(), m2_ui::Fonts::empty());
+        ui.add(&m2_ui::Layout::parse(FIELD).unwrap()).unwrap();
+        let why = typed(&mut ui, "Ann", false).unwrap_err();
+        assert_eq!(why, NO_FIELD);
+        ui.focus("name");
+        assert_eq!(typed(&mut ui, "Ann", false), Ok(()));
+        assert_eq!(typed(&mut ui, " Lee", false), Ok(()));
+        assert_eq!(
+            typed(&mut ui, "ann", false),
+            Err("`name` took only 1 of the 3 characters".to_owned())
+        );
+        assert_eq!(typed(&mut ui, "éé", true), Ok(()));
+        assert_eq!(ui.text("name"), Some("éé"));
     }
 
     fn reds(image: &RgbaImage) -> Vec<u8> {

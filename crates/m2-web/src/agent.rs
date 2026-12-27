@@ -64,16 +64,22 @@ pub(crate) fn offer(window: &Window) -> Result<()> {
 
 /// What the agent asks, for the game that starts; none without an agent.
 pub(crate) fn requests() -> Option<Requests> {
-    ASKED.with_borrow(Option::is_some).then(|| {
+    offered().then(|| {
         Box::new(|| ASKED.with_borrow_mut(|asked| asked.as_mut()?.pop_front())) as Requests
     })
 }
 
-/// The game ended: what was asked and not taken fails.
-pub(crate) fn over() {
+/// Whether an agent plays on this page.
+pub(crate) fn offered() -> bool {
+    ASKED.with_borrow(Option::is_some)
+}
+
+/// The game ended, or didn't start, for `why`: what was asked and not taken
+/// fails.
+pub(crate) fn over(why: &str) {
     let left = ASKED.with_borrow_mut(|asked| asked.as_mut().map(std::mem::take));
     for request in left.unwrap_or_default() {
-        (request.answer)(Err("the game ended".to_owned()));
+        (request.answer)(Err(why.to_owned()));
     }
 }
 

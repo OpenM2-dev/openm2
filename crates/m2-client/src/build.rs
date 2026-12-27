@@ -967,17 +967,18 @@ impl BuildWindow {
         self.looks
             .extend(grid.iter().filter_map(|entry| entry.look));
         for cell in 0..CELLS {
-            // Empty until its picture is drawn.
-            let item = grid.get(cell).and_then(|entry| {
+            let item = grid.get(cell).map(|entry| {
+                // None until its picture is drawn.
                 let icon = match entry.look {
-                    Some(look) => self.pictures.icon(look)?,
-                    None => entry.icon.clone(),
+                    Some(look) => self.pictures.icon(look),
+                    None => Some(entry.icon.clone()),
                 };
-                Some(SlotItem {
+                SlotItem {
                     name: entry.label.clone(),
                     count: u32::from(entry.count),
-                    ..SlotItem::new(icon)
-                })
+                    pending: icon.is_none(),
+                    ..SlotItem::new(icon.unwrap_or_default())
+                }
             });
             ui.set_slot(ids::BUILD_GRID, cell, item);
         }
@@ -1374,7 +1375,9 @@ mod tests {
         // Cells of 55 × 57, less the edge.
         let asked = window.looks(&ui);
         assert_eq!(asked, Some(((51, 53), vec![101, 102])));
-        assert_eq!(ui.slot(ids::BUILD_GRID, 0), None, "empty until drawn");
+        let slot = ui.slot(ids::BUILD_GRID, 0).unwrap();
+        assert!(slot.pending, "not drawn until its picture is");
+        assert_eq!(slot.name, "Grey Hopper (101)");
         let (_, name) = window.pictured(101);
         window.not_pictured(102);
         window.update(&mut ui, &world(), Point::default());

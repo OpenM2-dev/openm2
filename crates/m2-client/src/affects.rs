@@ -114,6 +114,7 @@ impl AffectsBar {
                     count: 0,
                     height: 1,
                     dimmed: false,
+                    pending: false,
                     cooldown: Some(Cooldown { left: 0, seconds }),
                 };
                 ui.set_slot(ids::AFFECTS_ICONS, cell, Some(item));
@@ -132,6 +133,7 @@ impl AffectsBar {
                     count: 0,
                     height: 1,
                     dimmed: false,
+                    pending: false,
                     cooldown: left.map(|seconds| Cooldown { left: 0, seconds }),
                 }
             });

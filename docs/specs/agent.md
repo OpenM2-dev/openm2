@@ -29,7 +29,8 @@ It is an MCP server on stdin and stdout, for any client that speaks the Model Co
 | `--server-key`, `--auth-port`, `--game-port` | play on a server already running on this machine that takes devices' keys, in place of a throwaway one |
 | `--device-key FILE` | the key it signs in with (one of its own by default) |
 
-- **The server:** each `start` runs `openm2-server` on `127.0.0.1` with free ports, on a new world in a temporary folder. The agent signs in with a device key and is the world's owner: a game master, who may use Build mode. The world is deleted when the command ends.
+- **The server:** each `start` runs `openm2-server` on `127.0.0.1` with free ports, on a new world in a temporary folder, this user's alone. The agent signs in with a device key and is the world's owner: a game master, who may use Build mode. The world is deleted when the command ends.
+- **With `--server-key`** the agent plays on the server that runs already, and what it does there stays, as any player's does. It is a game master there only if that server makes its key one.
 - **Only servers of this machine.** There is no flag for a host, and while an agent plays, the Servers board joins no server elsewhere. It is for trying the game, not a bot for others' servers.
 - **stdout carries only the protocol.** The game's log lines go to stderr.
 - When the client closes stdin, the game ends, the server stops and the command exits.
@@ -98,7 +99,7 @@ Each step is done before the next begins. The first that fails ends the list, an
 ## Watching and taking over
 - The game opens in its normal window, without taking the keyboard from the window that has it. It goes on while the window is covered or minimised, at 30 frames a second.
 - **What shows of the agent:** a strip at the top with the step under way, an orange pointer that glides to what it clicks, and a mark on it. The wheel still looks closer.
-- **A click or a key in the window takes the game over,** and does nothing else; Shift, Ctrl and Alt alone, and moving the mouse, don't. The agent's steps fail with `the player took the game over`. The player then plays as always. The agent may `look` and take a `picture`, but not act.
+- **A click or a key in the window takes the game over,** and does nothing else; a character that walks stops. Shift, Ctrl and Alt alone, and moving the mouse, don't. The agent's steps fail with `the player took the game over`. The player then plays as always. The agent may `look` and take a `picture`, but not act.
 - **Give back**, on the strip, returns it. An agent waits for that with `wait player`.
 - Closing the window ends the game; `start` begins another.
 

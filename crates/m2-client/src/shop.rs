@@ -354,6 +354,7 @@ impl ShopWindow {
             count: u32::from(count),
             height: self.height(vnum),
             dimmed: false,
+            pending: false,
             cooldown: None,
         }
     }
@@ -693,6 +694,7 @@ mod tests {
                 count: 5,
                 height: 1,
                 dimmed: false,
+                pending: false,
                 cooldown: None,
             })
         );

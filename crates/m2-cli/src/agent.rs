@@ -17,6 +17,8 @@ mod server;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::hash::{BuildHasher as _, RandomState};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -135,11 +137,29 @@ pub fn run(args: AgentArgs) -> Result<ExitCode> {
 struct Folder(PathBuf);
 
 impl Folder {
+    /// Always a new one: the system's place for such may be everyone's, and
+    /// what somebody put there under its name (a link, say) must not be
+    /// written through. So its name can't be guessed, either.
     fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("openm2-agent-{}", std::process::id()));
-        std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
+        let unguessed = RandomState::new().hash_one(std::process::id());
+        let path = std::env::temp_dir().join(format!("openm2-agent-{unguessed:016x}"));
+        make_private(&path).with_context(|| format!("creating {}", path.display()))?;
         Ok(Self(path))
     }
+}
+
+/// Makes the folder `path` for this user alone; fails if anything is there.
+#[cfg(unix)]
+fn make_private(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Makes the folder `path`; fails if anything is there. The temporary
+/// folder is the user's own here.
+#[cfg(not(unix))]
+fn make_private(path: &Path) -> io::Result<()> {
+    std::fs::create_dir(path)
 }
 
 impl Drop for Folder {
@@ -292,20 +312,26 @@ impl Agent {
     fn requests(&self, id: &Value, answered: &Rc<Cell<bool>>, plays: bool) -> Requests {
         let screen = if plays { "game" } else { "select" };
         let until = Until::Screen(screen.to_owned());
+        // The calls not answered yet: only those can be taken back.
+        let open: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(vec![id.clone()]));
         let failed: Answer = {
             let (out, id, answered) = (self.out.clone(), id.clone(), Rc::clone(answered));
+            let open = Rc::clone(&open);
             Box::new(move |reply| {
                 if let Err(why) = reply
                     && !answered.replace(true)
                 {
+                    open.borrow_mut().retain(|other| *other != id);
                     out.reply(&id, Err(format!("the game did not begin: {why}")));
                 }
             })
         };
         let begun: Answer = {
             let (out, id, answered) = (self.out.clone(), id.clone(), Rc::clone(answered));
+            let open = Rc::clone(&open);
             Box::new(move |reply| {
                 if !answered.replace(true) {
+                    open.borrow_mut().retain(|other| *other != id);
                     out.reply(&id, reply);
                 }
             })
@@ -325,8 +351,6 @@ impl Agent {
             Rc::clone(&self.calls),
             Rc::clone(&self.waiting),
         );
-        // The calls not answered yet: only those can be taken back.
-        let open: Rc<RefCell<Vec<Value>>> = Rc::default();
         Box::new(move || {
             if let Some(request) = first.pop_front() {
                 return Some(request);
@@ -429,6 +453,23 @@ fn start_of(input: &Value) -> Result<Start, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_folder_is_a_new_one_never_one_that_is_there() {
+        let (one, other) = (Folder::new().unwrap(), Folder::new().unwrap());
+        assert_ne!(one.0, other.0);
+        let there = make_private(&one.0).unwrap_err();
+        assert_eq!(there.kind(), io::ErrorKind::AlreadyExists);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&one.0).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let path = one.0.clone();
+        drop(one);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn a_do_is_read_whole_before_any_step_is_done() {
