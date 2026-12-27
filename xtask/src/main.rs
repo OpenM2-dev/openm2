@@ -5,6 +5,7 @@ mod checks;
 mod ci;
 mod codegen;
 mod notices;
+mod release;
 mod util;
 mod web;
 
@@ -66,6 +67,15 @@ enum Command {
         #[arg(long)]
         repo_url: Option<String>,
     },
+    /// Open a release's pull request: the version raised on a branch from
+    /// main, committed and pushed. Merging it releases that version
+    Release {
+        /// The new version, X.Y.Z
+        version: String,
+        /// Stop with the change staged on the branch, nothing sent
+        #[arg(long)]
+        local: bool,
+    },
     /// Build the browser spike (crates/m2-web) and serve it on 127.0.0.1,
     /// with an asset folder if given one, until stopped; or only build it,
     /// the static site a release carries
@@ -106,6 +116,7 @@ fn main() -> Result<()> {
         Command::Changelog { to, from, repo_url } => {
             changelog::print(&to, from.as_deref(), repo_url.as_deref())
         }
+        Command::Release { version, local } => release::release(&version, local),
         Command::Web {
             assets,
             port,

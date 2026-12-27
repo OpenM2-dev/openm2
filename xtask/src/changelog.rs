@@ -10,6 +10,12 @@ use crate::util::output;
 /// or every commit when there is none. With `repo_url`
 /// (`https://github.com/OWNER/REPO`), it ends with a link to every commit.
 pub fn print(to: &str, from: Option<&str>, repo_url: Option<&str>) -> Result<()> {
+    print!("{}", of(to, from, repo_url)?);
+    Ok(())
+}
+
+/// The changelog [`print`] prints.
+pub fn of(to: &str, from: Option<&str>, repo_url: Option<&str>) -> Result<String> {
     let from = match from {
         Some(from) => Some(from.to_owned()),
         None => previous_tag(to),
@@ -20,8 +26,7 @@ pub fn print(to: &str, from: Option<&str>, repo_url: Option<&str>) -> Result<()>
     };
     let log = output("git", &["log", "--no-merges", "--format=%s", &range])?;
     let subjects: Vec<&str> = log.lines().collect();
-    print!("{}", notes(&subjects, from.as_deref(), to, repo_url));
-    Ok(())
+    Ok(notes(&subjects, from.as_deref(), to, repo_url))
 }
 
 /// The last `v*` tag reachable from `to`'s parents, if any.

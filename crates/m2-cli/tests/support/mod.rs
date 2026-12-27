@@ -42,8 +42,11 @@ pub fn server_key() -> String {
     identity().pin().to_string()
 }
 
-/// How long a step waits for the client.
-const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a step waits for the client. Only a failure takes this long. A
+/// client that draws is quiet while it makes its GPU's pipelines, and on
+/// CI's Linux runners, which draw on the CPU with a client for each test at
+/// once, that took more than the 10 s this was.
+const STEP_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a peer waits for the client to connect: through `openm2`'s
 /// start and, for a game server, the sign-in before it.
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -229,7 +232,11 @@ impl Peer {
                 .map_err(|e| format!("{name}: TLS: {e}"))?;
             let mut stream = StreamOwned::new(tls, socket);
             for step in steps {
-                run_step(&mut stream, step).map_err(|e| format!("{name}: {e}"))?;
+                let began = Instant::now();
+                run_step(&mut stream, step).map_err(|e| {
+                    let waited = began.elapsed().as_secs_f32();
+                    format!("{name}: {e} (after {waited:.1} s)")
+                })?;
             }
             Ok(())
         })
