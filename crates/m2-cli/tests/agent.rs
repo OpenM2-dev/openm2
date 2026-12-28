@@ -271,18 +271,14 @@ fn an_agent_plays_on_our_own_server_without_the_games_files() {
     let none = agent.steps(&["walk 2,0", "fly"]).unwrap_err();
     has(&none, &["`fly` is no step"]);
 
-    // A step taken back ends at once; what comes after goes on.
-    let waiting = agent.call("do", json!({"steps": ["wait 60"]}));
-    agent.cancel(waiting);
-    assert_eq!(agent.reply(waiting), Err("cancelled".to_owned()));
-
-    // Of two calls sent together only the one taken back is: the steps
-    // under way go on.
-    let going = agent.call("do", json!({"steps": ["wait 1", "say still here"]}));
+    // Of two calls only the one taken back is: its reply is the next one,
+    // and the steps under way have none until they are taken back too.
+    let going = agent.call("do", json!({"steps": ["wait 60"]}));
     let waiting = agent.call("look", json!({}));
-    agent.cancel(waiting);
-    assert_eq!(agent.reply(waiting), Err("cancelled".to_owned()));
-    has(&agent.reply(going).unwrap(), &["done, all 2", "still here"]);
+    for call in [waiting, going] {
+        agent.cancel(call);
+        assert_eq!(agent.reply(call), Err("cancelled".to_owned()));
+    }
 
     // A walk taken back ends where the character is, not where it went.
     let from = agent.place();
@@ -308,11 +304,13 @@ fn an_agent_plays_on_our_own_server_without_the_games_files() {
     let none = agent.ask("look", json!({})).unwrap_err();
     has(&none, &["no game is running"]);
 
-    // A start is taken back like any call.
+    // A start is taken back like any call; its game goes on.
     let starting = agent.call("start", json!({"name": "Ann", "empire": "jinno"}));
     agent.cancel(starting);
     let why = agent.reply(starting).unwrap_err();
-    has(&why, &["the game did not begin: cancelled"]);
+    has(&why, &["cancelled, but the game goes on"]);
+    let state = agent.steps(&["wait screen=game 30"]).unwrap();
+    has(&state, &["done", "\"Ann\" lv 30"]);
 
     // The client goes in the middle of a game.
     agent.ask("start", json!({"name": "Ann"})).unwrap();

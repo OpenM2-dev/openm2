@@ -24,6 +24,9 @@ pub mod steps;
 pub use self::session::run as run_session;
 use self::steps::Step;
 
+/// The error of a request that was taken back ([`Ask::Cancel`]).
+pub const CANCELLED: &str = "cancelled";
+
 /// Something an agent asks of the game.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {

@@ -2499,7 +2499,6 @@ impl Game {
                 if path.is_empty() {
                     return Err("Too far away.".to_owned());
                 }
-                self.uncharged = None;
                 self.charging = Some(Charge {
                     skill,
                     foe,
@@ -2545,17 +2544,18 @@ impl Game {
         };
         self.charging = None;
         let used = end.and_then(|()| {
-            self.use_skill(world, now, charge.skill, Some(charge.foe))?
-                .ok_or_else(|| "The last skill still plays.".to_owned())
+            let command = self
+                .use_skill(world, now, charge.skill, Some(charge.foe))?
+                .ok_or("The last skill still plays.")?;
+            if remote.send(command) {
+                Ok(())
+            } else {
+                Err("No session runs.".to_owned())
+            }
         });
-        match used {
-            Ok(command) => {
-                remote.send(command);
-            }
-            Err(why) => {
-                say!("skill {} not used: {why}", charge.skill);
-                self.uncharged = Some(why);
-            }
+        if let Err(why) = used {
+            say!("skill {} not used: {why}", charge.skill);
+            self.uncharged = Some(why);
         }
     }
 

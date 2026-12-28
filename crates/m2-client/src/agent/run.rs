@@ -16,7 +16,7 @@ use web_time::Instant;
 
 use super::report::{Names, News, Report, Seen, Told};
 use super::steps::{Press, Step, Target, Until, Who};
-use super::{Answer, Ask, Reply, Request, Requests};
+use super::{Answer, Ask, CANCELLED, Reply, Request, Requests};
 use crate::fight::can_fight;
 
 /// After the last step, how long the server and the windows have to answer
@@ -285,7 +285,7 @@ impl Runner {
                 }
                 Ask::Cancel(id) => {
                     self.cancel(player, id);
-                    (request.answer)(Ok(Reply::Text("cancelled".to_owned())));
+                    (request.answer)(Ok(Reply::Text(CANCELLED.to_owned())));
                 }
                 _ => self.queue.push_back(request),
             }
@@ -341,7 +341,7 @@ impl Runner {
         self.queue = kept;
         answers.extend(gone.into_iter().map(|request| request.answer));
         for answer in answers {
-            answer(Err("cancelled".to_owned()));
+            answer(Err(CANCELLED.to_owned()));
         }
     }
 

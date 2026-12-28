@@ -28,7 +28,7 @@ use std::thread;
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum as _};
 use m2_client::agent::steps::{Step, Until};
-use m2_client::agent::{Answer, Ask, Reply, Request, Requests, run_session};
+use m2_client::agent::{Answer, Ask, CANCELLED, Reply, Request, Requests, run_session};
 use m2_client::play::{Windows, args_from, run_for_agent};
 use m2_core::NewCharacter;
 use m2_net::DeviceKey;
@@ -324,7 +324,14 @@ impl Agent {
                     && !answered.replace(true)
                 {
                     open.borrow_mut().retain(|(other, _)| *other != id);
-                    out.reply(&id, Err(format!("the game did not begin: {why}")));
+                    let why = if why == CANCELLED {
+                        // Only the wait for it was: it runs.
+                        "cancelled, but the game goes on: `look` tells how far it is, `stop` ends it"
+                            .to_owned()
+                    } else {
+                        format!("the game did not begin: {why}")
+                    };
+                    out.reply(&id, Err(why));
                 }
             })
         };
