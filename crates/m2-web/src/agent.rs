@@ -116,7 +116,8 @@ fn ask(asked: Result<Ask, String>) -> Promise {
         match asked {
             Ok(ask) => ASKED.with_borrow_mut(|queue| {
                 if let Some(queue) = queue {
-                    queue.push_back(Request { ask, answer });
+                    // Nothing here takes one back by its number.
+                    queue.push_back(Request { id: 0, ask, answer });
                 }
             }),
             Err(why) => answer(Err(why)),

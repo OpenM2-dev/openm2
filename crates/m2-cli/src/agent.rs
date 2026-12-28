@@ -28,7 +28,7 @@ use std::thread;
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum as _};
 use m2_client::agent::steps::{Step, Until};
-use m2_client::agent::{Answer, Ask, Reply, Request, Requests, run_session};
+use m2_client::agent::{Answer, Ask, CANCELLED, Reply, Request, Requests, run_session};
 use m2_client::play::{Windows, args_from, run_for_agent};
 use m2_core::NewCharacter;
 use m2_net::DeviceKey;
@@ -312,8 +312,10 @@ impl Agent {
     fn requests(&self, id: &Value, answered: &Rc<Cell<bool>>, plays: bool) -> Requests {
         let screen = if plays { "game" } else { "select" };
         let until = Until::Screen(screen.to_owned());
-        // The calls not answered yet: only those can be taken back.
-        let open: Rc<RefCell<Vec<Value>>> = Rc::new(RefCell::new(vec![id.clone()]));
+        // The calls not answered yet, each with its number in the game: only
+        // those can be taken back.
+        let open: Rc<RefCell<Vec<(Value, u64)>>> = Rc::new(RefCell::new(vec![(id.clone(), 0)]));
+        let mut last = 0;
         let failed: Answer = {
             let (out, id, answered) = (self.out.clone(), id.clone(), Rc::clone(answered));
             let open = Rc::clone(&open);
@@ -321,8 +323,15 @@ impl Agent {
                 if let Err(why) = reply
                     && !answered.replace(true)
                 {
-                    open.borrow_mut().retain(|other| *other != id);
-                    out.reply(&id, Err(format!("the game did not begin: {why}")));
+                    open.borrow_mut().retain(|(other, _)| *other != id);
+                    let why = if why == CANCELLED {
+                        // Only the wait for it was: it runs.
+                        "cancelled, but the game goes on: `look` tells how far it is, `stop` ends it"
+                            .to_owned()
+                    } else {
+                        format!("the game did not begin: {why}")
+                    };
+                    out.reply(&id, Err(why));
                 }
             })
         };
@@ -331,17 +340,19 @@ impl Agent {
             let open = Rc::clone(&open);
             Box::new(move |reply| {
                 if !answered.replace(true) {
-                    open.borrow_mut().retain(|other| *other != id);
+                    open.borrow_mut().retain(|(other, _)| *other != id);
                     out.reply(&id, reply);
                 }
             })
         };
         let mut first = VecDeque::from([
             Request {
+                id: 0,
                 ask: Ask::Do(vec![Step::Wait(until, START)]),
                 answer: failed,
             },
             Request {
+                id: 0,
                 ask: Ask::Look(None),
                 answer: begun,
             },
@@ -363,8 +374,13 @@ impl Agent {
                 };
                 let (id, name, input) = match call {
                     Call::Tool { id, name, input } if name != "start" => (id, name, input),
-                    Call::Cancel(id) if !open.borrow().contains(&id) => continue,
-                    Call::Cancel(_) => return Some(unheard(Ask::Cancel)),
+                    Call::Cancel(id) => {
+                        let open = open.borrow();
+                        match open.iter().find(|(other, _)| *other == id) {
+                            Some((_, number)) => return Some(unheard(Ask::Cancel(*number))),
+                            None => continue,
+                        }
+                    }
                     // Another game, or none: this one ends first.
                     call => {
                         *waiting.borrow_mut() = Some(call);
@@ -374,12 +390,17 @@ impl Agent {
                 match ask_of(&name, &input) {
                     Ok(ask) => {
                         let (out, open) = (out.clone(), Rc::clone(&open));
-                        open.borrow_mut().push(id.clone());
+                        last += 1;
+                        open.borrow_mut().push((id.clone(), last));
                         let answer: Answer = Box::new(move |reply| {
-                            open.borrow_mut().retain(|other| *other != id);
+                            open.borrow_mut().retain(|(other, _)| *other != id);
                             out.reply(&id, reply);
                         });
-                        return Some(Request { ask, answer });
+                        return Some(Request {
+                            id: last,
+                            ask,
+                            answer,
+                        });
                     }
                     Err(why) => out.reply(&id, Err(why)),
                 }
@@ -391,6 +412,7 @@ impl Agent {
 /// A request whose reply nobody waits for.
 fn unheard(ask: Ask) -> Request {
     Request {
+        id: 0,
         ask,
         answer: Box::new(|_: Result<Reply, String>| {}),
     }

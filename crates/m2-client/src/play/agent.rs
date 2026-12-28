@@ -339,6 +339,7 @@ impl Acting<'_, '_, '_> {
         game.gatherer.stop();
         game.talker.stop();
         game.charging = None;
+        game.uncharged = None;
     }
 
     /// Where on the screen the ground this many metres east and south of our
@@ -689,11 +690,20 @@ impl Player for Acting<'_, '_, '_> {
     fn skill(&mut self, skill: u8, at: Option<u32>) -> Result<(), String> {
         self.in_game()?;
         let (world, now) = self.client.world_now().ok_or("no session runs")?;
+        // What became of one before, clicked in a window say, is not this
+        // one's.
+        self.client.game.uncharged = None;
         match self.client.game.use_skill(&world, now, skill, at)? {
             Some(command) => self.send(command),
-            // A charging skill runs up to its foe first.
-            None if self.client.game.charging.is_some() => Ok(()),
             None => Err("the last skill still plays, or you are dead".to_owned()),
+        }
+    }
+
+    fn charging(&mut self) -> Result<bool, String> {
+        let game = &mut self.client.game;
+        match game.uncharged.take() {
+            Some(why) => Err(why),
+            None => Ok(game.charging.is_some()),
         }
     }
 

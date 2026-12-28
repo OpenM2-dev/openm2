@@ -744,6 +744,9 @@ struct Game {
     skill_ranges: BTreeMap<u8, f64>,
     /// A charging skill on its way to its foe.
     charging: Option<Charge>,
+    /// Why the last one was not used after all, for the agent that plays:
+    /// it takes it.
+    uncharged: Option<String>,
     /// When a move or a click last reeled our line in.
     reeled_at: Option<Instant>,
     /// The skills we used that are cooling down: when, and until when.
@@ -932,6 +935,25 @@ struct Charge {
     foe: u32,
     /// It gives up then.
     until: Millis,
+}
+
+impl Charge {
+    /// How its run ended: near enough to its foe for the skill to be used,
+    /// or why it isn't. None while it runs.
+    fn end(&self, world: &World, now: Millis) -> Option<Result<(), String>> {
+        let not = |why: &str| Some(Err(why.to_owned()));
+        let Some(me) = world.my_entity().filter(|me| !me.dead) else {
+            return not("You are dead.");
+        };
+        let Some(foe) = world.entities.get(&self.foe).filter(|foe| !foe.dead) else {
+            return not("The target is dead or gone.");
+        };
+        if now > self.until {
+            return not("The target was not reached in time.");
+        }
+        let far = me.track.point(now).distance(foe.track.point(now));
+        (far <= CHARGE_NEAR).then_some(Ok(()))
+    }
 }
 
 /// Where an actor is drawn this frame: where the session puts it (`truth`)
@@ -1132,6 +1154,7 @@ impl Game {
             skill_costs: BTreeMap::new(),
             skill_ranges: BTreeMap::new(),
             charging: None,
+            uncharged: None,
             reeled_at: None,
             cooldowns: BTreeMap::new(),
             bodies: Vec::new(),
@@ -2516,24 +2539,23 @@ impl Game {
         let Some(charge) = self.charging else {
             return;
         };
-        let (Some(me), Some(foe)) = (world.my_entity(), world.entities.get(&charge.foe)) else {
-            self.charging = None;
+        let Some(end) = charge.end(world, now) else {
             return;
         };
-        if me.dead || foe.dead || now > charge.until {
-            self.charging = None;
-            return;
-        }
-        if me.track.point(now).distance(foe.track.point(now)) > CHARGE_NEAR {
-            return;
-        }
         self.charging = None;
-        match self.use_skill(world, now, charge.skill, Some(charge.foe)) {
-            Ok(Some(command)) => {
-                remote.send(command);
+        let used = end.and_then(|()| {
+            let command = self
+                .use_skill(world, now, charge.skill, Some(charge.foe))?
+                .ok_or("The last skill still plays.")?;
+            if remote.send(command) {
+                Ok(())
+            } else {
+                Err("No session runs.".to_owned())
             }
-            Ok(None) => {}
-            Err(why) => say!("skill {} not used: {why}", charge.skill),
+        });
+        if let Err(why) = used {
+            say!("skill {} not used: {why}", charge.skill);
+            self.uncharged = Some(why);
         }
     }
 
@@ -5099,6 +5121,39 @@ mod tests {
                 Err("Get off your mount to use this skill.".to_owned())
             );
         }
+    }
+
+    #[test]
+    fn a_charge_ends_near_its_foe_or_says_why_not() {
+        let mut world = around();
+        let charge = |foe| Charge {
+            skill: 5,
+            foe,
+            until: Millis(3_000),
+        };
+        let not = |why: &str| Some(Err(why.to_owned()));
+        world.me = Some(m2_core::Me {
+            vid: 1,
+            name: "Ann".to_owned(),
+            class: 0,
+            empire: m2_core::Empire::Shinsoo,
+            position: (0, 0, 0),
+        });
+        // The far wolf is 12 m off, the near one within 5 m.
+        assert_eq!(charge(4).end(&world, Millis(3_000)), None);
+        let late = charge(4).end(&world, Millis(3_001));
+        assert_eq!(late, not("The target was not reached in time."));
+        let there = world.entities[&2].track.point(Millis(0));
+        let beside = Point::new(there.x + CHARGE_NEAR as i32, there.y);
+        world.entities.get_mut(&1).unwrap().track = m2_core::Track::still(beside, Millis(0));
+        assert_eq!(charge(2).end(&world, Millis(0)), Some(Ok(())));
+        world.entities.get_mut(&2).unwrap().dead = true;
+        for foe in [2, 77] {
+            let gone = charge(foe).end(&world, Millis(0));
+            assert_eq!(gone, not("The target is dead or gone."));
+        }
+        world.entities.get_mut(&1).unwrap().dead = true;
+        assert_eq!(charge(4).end(&world, Millis(0)), not("You are dead."));
     }
 
     #[test]

@@ -44,7 +44,7 @@ It is an MCP server on stdin and stdout, for any client that speaks the Model Co
 | `picture` | the view as a PNG, or with `of` one window or widget; at most 1280 pixels wide, without what shows of the agent |
 | `stop` | ends the game |
 
-`look`, `do` and `picture` wait their turn while steps are under way; `stop`, `start` and a cancelled call end the steps at once.
+`look`, `do` and `picture` wait their turn while steps are under way; `stop` and `start` end the steps at once. A cancelled call is taken back alone: its steps end at once, or it loses its turn, and the others go on. Of a cancelled `start` only the wait ends: its game goes on.
 
 ## The state
 ```
@@ -85,7 +85,7 @@ Each step is done before the next begins. The first that fails ends the list, an
 | `talk N\|nearest` | goes to an NPC and talks to it | its window opened, or 2 s passed |
 | `pickup N\|nearest` | goes to an item and picks it up | it left the ground; fails 2 s after reaching it |
 | `target N\|nearest` | makes someone the target | asked |
-| `skill S [N\|nearest]` | uses a skill | used |
+| `skill S [N\|nearest]` | uses a skill; some run up to the foe first | the server was asked; fails, saying why, if it came to nothing before |
 | `use SLOT`, `drop SLOT`, `buy PLACE`, `sell SLOT` | asks the server, without the windows | asked |
 | `restart here`, `restart town` | back to life | alive |
 | `wait SECONDS` | | then |
