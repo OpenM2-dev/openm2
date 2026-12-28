@@ -85,6 +85,9 @@ pub const MAX_SKILLS: usize = 255;
 /// The highest skill number: the messages carry skills in a byte, and
 /// keep 255 free.
 pub const MAX_SKILL_VNUM: u32 = 254;
+/// The most a skill does to those around its target, as a share of what it
+/// does to it.
+pub const MAX_SPLASH_DAMAGE: f64 = 10.0;
 /// The most flags on one skill.
 pub const MAX_SKILL_FLAGS: usize = 32;
 /// The longest flag or point word.
@@ -1053,6 +1056,15 @@ fn check_skill(ctx: &mut Ctx<'_>, skill: &Located<Skill>) {
     }
     check_range(ctx, loc, "target_range", s.target_range, 0.0, MAX_REACH);
     check_range(ctx, loc, "splash_range", s.splash_range, 0.0, MAX_REACH);
+    check_range(
+        ctx,
+        loc,
+        "splash_damage",
+        s.splash_damage,
+        0.0,
+        MAX_SPLASH_DAMAGE,
+    );
+    check_range(ctx, loc, "lands", s.lands, 0.0, MAX_FALL);
     check_blows(ctx, loc, "blows", &s.blows);
 }
 

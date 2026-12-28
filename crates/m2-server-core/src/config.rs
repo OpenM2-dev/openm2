@@ -233,6 +233,11 @@ pub struct Config {
     /// Milliseconds after its last hit until another player's hits may push
     /// the monster it pushed.
     pub push_held: u64,
+    /// Milliseconds between a bow's shots at attack speed 100: a little
+    /// less than the second the client's motion takes.
+    pub shot_every: u64,
+    /// The mana a shot costs a player whose skills aren't an archer's.
+    pub shot_cost: u32,
     /// Milliseconds between the mana a skill that stays on costs.
     pub toggle_every: u64,
     /// Milliseconds between the hits of an attack skill that stays on
@@ -420,6 +425,8 @@ impl Default for Config {
             push_time: 1_000,
             push_from: 250,
             push_held: 3_000,
+            shot_every: 850,
+            shot_cost: 5,
             toggle_every: 5_000,
             spirit_every: 2_000,
             manashield_share: 50,

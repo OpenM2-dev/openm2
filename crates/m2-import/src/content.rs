@@ -22,8 +22,8 @@ use m2_assets::Vfs;
 use m2_assets::actor::{
     GENERAL_MOTIONS, MAX_COMBO, MONSTER_ATTACK, MONSTER_FALL, MONSTER_FALL_BACK, PLAYER_FALL,
     PLAYER_FALL_BACK, combo_motion, find_motion, grip, monster_motions, monster_run_motion,
-    monster_script, motion_speed, player_base_model, player_motion, player_run_motion, read_motion,
-    read_npc_list,
+    monster_script, motion_plays, motion_speed, player_base_model, player_motion,
+    player_run_motion, read_motion, read_npc_list,
 };
 use m2_assets::items::decode;
 use m2_assets::items::{locale_file, read_locale_in};
@@ -36,8 +36,8 @@ use m2_content::{
     Blow, Content, Falls, Formula, Group, Header, IMPORTED_FILES, IMPORTED_SPAWNS, Item, ItemBonus,
     MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE, MAX_MONSTER_VNUM,
     MAX_NAME, MAX_PUSH, MAX_RADIUS, MAX_REACH, MAX_RESPAWN, MAX_RUN_SPEED, MAX_SKILL_VNUM,
-    MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc, Pack, Parts, Race, Regen, SPAWNS_DIR,
-    Skill, SkillJob, SkillKind, SpawnFile, Stats, Swings, WALK_DIR, WalkMap,
+    MAX_SPLASH_DAMAGE, MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc, Pack, Parts, Race,
+    Regen, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats, Swings, WALK_DIR, WalkMap,
 };
 use m2_formats::map::AREA_CELLS;
 use m2_formats::proto::TypeValue;
@@ -863,6 +863,8 @@ impl<'a> Fights<'a> {
 fn monster_fights(vfs: &Vfs, list: &[motion::MotionListEntry], path: &[u8]) -> MonsterFights {
     let mut attacks: Vec<MonsterAttack> = motion::variants(list, MONSTER_ATTACK)
         .into_iter()
+        // Clients count the attacks they can play.
+        .filter(|entry| motion_plays(vfs, &entry.script_path(path)))
         .take(MAX_ATTACKS)
         .map(|entry| {
             let blows = read_motion(vfs, &entry.script_path(path))
@@ -958,34 +960,63 @@ fn seconds(value: f32) -> f64 {
     }
 }
 
-/// What the hits of the skill with icon name `icon` of `job` do, by its
-/// motion at normal grade (the others hit alike but for one skill's push).
-fn skill_blows(vfs: &Vfs, job: SkillJob, icon: &[u8]) -> Vec<Blow> {
+/// How a skill's motion hits.
+#[derive(Default)]
+struct SkillFight {
+    /// What its hits do.
+    blows: Vec<Blow>,
+    /// When it lands on who it is aimed at, for one that strikes nothing
+    /// itself ([`motion::MotionData::shot`]).
+    shot: Option<f32>,
+}
+
+/// The blows of a motion that its hits do: those that come while the last
+/// one still keeps what it hit untouchable hit nothing.
+fn felt(blows: Vec<motion::Blow>) -> Vec<motion::Blow> {
+    let mut felt: Vec<motion::Blow> = Vec::new();
+    for blow in blows {
+        if felt
+            .last()
+            .is_none_or(|last| blow.at >= last.at + last.untouchable)
+        {
+            felt.push(blow);
+        }
+    }
+    felt
+}
+
+/// How the skill with icon name `icon` of `job` hits, by its motion at
+/// normal grade (the others hit alike but for one skill's push).
+fn skill_fight(vfs: &Vfs, job: SkillJob, icon: &[u8]) -> SkillFight {
     let race = match job {
         SkillJob::Warrior => 0,
         SkillJob::Ninja => 1,
         SkillJob::Sura => 2,
         SkillJob::Shaman => 3,
-        SkillJob::Passive | SkillJob::Horse => return Vec::new(),
+        SkillJob::Passive | SkillJob::Horse => return SkillFight::default(),
     };
     let Some(base) = player_base_model(vfs, race) else {
-        return Vec::new();
+        return SkillFight::default();
     };
-    let blows = skill_motion_paths(&base, icon, 0)
+    let Some((data, _)) = skill_motion_paths(&base, icon, 0)
         .iter()
         .find_map(|script| read_motion(vfs, script).ok())
-        .map(|(data, _)| data.blows())
-        .unwrap_or_default();
-    let blows: Vec<Blow> = blows
+    else {
+        return SkillFight::default();
+    };
+    let mut blows: Vec<Blow> = felt(data.blows())
         .iter()
         .take(MAX_BLOWS)
         .map(|blow| swing(std::slice::from_ref(blow)))
         .collect();
     // Hits that only make flinch say nothing.
     if blows.iter().all(|blow| *blow == Blow::default()) {
-        return Vec::new();
+        blows.clear();
     }
-    blows
+    SkillFight {
+        blows,
+        shot: data.shot(),
+    }
 }
 
 /// The state that keeps who has it on its feet, as clients' skill tables
@@ -1035,8 +1066,8 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
             continue;
         }
         let described = descriptions.as_ref().and_then(|d| d.get(line.vnum));
-        let blows = described
-            .map(|d| skill_blows(vfs, job, d.icon.as_bytes()))
+        let fight = described
+            .map(|d| skill_fight(vfs, job, d.icon.as_bytes()))
             .unwrap_or_default();
         let described = described
             .map(|d| d.names[0].as_bytes().to_vec())
@@ -1051,7 +1082,19 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
         if states.iter().any(|s| KEEPS_FEET.contains(&s.as_bytes())) {
             skill.flags.push(KEEPS_FEET_FLAG.to_owned());
         }
-        skill.blows = blows;
+        skill.blows = fight.blows;
+        // One that strikes nothing itself lands on its target, or around
+        // its user; one that stays on hits by its own rule.
+        if let Some(shot) = fight.shot
+            && skill.has_flag("attack")
+            && !skill.has_flag("toggle")
+        {
+            if skill.has_flag("selfonly") {
+                skill.lands = seconds(shot);
+            } else {
+                skill.aimed = true;
+            }
+        }
         skills.insert(line.vnum, skill);
     }
     skills.into_values().collect()
@@ -1105,6 +1148,12 @@ fn skill(line: &SkillTableLine, name: String, job: SkillJob, tally: &mut Tally) 
         _ => SkillKind::Normal,
     };
     let metres = |cm: u32| (f64::from(cm) / 100.0).min(MAX_REACH);
+    // A formula by its layout, a plain number in every client.
+    let splash_damage = std::str::from_utf8(line.splash_damage.as_bytes())
+        .ok()
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|share| *share > 0.0 && *share <= MAX_SPLASH_DAMAGE)
+        .unwrap_or(0.0);
     Skill {
         vnum: line.vnum,
         name,
@@ -1124,6 +1173,14 @@ fn skill(line: &SkillTableLine, name: String, job: SkillJob, tally: &mut Tally) 
         max_hit: u8::try_from(line.max_hit).unwrap_or(u8::MAX),
         target_range: metres(line.target_range),
         splash_range: metres(line.splash_range),
+        // All of it needs no word.
+        splash_damage: if splash_damage == 1.0 {
+            0.0
+        } else {
+            splash_damage
+        },
+        aimed: false,
+        lands: 0.0,
         blows: Vec::new(),
     }
 }

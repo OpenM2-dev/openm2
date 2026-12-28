@@ -102,7 +102,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 36 | SignInOptions | The answer to StartSignIn: the ways in (providers, a device's key) and the nonce an ID token or a key's signature must carry. |
 | 37 | SignedIn | The auth server accepted a provider's sign-in: the account and a ticket for the game server. |
 | 38 | MoveRefused | The server refused our last move (through a wall, off the map, out of reach): our character stands at this point instead. |
-| 39 | Projectile | A monster shot at a target: its attack motion's flying effect flies there. |
+| 39 | Projectile | A monster or a player shot at a target: the flying effect of the motion it plays flies there. |
 | 40 | TeacherOpened | A teacher NPC we talked to shows what it teaches. |
 | 41 | ChooseSkill | The item we used trains a skill we choose (a soul stone): the skills it may train now. The choice comes back as UseItemOnSkill. |
 | 42 | Whisper | A whisper: a player said something to us only, or the server tells us our own whisper went out. |
@@ -924,7 +924,7 @@ The server refused our last move (through a wall, off the map, out of reach): ou
 
 ### Projectile (id 39, server → client)
 
-A monster shot at a target: its attack motion's flying effect flies there.
+A monster or a player shot at a target: the flying effect of the motion it plays flies there.
 
 | Field | Type | Description |
 |---|---|---|

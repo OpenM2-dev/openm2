@@ -1112,7 +1112,7 @@ fields = [
 name = "Projectile"
 dir = "s2c"
 id = 39
-doc = "A monster shot at a target: its attack motion's flying effect flies there."
+doc = "A monster or a player shot at a target: the flying effect of the motion it plays flies there."
 fields = [
   { name = "shooter", type = "u32", doc = "The monster that shot." },
   { name = "target", type = "u32", doc = "What it shot at." },

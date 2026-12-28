@@ -238,6 +238,15 @@ Besides its damage, by the numbers of `AttackingData` or of its attack event (th
 
 **In the client:** in the players' chains the first three swings push 14 cm to 1.03 m, and `combo_04` and `combo_07` throw 3.67 to 6.57 m; every swing of a rider throws. Monsters' attacks don't push, but for three. 296 of the 303 monsters that attack have a fall.
 
+### When a shot lands
+Some motions strike nothing themselves: a bow's, and those of skills that shoot, call lightning or burst. They land (`MotionData::shot`):
+- when what they shoot leaves: the first fly event, though the bow's motions have a hit's time too, with nothing that hits;
+- else when their effect comes on their target (event type 10, but fishing's), or an attack event with `EnableHitProcess` 0.
+
+A motion with an attack event that hits is none of these, whatever else it does (Shooting Dragon shoots and strikes).
+
+**In the client:** a bow's shot leaves 0.85 s into the first ninja's motion, 0.56 s into the second's, of 1 s each.
+
 ### Attack motions
 Where the motions a character fights with are (`m2_assets::actor`):
 - **Players:** the combo steps `combo_01.msa` … in the held weapon's motion folder (none bare-handed); the single attacks `attack.msa`, `attack_1.msa`, `attack_2.msa`, the flinches `damage.msa` … `damage_3.msa`, each from the weapon's folder or else `general/`; the fall `dead.msa` in `general/`. A warrior with a sword has 7 combo steps, 3 single attacks, 4 flinches and a fall.

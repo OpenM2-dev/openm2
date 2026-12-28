@@ -97,12 +97,25 @@ pub(crate) struct Steering {
     held: Held,
     /// The walk asked for last, while the keys lead.
     sent: Option<Sent>,
+    /// We were thrown down with a key held: it waits until we may get up,
+    /// a key pressed anew doesn't.
+    fallen: bool,
 }
 
 impl Steering {
     /// `way` went down: true if it was not held already.
     pub fn press(&mut self, way: Way) -> bool {
-        !std::mem::replace(self.held.key(way), true)
+        let new = !std::mem::replace(self.held.key(way), true);
+        if new {
+            self.fallen = false;
+        }
+        new
+    }
+
+    /// We were thrown down: the walk asked for is over.
+    pub fn thrown(&mut self) {
+        self.sent = None;
+        self.fallen = true;
     }
 
     /// `way` came up.
@@ -140,7 +153,8 @@ impl Steering {
             self.sent = None;
             return Vec::new();
         };
-        if me.dead || others {
+        self.fallen &= me.lying(now).is_some();
+        if me.dead || others || self.fallen {
             self.sent = None;
             return Vec::new();
         }
@@ -311,6 +325,34 @@ mod tests {
     /// The point `x`, `y` metres into the walled test map.
     fn at(x: f64, y: f64) -> Point {
         Point::new(BASE.x + (x * 100.0) as i32, BASE.y + (y * 100.0) as i32)
+    }
+
+    #[test]
+    fn a_key_held_through_a_fall_walks_on_once_we_may_get_up() {
+        let here = Point::new(50_000, 50_000);
+        let mut world = standing(here);
+        let mut steering = Steering::default();
+        steering.press(Way::Forward);
+        let ask = |steering: &mut Steering, world: &World, now: u64| {
+            walk(&steering.frame(world, Millis(now), 0.0, None, false))
+        };
+        assert!(ask(&mut steering, &world, 0).is_some());
+        // Thrown down a second for on the way.
+        steering.thrown();
+        world.entities.get_mut(&ME).unwrap().fall = Some(m2_core::Fall {
+            behind: false,
+            since: Millis(100),
+            until: Millis(1_100),
+        });
+        assert_eq!(ask(&mut steering, &world, 200), None);
+        assert_eq!(ask(&mut steering, &world, 1_000), None);
+        assert!(ask(&mut steering, &world, 1_100).is_some());
+        // A key pressed anew gets us up at once.
+        steering.thrown();
+        assert_eq!(ask(&mut steering, &world, 300), None);
+        steering.release(Way::Forward);
+        steering.press(Way::Forward);
+        assert!(ask(&mut steering, &world, 400).is_some());
     }
 
     #[test]

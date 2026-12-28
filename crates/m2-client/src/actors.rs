@@ -47,6 +47,9 @@ pub(crate) struct Motion {
     pub combo: Option<ComboInput>,
     /// How it hits (attacks).
     pub strikes: Vec<Strike>,
+    /// Seconds into it that it lands on who it is aimed at, for one that
+    /// strikes nothing itself: a bow's shot, a skill that shoots.
+    pub shot: Option<f32>,
     /// How far from the actor it hits, in centimetres along the ground.
     pub reach: Option<f32>,
     /// The effects its events play, in time order.
@@ -152,6 +155,8 @@ pub(crate) struct MotionEffect {
     /// A fishing effect (`FishingEffectFlag`): it plays at
     /// the actor's float on the water, unturned, in place of the last.
     pub fishing: bool,
+    /// It plays on who the motion is aimed at (type 10, but for fishing).
+    pub on_target: bool,
 }
 
 /// A flying effect a motion shoots at a time into it (its fly events, type
@@ -209,6 +214,8 @@ impl MotionEffect {
                     bone: effect.bone.clone(),
                     following: effect.following,
                     fishing: effect.fishing.unwrap_or(false),
+                    on_target: matches!(event.kind, EventKind::SpotEffect(_))
+                        && effect.fishing != Some(true),
                 }),
                 EventKind::Shake(_)
                 | EventKind::Attack(_)
@@ -373,6 +380,11 @@ impl Once {
 }
 
 impl FightMotions {
+    /// Whether its single attacks shoot at a target: a bow's.
+    pub fn shoots(&self) -> bool {
+        self.combo.is_empty() && self.attack.iter().any(|motion| motion.shot.is_some())
+    }
+
     /// The motion of an attack move: combo step `step` (from 1) when it is
     /// one and the actor has it, else a single attack picked by weight with
     /// `seed`, else the combo's first step.
@@ -726,6 +738,11 @@ fn fight_motions(
         .iter()
         .filter_map(|name| first(name))
         .collect();
+    // A bow's folder holds attacks that shoot nothing too, which the
+    // client's scripts leave out.
+    if fight.attack.iter().any(|motion| motion.shot.is_some()) {
+        fight.attack.retain(|motion| motion.shot.is_some());
+    }
     fight.damage = PLAYER_DAMAGES
         .iter()
         .filter_map(|name| first(name))
@@ -858,9 +875,13 @@ impl<'a> Loader<'a> {
                 let index = match by_path.get(&path) {
                     Some(index) => *index,
                     None => {
-                        let Some(motion) = self.load(&path, 1) else {
+                        let Some(mut motion) = self.load(&path, 1) else {
                             continue;
                         };
+                        // Only an attack lands on a target.
+                        if !line.has_flag("ATTACK_SKILL") {
+                            motion.shot = None;
+                        }
                         fight.skills.push(SkillMotion { skill, motion });
                         let index = fight.skills.len() - 1;
                         by_path.insert(path, index);
@@ -1208,13 +1229,19 @@ fn load_motion_with(
     let skeleton = parts.first().map(|p| &p.part.skeleton);
     let binding = AnimationBinding::new(skeleton.unwrap_or(&Default::default()), &animation);
     let speed = data.forward_speed(Some(animation.duration));
+    let shot = data.shot();
     Ok(Motion {
         animation,
         binding,
         speed,
         weight: 1,
         combo: data.combo,
-        strikes: Strike::of(&data),
+        strikes: if shot.is_some() {
+            Vec::new()
+        } else {
+            Strike::of(&data)
+        },
+        shot,
         reach: data.reach(),
         effects: MotionEffect::of(&data),
         flights: MotionFly::of(&data),
@@ -1260,6 +1287,7 @@ pub(crate) mod tests {
             weight,
             combo: None,
             strikes: Vec::new(),
+            shot: None,
             reach: None,
             effects: Vec::new(),
             flights: Vec::new(),

@@ -21,6 +21,15 @@ What the server does with them:
 
 **openm2:** `openm2 play` swings with `kind` 3 and the step (1 to 4) with a weapon, `kind` 2 bare-handed, and sends Hit when the motion's hit data touches a monster ([`render.md`](../../render.md), "Our fighting"); `openm2 bot` hits 200 ms after each step, without motion data.
 
+### Players that shoot
+With a bow in hand the attack is a shot, on foot and riding:
+1. **Motion:** CharacterMove `kind` 2 with 0, facing the target, up to 24 m from it.
+2. **Shot:** when the arrow leaves the bow in that motion, Hit with the `vid` it flies at and `skill` 0. There is no other message for it, nor one for when it arrives: its damage comes at once.
+
+The server checks it ([`server/world.md`](../../server/world.md), "Shots"), uses up an arrow (ItemSet for the worn arrows, and for the bag's place when the next stack goes on), and answers as to any hit. The players that see the shooter get **Projectile** with the shooter, the target and where it is, for each shot that leaves: they fly what the shooter's motion shoots there. The shooter gets none: its client flew it already.
+
+Skills that shoot do the same with their own number ([`skills.md`](skills.md), "Using a skill").
+
 ### Swings step forward
 A swing on foot carries its character forward, as far as its motion's `Accumulation` goes ([`formats/script.md`](../../formats/script.md), "Motion data"), so a chain keeps up with what its swings push.
 - **The client** leads this step as it leads its walks. It sends nothing for it: the next swing's CharacterMove says where the last one took the character. A chain's last swing, or a walk begun in the middle of one, sends CharacterMove `kind` 0 at the point reached.
@@ -36,7 +45,7 @@ A hit may push what it hits away and throw it down. The server decides both and 
 - A monster's next EntityMove comes once it may get up. An attack whose point is where the push ends doesn't stop the slide; any other move does.
 - For a blow that kills, EntityPushed comes before Damage and EntityDied: the dead lies as it fell, where the push ends.
 - A player that comes to see an entity while it slides or lies gets the rest of it, after its EntitySpawn.
-- **Our own character** thrown down stops where the message says. Until it may get up it doesn't attack, hit or use skills, on either side. Walking gets it up at once.
+- **Our own character** thrown down stops where the message says, and the client sends CharacterMove `kind` 0 there: a walk that was still on its way to the server, which would get it up, ends too. The server minds no such stop from one that lies. Until it may get up it doesn't attack, hit or use skills, on either side. Walking gets it up at once.
 
 What pushes, how far, and who falls: [`server/world.md`](../../server/world.md), "Hits that push and throw down".
 
@@ -88,4 +97,4 @@ The client turns it into a `Flight` event (`FlightKind::Experience`) when it see
 - `Command::Target { vid }`, `Attack { angle, combo }`, `Hit { vid, skill }` and `Restart { town }` work in the game only (an `Ignored` event otherwise); `Attack` and `Hit` not while we are dead or lie on the ground. `Lunge { to, millis }`, right after `Attack`, is the swing's step forward.
 
 ## Not covered yet
-- Players' arrows and spells, fights between players. Skills (Hit with a skill number, CharacterMove with bit 7) are in [`skills.md`](skills.md).
+- Fights between players. Skills (Hit with a skill number, CharacterMove with bit 7) are in [`skills.md`](skills.md).

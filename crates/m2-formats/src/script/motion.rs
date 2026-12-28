@@ -397,6 +397,38 @@ impl MotionData {
         blows
     }
 
+    /// When it lands on who it is aimed at, in seconds: for a motion that
+    /// strikes nothing by itself, when what it shoots leaves, else when its
+    /// effect on its target or an attack event that leaves the damage to
+    /// the server (`EnableHitProcess` 0) comes. `None` for one that strikes,
+    /// or does none of these.
+    pub fn shot(&self) -> Option<f32> {
+        let first = |wanted: &dyn Fn(&EventKind) -> bool| {
+            self.events
+                .iter()
+                .filter(|event| wanted(&event.kind))
+                .map(|event| event.time)
+                .min_by(f32::total_cmp)
+        };
+        let strikes = |kind: &EventKind| matches!(kind, EventKind::Attack(a) if a.enable_hit != Some(false) && !a.spheres.is_empty());
+        if first(&strikes).is_some() {
+            return None;
+        }
+        // A bow's shot has a hit's time too, with nothing that hits.
+        if let Some(leaves) = first(&|kind| matches!(kind, EventKind::Fly(_))) {
+            return Some(leaves);
+        }
+        let mut hits = self.attacking.iter().flat_map(|a| &a.hits);
+        if hits.any(|hit| hit.strikes() && !hit.positions.is_empty()) {
+            return None;
+        }
+        first(&|kind| match kind {
+            EventKind::SpotEffect(effect) => effect.fishing != Some(true),
+            EventKind::Attack(_) => true,
+            _ => false,
+        })
+    }
+
     /// Parses a motion script.
     pub fn parse(bytes: &[u8]) -> Result<Self, FormatError> {
         Self::read(&script::parse(bytes)?)

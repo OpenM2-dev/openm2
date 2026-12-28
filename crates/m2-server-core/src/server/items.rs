@@ -234,6 +234,14 @@ impl Bag {
             .sum()
     }
 
+    /// The first stack of item `vnum` in the bag, and its place.
+    pub fn first_of(&self, vnum: u32) -> Option<(u16, Held)> {
+        self.items
+            .range(..BAG)
+            .find(|(_, held)| held.vnum == vnum)
+            .map(|(slot, held)| (*slot, *held))
+    }
+
     /// Takes `count` of item `vnum` out of the bag, from its first places
     /// on; `false`, and nothing taken, when it holds fewer.
     pub fn take(&mut self, vnum: u32, count: u8) -> bool {
@@ -437,6 +445,11 @@ pub(super) struct Gear {
     pub move_speed: u8,
     /// The worn weapon's damage; `None` bare-handed.
     pub damage: Option<WeaponDamage>,
+    /// The worn weapon is a bow.
+    pub bow: bool,
+    /// What the worn arrows add to its attack; `None` without a bow or
+    /// without arrows.
+    pub arrow: Option<u32>,
     /// What items and skills add to the attack grade.
     pub attack_grade: u32,
     /// What the worn items add, summed.
@@ -473,10 +486,15 @@ pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Bu
         if position == wear::WEAPON {
             gear.weapon = held.vnum;
             gear.damage = item.weapon_damage();
+            gear.bow = item.is_bow();
+        }
+        if position == wear::ARROW {
+            gear.arrow = item.arrow_attack();
         }
         gear.defence = gear.defence.saturating_add(item.defence());
         gear.bonuses.wear(item);
     }
+    gear.arrow = gear.arrow.filter(|_| gear.bow);
     let worn = &gear.bonuses;
     let mut attack = worn.of(bonus::ATTACK_SPEED);
     let mut moving = worn.of(bonus::MOVE_SPEED);
@@ -813,6 +831,40 @@ impl Server {
         if let Some((to, _)) = back {
             self.send(conn, item_set(to, now_at(self, to)));
         }
+    }
+
+    /// One of the arrows the player on `conn` wears is shot. After the last
+    /// it wears the first stack of the same arrows in its bag.
+    pub(super) fn use_arrow(&mut self, conn: ConnId) {
+        let slot = worn_slot(wear::ARROW);
+        let Some(player) = self.player_mut(conn) else {
+            return;
+        };
+        let Some(held) = player.bag.get(slot) else {
+            return;
+        };
+        let left = held.count.saturating_sub(1);
+        let mut from = None;
+        let after = if left > 0 {
+            Some(Held {
+                count: left,
+                ..held
+            })
+        } else {
+            from = player.bag.first_of(held.vnum);
+            from.map(|(_, held)| held)
+        };
+        if let Some((place, _)) = from {
+            player.bag.set(place, None);
+        }
+        player.bag.set(slot, after);
+        if after.is_none() {
+            self.gear_changed(conn);
+        }
+        if let Some((place, _)) = from {
+            self.send(conn, item_set(place, None));
+        }
+        self.send(conn, item_set(slot, after));
     }
 
     /// Drinks one of the potions at `slot`: health and mana back, more by

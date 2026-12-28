@@ -172,20 +172,22 @@ impl Server {
             return;
         }
         // Who lies on the ground gets up to walk, and does nothing else.
+        // (Its client stops it when it hears of the fall, for a walk that
+        // was on its way here.)
         if self.lies(conn, now) && m.kind != WALK {
-            self.event(Event::Ignored {
-                conn,
-                message: "a move of a player on the ground",
-            });
+            if m.kind != WAIT {
+                self.event(Event::Ignored {
+                    conn,
+                    message: "a move of a player on the ground",
+                });
+            }
             return;
         }
         if m.kind != WAIT
             && let Some(player) = self.player_mut(conn)
         {
-            if let Some(fall) = &mut player.fall {
-                fall.ends(now);
-            }
-            player.swing = (m.kind == COMBO).then(|| Swing::after(player.swing, m.argument, now));
+            let last = player.swing.take();
+            player.swing = (m.kind == COMBO).then(|| Swing::after(last.as_ref(), m.argument, now));
         }
         // Moving or fighting ends a line out; a stop where
         // it stands doesn't.
@@ -231,6 +233,9 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
+        if let Some(fall) = &mut player.fall {
+            fall.ends(now);
+        }
         let duration = if m.kind == WALK {
             let dx = i64::from(m.x) - i64::from(from.0);
             let dy = i64::from(m.y) - i64::from(from.1);

@@ -9,7 +9,7 @@ use m2_content::{Content, Sources, WalkMap, parse};
 use m2_protocol::profile::openm2::{
     CharacterMove, ClientMessage, EntityMove, EntityPushed, ServerMessage,
 };
-use m2_server_core::{Character, Config, ConnId, StoredSkill};
+use m2_server_core::{Character, Config, ConnId, StateRule, StoredSkill};
 use support::Harness;
 
 /// The map's corner, and Shinsoo's start on it.
@@ -73,6 +73,27 @@ flags = ["selfonly", "keeps_feet"]
 point = "def_grade"
 amount = "1"
 duration = "60"
+
+[[skill]]
+vnum = 5
+name = "Stunning Crush"
+job = "warrior"
+kind = "melee"
+flags = ["attack", "crush", "attack_stun"]
+point = "hp"
+amount = "-10"
+cooldown = "1"
+
+[[skill]]
+vnum = 6
+name = "Ghosts"
+job = "warrior"
+kind = "magic"
+flags = ["attack", "toggle"]
+point = "hp"
+amount = "-10"
+cooldown = "1"
+target_range = 8
 "#;
 
 /// The blade's combo: two light swings, one that does nothing and one that
@@ -143,7 +164,7 @@ fn warrior(h: &mut Harness, name: &str, change: impl FnOnce(&mut Character)) -> 
         .find(|(_, c)| c.name == name)
         .unwrap();
     character.skill_group = 1;
-    character.skills = (1..=4)
+    character.skills = (1..=6)
         .map(|skill| StoredSkill {
             skill,
             level: 1,
@@ -275,6 +296,82 @@ fn a_swing_out_of_turn_does_nothing_but_its_damage() {
     assert_eq!(swing(&mut h, hero, 1), None);
 }
 
+/// Hits on the monster every 200 ms for `ms`, without a swing: how many
+/// push it.
+fn hits_for(h: &mut Harness, conn: ConnId, ms: u64) -> usize {
+    let before = h.sent.len();
+    for _ in 0..ms / 200 {
+        h.wait(200);
+        h.pong(conn);
+        h.tick();
+        h.attack(conn, FOE);
+    }
+    pushes(h, before, conn).len()
+}
+
+#[test]
+fn a_swing_throws_a_monster_once() {
+    let (mut h, hero) = world(TARGET);
+    for step in 1..=4 {
+        moves(&mut h, hero, COMBO, step, 0, START);
+        h.wait(400);
+    }
+    // The last swing's own hit throws it; those told after it do nothing
+    // but their damage, however long.
+    assert_eq!(hits_for(&mut h, hero, 200), 1);
+    let health = h.server.mob_hp(FOE, h.now);
+    assert_eq!(hits_for(&mut h, hero, 6_000), 0);
+    assert!(h.server.mob_hp(FOE, h.now) < health);
+}
+
+#[test]
+fn a_combo_quicker_than_anyone_swings_throws_nothing() {
+    let (mut h, hero) = world(TARGET);
+    for step in 1..=4 {
+        moves(&mut h, hero, COMBO, step, 0, START);
+    }
+    assert_eq!(hits_for(&mut h, hero, 3_000), 0);
+}
+
+#[test]
+fn a_stun_leaves_a_push_as_it_is() {
+    let config = Config::default();
+    let sure = Config {
+        stun: StateRule {
+            chance: 100,
+            ..config.stun
+        },
+        ..config
+    };
+    let mut h = Harness::with_content(sure, content(TARGET, |_| {}));
+    h.quiet_ticks = true;
+    let hero = warrior(&mut h, "hero", |c| c.skills[4].level = 40);
+    moves(&mut h, hero, WAIT, 0, 0, START);
+    h.use_skill(hero, 5, None);
+    h.skill_hit(hero, 5, FOE);
+    let end = (FOE_AT.0, FOE_AT.1 + 200);
+    assert_eq!(pushes(&h, 0, hero), [push(end, 1_000, 1, LIES)]);
+    assert_eq!(moved(&h, 0, hero, WAIT), [], "nothing stops it");
+    run_for(&mut h, 1_000);
+    assert_eq!(h.server.mob_at(FOE), Some(end));
+}
+
+#[test]
+fn a_thrown_monster_goes_home_once_it_may_get_up() {
+    let (mut h, hero) = world(TARGET);
+    let watcher = warrior(&mut h, "watcher", |c| c.x += 1_000);
+    for step in 1..=4 {
+        swing(&mut h, hero, step);
+        h.wait(300);
+    }
+    let before = h.sent.len();
+    h.close(hero);
+    run_for(&mut h, 800);
+    assert_eq!(moved(&h, before, watcher, WALK), [], "it lies");
+    run_for(&mut h, 400);
+    assert_eq!(moved(&h, before, watcher, WALK).len(), 1);
+}
+
 #[test]
 fn hit_from_behind_it_falls_on_its_face() {
     let (mut h, hero) = world(TARGET);
@@ -328,10 +425,10 @@ fn lying_monsters_neither_bite_nor_walk() {
     run_for(&mut h, 300);
     for step in 1..=4 {
         swing(&mut h, hero, step);
-        h.wait(200);
+        h.wait(300);
     }
     let before = h.sent.len();
-    run_for(&mut h, 900);
+    run_for(&mut h, 800);
     assert!(moved(&h, before, hero, ATTACK).is_empty());
     assert!(moved(&h, before, hero, WALK).is_empty());
     run_for(&mut h, 600);
@@ -491,7 +588,7 @@ fn who_comes_to_see_it_sees_it_lie() {
     let (mut h, hero) = world(TARGET);
     for step in 1..=4 {
         swing(&mut h, hero, step);
-        h.wait(200);
+        h.wait(300);
     }
     let before = h.sent.len();
     let late = warrior(&mut h, "late", |_| {});
@@ -500,7 +597,7 @@ fn who_comes_to_see_it_sees_it_lie() {
         panic!("{shown:?}");
     };
     assert_eq!(shown.fall, 1);
-    assert!(shown.lies <= LIES - 200 && shown.slide <= 800, "{shown:?}");
+    assert!(shown.lies <= LIES - 300 && shown.slide <= 700, "{shown:?}");
 }
 
 #[test]
@@ -557,6 +654,59 @@ fn a_heavy_attack_throws_the_player_down_when_it_lands() {
     moves(&mut h, hero, COMBO, 1, 0, (START.0 - 100, START.1));
     h.attack(hero, FOE);
     assert!(h.server.mob_hp(FOE, h.now) < health);
+}
+
+/// The player on `hero` until a monster threw it down.
+fn until_thrown(h: &mut Harness, hero: ConnId) {
+    for _ in 0..60 {
+        h.wait(100);
+        h.tick();
+        if !pushes(h, 0, hero).is_empty() {
+            return;
+        }
+    }
+    panic!("never thrown");
+}
+
+#[test]
+fn a_walk_on_its_way_ends_where_the_player_fell() {
+    let (mut h, hero) = world(THROWER);
+    let watcher = warrior(&mut h, "watcher", |c| c.x += 1_500);
+    until_thrown(&mut h, hero);
+    let before = h.sent.len();
+    // Sent before its client heard of the fall, which then stops it.
+    h.walk(hero, WALK, START.0 - 1_000, START.1);
+    h.wait(100);
+    h.walk(hero, WAIT, START.0, START.1);
+    let stop = moved(&h, before, watcher, WAIT);
+    assert_eq!((stop[0].x, stop[0].y), START);
+    // Still down, the same stop does nothing, and is nothing odd.
+    let (mut h, hero) = world(THROWER);
+    until_thrown(&mut h, hero);
+    let before = h.log.len();
+    h.walk(hero, WAIT, START.0, START.1);
+    assert!(!h.log[before..].contains("Ignored"), "{}", &h.log[before..]);
+}
+
+#[test]
+fn a_skill_that_stays_on_rests_while_its_user_lies() {
+    let (mut h, hero) = world(THROWER);
+    h.use_skill(hero, 6, None);
+    h.set_target(hero, FOE);
+    let mut down = None;
+    for _ in 0..80 {
+        let (before, health) = (h.sent.len(), h.server.mob_hp(FOE, h.now));
+        h.wait(100);
+        h.pong(hero);
+        h.tick();
+        if let Some(fall) = pushes(&h, before, hero).first() {
+            down = Some(h.now.plus(u64::from(fall.lies)));
+        }
+        if down.is_some_and(|until| h.now < until) {
+            assert_eq!(h.server.mob_hp(FOE, h.now), health);
+        }
+    }
+    assert!(down.is_some());
 }
 
 #[test]

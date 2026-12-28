@@ -53,9 +53,11 @@ skills.toml:3:1: a skill's name is empty
 skills.toml:3:1: "Attack": flags and points are lower-case ASCII letters, digits and _, at most 32 bytes
 skills.toml:3:1: "hp points": flags and points are lower-case ASCII letters, digits and _, at most 32 bytes
 skills.toml:3:1: target_range is 2000; it must be from 0 to 1000
+skills.toml:3:1: splash_damage is 11; it must be from 0 to 10
+skills.toml:3:1: lands is 61; it must be from 0 to 60
 skills.toml:3:1: push is -1; it must be from 0 to 50
-skills.toml:12:1: skill number 255: it must be from 1 to 254
-skills.toml:22:1: skill 7 again (first at skills.toml:17)
+skills.toml:14:1: skill number 255: it must be from 1 to 254
+skills.toml:24:1: skill 7 again (first at skills.toml:19)
 shops.toml:4:5: monster 1001 is a monster: only an npc has a shop
 shops.toml:5:5: no item 9999 in items.toml
 shops.toml:6:5: count 201: it must be from 1 to 200 (item 2002 stacks to that)

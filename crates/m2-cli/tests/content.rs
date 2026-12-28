@@ -15,7 +15,9 @@ use m2_formats::map::grid::{AttrMap, Grid};
 use m2_formats::map::property::Property;
 use m2_formats::map::setting::MapSetting;
 use m2_formats::proto::TypeValue;
-use m2_formats::script::motion::{self, Attacking, Hit, MotionData, MotionListEntry};
+use m2_formats::script::motion::{
+    self, AttackEvent, Attacking, EventKind, Fly, Hit, MotionData, MotionEvent, MotionListEntry,
+};
 use m2_formats::script::npc_list::{self, NpcLine};
 use m2_formats::script::race::RaceData;
 use m2_formats::script::skill_desc::{self, SkillLine};
@@ -120,8 +122,21 @@ fn blow_script(duration: f32, kind: u32, at: f32, force: f32) -> Vec<u8> {
     .unwrap()
 }
 
+/// A motion that strikes nothing, but does `kind` 0.7 s in.
+fn aimed_script(kind: EventKind) -> Vec<u8> {
+    MotionData {
+        motion_file: RawStr::from("x.gr2"),
+        duration: Some(1.0),
+        events: vec![MotionEvent { time: 0.7, kind }],
+        ..MotionData::default()
+    }
+    .write()
+    .unwrap()
+}
+
 /// A skill table: an attack named only in another codepage (the
-/// descriptions name it), a buff, a skill with a formula openm2 cannot
+/// descriptions name it), one that shoots and one that bursts around its
+/// user, a buff, a skill with a formula openm2 cannot
 /// read and a flag that is no word, one again, one past 254 and one of no
 /// known job.
 fn skill_table() -> Vec<u8> {
@@ -146,6 +161,19 @@ fn skill_table() -> Vec<u8> {
     };
     let lines = vec![
         swing.clone(),
+        SkillTableLine {
+            vnum: 4,
+            name: RawStr::from("Shot"),
+            splash_damage: RawStr::from("0.6"),
+            target_range: 1500,
+            ..swing.clone()
+        },
+        SkillTableLine {
+            vnum: 5,
+            name: RawStr::from("Burst"),
+            flags: words(&["ATTACK", "SELFONLY", "SPLASH"]),
+            ..swing.clone()
+        },
         SkillTableLine {
             vnum: 3,
             name: RawStr::from("Quick Step"),
@@ -427,7 +455,9 @@ fn client(folder: &Folder) {
     let motions = motion::write_list(&[
         entry("RUN", "run.msa", 100),
         entry("NORMAL_ATTACK", "bite.msa", 60),
-        entry("NORMAL_ATTACK1", "butt.msa", 40),
+        // Its animation is missing: nobody can play it, and it doesn't count.
+        entry("NORMAL_ATTACK1", "lost.msa", 30),
+        entry("NORMAL_ATTACK2", "butt.msa", 40),
         entry("FRONT_KNOCKDOWN", "down.msa", 100),
         entry("FRONT_STANDUP", "up.msa", 100),
         entry("BACK_KNOCKDOWN", "down_back.msa", 100),
@@ -474,6 +504,31 @@ fn client(folder: &Folder) {
         (
             "d:/ymir work/monster/hopper/bite.msa",
             blow_script(1.0, 2, 0.4, 0.0),
+            EntryKind::Lzo,
+        ),
+        ("x.gr2", b"an animation".to_vec(), EntryKind::Lzo),
+        (
+            "d:/ymir work/monster/hopper/lost.msa",
+            MotionData {
+                motion_file: RawStr::from("lost.gr2"),
+                duration: Some(1.0),
+                ..MotionData::default()
+            }
+            .write()
+            .unwrap(),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/skill/shot.msa",
+            aimed_script(EventKind::Fly(Fly::default())),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/skill/burst.msa",
+            aimed_script(EventKind::Attack(AttackEvent {
+                enable_hit: Some(false),
+                ..AttackEvent::default()
+            })),
             EntryKind::Lzo,
         ),
         (
@@ -535,18 +590,21 @@ fn client(folder: &Folder) {
         ("locale/xx/skilltable.txt", skill_table(), EntryKind::Lzo),
         (
             "locale/xx/skilldesc.txt",
-            skill_desc::write(&[SkillLine {
-                vnum: 1,
-                job: RawStr::from("WARRIOR"),
-                names: [
-                    RawStr::from("Wide Swing"),
-                    RawStr::from(""),
-                    RawStr::from(""),
-                ],
-                icon: RawStr::from("swing"),
-                motion: Some(1),
-                ..SkillLine::default()
-            }])
+            skill_desc::write(
+                &[
+                    (1, "Wide Swing", "swing"),
+                    (4, "Shot", "shot"),
+                    (5, "Burst", "burst"),
+                ]
+                .map(|(vnum, name, icon)| SkillLine {
+                    vnum,
+                    job: RawStr::from("WARRIOR"),
+                    names: [RawStr::from(name), RawStr::from(""), RawStr::from("")],
+                    icon: RawStr::from(icon),
+                    motion: Some(vnum),
+                    ..SkillLine::default()
+                }),
+            )
             .unwrap(),
             EntryKind::Lzo,
         ),
@@ -624,7 +682,7 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     );
     assert!(
         stdout.contains(
-            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 2 items, 3 skills, 1 races"
+            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 2 items, 5 skills, 1 races"
         ),
         "{stdout}"
     );
@@ -818,6 +876,15 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
         (swing.max_hit, swing.splash_range, swing.target_range),
         (2, 1.0, 0.0)
     );
+    // How each lands: where its motion strikes, on its target, around its
+    // user after a while.
+    let lands = |vnum: u32| {
+        let skill = content.skill(vnum).unwrap();
+        (skill.aimed, skill.lands, skill.splash_damage)
+    };
+    assert_eq!(lands(1), (false, 0.0, 0.0));
+    assert_eq!(lands(4), (true, 0.0, 0.6));
+    assert_eq!(lands(5), (false, 0.7, 0.0));
     let step = content.skill(3).unwrap();
     assert_eq!((step.name.as_str(), step.level), ("Quick Step", 5));
     // Its state keeps who has it on its feet.

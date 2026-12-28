@@ -210,6 +210,9 @@ sp_cost = "10+10*k"
 cooldown = "5"
 max_hit = 3
 splash_range = 3
+splash_damage = 0.6
+aimed = true
+lands = 1.2
 blows = [{}, { push = 0.39, throws = true }]
 
 [[skill]]
@@ -1272,6 +1275,8 @@ job = "warrior"
 flags = ["Attack", "fine_flag"]
 point = "hp points"
 target_range = 2000
+splash_damage = 11
+lands = 61
 blows = [{ push = -1 }]
 
 [[skill]]

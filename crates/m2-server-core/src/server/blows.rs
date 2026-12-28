@@ -63,28 +63,53 @@ impl Fall {
 }
 
 /// A player's last swing: which step of its combo, and when.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Swing {
     /// From 1; 0 for a step that came out of turn, which does nothing.
     step: u8,
     at: Millis,
+    /// The monsters it did something to: each once.
+    struck: Vec<u32>,
 }
 
 /// How long after a step of a combo the next one follows it.
 const CHAIN: u64 = 3_000;
+/// How soon after a swing the next one is too soon to be one: the client's
+/// quickest combos leave 400 ms.
+const QUICKEST: u64 = 250;
+/// How long after it began a swing's hits do what it does: no swing of the
+/// client's takes longer.
+const SWINGS: u64 = 2_000;
+/// The most monsters one swing does something to.
+const MOST_STRUCK: usize = 32;
 
 impl Swing {
     /// The swing of combo step `step` at `now` after `last`: a combo goes
-    /// step by step from the first, whatever the client says.
-    pub fn after(last: Option<Self>, step: u8, now: Millis) -> Self {
-        let follows = step <= 1
-            || last.is_some_and(|last| {
-                last.step.checked_add(1) == Some(step) && now.since(last.at) < CHAIN
-            });
+    /// step by step from the first, and no quicker than anyone swings,
+    /// whatever the client says.
+    pub fn after(last: Option<&Self>, step: u8, now: Millis) -> Self {
+        let follows = last.is_none_or(|last| {
+            let since = now.since(last.at);
+            let next = last.step.checked_add(1) == Some(step) && since < CHAIN;
+            since >= QUICKEST && (step <= 1 || next)
+        }) && (step <= 1 || last.is_some());
         Self {
             step: if follows { step } else { 0 },
             at: now,
+            struck: Vec::new(),
         }
+    }
+
+    /// The step whose blow lands on monster `vid` at `now`: once on each,
+    /// while the swing lasts.
+    fn strikes(&mut self, vid: u32, now: Millis) -> Option<u8> {
+        let lands = now.since(self.at) < SWINGS
+            && self.struck.len() < MOST_STRUCK
+            && !self.struck.contains(&vid);
+        lands.then(|| {
+            self.struck.push(vid);
+            self.step
+        })
     }
 }
 
@@ -110,12 +135,15 @@ fn pushed(vid: u32, to: (i32, i32), slide: u32, fall: Option<Fall>, now: Millis)
 }
 
 impl Server {
-    /// What the swing the player on `conn` last began does, by its race,
-    /// its weapon and the combo's step.
-    pub(super) fn swing_blow(&self, conn: ConnId) -> Blow {
+    /// What the swing the player on `conn` last began does to monster
+    /// `vid`, by its race, its weapon and the combo's step.
+    pub(super) fn swing_blow(&mut self, conn: ConnId, vid: u32, now: Millis) -> Blow {
+        let step = self
+            .player_mut(conn)
+            .and_then(|player| player.swing.as_mut()?.strikes(vid, now));
         let blow = || {
+            let step = step?;
             let player = self.player(conn)?;
-            let step = player.swing?.step;
             let held = player.bag.worn(m2_content::wear::WEAPON)?;
             let item = self.content.item(held.vnum)?;
             let race = self.content.race(player.character.class)?;
@@ -161,9 +189,17 @@ impl Server {
     /// - One that never moves, or is `firm`, stays as it is.
     /// - Only one player at a time pushes a monster: the first to hit it
     ///   from within [`crate::Config::push_from`], until it hasn't for
-    ///   [`crate::Config::push_held`].
+    ///   [`crate::Config::push_held`]. What hits from `afar` pushes whoever
+    ///   pushes it now.
     /// - One that lies or gets up isn't thrown down again.
-    pub(super) fn blow_lands(&mut self, now: Millis, conn: ConnId, vid: u32, blow: Blow) {
+    pub(super) fn blow_lands(
+        &mut self,
+        now: Millis,
+        conn: ConnId,
+        vid: u32,
+        blow: Blow,
+        afar: bool,
+    ) {
         let content = Arc::clone(&self.content);
         let Some((from, faces)) = self.player(conn).map(|p| (p.position(now), p.angle)) else {
             return;
@@ -191,6 +227,7 @@ impl Server {
         if pushes {
             mob.pusher = Some((conn, now));
         }
+        let pushes = pushes || afar;
         let fall = monster
             .falls
             .filter(|_| blow.throws && !mob.fall.is_some_and(|fall| fall.down(now)))
@@ -215,11 +252,27 @@ impl Server {
         mob.fall = fall.or(mob.fall);
         let at = mob.at;
         self.grid.move_mob(vid, before, at);
-        if let Some(fall) = fall {
-            self.hold_mob(vid, fall.until);
+        if fall.is_some() {
+            self.hold_down(vid, now);
         }
         let slide = if to.is_some() { slide } else { 0 };
         self.mob_moved(vid, now, &pushed(vid, at, slide, fall, now));
+    }
+
+    /// Monster `vid`, which lies or is stunned, does nothing until both
+    /// end.
+    pub(super) fn hold_down(&mut self, vid: u32, now: Millis) {
+        if let Some(until) = self.mobs.get(&vid).and_then(|mob| mob.held(now)) {
+            self.hold_mob(vid, until);
+        }
+    }
+
+    /// Whether monster `vid` slides or lies at `now`.
+    pub(super) fn is_down(&self, vid: u32, now: Millis) -> bool {
+        self.mobs.get(&vid).is_some_and(|mob| {
+            let slides = remaining(mob.walk.filter(|walk| walk.glide), now) > 0;
+            slides || mob.fall.is_some_and(|fall| fall.lies(now))
+        })
     }
 
     /// Where a push of `reach` away from `from` takes who is at `here`: as
@@ -397,10 +450,26 @@ mod tests {
             (1, 4_000, 1),
             // Too late to follow.
             (2, 7_000, 0),
+            // Quicker than anyone swings, and what follows it.
+            (1, 8_000, 1),
+            (2, 8_100, 0),
+            (3, 8_800, 0),
+            (1, 8_900, 0),
+            (1, 9_150, 1),
         ] {
-            let next = Swing::after(swing, step, Millis(at));
+            let next = Swing::after(swing.as_ref(), step, Millis(at));
             assert_eq!(next.step, does, "step {step} at {at}");
             swing = Some(next);
         }
+    }
+
+    #[test]
+    fn a_swing_does_something_to_each_monster_once() {
+        let mut swing = Swing::after(None, 1, Millis(1_000));
+        assert_eq!(swing.strikes(7, Millis(1_300)), Some(1));
+        assert_eq!(swing.strikes(8, Millis(1_300)), Some(1));
+        assert_eq!(swing.strikes(7, Millis(1_500)), None);
+        // Long over.
+        assert_eq!(swing.strikes(9, Millis(3_000)), None);
     }
 }

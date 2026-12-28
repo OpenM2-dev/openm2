@@ -12,6 +12,7 @@ use super::combat::hit_rating;
 use super::effects::{Strike, Toggle};
 use super::grid::within;
 use super::mobs::below;
+use super::shots::{ARROWS, SPLASH, bursts};
 use super::{Event, Holder, Server, Stage};
 use crate::store::{Character, StoredSkill};
 use crate::time::{ConnId, Millis};
@@ -36,12 +37,30 @@ pub(super) struct Cast {
     until: Millis,
     /// The monsters it hit, in order, with how many times.
     targets: Vec<(u32, u8)>,
+    /// It bursts around its user: the server hits, and takes no one's word
+    /// for a hit.
+    bursts: bool,
 }
 
 impl Cast {
     /// Whether its hits still count at `now`.
     pub fn runs(&self, now: Millis) -> bool {
         now < self.until
+    }
+
+    /// Its level, if it is a burst of skill `skill`.
+    pub fn burst(&self, skill: u8) -> Option<u8> {
+        (self.bursts && self.skill == skill).then_some(self.level)
+    }
+
+    /// Whether it hit monster `vid`.
+    pub fn has_hit(&self, vid: u32) -> bool {
+        self.targets.iter().any(|(target, _)| *target == vid)
+    }
+
+    /// How many monsters it hit.
+    pub fn count(&self) -> usize {
+        self.targets.len()
     }
 }
 
@@ -558,6 +577,10 @@ impl Server {
             return;
         };
         let gear = self.gear(conn);
+        if data.has_flag(ARROWS) && gear.arrow.is_none() {
+            self.info(conn, "This skill needs a bow and arrows.");
+            return;
+        }
         let (attack, roll) = self.player_attack(&character, &gear, 0);
         let magic = self.magic_attack(&gear, roll);
         let fight = (attack, magic, 0);
@@ -585,14 +608,24 @@ impl Server {
         player.character.sp -= cost;
         player.cooldowns.insert(skill, now.plus(cooldown));
         let attacks = data.has_flag("attack");
+        let bursts = bursts(data);
         if attacks {
+            let lands = data.lands_ms();
             player.cast = Some(Cast {
                 skill,
                 level,
-                until: now.plus(window),
+                until: now.plus(window.saturating_add(lands)),
                 targets: Vec::new(),
+                bursts,
             });
+            self.bursts.retain(|(_, whose, _)| *whose != conn);
+            if bursts {
+                self.bursts.insert((now.plus(lands), conn, skill));
+            }
         }
+        let Some(player) = self.player_mut(conn) else {
+            return;
+        };
         if toggle {
             player.toggles.insert(
                 skill,
@@ -772,6 +805,9 @@ impl Server {
     /// [`crate::Config::hit_gap`] after the player's last hit on it
     /// (openm2: QCX takes every skill's hit for a normal one). Its damage is
     /// [`Self::skill_damage`]'s, and it lands as [`Self::strike`] has it.
+    /// One that lands from afar (`aimed`) hits each monster once, those
+    /// around it too; one that shoots arrows uses one up; a burst's hits are
+    /// the server's own ([`Self::land_bursts`]).
     pub(super) fn skill_hit(&mut self, now: Millis, conn: ConnId, hit: Hit) {
         let vid = hit.vid;
         let content = Arc::clone(&self.content);
@@ -781,7 +817,7 @@ impl Server {
         let Some(cast) = player
             .cast
             .as_ref()
-            .filter(|cast| cast.skill == hit.skill && now < cast.until)
+            .filter(|cast| cast.skill == hit.skill && now < cast.until && !cast.bursts)
         else {
             self.event(Event::Ignored {
                 conn,
@@ -799,9 +835,14 @@ impl Server {
             .map_or(0, |(_, hits)| *hits);
         let count = cast.targets.len();
         let room = count < usize::from(data.max_hit.max(1));
+        let most = if data.aimed {
+            1
+        } else {
+            self.config.skill_hits
+        };
         if !player.alive()
             || !player.seen.contains(&vid)
-            || hits >= self.config.skill_hits
+            || hits >= most
             || (chain.is_none() && !room)
             || self.lies(conn, now)
         {
@@ -824,24 +865,57 @@ impl Server {
         {
             return;
         }
-        let chain = chain.unwrap_or(count);
-        let Some((damage, flags)) = self.skill_damage(conn, vid, data, level, chain) else {
+        let there = mob.position(now);
+        if data.has_flag(ARROWS) {
+            if self.gear(conn).arrow.is_none() {
+                return;
+            }
+            self.use_arrow(conn);
+        }
+        if data.aimed {
+            self.show_shot(conn, vid, there);
+        }
+        self.skill_lands(now, conn, vid, (data, level), 100);
+        if data.aimed && data.has_flag(SPLASH) {
+            self.hits_around(now, conn, (data, level), there);
+        }
+    }
+
+    /// Skill `data` at `level`, in use by the player on `conn`, hits
+    /// monster `vid` for `percent` of its damage. The use counts it.
+    pub(super) fn skill_lands(
+        &mut self,
+        now: Millis,
+        conn: ConnId,
+        vid: u32,
+        (data, level): (&Skill, u8),
+        percent: i64,
+    ) {
+        let Some(cast) = self.player(conn).and_then(|player| player.cast.as_ref()) else {
             return;
         };
-        let Some(player) = self.player_mut(conn) else {
+        let before = cast.targets.iter().position(|(target, _)| *target == vid);
+        let hits = before
+            .and_then(|at| cast.targets.get(at))
+            .map_or(0, |(_, hits)| *hits);
+        let chain = before.unwrap_or(cast.targets.len());
+        let afar = data.aimed || cast.bursts;
+        let Some((damage, flags)) = self.skill_damage(now, conn, vid, (data, level), chain) else {
             return;
         };
-        if let Some(cast) = player.cast.as_mut() {
+        let damage = i64::from(damage).saturating_mul(percent) / 100;
+        if let Some(cast) = self.player_mut(conn).and_then(|p| p.cast.as_mut()) {
             match cast.targets.iter_mut().find(|(target, _)| *target == vid) {
-                Some((_, hits)) => *hits += 1,
+                Some((_, hits)) => *hits = hits.saturating_add(1),
                 None => cast.targets.push((vid, 1)),
             }
         }
         let strike = Strike {
-            damage,
+            damage: u32::try_from(damage.max(1)).unwrap_or(u32::MAX),
             flags,
             skill: Some((data, level)),
             blow: self.skill_blow(data, hits),
+            afar,
         };
         self.strike(now, conn, vid, strike);
     }

@@ -17,6 +17,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - Weapon combos, targets with a ring, damage numbers and misses.
   - Monsters that fight back, flinch, fall and shoot.
   - Hits that push and throw down, both ways, and swings that step forward.
+  - Bows and arrows, skills that shoot, call lightning or burst around their user.
   - Death and restart, and the experience's flight.
 - **Items:**
   - The inventory, wearing and using items, dropping and picking up.
@@ -136,7 +137,8 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - How `playinterval` and play types other than `LOOP` play.
   - Which hit sound a weapon makes, and which interface action plays which `sound/ui/` sound.
   - openm2's rules are in `audio.md`.
-- **Skill numbers:** openm2 chooses these itself (`world.md`): a skill's power per level, how long hits count, hits per monster, the states' chances and times, pushes, the mana shield's share, toggles' costs. Two things in the skill table are not read: what its second amount means where the second point is `NONE`, and its splash damage.
+- **Skill numbers:** openm2 chooses these itself (`world.md`): a skill's power per level, how long hits count, hits per monster, the states' chances and times, pushes, the mana shield's share, toggles' costs. One thing in the skill table is not read: what its second amount means where the second point is `NONE`.
+- **Skills that shoot:** Lightning Claw hits its target only, and doesn't jump on to others yet; a fan's arrows at nobody aren't drawn.
 - **Skills in the original:**
   - What the original checks before using a skill (range, mana, cooldown).
   - Whether it walks up to a far target first (openm2 uses the skill where the character stands).

@@ -111,9 +111,11 @@ impl Server {
             }
         };
         let landed = landed(hit_rating(character.dx, character.level), victim);
+        // An arrow adds its own once.
+        let arrow = gear.arrow.unwrap_or(0);
         let attack = attack_value(
             attack_grade(character).saturating_add(gear.attack_grade),
-            roll.saturating_mul(2),
+            roll.saturating_mul(2).saturating_add(arrow),
             character.level,
             landed,
         ) + 2 * i64::from(plus);
@@ -252,7 +254,8 @@ impl Server {
     /// lives, within
     /// [`crate::Config::attack_reach`], and the player's last hit on it was
     /// at least [`crate::Config::hit_gap`] ago (openm2: QCX checks none of
-    /// this). Anything else is ignored.
+    /// this). Anything else is ignored. With a bow in hand it is a shot
+    /// ([`Self::shoot`]).
     pub(super) fn hit(&mut self, now: Millis, conn: ConnId, hit: Hit) {
         if self.stage(conn) != Some(Stage::Game) {
             self.close(now, conn, "a game message outside the game");
@@ -277,10 +280,14 @@ impl Server {
             return;
         }
         let from = player.position(now);
+        let gear = self.gear(conn);
+        if gear.bow {
+            self.shoot(now, conn, vid);
+            return;
+        }
         let Some(character) = self.fighter(conn) else {
             return;
         };
-        let gear = self.gear(conn);
         let Some(mob) = self.mobs.get(&vid) else {
             // No fights between players.
             return;
@@ -302,7 +309,8 @@ impl Server {
             damage,
             flags: NORMAL_HIT,
             skill: None,
-            blow: self.swing_blow(conn),
+            blow: self.swing_blow(conn, vid, now),
+            afar: false,
         };
         self.strike(now, conn, vid, strike);
     }

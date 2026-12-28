@@ -2084,6 +2084,55 @@ fn blows_push_and_throw() {
 }
 
 #[test]
+fn a_motion_that_strikes_nothing_says_when_it_lands() {
+    let event = |time: f32, kind: EventKind| MotionEvent { time, kind };
+    let attack = |enable_hit: Option<bool>| {
+        EventKind::Attack(AttackEvent {
+            enable_hit,
+            spheres: vec![Sphere {
+                position: [0.0; 3],
+                radius: 100.0,
+            }],
+            ..AttackEvent::default()
+        })
+    };
+    let spot = |fishing: Option<bool>| {
+        EventKind::SpotEffect(Effect {
+            fishing,
+            ..Effect::default()
+        })
+    };
+    let fly = || EventKind::Fly(Fly::default());
+    let motion = |events: Vec<MotionEvent>, positions: usize| MotionData {
+        attacking: Some(Attacking {
+            hits: vec![Hit {
+                start: 0.5,
+                end: 0.6,
+                positions: vec![HitPosition::default(); positions],
+                ..Hit::default()
+            }],
+            ..Attacking::default()
+        }),
+        events,
+        ..MotionData::default()
+    };
+    // What it shoots, whatever comes with it; a bow's motion has a hit too.
+    let shoots = motion(vec![event(0.9, fly()), event(0.7, fly())], 1);
+    assert_eq!(shoots.shot(), Some(0.7));
+    // One that strikes by itself, though it shoots.
+    let both = motion(vec![event(0.7, fly()), event(0.8, attack(Some(true)))], 0);
+    assert_eq!(both.shot(), None);
+    assert_eq!(motion(vec![event(0.8, attack(None))], 0).shot(), None);
+    assert_eq!(motion(vec![event(0.8, spot(None))], 1).shot(), None);
+    // Lightning on its target, or damage the server gives.
+    assert_eq!(motion(vec![event(0.8, spot(None))], 0).shot(), Some(0.8));
+    let left = motion(vec![event(0.6, attack(Some(false)))], 0);
+    assert_eq!(left.shot(), Some(0.6));
+    assert_eq!(motion(vec![event(0.8, spot(Some(true)))], 0).shot(), None);
+    assert_eq!(MotionData::default().shot(), None);
+}
+
+#[test]
 fn a_motions_blows_come_as_they_land() {
     let hit = |start: f32, end: f32| Hit {
         start,

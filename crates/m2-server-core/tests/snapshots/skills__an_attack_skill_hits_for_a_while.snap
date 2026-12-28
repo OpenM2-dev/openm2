@@ -41,4 +41,4 @@ expression: h.log
 @6200 conn#4 sends UseSkill 2 target=Some(3)
    -> send conn#4 PointsChanged 7=451
 @6200 conn#4 sends Hit vid=3 skill=2
-   -> send conn#4 Damage vid=3 flags=1 amount=32
+   -> send conn#4 Damage vid=3 flags=1 amount=33

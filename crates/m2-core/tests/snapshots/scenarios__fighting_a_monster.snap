@@ -70,6 +70,7 @@ expression: s.log
 @2610ms Message(ConnId(2), EntityPushed(EntityPushed { vid: 999, x: 95400, y: 0, slide: 0, fall: 1, lies: 900 }))
     -> Event(Ignored { what: "EntityPushed", why: "no such entity" })
 @2700ms Message(ConnId(2), EntityPushed(EntityPushed { vid: 4660, x: 95400, y: 0, slide: 0, fall: 2, lies: 1000 }))
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 90, x: 95400, y: 0, time: 12569 }) }
     -> Event(Pushed { vid: 4660, thrown: true })
 @2800ms Command(Attack { angle: 0, combo: 1 })
     -> Event(Ignored { what: "Attack", why: "our character lies on the ground" })

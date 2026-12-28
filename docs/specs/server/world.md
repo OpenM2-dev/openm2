@@ -98,17 +98,37 @@ A hit that counts: **Damage** {vid, 1, amount} to the attacker, TargetHealth to 
 ### Hits that push and throw down
 A hit may push a monster away and throw it down (`server/blows.rs`). The rules are the client's (its source), but the server decides and tells everyone (openm2); in the client's own rules, whoever hits says where the monster lands.
 - **What a hit does** is the content's ([`content.md`](content.md)): by the player's race, its weapon and the combo's step for a swing, by the hit's number for a skill. A bare-handed hit does nothing more than its damage.
-- **Combo steps count in order:** a step does something only within 3 s of the step before it; the first always does. A client that calls every swing the last throws nothing (openm2).
+- **Combo steps count in order:** a step does something only within 3 s of the step before it, and no swing does within 0.25 s of the last (the client's quickest leave 0.4 s). A client that calls every swing the last throws nothing (openm2).
+- **Once a swing:** a swing does it to each monster once, with its first hit within 2 s of its beginning. Hits told after that only do their damage (openm2).
 - **The push:** straight away from the player, over **1 s** (`Config::push_time`), half as far or a quarter when a wall is in the way, else not at all (openm2: the client's rules leave out a push into a wall). The monster doesn't turn. It may bite while it slides, and walks again once it stops.
-- **Who pushes:** one player at a time. The first to hit a monster from within **2.5 m** (`Config::push_from`) pushes it, until 3 s after that player's last hit (`Config::push_held`). Another's hits do damage and throw down, without a push.
-- **The fall:** a hit that throws puts a monster that has `falls` on the ground, on its back when it faced the player, else on its face. It lies for the first of its two times and does nothing: it is hit all the same, but its next step or bite waits. Then it gets up, for the second; what it does meanwhile cuts that short. Until both have passed nothing throws it down again.
+- **Who pushes:** one player at a time. The first to hit a monster from within **2.5 m** (`Config::push_from`) pushes it, until 3 s after that player's last hit (`Config::push_held`). Another's hits do damage and throw down, without a push. What lands from afar or bursts around its user ("Shots") pushes whoever pushes the monster now.
+- **The fall:** a hit that throws puts a monster that has `falls` on the ground, on its back when it faced the player, else on its face. It lies for the first of its two times and does nothing: it is hit all the same, but its next step or bite waits. Then it gets up, for the second; what it does meanwhile cuts that short. Until both have passed nothing throws it down again. A stun that comes with the hit, or while it lies, stops neither: the monster slides on, lies, and does nothing until both are over. One whose player leaves goes home once it may get up.
 - **Never:** a monster that doesn't move or is `firm` (one whose model can't fall), stones and NPCs.
 - **A killing blow** pushes and throws too: the corpse lies where the push ends. What it drops is where it was hit.
 
 **Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds. If the monster still fights the player then, and has it in reach with no wall between:
 - the player stops where it is and falls, for its race's `falls` times. It isn't pushed;
-- until it may get up its swings, hits and skills are ignored. A walk gets it up at once; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
+- until it may get up its swings, hits and skills are ignored, and an attack skill that stays on rests. A walk that is accepted gets it up at once; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
 - a rider, a player using an attack skill, one that lies or gets up, and one kept on its feet by a skill with the flag `keeps_feet` at grand master or above don't fall.
+
+### Shots
+A player's hits from afar (`server/shots.rs`): a bow's arrows, skills that land on who they are aimed at, and skills that burst around their user. The client says when a shot leaves and at whom, with a Hit; the server decides whether it does, and works out the rest.
+
+**A bow.** With one in hand (a weapon of subtype 2) every Hit with `skill` 0 is a shot. It leaves when, besides a hit's rules but its reach:
+- the player wears **arrows** (a weapon of subtype 6). One is used up, whether it hurts or not. When the last is gone, the first stack of the same arrows in the bag goes on by itself;
+- the last shot was at least 0.85 s before (`Config::shot_every`; × 100 / the attack speed). The client's motion takes 1 s (openm2: no client shoots quicker);
+- the target is near enough for it to do anything (below);
+- a player whose skill group shoots no arrows pays 5 mana (`Config::shot_cost`); without a skill group it is free. Too little mana says so in the chat, and keeps the arrow.
+
+**Its damage** is a hit's ("Damage"), with the arrows' value 3 added once to twice the bow's roll. Up to 5 m away it does all of it, then 5 % less with each metre, so half at 15 m and nothing from 25 m. The bonus 52 of what is worn moves all of that so many metres away. Walls don't stop an arrow (openm2 follows the client, which looks at none). It pushes nobody.
+
+**Skills that land from afar** (`aimed` in the content): a shot, or lightning. Each Hit is checked as any skill's, but counts once for each monster in a use.
+- One with `use_arrow_damage` needs a bow and arrows when it is used, else `This skill needs a bow and arrows.` and nothing is spent. Each of its hits uses an arrow, and its `atk` is an arrow's from where the target is.
+- One with `splash` hits around its target too: the monsters within `splash_range` that it hasn't hit yet, the nearest first, until it has hit `max_hit` (16 for one without). They take `splash_damage` of what they would as its target.
+
+**Skills that burst around their user** (`attack` and `selfonly`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left or rides by then bursts nothing.
+
+**Who sees it:** the players that see the shooter get **Projectile** {the shooter, the target, where it is} for each shot that leaves; the shooter's own client shows its shots itself.
 
 ### Damage
 QCX's rule, in whole thousandths (openm2) so every platform gets the same numbers:
@@ -272,7 +292,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
   - an **attack skill** (flag `attack`) opens a window of 3 s (`Config::skill_window`) for its hits;
   - a skill **used on oneself** (flag `selfonly`) raises its points (`point` by `amount` for `duration` seconds, and `point2` by `amount2` for `duration2`): attack speed and movement speed in percent (`att_speed`, `mov_speed`), the attack grade (`att_grade`), defence (`def_grade`), and those of "Skill effects". An attack skill raises its points but health on the user too (Dash's movement speed). Using it again replaces what it raised. The player and the players that see it get its EntityUpdate (speeds, `affects`), then the player its PointsChanged and **Affects**; the same when the raised points end;
   - an attack skill's hits name their targets; UseSkill's target counts for a skill used on others.
-- **A skill's hits:** Hit {vid, skill} while its window lasts: on a monster or stone the player sees and that lives, within the larger of 5 m (`Config::attack_reach`), the skill's `target_range` and its `splash_range`; on at most `max_hit` monsters per use (at least one), at most 5 times each (`Config::skill_hits`), no sooner than 150 ms after the player's last hit on that monster (`Config::hit_gap`) (openm2: QCX takes every skill's hit for a normal one). The damage is the skill's negative `amount`, less the monster's defence (Damage, steps 4 and 5) unless the skill's kind is `magic` or it has the flag `compute_magic_damage` (then at least 1). Then as any hit: Damage, TargetHealth, the monster's answer or death. A hit outside a window, of another skill, or past these limits is ignored.
+- **A skill's hits:** Hit {vid, skill} while its window lasts: on a monster or stone the player sees and that lives, within the larger of 5 m (`Config::attack_reach`), the skill's `target_range` and its `splash_range`; on at most `max_hit` monsters per use (at least one), at most 5 times each (`Config::skill_hits`), no sooner than 150 ms after the player's last hit on that monster (`Config::hit_gap`) (openm2: QCX takes every skill's hit for a normal one). The damage is the skill's negative `amount`, at least 1. Only a `melee` skill's is less by the monster's defence (Damage, steps 4 and 5), and not with the flag `compute_magic_damage`. A skill that lands from afar or bursts has rules of its own ("Shots"). Then as any hit: Damage, TargetHealth, the monster's answer or death. A hit outside a window, of another skill, or past these limits is ignored.
 - **Dying** ends the skill in use, what skills raised and the skills that stay on; the player gets an empty Affects.
 
 ## Skill effects
