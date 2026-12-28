@@ -21,11 +21,11 @@
                     // over the X drawn in the bar's right end
                     (id: "character.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
                 ]),
-                // The Character tab: the job's face, name, class and level,
+                // The Character tab: our class's face, name, class and level,
                 // the experience; the four stats with a + each while status
                 // points last; what they make.
                 (id: "character.status", size: (Fill(0), Fill(0)), kind: Group, children: [
-                    (id: "character.face", pos: (16, 46), size: (43, 43), kind: Panel(skin: "face_warrior")),
+                    (id: "character.face", pos: (16, 46), size: (43, 43), kind: Panel(skin: "face_warrior_male")),
                     (id: "character.name", pos: (68, 46), size: (Fill(16), 16), kind: Text(text: "")),
                     (id: "character.class", pos: (68, 62), size: (Fill(16), 14), kind: Text(text: "", colour: (200, 190, 160, 255), size: 11)),
                     (id: "character.experience", pos: (68, 76), size: (Fill(16), 14), kind: Text(text: "", colour: (200, 190, 160, 255), size: 11)),

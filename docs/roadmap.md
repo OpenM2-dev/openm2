@@ -5,7 +5,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 ## What works
 
 **The game client (`openm2 play`)**
-- **Screens:** the Servers board (servers by address, trust by key), sign-in with an OpenID Connect provider in the system's browser, character select and create, and loading screens.
+- **Screens:** the Servers board (servers by address, trust by key), sign-in with an OpenID Connect provider in the system's browser, character select and create on a ring that turns the one picked to the front, with each class's flourish when it is chosen (`docs/specs/ui.md`, "Play's screens"), and loading screens.
 - **The world:**
   - The map around the character: terrain, water, buildings with their floors, the sky, and trees grown from openm2's own recipes.
   - The maps' effects and sound spots, with music.

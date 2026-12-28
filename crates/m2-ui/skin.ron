@@ -126,7 +126,10 @@
             image: "d:/ymir work/ui/intro/pattern/background_pattern.tga",
             fallback: (110, 20, 20, 255),
         ),
-        // Red arrows for choosing class, gender and empire (82 × 28).
+        // Behind the ring of characters, over that pattern: the place they
+        // stand in, stretched over the window (1024 × 768).
+        "select_back": Image(image: "locale/en/ui/select.sub", fallback: (0, 0, 0, 0)),
+        // Red arrows for choosing gender and empire (82 × 28).
         "arrow_left": Button(
             normal: "d:/ymir work/ui/intro/select/left_button_01.sub",
             hover: "d:/ymir work/ui/intro/select/left_button_02.sub",
@@ -141,7 +144,7 @@
             text_colour: (255, 255, 255, 255),
             fallback: (150, 30, 30, 255),
         ),
-        // Dragon swords for going through the characters (160 × 36).
+        // Dragon swords for turning the ring of characters (160 × 36).
         "dragon_left": Button(
             normal: "d:/ymir work/ui/intro/select/dragon_left_button_01.sub",
             hover: "d:/ymir work/ui/intro/select/dragon_left_button_02.sub",
@@ -206,11 +209,15 @@
             text_colour: (255, 255, 255, 255),
             fallback: (110, 90, 60, 255),
         ),
-        // Each job's face in the character window (43 × 43).
-        "face_warrior": Image(image: "d:/ymir work/ui/game/windows/face_warrior.sub", fallback: (90, 60, 40, 255)),
-        "face_ninja": Image(image: "d:/ymir work/ui/game/windows/face_assassin.sub", fallback: (90, 60, 40, 255)),
-        "face_sura": Image(image: "d:/ymir work/ui/game/windows/face_sura.sub", fallback: (90, 60, 40, 255)),
-        "face_shaman": Image(image: "d:/ymir work/ui/game/windows/face_shaman.sub", fallback: (90, 60, 40, 255)),
+        // Each class's face, man and woman, in the character window (43 × 43).
+        "face_warrior_male": Image(image: "icon/face/warrior_m.tga", fallback: (90, 60, 40, 255)),
+        "face_warrior_female": Image(image: "icon/face/warrior_w.tga", fallback: (90, 60, 40, 255)),
+        "face_ninja_male": Image(image: "icon/face/assassin_m.tga", fallback: (90, 60, 40, 255)),
+        "face_ninja_female": Image(image: "icon/face/assassin_w.tga", fallback: (90, 60, 40, 255)),
+        "face_sura_male": Image(image: "icon/face/sura_m.tga", fallback: (90, 60, 40, 255)),
+        "face_sura_female": Image(image: "icon/face/sura_w.tga", fallback: (90, 60, 40, 255)),
+        "face_shaman_male": Image(image: "icon/face/shaman_m.tga", fallback: (90, 60, 40, 255)),
+        "face_shaman_female": Image(image: "icon/face/shaman_w.tga", fallback: (90, 60, 40, 255)),
         // Over a game master's name (246 × 127, drawn 64 wide): the picture
         // the client's effect script floats over game masters (`gm.mse`).
         // Never drawn in its fallback: without it, `GM` shows.

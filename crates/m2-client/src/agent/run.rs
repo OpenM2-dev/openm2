@@ -898,7 +898,7 @@ impl Runner {
                     Progress::Going
                 });
             }
-            Until::Screen(screen) => player.screen() == screen,
+            Until::Screen(screens) => screens.split('|').any(|s| s == player.screen()),
             Until::Shown(id) => shown(player, id),
             Until::Hidden(id) => !shown(player, id),
             Until::Words(words) => self.news.mentions(words),
@@ -1290,6 +1290,23 @@ mod tests {
             ]
         );
         assert!(text(&heard.borrow()[0]).starts_with("done, all 5"));
+    }
+
+    #[test]
+    fn a_wait_for_several_screens_ends_at_any_of_them() {
+        for (screens, comes) in [
+            ("game", true),
+            ("select|game", true),
+            ("game|create", true),
+            ("select|create", false),
+        ] {
+            let (mut runner, asks, heard) = runner();
+            let mut player = Fake::in_game();
+            let line = format!("wait screen={screens} 0.05");
+            ask(&asks, &heard, steps(&[&line]));
+            turn_until(&mut runner, &mut player, &heard, 1);
+            assert_eq!(heard.borrow()[0].is_ok(), comes, "{line}");
+        }
     }
 
     #[test]

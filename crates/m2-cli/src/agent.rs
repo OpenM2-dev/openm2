@@ -310,7 +310,9 @@ impl Agent {
     /// wait until it began and tell what there is; then what the client
     /// calls. `answered` is set once `id` was.
     fn requests(&self, id: &Value, answered: &Rc<Cell<bool>>, plays: bool) -> Requests {
-        let screen = if plays { "game" } else { "select" };
+        // A new account, as a throwaway server's always is, has no character
+        // to select: it comes to making one.
+        let screen = if plays { "game" } else { "select|create" };
         let until = Until::Screen(screen.to_owned());
         // The calls not answered yet, each with its number in the game: only
         // those can be taken back.

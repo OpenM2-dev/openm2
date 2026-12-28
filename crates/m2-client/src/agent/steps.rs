@@ -137,7 +137,8 @@ pub struct Press {
 pub enum Until {
     /// Nothing but the time.
     Time,
-    /// This screen: `login`, `select`, `create`, `loading` or `game`.
+    /// This screen: `login`, `select`, `create`, `loading` or `game`; or any
+    /// of several, `|` between them.
     Screen(String),
     /// A widget or a window shown.
     Shown(String),
@@ -443,7 +444,9 @@ fn wait(rest: &str) -> Option<Step> {
         return None;
     }
     let until = match first.split_once('=') {
-        Some(("screen", screen)) if SCREENS.contains(&screen) => Until::Screen(screen.to_owned()),
+        Some(("screen", screens)) if screens.split('|').all(|s| SCREENS.contains(&s)) => {
+            Until::Screen(screens.to_owned())
+        }
         Some(("shown", id)) if !id.is_empty() => Until::Shown(id.to_owned()),
         Some(("hidden", id)) if !id.is_empty() => Until::Hidden(id.to_owned()),
         Some(("gone", vid)) => Until::Gone(vid.parse().ok()?),
@@ -593,6 +596,7 @@ mod tests {
             "restart here",
             "wait 2.5",
             "wait screen=game 60",
+            "wait screen=select|create 60",
             "wait shown=shop 5",
             "wait hidden=shop 5",
             "wait gone=1042 5",
@@ -637,6 +641,7 @@ mod tests {
             ("use -1", "use SLOT"),
             ("wait", "wait SECONDS"),
             ("wait screen=moon", "screen=SCREEN"),
+            ("wait screen=select|moon", "screen=SCREEN"),
             ("wait 3 4", "wait SECONDS"),
         ] {
             let why = Step::parse(line).unwrap_err();

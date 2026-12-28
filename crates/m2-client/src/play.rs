@@ -1,9 +1,10 @@
 //! `openm2 play`: the game in a window, from the login screen to playing.
 //! The screens (`screens.rs`) show a button per provider of the server's
-//! (signing in opens the system's browser), show the account's characters with the chosen one drawn in the middle, make new
-//! ones, and show the loading screen; then `play` draws the map around our
-//! character with the characters and monsters near it, follows our
-//! character with the camera, and walks it to where the player clicks
+//! (signing in opens the system's browser), show the account's characters
+//! on a ring that turns the chosen one to the front (`play/showcase.rs`),
+//! make new ones, and show the loading screen; then `play` draws the map
+//! around our character with the characters and monsters near it, follows
+//! our character with the camera, and walks it to where the player clicks
 //! (`docs/specs/render.md`, "Playing"; `docs/specs/ui.md`, "Play's
 //! screens").
 //!
@@ -43,6 +44,7 @@
 
 mod agent;
 mod hands;
+mod showcase;
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -85,6 +87,7 @@ use winit::window::{UserAttentionType, WindowId};
 
 use self::agent::Seat;
 use self::hands::Hands;
+use self::showcase::Showcase;
 use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, Shining};
 use crate::character::Tab;
 use crate::cli::{parse_walk, shown};
@@ -100,7 +103,7 @@ use crate::net::{Asking, Checking, Connection, Pings, Remote, ServerNet, Trust};
 use crate::parts::Assets;
 use crate::pictures;
 use crate::player_file::{DiskFile, PlayerFile, PlayerFiles};
-use crate::screens::{Action, PlayInterface, Progress, Screen};
+use crate::screens::{Action, PlayInterface, Progress, Screen, Stander};
 use crate::server_list::{ServerAction, ServerRow};
 use crate::servers::{Check, SavedServer, ServerAddress, ServersFile};
 use crate::settings::Settings;
@@ -172,8 +175,6 @@ const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(120);
 /// How many times, at most, the client is made while the files its start
 /// reads come late: each time reads those the last one asked for.
 const STARTUP_TRIES: usize = 64;
-/// Height angle of the camera on the character on the select screen.
-const SHOWCASE_PITCH: f32 = 8.0;
 /// How far apart a damage number's digits stand, in centimetres, and the
 /// most it has, as the original client draws them.
 const DIGIT_WIDTH: f32 = 30.0;
@@ -445,6 +446,8 @@ enum ActorKey {
         riding: bool,
     },
     Monster(u16),
+    /// A character on the ring of the select and create screens.
+    Stander(Stander),
 }
 
 impl ActorKey {
@@ -1459,6 +1462,16 @@ impl Game {
                 self.skills.as_ref(),
             ),
             ActorKey::Monster(vnum) => actors::load_monster(&self.source, vnum),
+            ActorKey::Stander(Stander { race, hair, body }) => actors::load_player(
+                &self.source,
+                race,
+                hair,
+                &Look {
+                    ring: true,
+                    ..self.look(body, 0)
+                },
+                None,
+            ),
         };
         if self.source.folder.late() != late {
             return None;
@@ -1538,6 +1551,7 @@ impl Game {
                 Some((model.escape_ascii().to_string(), grip))
             }),
             riding: false,
+            ring: false,
             shine: [shine(body), shine(weapon)],
         }
     }
@@ -2981,30 +2995,6 @@ fn draw_lists(drawn: &Drawn) -> (Vec<&GpuArea>, Vec<&GpuPart>) {
     (areas, parts)
 }
 
-/// The character on the select and create screens, drawn into a picture
-/// that the interface shows (`@character`).
-#[derive(Default)]
-struct Showcase {
-    picture: Option<Offscreen>,
-    /// The character shown: race, hair and body armour.
-    shown: Option<(u16, u16, u16)>,
-    model: Option<usize>,
-    parts: Vec<GpuPart>,
-    camera: Option<Camera>,
-    /// Seconds into its wait motion.
-    clock: f32,
-    /// True once the character the screen asks for was drawn.
-    ready: bool,
-}
-
-/// A camera on a model's front that keeps all of it in view while it plays
-/// its wait motion, with some room around it.
-fn frame_model(model: &ActorModel, aspect: f32) -> Option<Camera> {
-    let mut camera = Camera::framing(model.bounds?, 0.0, SHOWCASE_PITCH.to_radians(), aspect);
-    camera.distance *= 1.1;
-    Some(camera)
-}
-
 /// What a frame came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FrameEnd {
@@ -3013,7 +3003,7 @@ enum FrameEnd {
 }
 
 /// What the window and `--screenshot` both run: the session, the screens,
-/// the world and the character on the select screen, a frame at a time.
+/// the world and the ring of characters, a frame at a time.
 struct Client<'a> {
     args: &'a PlayArgs,
     game: Game,
@@ -3625,88 +3615,6 @@ impl<'a> Client<'a> {
         self.reset_world();
     }
 
-    /// Draws the character the screen shows, if it shows one, into the
-    /// picture the interface shows.
-    fn draw_showcase(
-        &mut self,
-        gpu: &Gpu,
-        renderer: &Renderer,
-        (width, height): (u32, u32),
-        seconds: f32,
-    ) -> Result<()> {
-        let Some(rect) = self.interface.picture_rect(width, height) else {
-            return Ok(());
-        };
-        let showcase = &mut self.showcase;
-        let size = (rect.w as u32, rect.h as u32);
-        if showcase
-            .picture
-            .as_ref()
-            .is_none_or(|p| p.attachments().size() != size)
-        {
-            let picture = Offscreen::new(gpu, renderer, size.0, size.1)?;
-            self.interface.set_picture(gpu, picture.view(), size);
-            showcase.picture = Some(picture);
-            showcase.camera = None;
-        }
-        let wanted = self.interface.model();
-        if wanted != showcase.shown {
-            let late = self.game.source.folder.late();
-            showcase.model = wanted.and_then(|(race, hair, body)| {
-                self.game.model_for(ActorKey::Player {
-                    race,
-                    hair,
-                    body,
-                    weapon: 0,
-                    riding: false,
-                })
-            });
-            showcase.parts = match showcase.model {
-                Some(index) => instances(
-                    gpu,
-                    renderer,
-                    &mut self.drawn.templates,
-                    &self.game.source,
-                    &self.game.models,
-                    index,
-                )?,
-                None => Vec::new(),
-            };
-            // Shown once its files are all there: asked for again until then.
-            if self.game.source.folder.late() == late {
-                showcase.shown = wanted;
-            }
-            showcase.camera = None;
-            showcase.clock = 0.0;
-        }
-        let Some(picture) = &showcase.picture else {
-            return Ok(());
-        };
-        let model = showcase.model.and_then(|index| self.game.models.get(index));
-        if showcase.camera.is_none() {
-            showcase.camera = model.and_then(|m| frame_model(m, size.0 as f32 / size.1 as f32));
-        }
-        showcase.clock += seconds;
-        let mut parts: Vec<&GpuPart> = Vec::new();
-        if let (Some(model), Some(_)) = (model, showcase.camera) {
-            let motion = model.wait.as_ref();
-            for (part, palette) in showcase
-                .parts
-                .iter()
-                .zip(model.palettes(motion, showcase.clock))
-            {
-                renderer.set_palette(gpu, part, &palette);
-            }
-            parts = showcase.parts.iter().collect();
-        }
-        let mut scene = Scene::new(showcase.camera.unwrap_or(self.game.camera));
-        // See-through around the character: the screen's background shows.
-        scene.background = [0.0; 4];
-        renderer.draw(gpu, picture.attachments(), picture.view(), &scene, &parts)?;
-        showcase.ready = !parts.is_empty() || wanted.is_none();
-        Ok(())
-    }
-
     /// Draws the picture of Build mode's button, and what its window shows
     /// and has no picture of yet, for a `width` × `height` screen: one picture a frame, so that the game
     /// goes on smoothly while a page fills.
@@ -3907,6 +3815,7 @@ impl<'a> Client<'a> {
         self.signing_in = signing_in;
         self.interface.set_cooldowns(self.game.cooldowns_at(now));
         self.interface.set_time(now);
+        self.interface.advance(seconds);
         self.interface.follow(progress, &world);
         self.follow_servers();
         if let Some(providers) = &mut self.providers
@@ -4021,7 +3930,9 @@ impl<'a> Client<'a> {
         self.interface
             .draw(gpu, &self.game.source.files(), view, size)?;
 
-        if stage == Some(Stage::InGame) {
+        // Not while the character chosen does its flourish: the map's
+        // loading would hold it up.
+        if stage == Some(Stage::InGame) && screen == Screen::Loading {
             self.loading_drawn = true;
         }
         if matches!(screen, Screen::Select | Screen::Create) {
@@ -4851,10 +4762,16 @@ impl ApplicationHandler for PlayWindow<'_, '_> {
                         physical_key,
                         text,
                         state: ElementState::Pressed,
+                        repeat,
                         ..
                     },
                 ..
             } => {
+                // Enter still held down since it chose a character is no
+                // press of its own.
+                if !repeat {
+                    self.client.interface.hurry();
+                }
                 // Browsers don't count Escape as the player's start.
                 if logical_key != Key::Named(NamedKey::Escape) {
                     self.first_press();

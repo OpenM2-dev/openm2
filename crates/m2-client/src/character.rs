@@ -151,13 +151,7 @@ impl CharacterWindow {
                 ids::CHARACTER_CLASS,
                 &format!("{}, level {level}", job_name(me.class)),
             );
-            let face = match me.class % 4 {
-                0 => "face_warrior",
-                1 => "face_ninja",
-                2 => "face_sura",
-                _ => "face_shaman",
-            };
-            ui.set_look(ids::CHARACTER_FACE, face);
+            ui.set_look(ids::CHARACTER_FACE, face(me.class));
         }
         ui.set_text(
             ids::CHARACTER_EXPERIENCE,
@@ -200,13 +194,30 @@ fn experience_text(exp: u32, next: u32) -> String {
     format!("Experience: {percent}%")
 }
 
+/// The look of class `class`'s face (its number, `CharacterClass`).
+fn face(class: u16) -> &'static str {
+    match class {
+        1 => "face_ninja_female",
+        2 => "face_sura_male",
+        3 => "face_shaman_female",
+        4 => "face_warrior_female",
+        5 => "face_ninja_male",
+        6 => "face_sura_female",
+        7 => "face_shaman_male",
+        _ => "face_warrior_male",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use m2_core::Me;
     use m2_ui::{Fonts, Layout, Skins};
 
     use super::*;
     use crate::interface::{CHARACTER, GAME, INVENTORY, SKIN};
+    use crate::screens::class_name;
 
     fn ui() -> Ui {
         let mut ui = Ui::new(Skins::parse(SKIN).unwrap(), Fonts::empty());
@@ -251,6 +262,28 @@ mod tests {
     }
 
     #[test]
+    fn everyone_shows_a_face_of_their_own_class_and_gender() {
+        let mut ui = ui();
+        let mut window = CharacterWindow::new();
+        window.open(&mut ui, Tab::Status);
+        let skins = Skins::parse(SKIN).unwrap().skins;
+        let mut pictures = BTreeSet::new();
+        for class in 0..8 {
+            let mut world = world(0);
+            if let Some(me) = &mut world.me {
+                me.class = class;
+            }
+            window.update(&mut ui, &world);
+            // `Ninja (male)` has the look `face_ninja_male`.
+            let words = class_name(class as u8).to_lowercase();
+            let look = format!("face_{}", words.replace(" (", "_").replace(')', ""));
+            assert_eq!(ui.look(ids::CHARACTER_FACE), Some(look.as_str()), "{class}");
+            pictures.insert(format!("{:?}", skins.get(&look).unwrap()));
+        }
+        assert_eq!(pictures.len(), 8, "{pictures:?}");
+    }
+
+    #[test]
     fn the_character_tab_shows_the_stats_and_what_they_make() {
         let mut ui = ui();
         let mut window = CharacterWindow::new();
@@ -258,7 +291,7 @@ mod tests {
         window.update(&mut ui, &world(2));
         assert_eq!(ui.text(ids::CHARACTER_NAME), Some("Admin"));
         assert_eq!(ui.text(ids::CHARACTER_CLASS), Some("Ninja, level 12"));
-        assert_eq!(ui.look(ids::CHARACTER_FACE), Some("face_ninja"));
+        assert_eq!(ui.look(ids::CHARACTER_FACE), Some("face_ninja_male"));
         assert_eq!(ui.text(ids::CHARACTER_EXPERIENCE), Some("Experience: 75%"));
         let stats: Vec<_> = ids::CHARACTER_STATS.iter().map(|id| ui.text(id)).collect();
         assert_eq!(stats, [Some("7"), Some("5"), Some("9"), Some("3")]);

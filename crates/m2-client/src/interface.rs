@@ -582,6 +582,7 @@ pub(crate) mod ids {
     pub const SERVER_QUESTION_YES: &str = "server_question.yes";
     pub const SERVER_QUESTION_NO: &str = "server_question.no";
     // select.ron: picking
+    pub const PLACE: &str = "select.place";
     pub const MODEL: &str = "select.model";
     pub const SELECT: &str = "select";
     pub const SELECT_LEFT: &str = "select.left";
@@ -602,6 +603,7 @@ pub(crate) mod ids {
     pub const SELECT_ST: &str = "select.st";
     pub const SELECT_DX: &str = "select.dx";
     // select.ron: making
+    pub const CREATE_TURN: &str = "create.turn";
     pub const CREATE: &str = "create";
     pub const CREATE_NAME: &str = "create.name";
     pub const CLASS_PREV: &str = "create.class_prev";
@@ -625,7 +627,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 431] = [
+    pub const ALL: [&str; 433] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -827,6 +829,7 @@ pub(crate) mod ids {
         PROVIDER_BUTTONS[1],
         PROVIDER_BUTTONS[2],
         PROVIDER_BUTTONS[3],
+        PLACE,
         MODEL,
         SELECT,
         SELECT_LEFT,
@@ -846,6 +849,7 @@ pub(crate) mod ids {
         SELECT_IQ,
         SELECT_ST,
         SELECT_DX,
+        CREATE_TURN,
         CREATE,
         CREATE_NAME,
         CLASS_PREV,

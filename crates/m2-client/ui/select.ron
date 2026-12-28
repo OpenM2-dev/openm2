@@ -1,16 +1,24 @@
-// The character screens of `openm2 play`: picking a character (its model,
-// what the server says about it, the arrows between characters) and making
-// one, over the intro background (intro.ron). `@character` is the picture of
-// the character that `play` draws. Skins are in skin.ron; the format is in
+// The character screens of `openm2 play`: picking a character (what the
+// server says about it on a board at the left, the arrows between characters)
+// and making one, over the intro background (intro.ron). `@character` is the
+// picture of the ring of characters that `play` draws beside the board, all
+// the way to the right. Skins are in skin.ron; the format is in
 // docs/specs/ui.md. The ids are what `play` fills in and reads
 // (crates/m2-cli/src/interface.rs, `ids`).
 (
     windows: [
         (
+            // the place the ring stands in
+            id: "select.place",
+            size: (Fill(0), Fill(0)),
+            hidden: true,
+            click_through: true,
+            kind: Panel(skin: "select_back"),
+        ),
+        (
             id: "select.model",
-            anchor: Center,
-            pos: (-150, -20),
-            size: (400, 560),
+            pos: (330, 0),
+            size: (Fill(0), Fill(0)),
             hidden: true,
             click_through: true,
             kind: Image(image: "@character"),
@@ -18,9 +26,9 @@
         (
             id: "select",
             anchor: Bottom,
-            // under the character's picture
-            pos: (-150, 20),
-            size: (560, 110),
+            // under the ring, in the middle of its picture
+            pos: (165, 20),
+            size: (440, 110),
             hidden: true,
             click_through: true,
             kind: Group,
@@ -36,8 +44,8 @@
         ),
         (
             id: "select.info",
-            anchor: Right,
-            pos: (50, -60),
+            anchor: Left,
+            pos: (40, 0),
             size: (260, 244),
             hidden: true,
             kind: Panel(skin: "board"),
@@ -65,10 +73,25 @@
             ],
         ),
         (
+            // turning the ring to a class
+            id: "create.turn",
+            anchor: Bottom,
+            pos: (165, 54),
+            size: (440, 36),
+            hidden: true,
+            click_through: true,
+            kind: Group,
+            children: [
+                (id: "create.class_prev", anchor: TopLeft, size: (160, 36), kind: Button(skin: "dragon_left", text: "")),
+                (id: "create.class", anchor: Top, size: (120, 36), kind: Text(text: "", align: Center, colour: (255, 230, 170, 255))),
+                (id: "create.class_next", anchor: TopRight, size: (160, 36), kind: Button(skin: "dragon_right", text: "")),
+            ],
+        ),
+        (
             id: "create",
-            anchor: Right,
-            pos: (50, -40),
-            size: (300, 330),
+            anchor: Left,
+            pos: (30, 0),
+            size: (300, 296),
             hidden: true,
             kind: Panel(skin: "board"),
             children: [
@@ -79,15 +102,12 @@
                 ]),
                 (pos: (20, 42), size: (60, 18), kind: Text(text: "Name", colour: (200, 180, 140, 255))),
                 (id: "create.name", pos: (80, 42), size: (Fill(20), 18), kind: Edit(skin: "field", max_chars: 24)),
-                (id: "create.class_prev", pos: (16, 72), size: (82, 28), kind: Button(skin: "arrow_left", text: "")),
-                (id: "create.class", anchor: Top, pos: (0, 72), size: (100, 28), kind: Text(text: "", align: Center)),
-                (id: "create.class_next", anchor: TopRight, pos: (16, 72), size: (82, 28), kind: Button(skin: "arrow_right", text: "")),
-                (id: "create.gender_prev", pos: (16, 106), size: (82, 28), kind: Button(skin: "arrow_left", text: "")),
-                (id: "create.gender", anchor: Top, pos: (0, 106), size: (100, 28), kind: Text(text: "", align: Center)),
-                (id: "create.gender_next", anchor: TopRight, pos: (16, 106), size: (82, 28), kind: Button(skin: "arrow_right", text: "")),
+                (id: "create.gender_prev", pos: (16, 72), size: (82, 28), kind: Button(skin: "arrow_left", text: "")),
+                (id: "create.gender", anchor: Top, pos: (0, 72), size: (100, 28), kind: Text(text: "", align: Center)),
+                (id: "create.gender_next", anchor: TopRight, pos: (16, 72), size: (82, 28), kind: Button(skin: "arrow_right", text: "")),
                 (
                     id: "create.empire",
-                    pos: (0, 140),
+                    pos: (0, 106),
                     size: (Fill(0), 116),
                     kind: Group,
                     children: [

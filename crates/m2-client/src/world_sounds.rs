@@ -112,6 +112,17 @@ impl<B: Backend> WorldSounds<B> {
         }
     }
 
+    /// Reads `motion`'s sounds before it plays: from a page's store they
+    /// would come too late to be heard with it.
+    pub fn read_ahead(&mut self, files: &dyn Files, motion: &Motion) {
+        if self.audio.is_none() {
+            return;
+        }
+        for sound in &motion.sounds {
+            self.sound(files, &sound.file);
+        }
+    }
+
     /// The sounds of `motion` whose time came between `before` and `now`
     /// (as for its effects), from an actor at `at`.
     pub fn motion(

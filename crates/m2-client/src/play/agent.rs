@@ -578,6 +578,7 @@ impl Player for Acting<'_, '_, '_> {
             if press.shift {
                 self.client.modifiers(ModifiersState::SHIFT);
             }
+            self.client.interface.hurry();
             // Escape with nothing to close would close the window: only the
             // player does that.
             let _ = self.client.key_down(&key, place, text.as_deref());
