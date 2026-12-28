@@ -13,20 +13,20 @@ use m2_protocol::profile::openm2::{
     Character, CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove,
     CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CreateCharacter, Damage,
     DropGold, DropItem, Empire, EnterGame, EntityDied, EntityEffect, EntityInfo, EntityMount,
-    EntityMove, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend,
-    FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd,
-    GroundItemRemove, Hello, Hit, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet,
-    KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME,
-    MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem,
-    MoveRefused, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue,
-    Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
-    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
-    Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
-    ServerMessage, SetLoot, SetQuickSlot, SetShop, SetStart, SetTarget, ShopBuy, ShopClose,
-    ShopGood, ShopOffer, ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn,
-    SkillGroup, SkillState, Skills, StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots,
-    Talk, TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced, Upgrade,
-    UpgradeCost, UpgradeOffer, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
+    EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing,
+    Flight, Friend, FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem,
+    GroundItemAdd, GroundItemRemove, Hello, Hit, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership,
+    ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LoginRefused, Loot, LootDrop,
+    MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer,
+    MountState, MoveItem, MoveRefused, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed,
+    Placement, PointValue, Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin,
+    QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused,
+    RemoveFriend, Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat,
+    SendWhisper, ServerMessage, SetLoot, SetQuickSlot, SetShop, SetStart, SetTarget, ShopBuy,
+    ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions,
+    SignedIn, SkillGroup, SkillState, Skills, StableOpened, Start, StartItem, StartSignIn,
+    SwapQuickSlots, Talk, TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced,
+    Upgrade, UpgradeCost, UpgradeOffer, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
     Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
@@ -1728,6 +1728,29 @@ fn flight() {
 }
 
 #[test]
+fn entity_pushed() {
+    let wire = concat(&[
+        &[0x16],                   // frame length = 22
+        &[0x43],                   // id = 67
+        &[0x2A, 0x00, 0x00, 0x00], // vid = 42
+        &[0x18, 0x73, 0x01, 0x00], // x = 95000
+        &[0xB8, 0x11, 0xFF, 0xFF], // y = -61000
+        &[0xE8, 0x03, 0x00, 0x00], // slide = 1000
+        &[0x01],                   // fall = 1 (on its back)
+        &[0x92, 0x04, 0x00, 0x00], // lies = 1170
+    ]);
+    let pushed = EntityPushed {
+        vid: 42,
+        x: 95_000,
+        y: -61_000,
+        slide: 1_000,
+        fall: 1,
+        lies: 1_170,
+    };
+    check_s2c(ServerMessage::EntityPushed(pushed), &wire);
+}
+
+#[test]
 fn entity_effect() {
     let wire = [
         0x06, // frame length = 6
@@ -2257,7 +2280,7 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=66).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=67).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -2754,6 +2777,20 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
                 y,
             })
         ),
+        (
+            (any::<u32>(), any::<i32>(), any::<i32>()),
+            (any::<u32>(), any::<u8>(), any::<u32>())
+        )
+            .prop_map(|((vid, x, y), (slide, fall, lies))| {
+                ServerMessage::EntityPushed(EntityPushed {
+                    vid,
+                    x,
+                    y,
+                    slide,
+                    fall,
+                    lies,
+                })
+            }),
         (any::<u32>(), any::<u8>(), any::<u8>(), any::<u8>()).prop_map(
             |(vid, job, group, level)| ServerMessage::TeacherOpened(TeacherOpened {
                 vid,

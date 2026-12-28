@@ -11,8 +11,9 @@ use anyhow::{Context, Result, bail};
 use glam::{Mat4, Vec3};
 use m2_assets::actor::{
     FISHING_MOTIONS, GENERAL_MOTIONS, Grip, INTRO_CHOSEN, INTRO_MOTIONS, INTRO_PASSED, MAX_COMBO,
-    MONSTER_ATTACK, MONSTER_DAMAGE, MONSTER_DEAD, MONSTER_RUN, PLAYER_ATTACKS, PLAYER_DAMAGES,
-    PLAYER_DEAD, RIDING_MOTIONS, combo_motion, find_motion, hand_bones,
+    MONSTER_ATTACK, MONSTER_DAMAGE, MONSTER_DEAD, MONSTER_FALL, MONSTER_FALL_BACK, MONSTER_RUN,
+    PLAYER_ATTACKS, PLAYER_DAMAGES, PLAYER_DEAD, PLAYER_FALL, PLAYER_FALL_BACK, RIDING_MOTIONS,
+    combo_motion, find_motion, hand_bones,
 };
 use m2_assets::actor_file::{ActorFile, MOTION_SUFFIX, MotionFile};
 use m2_assets::effect_file::EffectFile;
@@ -54,6 +55,14 @@ pub(crate) struct Motion {
     pub flights: Vec<MotionFly>,
     /// The sounds its sound script plays, in time order.
     pub sounds: Vec<MotionSound>,
+}
+
+impl Motion {
+    /// How far it carries its actor forward, in centimetres.
+    pub fn forward(&self) -> f32 {
+        self.speed
+            .map_or(0.0, |speed| (speed * self.animation.duration).max(0.0))
+    }
 }
 
 /// Something a motion does at a time into it.
@@ -269,6 +278,11 @@ pub(crate) struct FightMotions {
     pub damage: Vec<Motion>,
     /// Falling dead: players' `dead.msa`, monsters' `FRONT_DEAD`.
     pub dead: Option<Motion>,
+    /// Thrown down: on its back by a hit from the front, then on its face
+    /// by one from behind.
+    pub thrown: [Option<Motion>; 2],
+    /// Getting up from each.
+    pub rising: [Option<Motion>; 2],
     /// Players' skills: their job's skill motions, each read once.
     pub skills: Vec<SkillMotion>,
     /// Which of `skills` plays a skill motion number at a grade (0 normal,
@@ -337,6 +351,11 @@ pub(crate) enum Once {
     Damage(usize),
     /// Falling dead: it stays in its last pose.
     Dead,
+    /// Thrown down, by a hit from behind or from the front: it stays in its
+    /// last pose until it may get up.
+    Thrown(bool),
+    /// Getting up again.
+    Rising(bool),
     /// One of the skill motions.
     Skill(usize),
     /// One of the fishing motions.
@@ -367,6 +386,26 @@ impl FightMotions {
             .or_else(|| (!self.combo.is_empty()).then_some(Once::Combo(0)))
     }
 
+    /// Single attack `number` (from 1), as the server numbers a monster's.
+    pub fn attack_numbered(&self, number: u8) -> Option<Once> {
+        let n = usize::from(number).checked_sub(1)?;
+        (n < self.attack.len()).then_some(Once::Attack(n))
+    }
+
+    /// Falling, thrown down by a hit from `behind` or from the front: the
+    /// front's for an actor that has no other.
+    pub fn thrown_for(&self, behind: bool) -> Option<Once> {
+        let has = |behind: bool| self.get(Once::Thrown(behind)).is_some();
+        let behind = behind && has(true);
+        has(behind).then_some(Once::Thrown(behind))
+    }
+
+    /// Getting up after [`Once::Thrown`]`(behind)`.
+    pub fn rising_for(&self, behind: bool) -> Option<Once> {
+        let once = Once::Rising(behind);
+        self.get(once).map(|_| once)
+    }
+
     /// A flinch picked by weight with `seed`.
     pub fn damage_for(&self, seed: u64) -> Option<Once> {
         pick(&self.damage, seed).map(Once::Damage)
@@ -395,6 +434,8 @@ impl FightMotions {
             Once::Attack(n) => self.attack.get(n),
             Once::Damage(n) => self.damage.get(n),
             Once::Dead => self.dead.as_ref(),
+            Once::Thrown(behind) => self.thrown[usize::from(behind)].as_ref(),
+            Once::Rising(behind) => self.rising[usize::from(behind)].as_ref(),
             Once::Skill(n) => self.skills.get(n).map(|s| &s.motion),
             Once::Fishing(motion) => self.fishing.get(motion),
         }
@@ -690,6 +731,10 @@ fn fight_motions(
         .filter_map(|name| first(name))
         .collect();
     fight.dead = first(PLAYER_DEAD);
+    let [thrown, rising] = PLAYER_FALL;
+    let [thrown_back, rising_back] = PLAYER_FALL_BACK;
+    fight.thrown = [thrown, thrown_back].map(&mut first);
+    fight.rising = [rising, rising_back].map(&mut first);
     // A fishing pole's motions.
     if weapon == Some(FISHING_MOTIONS) {
         let mut fishing = |name: &[u8]| {
@@ -849,12 +894,19 @@ impl<'a> Loader<'a> {
         };
         let attack = load_all(&[MONSTER_ATTACK]);
         let damage = load_all(&MONSTER_DAMAGE);
-        let dead = load_all(&MONSTER_DEAD).into_iter().next();
+        let mut first = |names: &[&str]| load_all(names).into_iter().next();
+        let dead = first(&MONSTER_DEAD);
+        let [thrown, rising] = MONSTER_FALL;
+        let [thrown_back, rising_back] = MONSTER_FALL_BACK;
+        let thrown = [thrown, thrown_back].map(|name| first(&[name]));
+        let rising = [rising, rising_back].map(|name| first(&[name]));
         FightMotions {
             combo: Vec::new(),
             attack,
             damage,
             dead,
+            thrown,
+            rising,
             ..FightMotions::default()
         }
     }

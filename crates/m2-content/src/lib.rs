@@ -61,13 +61,13 @@ pub use fishing::{
 pub use formula::{Formula, Function, MAX_FORMULA, Name, ONE, SKILL_POWER, Values, skill_power};
 pub use load::{import_number, parse, parse_packs};
 pub use model::{
-    Area, BOOST_APPLIES, Books, Content, Drop, GOLD_VNUM, GoldDrop, Good, Group, GroupSpawn,
-    HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost, ItemUse, Level, MAX_STACK, MAX_UPGRADE_LEVEL,
-    Map, Monster, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts,
-    MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts, Race, Regen, Rod,
-    STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile, Spawned, Stable, Start,
-    StartItem, Stats, Stones, Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll,
-    UpgradeSet, Upgrades, WeaponDamage, immune, shop, wear, wear_position,
+    Area, BOOST_APPLIES, Blow, Books, Content, Drop, Falls, GOLD_VNUM, GoldDrop, Good, Group,
+    GroupSpawn, HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost, ItemUse, Level, MAX_STACK,
+    MAX_UPGRADE_LEVEL, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed, MountGrade,
+    MountLevel, MountParts, MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts,
+    Race, Regen, Rod, STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile, Spawned,
+    Stable, Start, StartItem, Stats, Stones, Swings, Teacher, Training, UpgradeCost, UpgradeParts,
+    UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop, wear, wear_position,
 };
 pub use sources::{
     IMPORTED_FILES, IMPORTED_SPAWNS, MAX_FILE_BYTES, MAX_SPAWN_FILES, MAX_TOTAL_BYTES,
@@ -75,14 +75,15 @@ pub use sources::{
     valid_spawn_name, walk_file,
 };
 pub use validate::{
-    MAX_BITE_SECONDS, MAX_BONUSES, MAX_CALLS, MAX_CATCHES, MAX_DROPS, MAX_FEEDS, MAX_FIRE_SECONDS,
-    MAX_GIFTS, MAX_GOLD_DROP, MAX_GOODS, MAX_GROUP_COUNT, MAX_GROUPS, MAX_ITEM_SIZE, MAX_ITEMS,
-    MAX_LEVELS, MAX_MAPS, MAX_MONSTER_VNUM, MAX_MONSTERS, MAX_MOUNT_COSTS, MAX_MOUNT_GRADES,
-    MAX_MOUNT_LEVELS, MAX_MOUNT_SKILL_POINTS, MAX_NAME, MAX_NPCS, MAX_PACK_SIZE, MAX_PACKS,
-    MAX_PRICE, MAX_RADIUS, MAX_REACH, MAX_REACH_METRES, MAX_REACT_SECONDS, MAX_RESPAWN,
-    MAX_RUN_SPEED, MAX_SIZE, MAX_SKILL_FLAGS, MAX_SKILL_VNUM, MAX_SKILLS, MAX_SPAWNED,
-    MAX_START_GOLD, MAX_START_ITEMS, MAX_TIMING_POINTS, MAX_TRAINING_ITEMS, MAX_TRAINING_WAIT,
-    MAX_UPGRADE_COSTS, MAX_UPGRADE_SCROLLS, MAX_UPGRADE_SETS, MAX_WORD,
+    MAX_ATTACKS, MAX_BITE_SECONDS, MAX_BLOWS, MAX_BONUSES, MAX_CALLS, MAX_CATCHES, MAX_DROPS,
+    MAX_FALL, MAX_FEEDS, MAX_FIRE_SECONDS, MAX_GIFTS, MAX_GOLD_DROP, MAX_GOODS, MAX_GROUP_COUNT,
+    MAX_GROUPS, MAX_ITEM_SIZE, MAX_ITEMS, MAX_LEVELS, MAX_MAPS, MAX_MONSTER_VNUM, MAX_MONSTERS,
+    MAX_MOUNT_COSTS, MAX_MOUNT_GRADES, MAX_MOUNT_LEVELS, MAX_MOUNT_SKILL_POINTS, MAX_NAME,
+    MAX_NPCS, MAX_PACK_SIZE, MAX_PACKS, MAX_PRICE, MAX_PUSH, MAX_RADIUS, MAX_REACH,
+    MAX_REACH_METRES, MAX_REACT_SECONDS, MAX_RESPAWN, MAX_RUN_SPEED, MAX_SIZE, MAX_SKILL_FLAGS,
+    MAX_SKILL_VNUM, MAX_SKILLS, MAX_SPAWNED, MAX_START_GOLD, MAX_START_ITEMS, MAX_TIMING_POINTS,
+    MAX_TRAINING_ITEMS, MAX_TRAINING_WAIT, MAX_UPGRADE_COSTS, MAX_UPGRADE_SCROLLS,
+    MAX_UPGRADE_SETS, MAX_WORD,
 };
 pub use walk::{
     MAX_PATH_SIDE, MAX_WALK_SIDE, PATH_CLEARANCE, SQUARE, WalkError, WalkMap, square_of,

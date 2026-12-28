@@ -242,7 +242,6 @@ impl Walls {
 
     /// True when the straight walk from `from` to `to` is clear
     /// (`m2_content::WalkMap::clear`).
-    #[cfg(test)]
     pub(crate) fn clear(&self, from: Point, to: Point) -> bool {
         self.walk.clear(self.local(from), self.local(to))
     }

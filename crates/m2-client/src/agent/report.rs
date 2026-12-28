@@ -883,6 +883,7 @@ impl News {
                 }
             }
             Event::Died { vid } => format!("{} died", who(*vid)),
+            Event::Pushed { vid, thrown: true } => format!("a blow threw {} down", who(*vid)),
             Event::Chat(line) => {
                 let kind = match line.kind {
                     ChatKind::Talk | ChatKind::Other(_) => "chat",
@@ -951,6 +952,7 @@ impl News {
             | Event::EntityAppeared { .. }
             | Event::EntityLeft { .. }
             | Event::Arrived(_)
+            | Event::Pushed { .. }
             | Event::Shot { .. }
             | Event::Flight { .. }
             | Event::EntityEffect { .. }
@@ -1079,6 +1081,8 @@ mod tests {
             mount: 0,
             skills: Vec::new(),
             line: None,
+            fall: None,
+            attacked: None,
         }
     }
 

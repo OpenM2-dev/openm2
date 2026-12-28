@@ -146,7 +146,7 @@ impl Steering {
         }
         let Some(aim) = self.aim(yaw) else {
             return match self.sent.take() {
-                Some(_) if me.track.is_moving(now) => vec![Command::Stop],
+                Some(_) if me.track.is_walking(now) => vec![Command::Stop],
                 _ => Vec::new(),
             };
         };
@@ -160,7 +160,7 @@ impl Steering {
         let end = end(walls, here, aim);
         self.sent = Some(Sent { aim, end, at: now });
         // Nowhere to go, or on the way there already.
-        let going = me.track.is_moving(now) && me.track.to.distance(end) < walls::NOWHERE;
+        let going = me.track.is_walking(now) && me.track.to.distance(end) < walls::NOWHERE;
         if going || end.distance(here) < walls::NOWHERE {
             return Vec::new();
         }
@@ -278,6 +278,8 @@ mod tests {
                 mount: 0,
                 skills: Vec::new(),
                 line: None,
+                fall: None,
+                attacked: None,
             },
         );
         world
@@ -294,6 +296,7 @@ mod tests {
             to,
             start: Millis(start),
             duration: 1_000,
+            pace: m2_core::Pace::Walk,
         })
     }
 

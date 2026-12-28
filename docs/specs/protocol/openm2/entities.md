@@ -31,6 +31,7 @@ EntitySpawn's `kind` says what an entity is, its `race` which one. The values ar
   - a player: EntitySpawn, then EntityInfo;
   - an NPC: EntitySpawn, then EntityInfo with its name, empire 0 and level 0;
   - a monster or a stone: EntitySpawn only;
+  - one that is pushed or lies: then an EntityPushed with the rest of it ([`combat.md`](combat.md), "Hits that push and throw down");
   - one that is walking: then an EntityMove with the rest of its walk ([`movement.md`](movement.md), "Other entities walk").
 - **Going out of view,** or gone (it left the game, its corpse was removed): EntityRemove.
 - **Entering the game:** our own EntitySpawn and EntityInfo first, then the players around, then the monsters and NPCs, then the items on the ground.

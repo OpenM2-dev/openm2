@@ -879,7 +879,7 @@ doc = "Another entity walks to a point, stops, attacks or plays a skill's motion
 fields = [
   { name = "vid", type = "u32", doc = "The entity." },
   { name = "kind", type = "u8", doc = "As in CharacterMove." },
-  { name = "argument", type = "u8", doc = "As in CharacterMove." },
+  { name = "argument", type = "u8", doc = "As in CharacterMove; a monster's attack: which of its attack motions, from 1, or 0 for any." },
   { name = "angle", type = "u16", doc = "Direction faced, in degrees." },
   { name = "x", type = "i32", doc = "The point it walks to, or where it is, in centimetres." },
   { name = "y", type = "i32", doc = "As x." },
@@ -1402,4 +1402,18 @@ id = 66
 doc = "What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number."
 fields = [
   { name = "entries", type = "list<Wearable; 400>", doc = "Up to 400 of them; more come in the next." },
+]
+
+[[message]]
+name = "EntityPushed"
+dir = "s2c"
+id = 67
+doc = "A hit pushed an entity or threw it down; our own character too."
+fields = [
+  { name = "vid", type = "u32", doc = "The entity." },
+  { name = "x", type = "i32", doc = "Where it ends, in centimetres." },
+  { name = "y", type = "i32", doc = "As x." },
+  { name = "slide", type = "u32", doc = "Milliseconds it takes to slide there, from now; 0 when it isn't moved." },
+  { name = "fall", type = "u8", doc = "0 it stays up, 1 it falls on its back, 2 on its face." },
+  { name = "lies", type = "u32", doc = "Milliseconds until it may get up; 0 when it stays up." },
 ]

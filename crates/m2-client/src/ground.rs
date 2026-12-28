@@ -212,7 +212,7 @@ impl Gatherer {
             return Vec::new();
         }
         let here = me.track.point(now);
-        let walking = me.track.is_moving(now);
+        let walking = me.track.is_walking(now);
         let distance = here.distance(item.at);
         if distance <= PICK_UP_REACH {
             self.stop();
@@ -297,6 +297,8 @@ mod tests {
                 mount: 0,
                 skills: Vec::new(),
                 line: None,
+                fall: None,
+                attacked: None,
             },
         );
         world.ground.insert(
@@ -342,6 +344,7 @@ mod tests {
             to: Point::new(950, 0),
             start: Millis(0),
             duration: 2_000,
+            pace: m2_core::Pace::Walk,
         };
         let world = self::world(item, walking);
         assert!(gatherer.frame(&world, Millis(100), None).is_empty());

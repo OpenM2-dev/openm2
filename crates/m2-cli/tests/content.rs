@@ -15,7 +15,7 @@ use m2_formats::map::grid::{AttrMap, Grid};
 use m2_formats::map::property::Property;
 use m2_formats::map::setting::MapSetting;
 use m2_formats::proto::TypeValue;
-use m2_formats::script::motion::{self, MotionData, MotionListEntry};
+use m2_formats::script::motion::{self, Attacking, Hit, MotionData, MotionListEntry};
 use m2_formats::script::npc_list::{self, NpcLine};
 use m2_formats::script::race::RaceData;
 use m2_formats::script::skill_desc::{self, SkillLine};
@@ -96,6 +96,30 @@ fn motion_script(forward: f32, duration: f32) -> Vec<u8> {
     .unwrap()
 }
 
+/// A motion of `duration` seconds whose one hit is of `HittingType` `kind`,
+/// lands at `at` and pushes with `force`.
+fn blow_script(duration: f32, kind: u32, at: f32, force: f32) -> Vec<u8> {
+    MotionData {
+        motion_file: RawStr::from("x.gr2"),
+        duration: Some(duration),
+        attacking: Some(Attacking {
+            attack_type: Some(0),
+            motion_type: Some(2),
+            hitting_type: kind,
+            external_force: force,
+            hits: vec![Hit {
+                start: at,
+                end: at + 0.1,
+                ..Hit::default()
+            }],
+            ..Attacking::default()
+        }),
+        ..MotionData::default()
+    }
+    .write()
+    .unwrap()
+}
+
 /// A skill table: an attack named only in another codepage (the
 /// descriptions name it), a buff, a skill with a formula openm2 cannot
 /// read and a flag that is no word, one again, one past 254 and one of no
@@ -139,6 +163,7 @@ fn skill_table() -> Vec<u8> {
             duration2: RawStr::from("40+60*k"),
             kind: RawStr::from("NORMAL"),
             target_range: 2500,
+            affect: RawStr::from("CHEONGEUN"),
             ..SkillTableLine::default()
         },
         SkillTableLine {
@@ -393,12 +418,20 @@ fn client(folder: &Folder) {
     }])
     .unwrap();
     let hopper = RaceData::default().write().unwrap();
-    let motions = motion::write_list(&[MotionListEntry {
+    let entry = |name: &str, file: &str, weight: u32| MotionListEntry {
         mode: RawStr::from("GENERAL"),
-        name: RawStr::from("RUN"),
-        file: RawStr::from("run.msa"),
-        weight: 100,
-    }])
+        name: RawStr::from(name),
+        file: RawStr::from(file),
+        weight,
+    };
+    let motions = motion::write_list(&[
+        entry("RUN", "run.msa", 100),
+        entry("NORMAL_ATTACK", "bite.msa", 60),
+        entry("NORMAL_ATTACK1", "butt.msa", 40),
+        entry("FRONT_KNOCKDOWN", "down.msa", 100),
+        entry("FRONT_STANDUP", "up.msa", 100),
+        entry("BACK_KNOCKDOWN", "down_back.msa", 100),
+    ])
     .unwrap();
     let warrior = RaceData {
         base_model: Some(RawStr::from("d:/ymir work/pc/warrior/warrior_novice.gr2")),
@@ -438,10 +471,65 @@ fn client(folder: &Folder) {
             motion_script(300.0, 1.0),
             EntryKind::Lzo,
         ),
+        (
+            "d:/ymir work/monster/hopper/bite.msa",
+            blow_script(1.0, 2, 0.4, 0.0),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/monster/hopper/butt.msa",
+            blow_script(1.0, 1, 0.55, 0.0),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/monster/hopper/down.msa",
+            motion_script(0.0, 1.17),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/monster/hopper/up.msa",
+            motion_script(0.0, 1.33),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/monster/hopper/down_back.msa",
+            motion_script(0.0, 0.9),
+            EntryKind::Lzo,
+        ),
         ("warrior_m.msm", warrior, EntryKind::Lzo),
         (
             "d:/ymir work/pc/warrior/general/run.msa",
             motion_script(360.0, 0.8),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/general/damage_flying.msa",
+            motion_script(0.0, 1.27),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/general/falling_stand.msa",
+            motion_script(0.0, 1.73),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/onehand_sword/combo_01.msa",
+            blow_script(0.7, 2, 0.2, 8.0),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/onehand_sword/combo_02.msa",
+            blow_script(0.7, 1, 0.2, 17.0),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/horse_onehand_sword/combo_01.msa",
+            blow_script(0.7, 1, 0.2, 20.0),
+            EntryKind::Lzo,
+        ),
+        (
+            "d:/ymir work/pc/warrior/skill/swing.msa",
+            blow_script(0.7, 1, 0.2, 10.0),
             EntryKind::Lzo,
         ),
         ("locale/xx/skilltable.txt", skill_table(), EntryKind::Lzo),
@@ -656,12 +744,24 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
         Some((5.0, 3))
     );
     assert_eq!(hopper.run_speed, Some(3.0));
+    // How it fights and falls: its attacks in the motion list's order, and
+    // from behind a fall without getting up.
+    let attacks: Vec<_> = hopper
+        .attacks
+        .iter()
+        .map(|a| (a.weight, a.lands, a.throws))
+        .collect();
+    assert_eq!(attacks, [(60, 0.4, false), (40, 0.55, true)]);
+    let falls = hopper.falls.unwrap();
+    assert_eq!((falls.front, falls.back), ([1.17, 1.33], [0.9, 0.0]));
+    assert!(!hopper.firm);
 
     let keeper = content.monster(1002).unwrap();
     assert_eq!(keeper.name, "Keeper Café");
     assert_eq!(keeper.kind, MonsterKind::Npc);
     assert!(!keeper.aggressive && !keeper.moves);
     assert_eq!(keeper.run_speed, None);
+    assert!(keeper.attacks.is_empty() && keeper.falls.is_none());
 
     let stone = content.monster(1005).unwrap();
     assert_eq!(stone.kind, MonsterKind::Stone);
@@ -680,7 +780,20 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     assert_eq!(stick.values, [0, 0, 0, 5, 9, 1]);
     assert_eq!(content.item(2002).unwrap().size, 1);
 
-    assert_eq!(content.race(0).unwrap().run_speed, 4.5);
+    let warrior = content.race(0).unwrap();
+    assert_eq!(warrior.run_speed, 4.5);
+    // One that has only the front's fall falls so from behind too.
+    let falls = warrior.falls.unwrap();
+    assert_eq!((falls.front, falls.back), ([1.27, 1.73], [1.27, 1.73]));
+    let swing = |riding, step| {
+        let blow = warrior.swing(0, riding, step)?;
+        Some((blow.push, blow.throws))
+    };
+    assert_eq!(swing(false, 1), Some((1.03, false)));
+    assert_eq!(swing(false, 2), Some((4.73, true)));
+    assert_eq!(swing(false, 3), None);
+    assert_eq!(swing(true, 1), Some((6.57, true)));
+    assert_eq!(warrior.swings.len(), 2, "the other weapons have no combo");
     assert!(content.race(3).is_none());
 
     // Skills: named by the descriptions, else by the table; words in lower
@@ -692,6 +805,8 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
         (SkillJob::Warrior, SkillKind::Melee, 0)
     );
     assert_eq!(swing.flags, ["attack", "use_melee_damage"]);
+    let blows: Vec<_> = swing.blows.iter().map(|b| (b.push, b.throws)).collect();
+    assert_eq!(blows, [(1.62, true)]);
     assert_eq!(swing.point.as_deref(), Some("hp"));
     assert_eq!(swing.point2, None);
     assert_eq!(
@@ -705,6 +820,9 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     );
     let step = content.skill(3).unwrap();
     assert_eq!((step.name.as_str(), step.level), ("Quick Step", 5));
+    // Its state keeps who has it on its feet.
+    assert_eq!(step.flags, ["selfonly", "keeps_feet"]);
+    assert!(step.blows.is_empty());
     assert_eq!(step.point2.as_deref(), Some("mov_speed"));
     assert_eq!(step.duration2.as_ref().map(|f| f.text()), Some("40+60*k"));
     assert_eq!(

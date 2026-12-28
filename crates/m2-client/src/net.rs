@@ -143,6 +143,7 @@ pub(crate) fn handed_on(event: &Event) -> bool {
             | Event::Damaged { .. }
             | Event::ShopRefused(_)
             | Event::MoveRefused(_)
+            | Event::Pushed { .. }
             | Event::Shot { .. }
             | Event::Flight { .. }
             | Event::EntityEffect { .. }

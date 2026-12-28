@@ -1379,6 +1379,10 @@ pub fn show_server_as(message: &ServerMessage, detailed: bool) -> String {
         }
         ServerMessage::EntityRemove(r) => format!("EntityRemove vid={}", r.vid),
         ServerMessage::EntityDied(d) => format!("EntityDied vid={}", d.vid),
+        ServerMessage::EntityPushed(p) => format!(
+            "EntityPushed vid={} ({}, {}) slide={} fall={} lies={}",
+            p.vid, p.x, p.y, p.slide, p.fall, p.lies
+        ),
         ServerMessage::Flight(f) => format!("Flight kind={} from={} to={}", f.kind, f.from, f.to),
         ServerMessage::EntityEffect(e) => format!("EntityEffect kind={} vid={}", e.kind, e.vid),
         ServerMessage::EntitySkills(e) => {

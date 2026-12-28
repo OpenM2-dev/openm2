@@ -16,6 +16,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **Fighting:**
   - Weapon combos, targets with a ring, damage numbers and misses.
   - Monsters that fight back, flinch, fall and shoot.
+  - Hits that push and throw down, both ways, and swings that step forward.
   - Death and restart, and the experience's flight.
 - **Items:**
   - The inventory, wearing and using items, dropping and picking up.
@@ -176,7 +177,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - Which `argument` the original sends with a combo step's move, and whether it sends `kind` 2 for single attacks.
   - In which order a weapon's combo motions follow each other.
   - openm2 sends the step from 1 (`combat.md`). The motion scripts say `combo_04` and `combo_07` end a chain (`script.md`, "Combo input"). How the original reaches `combo_05` is unknown.
-- **Combo and attack timing:** what `ComboInputData`'s and `AttackingData`'s times and types do in the original, and what motion event types 2 and 7 to 9 are. openm2's reading of the combo window is in `script.md`; the rest is kept as numbers.
+- **Combo and attack timing:** what `ComboInputData`'s times and `AttackingData`'s attack and motion types do in the client, and what motion event types 2 and 7 to 9 are. openm2's reading of the combo window is in `script.md`, and what a hit does there too ("What a hit does"); the rest is kept as numbers.
 - **Hit bodies:** model scripts carry collision spheres, mostly two with the same centre, of types 1 and 3 (`script.md`, "Race data"). openm2's swings hit any of them, placed where the model stands. Open:
   - which type the original's swings hit
   - what the other type is for

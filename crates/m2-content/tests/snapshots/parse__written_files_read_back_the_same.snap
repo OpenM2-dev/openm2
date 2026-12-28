@@ -37,6 +37,8 @@ aggressive = true
 aggressive_sight = 12.0
 moves = true
 run_speed = 3.2
+attacks = [{ weight = 60, lands = 0.55 }, { weight = 40, lands = 0.8, throws = true }]
+falls = { front = [1.17, 1.33], back = [1.0, 0.0] }
 
 [[monster]]
 vnum = 1002
@@ -80,6 +82,7 @@ aggressive = false
 aggressive_sight = 0.0
 moves = true
 calls = [7, 7]
+firm = true
 
 [[monster]]
 vnum = 1004
@@ -271,6 +274,16 @@ format = 1
 [[race]]
 race = 0
 run_speed = 4.5
+falls = { front = [1.27, 1.73], back = [1.0, 1.17] }
+
+[[race.swings]]
+weapon = 0
+steps = [{ push = 1.03 }, {}, { push = 4.73, throws = true }]
+
+[[race.swings]]
+weapon = 0
+riding = true
+steps = [{ throws = true }]
 
 [[race]]
 race = 3
@@ -333,6 +346,7 @@ sp_cost = "10+10*k"
 cooldown = "5"
 max_hit = 3
 splash_range = 3.0
+blows = [{}, { push = 0.39, throws = true }]
 
 [[skill]]
 vnum = 3

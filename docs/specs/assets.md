@@ -157,7 +157,7 @@ direct_input = 0.533333
 input_limit = 0.602564
 link = 0.7                              # optional
 
-[attack]                                # optional: how it hits (what most numbers mean is open)
+[attack]                                # optional: how it hits (`formats/script.md`, "What a hit does")
 attack_type = 0                         # optional (the newer layout)
 motion_type = 2                         # optional (the newer layout)
 hitting_type = 2

@@ -13,6 +13,7 @@
 //! the ground, drops).
 
 mod auth;
+mod blows;
 mod build;
 mod combat;
 mod economy;
@@ -680,6 +681,10 @@ struct Player {
     cooldowns: BTreeMap<u8, Millis>,
     /// The attack skill it is using.
     cast: Option<Cast>,
+    /// Its last swing of a combo, while it does nothing else.
+    swing: Option<blows::Swing>,
+    /// How a monster last threw it down.
+    fall: Option<blows::Fall>,
     /// What its skills raise for a while.
     buffs: Vec<Buff>,
     /// The poison of a monster's bite, while it lasts.
@@ -822,6 +827,9 @@ pub struct Server {
     timers: BTreeSet<(Millis, u32)>,
     /// When each group whose monsters are all gone comes back.
     group_timers: BTreeSet<(Millis, GroupId)>,
+    /// The heavy attacks of monsters on their way: when each lands, whose
+    /// it is and on whom (`blows.rs`).
+    landing: BTreeSet<(Millis, u32, ConnId)>,
     /// The monsters with states on them.
     afflicted: BTreeSet<u32>,
     /// The warps and gotos that take players somewhere, by vid.
@@ -899,6 +907,7 @@ impl Server {
             spare_groups: Vec::new(),
             awake: BTreeSet::new(),
             timers: BTreeSet::new(),
+            landing: BTreeSet::new(),
             group_timers: BTreeSet::new(),
             afflicted: BTreeSet::new(),
             warps: BTreeMap::new(),

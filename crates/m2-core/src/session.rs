@@ -17,9 +17,9 @@ use thiserror::Error;
 use crate::time::{ConnId, Millis};
 use crate::world::{
     Affect, BAG_SLOTS, CharacterClass, CharacterSummary, ChatKind, ChatLine, Empire, Entity,
-    EntityEffectKind, EntityInfo, EntityKind, FRIEND_REQUESTS, FishingLine, FishingStep,
+    EntityEffectKind, EntityInfo, EntityKind, FRIEND_REQUESTS, Fall, FishingLine, FishingStep,
     FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item, ItemBoost, Me, Mount,
-    MountCost, MountOffer, MoveKind, Path, Point, QUICK_SLOTS, QuickSlot, QuickSlotKind,
+    MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS, QuickSlot, QuickSlotKind,
     SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, Stable, Teacher, Track,
     UpgradeCost, UpgradeFailure, UpgradeOffer, WhisperKind, WhisperLine, WhisperRefusal, Window,
     World, skill_motion,
@@ -700,6 +700,13 @@ pub enum Event {
         /// Its id.
         vid: u32,
     },
+    /// A hit pushed an entity; our own character too (`combat.md`).
+    Pushed {
+        /// Its id.
+        vid: u32,
+        /// It fell: it lies until its [`Fall`] is over.
+        thrown: bool,
+    },
     /// A monster shot at a target (`combat.md`, "Monsters that shoot"): its
     /// attack motion's flying effect flies there.
     Shot {
@@ -1009,6 +1016,14 @@ pub enum Command {
     MoveTo {
         /// The points to walk to, the end last.
         path: Vec<Point>,
+    },
+    /// The attack just made with [`Command::Attack`] carries our character
+    /// forward as its motion plays (`combat.md`, "Swings step forward").
+    Lunge {
+        /// Where it carries us, unless something else comes before.
+        to: Point,
+        /// How long it takes, in milliseconds.
+        millis: u64,
     },
     /// Stop walking where we are.
     Stop,
@@ -1568,7 +1583,9 @@ impl Session {
         if arrived {
             self.walk = None;
             self.send_move(now, MoveKind::Wait, to, angle, out);
-            out.push(Effect::Event(Event::Arrived(to)));
+            if !self.lunging() {
+                out.push(Effect::Event(Event::Arrived(to)));
+            }
         }
     }
 
@@ -1630,6 +1647,10 @@ impl Session {
             out.push(ignored("MoveTo", "the path is empty"));
             return;
         }
+        // A walk after a swing starts from where that took us.
+        if self.lunging() {
+            self.stop(now, out);
+        }
         let vid = self.world.me.as_ref().map(|me| me.vid);
         let Some(me) = vid.and_then(|vid| self.world.entities.get_mut(&vid)) else {
             out.push(ignored("MoveTo", "our character is not in the world yet"));
@@ -1650,7 +1671,10 @@ impl Session {
             to,
             start: now,
             duration: walk_duration(from.distance(to), speed, me.move_speed),
+            pace: Pace::Walk,
         };
+        // Walking off gets us up.
+        me.fall = None;
         me.angle = angle;
         me.action = MoveKind::Move;
         me.argument = 0;
@@ -1692,6 +1716,33 @@ impl Session {
         self.send_move_with(now, MoveKind::Skill(motion), 0, to, angle, out);
     }
 
+    /// Whether our last move was a swing's step forward.
+    fn lunging(&self) -> bool {
+        self.world
+            .my_entity()
+            .is_some_and(|me| me.track.pace == Pace::Lunge)
+    }
+
+    /// The attack under way carries us to `to` in `millis`: the server
+    /// hears where we got to with our next move, or once we are there.
+    fn lunge(&mut self, to: Point, millis: u64, out: &mut Vec<Effect>) {
+        let vid = self.world.me.as_ref().map(|me| me.vid);
+        let me = vid.and_then(|vid| self.world.entities.get_mut(&vid));
+        let attacking = |me: &&mut Entity| {
+            !me.dead
+                && matches!(me.action, MoveKind::Attack | MoveKind::Combo)
+                && me.track.from == me.track.to
+        };
+        let Some(me) = me.filter(attacking) else {
+            out.push(ignored("Lunge", "our character is not attacking"));
+            return;
+        };
+        me.track.to = to;
+        me.track.duration = millis;
+        me.track.pace = Pace::Lunge;
+        self.walk = Some((to, me.angle));
+    }
+
     /// Starts an attack motion where we stand (`combat.md`).
     fn attack(&mut self, now: Millis, angle: u16, combo: u8, out: &mut Vec<Effect>) {
         if self.stage != Stage::InGame {
@@ -1709,6 +1760,10 @@ impl Session {
             }
             Some(me) if me.dead => {
                 out.push(ignored("Attack", "our character is dead"));
+                return;
+            }
+            Some(me) if me.lying(now).is_some() => {
+                out.push(ignored("Attack", "our character lies on the ground"));
                 return;
             }
             Some(_) => {}
@@ -1732,8 +1787,12 @@ impl Session {
         out: &mut Vec<Effect>,
     ) {
         // The server keeps walking us to the end of a walk until it hears
-        // where we stopped.
-        self.stop(now, out);
+        // where we stopped; of a swing's step the move below tells it.
+        if self.lunging() {
+            self.end_walk();
+        } else {
+            self.stop(now, out);
+        }
         let vid = self.world.me.as_ref().map(|me| me.vid);
         let Some(me) = vid.and_then(|vid| self.world.entities.get_mut(&vid)) else {
             return;
@@ -1761,6 +1820,14 @@ impl Session {
     ) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("UseSkill", why));
+            return;
+        }
+        if self
+            .world
+            .my_entity()
+            .is_some_and(|me| me.lying(now).is_some())
+        {
+            out.push(ignored("UseSkill", "our character lies on the ground"));
             return;
         }
         // A job's skill on foot; a horseback skill (told its motion) riding
@@ -1927,9 +1994,18 @@ impl Session {
                 }
             }
             Command::Attack { angle, combo } => self.attack(now, angle, combo, out),
+            Command::Lunge { to, millis } => self.lunge(to, millis, out),
             Command::Hit { vid, skill } => {
                 if self.world.my_entity().is_some_and(|me| me.dead) {
                     out.push(ignored("Hit", "our character is dead"));
+                    return;
+                }
+                if self
+                    .world
+                    .my_entity()
+                    .is_some_and(|me| me.lying(now).is_some())
+                {
+                    out.push(ignored("Hit", "our character lies on the ground"));
                     return;
                 }
                 let fights = self.world.mount.is_some_and(|mount| mount.fights);
@@ -3059,6 +3135,7 @@ impl Session {
                 self.on_move_refused(now, Point::new(refused.x, refused.y), out);
             }
             ServerMessage::EntityDied(died) => self.on_died(died.vid, out),
+            ServerMessage::EntityPushed(pushed) => self.on_pushed(now, &pushed, out),
             ServerMessage::Projectile(shot) => {
                 if self.world.entities.contains_key(&shot.shooter) {
                     out.push(Effect::Event(Event::Shot {
@@ -3682,6 +3759,8 @@ impl Session {
                 mount: 0,
                 skills: Vec::new(),
                 line: None,
+                fall: None,
+                attacked: None,
             },
         );
         let Some(link) = &mut self.link else { return };
@@ -3731,6 +3810,9 @@ impl Session {
             mount: 0,
             // Fishing follows the spawn of a player with a line out.
             line: None,
+            // EntityPushed follows the spawn of one that lies.
+            fall: None,
+            attacked: None,
         };
         out.push(Effect::Event(Event::EntityAppeared {
             vid: entity.vid,
@@ -3804,16 +3886,66 @@ impl Session {
             out.push(ignored("EntityMove", "no such entity"));
             return;
         };
-        let from = entity.track.point(now);
-        entity.track = Track {
-            from,
-            to: Point::new(movement.x, movement.y),
-            start: now,
-            duration: u64::from(movement.duration),
-        };
+        let to = Point::new(movement.x, movement.y);
+        let slides = entity.track.pace == Pace::Push && entity.track.is_moving(now);
+        if slides && movement.duration == 0 && to == entity.track.to {
+            // It attacks while a push still slides it there.
+            entity.attacked = Some(now);
+        } else {
+            entity.track = Track {
+                from: entity.track.point(now),
+                to,
+                start: now,
+                duration: u64::from(movement.duration),
+                pace: Pace::Walk,
+            };
+            entity.attacked = None;
+        }
+        entity.fall = None;
         entity.angle = movement.angle % 360;
         entity.action = MoveKind::from_wire(movement.kind);
         entity.argument = movement.argument;
+    }
+
+    /// A hit pushed an entity, our own character too, or threw it down
+    /// (`combat.md`, "Hits that push and throw down"). What it was doing
+    /// ends, and so does our own walk.
+    fn on_pushed(&mut self, now: Millis, pushed: &msg::EntityPushed, out: &mut Vec<Effect>) {
+        let me = self.is_me(pushed.vid);
+        let Some(entity) = self.world.entities.get_mut(&pushed.vid) else {
+            out.push(ignored("EntityPushed", "no such entity"));
+            return;
+        };
+        let to = Point::new(pushed.x, pushed.y);
+        entity.track = if pushed.slide == 0 {
+            Track::still(to, now)
+        } else {
+            Track {
+                from: entity.track.point(now),
+                to,
+                start: now,
+                duration: u64::from(pushed.slide),
+                pace: Pace::Push,
+            }
+        };
+        entity.action = MoveKind::Wait;
+        entity.argument = 0;
+        entity.attacked = None;
+        let thrown = pushed.fall != 0;
+        if thrown {
+            entity.fall = Some(Fall {
+                behind: pushed.fall == 2,
+                since: now,
+                until: now.plus(u64::from(pushed.lies)),
+            });
+        }
+        if me {
+            self.end_walk();
+        }
+        out.push(Effect::Event(Event::Pushed {
+            vid: pushed.vid,
+            thrown,
+        }));
     }
 
     /// The server refused our last move (`movement.md`, "Refused moves"):

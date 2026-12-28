@@ -123,7 +123,7 @@ impl Server {
             self.send(conn, spawn.clone());
             self.send(conn, info.clone());
             self.show_rider(conn, conn);
-            self.update_view(conn);
+            self.update_view(conn, now);
             let still = self.watchers_of(conn);
             for watcher in watched_before.intersection(&still) {
                 self.send(*watcher, remove.clone());

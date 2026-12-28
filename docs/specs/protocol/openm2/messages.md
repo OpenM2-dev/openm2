@@ -130,6 +130,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 64 | MonsterLoot | What a monster leaves on the ground: the answer to AskEconomy and SetLoot, and to every builder when it changes (Build mode). |
 | 65 | CharacterStart | What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode). |
 | 66 | Wearables | What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number. |
+| 67 | EntityPushed | A hit pushed an entity or threw it down; our own character too. |
 
 ## Message layouts
 
@@ -714,7 +715,7 @@ Another entity walks to a point, stops, attacks or plays a skill's motion.
 |---|---|---|
 | `vid` | `u32` | The entity. |
 | `kind` | `u8` | As in CharacterMove. |
-| `argument` | `u8` | As in CharacterMove. |
+| `argument` | `u8` | As in CharacterMove; a monster's attack: which of its attack motions, from 1, or 0 for any. |
 | `angle` | `u16` | Direction faced, in degrees. |
 | `x` | `i32` | The point it walks to, or where it is, in centimetres. |
 | `y` | `i32` | As x. |
@@ -1188,6 +1189,19 @@ What the items that are worn need of their wearer, to a builder after Placeables
 | Field | Type | Description |
 |---|---|---|
 | `entries` | `list<Wearable; 400>` | Up to 400 of them; more come in the next. |
+
+### EntityPushed (id 67, server → client)
+
+A hit pushed an entity or threw it down; our own character too.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The entity. |
+| `x` | `i32` | Where it ends, in centimetres. |
+| `y` | `i32` | As x. |
+| `slide` | `u32` | Milliseconds it takes to slide there, from now; 0 when it isn't moved. |
+| `fall` | `u8` | 0 it stays up, 1 it falls on its back, 2 on its face. |
+| `lies` | `u32` | Milliseconds until it may get up; 0 when it stays up. |
 
 ## Structs
 

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use crate::FORMAT;
 use crate::fishing::Fishing;
+use crate::model::{Blow, Falls};
 use crate::model::{
     Content, Drop, GoldDrop, Group, Item, ItemBonus, Level, Map, Monster, Mounts, Npc, OnFail,
     Pack, Race, ShopGood, Skill, StartItem, Upgrades,
@@ -310,6 +311,9 @@ fn write_skill(out: &mut String, s: &Skill) {
     if s.splash_range > 0.0 {
         let _ = writeln!(out, "splash_range = {}", float(s.splash_range));
     }
+    if !s.blows.is_empty() {
+        let _ = writeln!(out, "blows = {}", blows(&s.blows));
+    }
 }
 
 fn write_good(out: &mut String, npc: u32, good: &ShopGood) {
@@ -401,6 +405,49 @@ fn write_monster(out: &mut String, m: &Monster) {
             let _ = writeln!(out, "{field} = {value}");
         }
     }
+    if !m.attacks.is_empty() {
+        let attacks: Vec<String> = m
+            .attacks
+            .iter()
+            .map(|a| {
+                let throws = if a.throws { ", throws = true" } else { "" };
+                format!(
+                    "{{ weight = {}, lands = {}{throws} }}",
+                    a.weight,
+                    float(a.lands)
+                )
+            })
+            .collect();
+        let _ = writeln!(out, "attacks = [{}]", attacks.join(", "));
+    }
+    write_falls(out, m.falls);
+    if m.firm {
+        let _ = writeln!(out, "firm = true");
+    }
+}
+
+fn write_falls(out: &mut String, falls: Option<Falls>) {
+    if let Some(Falls { front, back }) = falls {
+        let _ = writeln!(
+            out,
+            "falls = {{ front = {}, back = {} }}",
+            floats(&front),
+            floats(&back)
+        );
+    }
+}
+
+fn blows(blows: &[Blow]) -> String {
+    let blows: Vec<String> = blows
+        .iter()
+        .map(|blow| match (blow.push > 0.0, blow.throws) {
+            (true, true) => format!("{{ push = {}, throws = true }}", float(blow.push)),
+            (true, false) => format!("{{ push = {} }}", float(blow.push)),
+            (false, true) => "{ throws = true }".to_owned(),
+            (false, false) => "{}".to_owned(),
+        })
+        .collect();
+    format!("[{}]", blows.join(", "))
 }
 
 fn write_item(out: &mut String, i: &Item) {
@@ -435,6 +482,15 @@ fn write_race(out: &mut String, race: &Race) {
     let _ = writeln!(out, "\n[[race]]");
     let _ = writeln!(out, "race = {}", race.race);
     let _ = writeln!(out, "run_speed = {}", float(race.run_speed));
+    write_falls(out, race.falls);
+    for swings in &race.swings {
+        let _ = writeln!(out, "\n[[race.swings]]");
+        let _ = writeln!(out, "weapon = {}", swings.weapon);
+        if swings.riding {
+            let _ = writeln!(out, "riding = true");
+        }
+        let _ = writeln!(out, "steps = {}", blows(&swings.steps));
+    }
 }
 
 fn write_group(out: &mut String, g: &Group) {

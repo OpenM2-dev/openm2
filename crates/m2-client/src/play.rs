@@ -92,7 +92,7 @@ use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, S
 use crate::character::Tab;
 use crate::cli::{parse_walk, shown};
 use crate::clipboard::{Clipboard, Shortcut};
-use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight};
+use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight, step_forward};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
 use crate::interface::{ScaleArgs, readable, wheel_lines};
@@ -495,6 +495,31 @@ struct DrawnEntity {
     /// A motion to play once the one playing ends: a bite during the
     /// throw.
     then: Option<Once>,
+    /// Seconds a hit still shakes it for.
+    shaken: f32,
+    /// The step forward of its last swing, for another player's.
+    step: Option<Step>,
+}
+
+/// The step forward another player's swing makes, until the server says
+/// where it took it (our own is on our track).
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    /// When the swing began ([`m2_core::Entity::began`]).
+    began: Millis,
+    /// How far it goes in all, in world centimetres.
+    by: (f64, f64),
+    /// How long it takes, in seconds.
+    lasts: f32,
+}
+
+impl Step {
+    /// Where it has taken who stood at `from` when the swing began.
+    fn at(&self, from: (f64, f64), now: Millis) -> (f64, f64) {
+        let since = now.0.saturating_sub(self.began.0) as f64 / 1000.0;
+        let part = (since / f64::from(self.lasts.max(0.001))).min(1.0);
+        (from.0 + self.by.0 * part, from.1 + self.by.1 * part)
+    }
 }
 
 /// The mount a player rides, drawn under it.
@@ -982,6 +1007,21 @@ fn chase(
     ((from.0 + dx * t, from.1 + dy * t), true)
 }
 
+/// Seconds a hit shakes what it hits for.
+const SHAKEN: f32 = 0.1;
+
+/// How far a hit's shaking moves what it hit this frame, up to 9 cm a way,
+/// with `left` seconds of it to go: at random by `seed`.
+fn shake(left: f32, seed: u64) -> Vec3 {
+    if left <= 0.0 {
+        return Vec3::ZERO;
+    }
+    // Each way by its own bits, well mixed.
+    let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let way = |shift: u32| ((mixed >> shift) % 19) as f32 - 9.0;
+    Vec3::new(way(16), way(32), way(48))
+}
+
 /// Where an actor at `position` facing `angle` (degrees) is drawn.
 fn placement(position: Vec3, angle: u16) -> Mat4 {
     Mat4::from_translation(position) * Mat4::from_rotation_z(f32::from(angle).to_radians())
@@ -1020,6 +1060,8 @@ fn preview_entity(look: u32, angle: u16, at: Point, now: Millis) -> m2_core::Ent
         mount: 0,
         skills: Vec::new(),
         line: None,
+        fall: None,
+        attacked: None,
     }
 }
 
@@ -1223,6 +1265,11 @@ impl Game {
         // A fishing step plays its motion in the next frame.
         if let Event::Fishing { vid, step, float } = *event {
             self.fishing_steps.push((vid, step, float));
+        }
+        // A push shows as a hit does, to those who don't hear of its
+        // damage too.
+        if let Event::Pushed { vid, .. } = *event {
+            self.hit.push(vid);
         }
         if let Event::Damaged { vid, amount, flags } = *event {
             // A heal, a miss and what poison and fire take neither make it
@@ -1737,6 +1784,8 @@ impl Game {
                     hidden: false,
                     float: None,
                     then: None,
+                    shaken: 0.0,
+                    step: None,
                 },
             );
         }
@@ -1766,13 +1815,23 @@ impl Game {
             // Build mode's model under the pointer stays under it.
             let follow = timed || mine || entity.dead || *vid == PREVIEW_VID;
             let step = f64::from(speed * seconds);
-            let ((x, y), chasing) = chase(view.shown, entity.track.at(now), follow, step);
+            // Another player's swing carries it forward from there.
+            view.step = view.step.filter(|step| step.began == entity.began());
+            let truth = entity.track.at(now);
+            let truth = view.step.map_or(truth, |step| step.at(truth, now));
+            let ((x, y), chasing) = chase(view.shown, truth, follow, step);
             view.shown = Some((x, y));
             let Some(position) = self.to_scene(x, y) else {
                 continue;
             };
-            let moving = timed || chasing;
-            let seed = attack_seed(*vid, entity.track.start);
+            // Pushed, it slides, and doesn't walk.
+            let moving = entity.track.is_walking(now) || chasing;
+            if hit.contains(vid) && entity.kind != EntityKind::Building {
+                view.shaken = SHAKEN;
+            }
+            let position = position + shake(view.shaken, u64::from(*vid) ^ now.0);
+            view.shaken = (view.shaken - seconds).max(0.0);
+            let seed = attack_seed(*vid, entity.began());
             // A skill plays at the grade we have it; others' at normal
             // grade (the move does not say theirs).
             let skill = match entity.action {
@@ -1798,17 +1857,41 @@ impl Game {
                 OnceInput {
                     dead: entity.dead,
                     moving,
-                    attack: acting && view.attack_seen != Some(entity.track.start),
+                    attack: acting && view.attack_seen != Some(entity.began()),
                     step: (entity.action == MoveKind::Combo).then_some(entity.argument),
+                    numbered: (entity.action == MoveKind::Attack).then_some(entity.argument),
+                    fall: entity.lying(now).map(|fall| {
+                        let since = now.0.saturating_sub(fall.since.0) as f32 / 1000.0;
+                        (fall.behind, since)
+                    }),
                     skill,
-                    since: now.0.saturating_sub(entity.track.start.0) as f32 / 1000.0,
+                    since: now.0.saturating_sub(entity.began().0) as f32 / 1000.0,
                     hit: hit.contains(vid),
                     attack_seed: seed,
                     flinch_seed: seed ^ now.0,
                 },
             );
+            // A player's swing on foot carries it forward.
+            let swings = matches!(entity.action, MoveKind::Attack | MoveKind::Combo)
+                && entity.kind == EntityKind::Player
+                && entity.mount == 0;
+            if swings
+                && !mine
+                && view.attack_seen != Some(entity.began())
+                && let Some((once, _)) = view.once
+                && let Some(motion) = model.fight.get(once).filter(|_| once.is_attack())
+            {
+                let forward = motion.forward();
+                let far = step_forward(&self.bodies, *vid, position, entity.angle, forward);
+                let (east, south) = f64::from(entity.angle).to_radians().sin_cos();
+                view.step = (far > 0.0).then(|| Step {
+                    began: entity.began(),
+                    by: (east * f64::from(far), south * f64::from(far)),
+                    lasts: motion.animation.duration * far / forward,
+                });
+            }
             if acting {
-                view.attack_seen = Some(entity.track.start);
+                view.attack_seen = Some(entity.began());
             }
             // Each fishing step plays its motion once, the float where the
             // server put it; a bite during the throw waits for its end.
@@ -1840,11 +1923,12 @@ impl Game {
             });
             let (motion, time, key) = match once {
                 Some((once, motion, time)) => {
-                    // Played out: back to standing (the dead stay down),
+                    // Played out: back to standing (who lies stays down),
                     // or to the motion waiting for its end.
                     let time = time + seconds;
                     let length = motion.animation.duration;
-                    view.once = (once == Once::Dead || time < length).then_some((once, time));
+                    let stays = matches!(once, Once::Dead | Once::Thrown(_));
+                    view.once = (stays || time < length).then_some((once, time));
                     if view.once.is_none() {
                         view.once = view.then.take().map(|then| (then, 0.0));
                     }
@@ -2820,7 +2904,7 @@ impl Game {
                 text,
             });
         }
-        let idle = !me.track.is_moving(now) && self.walking_to.is_none_or(|to| me.track.to == to);
+        let idle = !me.track.is_walking(now) && self.walking_to.is_none_or(|to| me.track.to == to);
         if self.ready_since.is_some() || !idle || self.map.is_none() {
             return;
         }
@@ -2921,6 +3005,11 @@ struct OnceInput {
     attack: bool,
     /// The attack's combo step, from 1, for a combo move.
     step: Option<u8>,
+    /// Which of its single attacks a monster makes, from 1; 0 for any.
+    numbered: Option<u8>,
+    /// It lies, thrown down from behind or from the front, for so many
+    /// seconds.
+    fall: Option<(bool, f32)>,
     /// For a skill move: its skill motion number and the grade to play.
     skill: Option<(u8, u8)>,
     /// Seconds since the attack move started: its motion starts that far
@@ -2937,7 +3026,9 @@ struct OnceInput {
 
 /// The one-shot motion an entity plays from now (`docs/specs/render.md`,
 /// "Playing"):
-/// - dead, it falls once and stays down; back alive, it stands again;
+/// - dead, it falls once and stays down, one thrown down as it lies; back
+///   alive, it stands again;
+/// - thrown down, it falls and lies until it may get up, then gets up;
 /// - a new attack or skill move starts the attack's or the skill's motion,
 ///   as far in as the move is old;
 /// - damage makes it flinch, unless it is attacking;
@@ -2947,19 +3038,34 @@ fn next_once(
     fight: &FightMotions,
     input: OnceInput,
 ) -> Option<(Once, f32)> {
-    let falling = matches!(current, Some((Once::Dead, _)));
+    let thrown = input.fall.and_then(|(behind, since)| {
+        let once = fight.thrown_for(behind)?;
+        Some(match current {
+            Some((Once::Thrown(_), _)) => current?,
+            _ => (once, since),
+        })
+    });
     if input.dead {
-        return if falling {
-            current
-        } else {
-            fight.dead.as_ref().map(|_| (Once::Dead, 0.0))
+        return match current {
+            Some((Once::Dead | Once::Thrown(_), _)) => current,
+            _ => thrown.or_else(|| fight.dead.as_ref().map(|_| (Once::Dead, 0.0))),
         };
     }
+    if thrown.is_some() {
+        return thrown;
+    }
+    let current = match current {
+        Some((Once::Thrown(behind), _)) => fight.rising_for(behind).map(|once| (once, 0.0)),
+        _ => current,
+    };
     let current = current.filter(|(once, _)| *once != Once::Dead && !input.moving);
     if input.attack {
         let once = match input.skill {
             Some((number, grade)) => fight.skill_for(number, grade),
-            None => fight.attack_for(input.step, input.attack_seed),
+            None => input
+                .numbered
+                .and_then(|number| fight.attack_numbered(number))
+                .or_else(|| fight.attack_for(input.step, input.attack_seed)),
         };
         return once.map(|once| (once, input.since)).or(current);
     }
@@ -4838,6 +4944,8 @@ fn once_key(once: Once) -> u32 {
         Once::Dead => 0x400,
         Once::Skill(n) => 0x500 + index(n),
         Once::Fishing(motion) => 0x600 + motion as u32,
+        Once::Thrown(behind) => 0x700 + u32::from(behind),
+        Once::Rising(behind) => 0x800 + u32::from(behind),
     }
 }
 
@@ -4865,6 +4973,8 @@ mod tests {
             skill: None,
             since: 0.0,
             hit: false,
+            numbered: None,
+            fall: None,
             attack_seed: 0,
             flinch_seed: 0,
         }
@@ -4959,6 +5069,8 @@ mod tests {
             mount: 0,
             skills: Vec::new(),
             line: None,
+            fall: None,
+            attacked: None,
         };
         let mut world = World::default();
         for entity in [
@@ -5173,9 +5285,107 @@ mod tests {
         let lying = Some((Once::Dead, 5.0));
         assert_eq!(next_once(lying, &fight, dead), lying);
         assert_eq!(next_once(lying, &fight, input()), None);
+        // A monster's attack by its number, one it doesn't have by chance.
+        for (numbered, plays) in [(1, 0), (2, 1), (0, 0), (9, 0)] {
+            let two = FightMotions {
+                attack: vec![motion(1.0, 1), motion(1.0, 0)],
+                ..FightMotions::default()
+            };
+            let bite = OnceInput {
+                numbered: Some(numbered),
+                ..attack
+            };
+            let playing = Some((Once::Attack(plays), 0.0));
+            assert_eq!(next_once(None, &two, bite), playing, "{numbered}");
+        }
         // Without the motions, nothing plays.
         let none = FightMotions::default();
         assert_eq!(next_once(None, &none, dead), None);
         assert_eq!(next_once(None, &none, combo), None);
+    }
+
+    #[test]
+    fn who_is_thrown_down_lies_then_gets_up() {
+        let fight = FightMotions {
+            thrown: [Some(motion(1.2, 1)), None],
+            rising: [Some(motion(1.3, 1)), None],
+            ..fight()
+        };
+        let down = OnceInput {
+            fall: Some((false, 0.1)),
+            hit: true,
+            attack: true,
+            ..input()
+        };
+        // Whatever it did, and whatever hits it.
+        let thrown = Some((Once::Thrown(false), 0.1));
+        assert_eq!(next_once(Some((Once::Combo(1), 0.4)), &fight, down), thrown);
+        let later = Some((Once::Thrown(false), 0.9));
+        assert_eq!(next_once(later, &fight, down), later);
+        // From behind, with only the front's motion.
+        let behind = OnceInput {
+            fall: Some((true, 0.0)),
+            ..input()
+        };
+        let front = Some((Once::Thrown(false), 0.0));
+        assert_eq!(next_once(None, &fight, behind), front);
+        // Its time over, it gets up; walking or attacking cuts that short.
+        let rising = Some((Once::Rising(false), 0.0));
+        assert_eq!(next_once(later, &fight, input()), rising);
+        let moving = OnceInput {
+            moving: true,
+            ..input()
+        };
+        assert_eq!(next_once(later, &fight, moving), None);
+        let attack = OnceInput {
+            attack: true,
+            ..input()
+        };
+        let swing = Some((Once::Attack(0), 0.0));
+        assert_eq!(next_once(rising, &fight, attack), swing);
+        // Killed by the blow, or lying: it stays as it fell. Killed getting
+        // up, it falls dead.
+        let killed = OnceInput { dead: true, ..down };
+        let dead = OnceInput {
+            dead: true,
+            ..input()
+        };
+        assert_eq!(next_once(None, &fight, killed), thrown);
+        assert_eq!(next_once(later, &fight, dead), later);
+        assert_eq!(next_once(rising, &fight, dead), Some((Once::Dead, 0.0)));
+        // One without the motions flinches.
+        let plain = FightMotions {
+            damage: vec![motion(0.5, 1)],
+            ..FightMotions::default()
+        };
+        let hit = OnceInput {
+            attack: false,
+            ..down
+        };
+        let flinch = Some((Once::Damage(0), 0.0));
+        assert_eq!(next_once(None, &plain, hit), flinch);
+    }
+
+    #[test]
+    fn another_players_swing_carries_it_forward_as_it_plays() {
+        let step = Step {
+            began: Millis(1_000),
+            by: (100.0, -20.0),
+            lasts: 0.5,
+        };
+        let at = |now| step.at((10.0, 10.0), Millis(now));
+        assert_eq!(at(1_000), (10.0, 10.0));
+        assert_eq!(at(1_250), (60.0, 0.0));
+        assert_eq!(at(1_500), (110.0, -10.0));
+        assert_eq!(at(9_000), (110.0, -10.0), "it stays there");
+    }
+
+    #[test]
+    fn a_hit_shakes_what_it_hits_for_a_moment() {
+        assert_eq!(shake(0.0, 7), Vec3::ZERO);
+        let ways: Vec<Vec3> = (0..200).map(|seed| shake(0.05, seed)).collect();
+        assert!(ways.iter().all(|by| by.abs().max_element() <= 9.0));
+        assert!(ways.iter().any(|by| by.x > 5.0) && ways.iter().any(|by| by.x < -5.0));
+        assert!(ways.iter().any(|by| by.z > 5.0) && ways.iter().any(|by| by.z < -5.0));
     }
 }

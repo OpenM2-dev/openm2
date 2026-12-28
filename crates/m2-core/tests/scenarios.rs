@@ -10,18 +10,18 @@ use std::fmt::Write as _;
 use m2_core::{
     Affect, CharacterChoice, CharacterClass, ChatKind, Command, ConnId, Effect, EntityEffectKind,
     EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind, GOLD_POINT, GOLD_VNUM,
-    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, PlaceKind,
-    Point, QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig, SessionError,
-    ShopGood, ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
-    UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills,
-    skill_motion, skill_of_motion, walk_duration, walk_time_percent,
+    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, Pace,
+    PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig,
+    SessionError, ShopGood, ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost,
+    UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window,
+    group_skills, skill_motion, skill_of_motion, walk_duration, walk_time_percent,
 };
 use m2_protocol::profile::openm2::{
     self as msg, Affects, Channel, Character, CharacterCreateFailed, CharacterCreated,
     CharacterList, CharacterMove, Chat, ChooseSkill, ClearQuickSlot, ClientMessage,
     CreateCharacter, Damage, DropGold, DropItem, Empire, EntityDied, EntityEffect, EntityInfo,
-    EntityMove, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Flight, GameTime,
-    GroundItemAdd, GroundItemRemove, Hello, Hit, ItemBonus, ItemOwnership, ItemSet,
+    EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Flight,
+    GameTime, GroundItemAdd, GroundItemRemove, Hello, Hit, ItemBonus, ItemOwnership, ItemSet,
     LearnSkillGroup, LoginRefused, MainCharacter, MoveItem, MoveRefused, PROTOCOL, Phase, PickUp,
     Ping, PointValue, Points, PointsChanged, Pong, Projectile, QuickSlotCleared, QuickSlotSet,
     QuickSlotsSwapped, RaiseSkill, RaiseStatus, Refused, Restart, SelectCharacter, SendChat,
@@ -704,6 +704,84 @@ fn fighting_a_monster() {
             .any(|e| matches!(e, Effect::Event(Event::Shot { .. })))
     );
 
+    // A blow pushes it over a second, and throws it on its back.
+    let pushed = |vid, slide, fall, lies| {
+        ServerMessage::EntityPushed(EntityPushed {
+            vid,
+            x: 95_400,
+            y: 0,
+            slide,
+            fall,
+            lies,
+        })
+    };
+    let effects = s.message(2_500, GAME, pushed(WOLF, 1_000, 1, 1_200));
+    let thrown = |vid| Event::Pushed { vid, thrown: true };
+    assert!(effects.contains(&Effect::Event(thrown(WOLF))));
+    let wolf = &s.session.world().entities[&WOLF];
+    assert!(wolf.track.pace == Pace::Push && wolf.track.is_moving(Millis(3_400)));
+    assert_eq!(wolf.track.to, Point::new(95_400, 0));
+    assert_eq!(wolf.action, MoveKind::Wait, "its attack is over");
+    let fall = wolf.lying(Millis(3_699)).unwrap();
+    assert!(!fall.behind);
+    assert_eq!(wolf.lying(Millis(3_700)), None, "it may get up");
+    // An attack where the push ends doesn't stop the slide.
+    let bite = ServerMessage::EntityMove(EntityMove {
+        vid: WOLF,
+        kind: 2,
+        argument: 1,
+        angle: 0,
+        x: 95_400,
+        y: 0,
+        duration: 0,
+    });
+    s.message(2_550, GAME, bite);
+    let wolf = &s.session.world().entities[&WOLF];
+    assert!(wolf.track.pace == Pace::Push && wolf.track.is_moving(Millis(3_400)));
+    assert_eq!(
+        (wolf.action, wolf.began()),
+        (MoveKind::Attack, Millis(2_550))
+    );
+    // Its next move gets it up.
+    let on = ServerMessage::EntityMove(EntityMove {
+        vid: WOLF,
+        kind: 1,
+        argument: 0,
+        angle: 0,
+        x: 95_000,
+        y: 0,
+        duration: 900,
+    });
+    s.message(2_600, GAME, on);
+    let wolf = &s.session.world().entities[&WOLF];
+    assert!(wolf.fall.is_none() && wolf.track.pace == Pace::Walk);
+    assert_eq!(wolf.began(), Millis(2_600));
+    // One we don't see is ignored.
+    let effects = s.message(2_610, GAME, pushed(999, 0, 1, 900));
+    assert!(!effects.contains(&Effect::Event(thrown(999))));
+    // Thrown down ourselves, we neither swing, hit nor use skills; walking
+    // gets us up.
+    s.message(2_700, GAME, pushed(MY_VID, 0, 2, 1_000));
+    let me = s.session.world().my_entity().unwrap();
+    assert!(me.lying(Millis(2_800)).unwrap().behind);
+    assert_eq!(me.track.point(Millis(2_800)), Point::new(95_400, 0));
+    for command in [
+        Command::Attack { angle: 0, combo: 1 },
+        Command::Hit {
+            vid: WOLF,
+            skill: 0,
+        },
+    ] {
+        let effects = s.input(2_800, Input::Command(command));
+        assert_eq!(sent(&effects), [], "on the ground");
+    }
+    let walk = Command::MoveTo {
+        path: vec![Point::new(95_300, 0)],
+    };
+    assert_eq!(sent(&s.input(2_810, Input::Command(walk))).len(), 1);
+    assert!(s.session.world().my_entity().unwrap().fall.is_none());
+    s.input(2_820, Input::Command(Command::Stop));
+
     // It dies, and leaves 5 s later; the target goes with it.
     let died = ServerMessage::EntityDied(EntityDied { vid: WOLF });
     let effects = s.message(3_000, GAME, died);
@@ -866,10 +944,85 @@ fn walk_speed_and_direction_rules() {
         to: Point::new(1_000, 0),
         start: Millis(100),
         duration: 1_000,
+        pace: Pace::Walk,
     };
     assert_eq!(track.point(Millis(0)), o);
     assert_eq!(track.point(Millis(600)), Point::new(500, 0));
     assert_eq!(track.point(Millis(5_000)), Point::new(1_000, 0));
+    // A push is fast at first, and slows down evenly.
+    let glide = Track {
+        pace: Pace::Push,
+        ..track
+    };
+    let at = |now| glide.point(Millis(now)).x;
+    assert_eq!(
+        [100, 350, 600, 850, 1_100].map(at),
+        [0, 438, 750, 938, 1_000]
+    );
+}
+
+#[test]
+fn a_swing_carries_us_forward() {
+    let mut s = in_game();
+    let swing = |s: &mut Script, at: u64, combo: u8, to: Option<Point>| {
+        let attack = Command::Attack { angle: 90, combo };
+        let mut out = sent(&s.input(at, Input::Command(attack)));
+        if let Some(to) = to {
+            let lunge = Command::Lunge { to, millis: 1_000 };
+            out.extend(sent(&s.input(at, Input::Command(lunge))));
+        }
+        out
+    };
+    let here = |s: &Script, at: u64| {
+        let me = s.session.world().my_entity().unwrap();
+        me.track.point(Millis(at))
+    };
+    let from = here(&s, 10_000);
+    let to = Point::new(from.x + 100, from.y);
+    // The step says nothing to the server; it isn't walking.
+    assert_eq!(swing(&mut s, 10_000, 1, Some(to)).len(), 1);
+    let me = s.session.world().my_entity().unwrap();
+    assert!(me.track.is_moving(Millis(10_400)) && !me.track.is_walking(Millis(10_400)));
+    assert_eq!(here(&s, 10_400), Point::new(from.x + 40, from.y));
+    // The next swing says where it took us, in one message.
+    let said = swing(&mut s, 10_500, 2, Some(Point::new(from.x + 130, from.y)));
+    let [ClientMessage::CharacterMove(next)] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert_eq!((next.kind, next.argument), (3, 2));
+    assert_eq!((next.x, next.y), (from.x + 50, from.y));
+    // At its end we tell where we stand, and have arrived nowhere.
+    let effects = s.input(11_500, Input::Tick);
+    let said = sent(&effects);
+    let [ClientMessage::CharacterMove(stop)] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert_eq!((stop.kind, stop.x), (0, from.x + 130));
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Event(Event::Arrived(_))))
+    );
+    // Walking off in the middle: the server hears where from.
+    swing(&mut s, 12_000, 1, Some(Point::new(from.x + 230, from.y)));
+    let walk = Command::MoveTo { path: vec![from] };
+    let said = sent(&s.input(12_500, Input::Command(walk)));
+    let [
+        ClientMessage::CharacterMove(stop),
+        ClientMessage::CharacterMove(walk),
+    ] = &said[..]
+    else {
+        panic!("{said:?}");
+    };
+    assert_eq!((stop.kind, stop.x), (0, from.x + 180));
+    assert_eq!((walk.kind, walk.x), (1, from.x));
+    // Without a swing there is no step.
+    let lunge = Command::Lunge { to, millis: 1_000 };
+    let effects = s.input(20_000, Input::Command(lunge));
+    assert!(sent(&effects).iter().all(|m| !matches!(
+        m,
+        ClientMessage::CharacterMove(m) if m.kind != 0
+    )));
 }
 
 #[test]

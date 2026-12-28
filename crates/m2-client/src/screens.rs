@@ -3105,6 +3105,8 @@ mod tests {
             mount: 0,
             skills: Vec::new(),
             line: None,
+            fall: None,
+            attacked: None,
         };
         world.entities.insert(1, me);
         interface.follow(Progress::Playing, &world);

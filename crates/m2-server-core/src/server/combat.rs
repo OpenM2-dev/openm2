@@ -7,6 +7,7 @@ use m2_protocol::profile::openm2::{
     Damage, EntityDied, Hit, ServerMessage, SetTarget, TargetHealth,
 };
 
+use super::effects::Strike;
 use super::grid::within;
 use super::items::Gear;
 use super::mobs::{MAGIC_SHOTS, below};
@@ -272,7 +273,7 @@ impl Server {
         let Some(player) = self.player(conn) else {
             return;
         };
-        if !player.alive() || !player.seen.contains(&vid) {
+        if !player.alive() || !player.seen.contains(&vid) || self.lies(conn, now) {
             return;
         }
         let from = player.position(now);
@@ -297,7 +298,13 @@ impl Server {
             return;
         };
         let damage = self.player_damage(&character, &gear, monster);
-        self.strike(now, conn, vid, damage, NORMAL_HIT, None);
+        let strike = Strike {
+            damage,
+            flags: NORMAL_HIT,
+            skill: None,
+            blow: self.swing_blow(conn),
+        };
+        self.strike(now, conn, vid, strike);
     }
 
     /// The player on `conn` takes `damage` with Damage's `flags`: Damage
@@ -337,6 +344,7 @@ impl Server {
         let before = std::mem::replace(&mut player.seen_from, here);
         player.walk = None;
         player.cast = None;
+        player.fall = None;
         player.character.x = here.0;
         player.character.y = here.1;
         let (vid, character) = (player.vid, player.character.id);

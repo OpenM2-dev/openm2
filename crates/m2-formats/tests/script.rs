@@ -6,8 +6,8 @@ use m2_formats::script::environment::{self, Environment, Fog, Light, Material, S
 use m2_formats::script::fly::{FlyAttach, FlyingData, Tail};
 use m2_formats::script::item_list::{self, ItemLine};
 use m2_formats::script::motion::{
-    self, AttackEvent, Attacking, ComboInput, Effect, EventKind, Fly, Hit, HitPosition, MotionData,
-    MotionEvent, MotionListEntry, Shake, Sphere,
+    self, AttackEvent, Attacking, Blow, ComboInput, Effect, EventKind, Fly, Hit, HitPosition,
+    MotionData, MotionEvent, MotionListEntry, Shake, Sphere,
 };
 use m2_formats::script::npc_list::{self, NpcLine, NpcModel};
 use m2_formats::script::race::{
@@ -2051,6 +2051,86 @@ fn hit_strategy() -> impl Strategy<Value = Hit> {
             weapon_length,
             positions,
         })
+}
+
+#[test]
+fn blows_push_and_throw() {
+    let blow = |force: f32, heavy: bool| Blow {
+        force,
+        heavy,
+        ..Blow::default()
+    };
+    // How far the client's forces push, in whole centimetres.
+    for (force, far) in [
+        (0.0, 0),
+        (0.2, 0),
+        (3.0, 14),
+        (5.0, 39),
+        (8.0, 103),
+        (10.0, 162),
+        (15.0, 367),
+        (17.0, 473),
+        (20.0, 657),
+        // A hundred steps at most.
+        (100.0, 8_485),
+        (f32::NAN, 0),
+        (-5.0, 0),
+    ] {
+        assert_eq!(blow(force, false).push().round() as i32, far, "{force}");
+    }
+    assert!(blow(0.0, true).throws());
+    assert!(blow(10.0, false).throws(), "farther than 1.5 m");
+    assert!(!blow(8.0, false).throws());
+}
+
+#[test]
+fn a_motions_blows_come_as_they_land() {
+    let hit = |start: f32, end: f32| Hit {
+        start,
+        end,
+        ..Hit::default()
+    };
+    let event = |time: f32, hitting_type: u32, enable_hit: Option<bool>| MotionEvent {
+        time,
+        kind: EventKind::Attack(AttackEvent {
+            hitting_type,
+            enable_hit,
+            external_force: 17.0,
+            invisible_time: 0.3,
+            ..AttackEvent::default()
+        }),
+    };
+    let motion = MotionData {
+        attacking: Some(Attacking {
+            hitting_type: 2,
+            external_force: 8.0,
+            invisible_time: 0.1,
+            // The second has no time: it strikes nothing.
+            hits: vec![hit(0.5, 0.6), hit(0.0, 0.0)],
+            ..Attacking::default()
+        }),
+        events: vec![
+            event(0.7, 1, Some(true)),
+            // Its damage comes from the server: it throws all the same.
+            event(0.2, 1, Some(false)),
+            // One that does nothing.
+            event(0.1, 0, None),
+        ],
+        ..MotionData::default()
+    };
+    let blows: Vec<_> = motion
+        .blows()
+        .iter()
+        .map(|b| (b.at, b.heavy, b.force, b.untouchable))
+        .collect();
+    assert_eq!(
+        blows,
+        [
+            (0.2, true, 17.0, 0.3),
+            (0.5, false, 8.0, 0.1),
+            (0.7, true, 17.0, 0.3)
+        ]
+    );
 }
 
 fn attack_event_strategy() -> impl Strategy<Value = AttackEvent> {

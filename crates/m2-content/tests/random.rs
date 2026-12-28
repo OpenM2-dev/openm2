@@ -2,11 +2,11 @@
 //! the same after writing.
 
 use m2_content::{
-    Books, Content, Drop, Formula, GoldDrop, Good, Group, Header, Item, ItemBonus, Level,
-    MAX_PRICE, Map, Monster, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts,
-    MountRules, Npc, OnFail, Pack, PackMember, Parts, Race, Regen, Skill, SkillJob, SkillKind,
-    Sources, SpawnFile, Start, StartItem, Stats, Teacher, UpgradeCost, UpgradeParts, UpgradeScroll,
-    UpgradeSet, parse,
+    Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, Header, Item, ItemBonus,
+    Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed,
+    MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack, PackMember, Parts, Race,
+    Regen, Skill, SkillJob, SkillKind, Sources, SpawnFile, Start, StartItem, Stats, Swings,
+    Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
@@ -86,6 +86,7 @@ fn skill() -> impl Strategy<Value = Skill> {
         (proptest::option::of(word()), formula(), formula()),
         (formula(), formula(), formula()),
         (any::<u8>(), metres(0, 100_000), metres(0, 100_000)),
+        blows(),
     )
         .prop_map(
             |(
@@ -96,6 +97,7 @@ fn skill() -> impl Strategy<Value = Skill> {
                 (point2, amount2, duration2),
                 (sp_cost, duration_sp_cost, cooldown),
                 (max_hit, target_range, splash_range),
+                blows,
             )| Skill {
                 vnum: 0,
                 name,
@@ -115,8 +117,32 @@ fn skill() -> impl Strategy<Value = Skill> {
                 max_hit,
                 target_range,
                 splash_range,
+                blows,
             },
         )
+}
+
+fn blows() -> impl Strategy<Value = Vec<Blow>> {
+    let blow = (metres(0, 5_000), any::<bool>()).prop_map(|(push, throws)| Blow { push, throws });
+    proptest::collection::vec(blow, 0..=MAX_BLOWS)
+}
+
+fn falls() -> impl Strategy<Value = Option<Falls>> {
+    // Seconds in hundredths, as metres are.
+    let times = || (metres(0, 6_000), metres(0, 6_000)).prop_map(|(lies, rises)| [lies, rises]);
+    proptest::option::of((times(), times()).prop_map(|(front, back)| Falls { front, back }))
+}
+
+fn attacks() -> impl Strategy<Value = Vec<MonsterAttack>> {
+    let attack =
+        (any::<u32>(), metres(0, 6_000), any::<bool>()).prop_map(|(weight, lands, throws)| {
+            MonsterAttack {
+                weight,
+                lands,
+                throws,
+            }
+        });
+    proptest::collection::vec(attack, 0..=4)
 }
 
 /// Metres in hundredths, so every value is valid and exact to write.
@@ -139,6 +165,7 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
         (metres(0, 100_000), any::<bool>()),
         proptest::option::of(metres(1, 10_000)),
         (any::<u32>(), any::<u32>(), 0u8..=100),
+        (attacks(), falls(), any::<bool>()),
     )
         .prop_map(
             move |(
@@ -151,6 +178,7 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
                 (aggressive_sight, moves),
                 run_speed,
                 (race_flags, immune_flags, poison),
+                (attacks, falls, firm),
             )| Monster {
                 vnum,
                 name,
@@ -178,6 +206,9 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
                 race_flags,
                 immune_flags,
                 poison,
+                attacks,
+                falls,
+                firm,
             },
         )
 }
@@ -251,7 +282,7 @@ fn content() -> impl Strategy<Value = Parts> {
         (1u32..=65_535, monster(0, MonsterKind::Monster)),
         monster(0, MonsterKind::Npc),
         (2u32..=1_000_000, item(0)),
-        proptest::collection::btree_map(0u8..=7, metres(1, 10_000), 0..=8),
+        proptest::collection::btree_map(0u8..=7, (metres(1, 10_000), falls(), blows()), 0..=8),
         proptest::collection::vec(
             (
                 metres(5_000, 95_000),
@@ -375,7 +406,23 @@ fn content() -> impl Strategy<Value = Parts> {
                     items: vec![thing.clone()],
                     races: races
                         .into_iter()
-                        .map(|(race, run_speed)| Race { race, run_speed })
+                        .map(|(race, (run_speed, falls, steps))| Race {
+                            race,
+                            run_speed,
+                            falls,
+                            swings: vec![
+                                Swings {
+                                    weapon: race,
+                                    riding: false,
+                                    steps: steps.clone(),
+                                },
+                                Swings {
+                                    weapon: race,
+                                    riding: true,
+                                    steps,
+                                },
+                            ],
+                        })
                         .collect(),
                     levels: (1u8..)
                         .zip(levels)

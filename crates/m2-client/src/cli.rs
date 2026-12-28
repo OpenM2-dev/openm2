@@ -341,6 +341,10 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
             line!("{at} vid {vid} took {amount} damage (flags {flags:#04x})");
         }
         Event::Died { vid } => line!("{at} vid {vid} died"),
+        Event::Pushed { vid, thrown } => {
+            let how = if *thrown { "thrown down" } else { "pushed" };
+            line!("{at} vid {vid} {how}");
+        }
         Event::Shot {
             shooter,
             target,

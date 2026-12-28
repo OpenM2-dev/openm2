@@ -6,9 +6,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use m2_content::{Bonuses, Monster, Skill, SkillKind, bonus, immune};
+use m2_content::{Blow, Bonuses, Monster, Skill, SkillKind, bonus, immune};
 use m2_protocol::profile::openm2::{
-    Affect, Affects, Damage, EntityMove, EntitySkills, EntityUpdate, ServerMessage,
+    Affect, Affects, Damage, EntitySkills, EntityUpdate, ServerMessage,
 };
 
 use super::combat::{NORMAL_HIT, against, hit_rating, monster_defence, raised_by};
@@ -17,10 +17,32 @@ use super::items::{Held, more_by};
 use super::mobs::{ARROW_SHOTS, MAGIC_SHOTS, below, shoots};
 use super::points::raised;
 use super::skills::Boost;
-use super::walk::{Walk, degrees};
 use super::{Server, Stage};
 use crate::config::StateRule;
 use crate::time::{ConnId, Millis};
+
+/// How a monster's bite went.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Bitten {
+    /// It was neither dodged nor blocked.
+    pub landed: bool,
+    /// The player died of it.
+    pub died: bool,
+    /// What the player's reflection sends back.
+    pub back: u32,
+}
+
+/// A hit of a player on a monster, checked already.
+pub(super) struct Strike<'a> {
+    /// Its damage, before what may raise it.
+    pub damage: u32,
+    /// Damage's flags.
+    pub flags: u8,
+    /// The skill whose hit it is, at its level.
+    pub skill: Option<(&'a Skill, u8)>,
+    /// What it does besides.
+    pub blow: Blow,
+}
 
 /// Damage's flags (`combat.md`, "Damage").
 pub(super) const POISON_HIT: u8 = 2;
@@ -46,8 +68,6 @@ const GIVES_BACK_ONE_IN: u32 = 10;
 /// How much more experience a kill gives when what the player wears brings
 /// more, in percent (the original server's source).
 const MORE_EXPERIENCE: i64 = 30;
-/// The move kind of a walk (`movement.md`): a push.
-const WALK: u8 = 1;
 
 /// A state an attack skill puts on a monster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -365,20 +385,17 @@ impl Server {
         })
     }
 
-    /// One of the player's hits on monster `vid`, of `damage` with Damage's
-    /// `flags`, checked already, `skill` at its level if a skill's: it may
-    /// land critically, ends hiding, gives health back by the player's
-    /// `hit_hp_recover`; a skill's hit may then put its states on the
-    /// monster and push it.
-    pub(super) fn strike(
-        &mut self,
-        now: Millis,
-        conn: ConnId,
-        vid: u32,
-        damage: u32,
-        flags: u8,
-        skill: Option<(&Skill, u8)>,
-    ) {
+    /// One of the player's hits on monster `vid`: it may land critically,
+    /// ends hiding, gives health back by the player's `hit_hp_recover`, and
+    /// may push the monster and throw it down, one it kills too; a skill's
+    /// hit may then put its states on the living.
+    pub(super) fn strike(&mut self, now: Millis, conn: ConnId, vid: u32, strike: Strike<'_>) {
+        let Strike {
+            damage,
+            flags,
+            skill,
+            blow,
+        } = strike;
         let worn = self.gear(conn).bonuses;
         let critical = self
             .boosted(conn, Boost::Critical)
@@ -410,7 +427,8 @@ impl Server {
         if self.unhide(conn) {
             self.buffs_changed(now, conn);
         }
-        let from = self.player(conn).map(|player| player.position(now));
+        // Before it may die of it: it dies the way the blow throws it.
+        self.blow_lands(now, conn, vid, blow);
         self.mob_hit_flags(vid, conn, damage, flags, now);
         let back = share(damage, self.boosted(conn, Boost::HealthFromHits));
         if back > 0 && self.gain_health(conn, back) > 0 {
@@ -423,11 +441,6 @@ impl Server {
             .is_some_and(super::mobs::Mob::can_be_hit);
         if let (Some((data, level)), true) = (skill, alive) {
             self.afflict(now, conn, vid, data, level);
-            if let Some(from) = from
-                && data.has_flag("crush")
-            {
-                self.push_mob(now, from, vid);
-            }
         }
         if skill.is_none() && alive {
             self.afflict_by_items(now, conn, vid, &worn);
@@ -649,62 +662,6 @@ impl Server {
         }
     }
 
-    /// Pushes monster `vid` away from `from` by [`crate::Config::crush_reach`],
-    /// or half or a quarter of it when a wall is in the way, still facing
-    /// the same way; the players that see it get the walk. A monster that
-    /// doesn't move, or has no room, stays.
-    fn push_mob(&mut self, now: Millis, from: (i32, i32), vid: u32) {
-        let (reach, time) = (self.config.crush_reach, self.config.crush_time);
-        let Some(mob) = self.mobs.get(&vid) else {
-            return;
-        };
-        if !mob.moves() {
-            return;
-        }
-        let here = mob.position(now);
-        let (dx, dy) = (
-            f64::from(here.0) - f64::from(from.0),
-            f64::from(here.1) - f64::from(from.1),
-        );
-        let length = dx.hypot(dy);
-        if length < 1.0 {
-            return;
-        }
-        let to = [reach, reach / 2, reach / 4].into_iter().find_map(|reach| {
-            let step = f64::from(reach) / length;
-            let to = (
-                here.0.saturating_add((dx * step) as i32),
-                here.1.saturating_add((dy * step) as i32),
-            );
-            self.passable(here, to).is_ok().then_some(to)
-        });
-        let Some(to) = to else {
-            return;
-        };
-        let Some(mob) = self.mobs.get_mut(&vid) else {
-            return;
-        };
-        let before = mob.at;
-        mob.at = to;
-        mob.walk = Some(Walk {
-            from: here,
-            started: now,
-            duration: time,
-        });
-        let angle = degrees(mob.rotation);
-        self.grid.move_mob(vid, before, to);
-        let packet = EntityMove {
-            vid,
-            kind: WALK,
-            argument: 0,
-            angle,
-            x: to.0,
-            y: to.1,
-            duration: time,
-        };
-        self.mob_moved(vid, now, &packet);
-    }
-
     /// The next loss of health `state` on monster `vid` takes by `now`, if
     /// one is due: who gave it and how much; its next one `tick` later.
     fn due_tick(
@@ -895,7 +852,13 @@ impl Server {
         let Some((damage, flags)) = self.skill_damage(conn, vid, data, level, 0) else {
             return;
         };
-        self.strike(now, conn, vid, damage, flags, Some((data, level)));
+        let strike = Strike {
+            damage,
+            flags,
+            skill: Some((data, level)),
+            blow: self.skill_blow(data, 0),
+        };
+        self.strike(now, conn, vid, strike);
     }
 
     /// Skill effects, a tick: the skills that stay on, the states on
@@ -988,7 +951,7 @@ impl Server {
         conn: ConnId,
         monster: &Monster,
         damage: u32,
-    ) -> (bool, u32) {
+    ) -> Bitten {
         // A shot may be dodged, by the worn items and the skills that
         // raise dodging; a melee bite may be blocked, by the worn items, as
         // the original server does.
@@ -1012,7 +975,7 @@ impl Server {
                     }),
                 );
             }
-            return (false, 0);
+            return Bitten::default();
         }
         let shots = match monster.battle {
             ARROW_SHOTS => worn.of(bonus::RESIST_ARROWS),
@@ -1057,7 +1020,11 @@ impl Server {
         } else {
             share(damage, reflect)
         };
-        (died, back)
+        Bitten {
+            landed: true,
+            died,
+            back,
+        }
     }
 
     /// Ends what skills raised on the player on `conn` and the skills it

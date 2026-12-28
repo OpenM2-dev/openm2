@@ -319,6 +319,8 @@ impl Server {
                 shop: None,
                 cooldowns: BTreeMap::new(),
                 cast: None,
+                swing: None,
+                fall: None,
                 buffs: Vec::new(),
                 poisoned: None,
                 mount: Mount::default(),

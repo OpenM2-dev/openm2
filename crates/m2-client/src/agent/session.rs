@@ -360,7 +360,7 @@ impl Swings {
             out.push(Command::Hit { vid, skill: 0 });
         }
         let (here, there) = (me.track.point(now), foe.track.point(now));
-        let walking = me.track.is_moving(now);
+        let walking = me.track.is_walking(now);
         if here.distance(there) > REACH {
             if let Some((end, aimed)) = self.aimed
                 && aimed == there

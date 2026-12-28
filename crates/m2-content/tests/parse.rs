@@ -37,6 +37,8 @@ attack_range = 1.5
 aggressive = true
 aggressive_sight = 12
 run_speed = 3.2
+attacks = [{ weight = 60, lands = 0.55 }, { weight = 40, lands = 0.8, throws = true }]
+falls = { front = [1.17, 1.33], back = [1, 0] }
 
 [[monster]]
 vnum = 1003
@@ -44,6 +46,7 @@ name = "Old Stone"
 kind = "stone"
 hp = 1000
 calls = [7, 7]
+firm = true
 
 [[monster]]
 vnum = 1002
@@ -207,6 +210,7 @@ sp_cost = "10+10*k"
 cooldown = "5"
 max_hit = 3
 splash_range = 3
+blows = [{}, { push = 0.39, throws = true }]
 
 [[skill]]
 vnum = 3
@@ -229,6 +233,16 @@ const RACES: &str = r#"format = 1
 [[race]]
 race = 0
 run_speed = 4.5
+falls = { front = [1.27, 1.73], back = [1, 1.17] }
+
+[[race.swings]]
+weapon = 0
+steps = [{ push = 1.03 }, {}, { push = 4.73, throws = true }]
+
+[[race.swings]]
+weapon = 0
+riding = true
+steps = [{ throws = true }]
 
 [[race]]
 race = 3
@@ -560,11 +574,41 @@ fn a_folder_reads_into_world_units() {
     assert!(!keeper.moves);
     assert_eq!((keeper.level, keeper.hp), (1, 1));
     assert_eq!(keeper.run_speed_cm(), None);
+    // How it fights and falls.
+    let [light, heavy] = hopper.attacks[..] else {
+        panic!("{:?}", hopper.attacks);
+    };
+    assert_eq!(
+        (light.weight, light.lands_ms(), light.throws),
+        (60, 550, false)
+    );
+    assert_eq!(
+        (heavy.weight, heavy.lands_ms(), heavy.throws),
+        (40, 800, true)
+    );
+    let falls = hopper.falls.unwrap();
+    assert_eq!(falls.times(false), (1_170, 1_330));
+    assert_eq!(falls.times(true), (1_000, 0));
+    assert!(!hopper.firm && keeper.falls.is_none() && keeper.attacks.is_empty());
+    assert!(content.monster(1003).unwrap().firm);
 
     let stick = content.item(2001).unwrap();
     assert_eq!(stick.values, [0, 0, 0, 5, 9, 1]);
     assert_eq!(stick.sockets, [0, 0, 0]);
     assert_eq!(content.race(3).unwrap().run_speed_cm(), 400);
+    let race = content.race(0).unwrap();
+    assert_eq!(race.falls.unwrap().times(false), (1_270, 1_730));
+    let swing = |riding, step| {
+        let blow = race.swing(0, riding, step)?;
+        Some((blow.push_cm(), blow.throws))
+    };
+    assert_eq!(swing(false, 1), Some((103, false)));
+    assert_eq!(swing(false, 2), Some((0, false)));
+    assert_eq!(swing(false, 3), Some((473, true)));
+    assert_eq!(swing(true, 1), Some((0, true)));
+    // No such step, and no swing with another weapon.
+    assert_eq!((swing(false, 4), swing(false, 0)), (None, None));
+    assert_eq!(race.swing(3, false, 1), None);
     assert!(content.race(1).is_none());
     assert_eq!(
         content.levels(),
@@ -1051,6 +1095,8 @@ name = "Lost Stone"
 kind = "stone"
 calls = [5, 99]
 poison = 101
+attacks = [{ lands = -1 }]
+falls = { front = [61, 0], back = [0, 0] }
 "#,
         )
         .unwrap();
@@ -1102,6 +1148,14 @@ run_speed = 4
 [[race]]
 race = 9
 run_speed = 0
+
+[[race.swings]]
+weapon = 1
+steps = [{ push = 51 }]
+
+[[race.swings]]
+weapon = 1
+steps = []
 "#,
         )
         .unwrap();
@@ -1218,6 +1272,7 @@ job = "warrior"
 flags = ["Attack", "fine_flag"]
 point = "hp points"
 target_range = 2000
+blows = [{ push = -1 }]
 
 [[skill]]
 vnum = 255

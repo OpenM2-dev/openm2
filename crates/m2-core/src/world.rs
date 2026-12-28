@@ -256,6 +256,20 @@ pub struct Track {
     pub start: Millis,
     /// How long it takes, in milliseconds.
     pub duration: u64,
+    /// How it gets there.
+    pub pace: Pace,
+}
+
+/// How an entity goes along its [`Track`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pace {
+    /// It walks, or stands.
+    #[default]
+    Walk,
+    /// A hit pushes it: it slides, faster at first.
+    Push,
+    /// The swing it makes carries it forward.
+    Lunge,
 }
 
 impl Track {
@@ -266,15 +280,23 @@ impl Track {
             to: at,
             start: now,
             duration: 0,
+            pace: Pace::Walk,
         }
     }
 
-    /// How far along the walk is at `now`, from 0 to 1.
+    /// How far along the walk is at `now`, from 0 to 1. A push slows down
+    /// evenly until it stops (`combat.md`, "Hits that push and throw
+    /// down").
     pub fn progress(&self, now: Millis) -> f64 {
         if self.duration == 0 {
             return 1.0;
         }
-        (now.since(self.start) as f64 / self.duration as f64).min(1.0)
+        let part = (now.since(self.start) as f64 / self.duration as f64).min(1.0);
+        if self.pace == Pace::Push {
+            part * (2.0 - part)
+        } else {
+            part
+        }
     }
 
     /// The position at `now`, in centimetres, not rounded.
@@ -289,6 +311,12 @@ impl Track {
         let (x, y) = self.at(now);
         // Between two i32 values, so the casts cannot overflow.
         Point::new(x.round() as i32, y.round() as i32)
+    }
+
+    /// True while the entity walks at `now`: neither pushed nor carried by
+    /// its swing.
+    pub fn is_walking(&self, now: Millis) -> bool {
+        self.pace == Pace::Walk && self.is_moving(now)
     }
 
     /// True while the entity is still on its way at `now`.
@@ -450,6 +478,34 @@ pub struct Entity {
     pub skills: Vec<u8>,
     /// Players: its fishing line, while one is out (Fishing).
     pub line: Option<FishingLine>,
+    /// How it was thrown down (EntityPushed), until it moves again.
+    pub fall: Option<Fall>,
+    /// When it attacked, if a push slides it all the while.
+    pub attacked: Option<Millis>,
+}
+
+/// An entity thrown down by a hit (`combat.md`, "Hits that push and throw
+/// down").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fall {
+    /// The hit came from behind: it fell on its face, not on its back.
+    pub behind: bool,
+    /// When it was hit.
+    pub since: Millis,
+    /// When it may get up.
+    pub until: Millis,
+}
+
+impl Entity {
+    /// When what it does last ([`Entity::action`]) began.
+    pub fn began(&self) -> Millis {
+        self.attacked.unwrap_or(self.track.start)
+    }
+
+    /// How it lies, if it does at `now`.
+    pub fn lying(&self, now: Millis) -> Option<Fall> {
+        self.fall.filter(|fall| now < fall.until)
+    }
 }
 
 /// A player's fishing line out.
@@ -1525,6 +1581,7 @@ impl World {
                 to,
                 start,
                 duration: walk_duration(from.distance(to), path.speed, me.move_speed),
+                pace: Pace::Walk,
             };
             me.angle = angle;
             me.action = MoveKind::Move;

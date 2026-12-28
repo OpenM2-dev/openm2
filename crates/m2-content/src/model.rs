@@ -253,6 +253,82 @@ pub struct Monster {
     /// The chance its bite poisons, in percent.
     #[serde(default)]
     pub poison: u8,
+    /// Its attacks, in the order of its attack motions; without any, they
+    /// are all alike and throw nobody down.
+    #[serde(default)]
+    pub attacks: Vec<MonsterAttack>,
+    /// How long it lies when thrown down; without it, it never falls.
+    #[serde(default)]
+    pub falls: Option<Falls>,
+    /// Whether hits neither push it nor throw it down.
+    #[serde(default)]
+    pub firm: bool,
+}
+
+/// One of a monster's attacks.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonsterAttack {
+    /// How often it is picked among the monster's attacks.
+    #[serde(default = "one_u32")]
+    pub weight: u32,
+    /// When it lands, in seconds after it began.
+    #[serde(default)]
+    pub lands: f64,
+    /// Whether it throws a player down.
+    #[serde(default)]
+    pub throws: bool,
+}
+
+impl MonsterAttack {
+    /// [`MonsterAttack::lands`] in milliseconds.
+    pub fn lands_ms(&self) -> u64 {
+        millis(self.lands)
+    }
+}
+
+/// How long who is thrown down takes to stand again.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Falls {
+    /// Hit from the front, it falls on its back: the seconds until it can
+    /// get up, and those getting up takes.
+    pub front: [f64; 2],
+    /// The same hit from behind.
+    pub back: [f64; 2],
+}
+
+impl Falls {
+    /// How long it lies and gets up, in milliseconds, hit from behind or
+    /// from the front.
+    pub fn times(&self, behind: bool) -> (u64, u64) {
+        let [lies, rises] = if behind { self.back } else { self.front };
+        (millis(lies), millis(rises))
+    }
+}
+
+/// What a hit does besides its damage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Blow {
+    /// How far it pushes what it hits, in metres.
+    #[serde(default)]
+    pub push: f64,
+    /// Whether it throws it down.
+    #[serde(default)]
+    pub throws: bool,
+}
+
+impl Blow {
+    /// [`Blow::push`] in world units (centimetres).
+    pub fn push_cm(&self) -> i32 {
+        cm(self.push)
+    }
+}
+
+/// Seconds in whole milliseconds; checked: 0 to a minute.
+fn millis(seconds: f64) -> u64 {
+    (seconds * 1000.0).round() as u64
 }
 
 /// The immunity flags of a monster (the client's numbering).
@@ -705,8 +781,9 @@ impl Item {
     }
 }
 
-/// A player race's walking speed.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+/// How a player race moves: its walking speed, what its swings do and how
+/// it falls.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Race {
     /// The race, as on the wire: class and gender, 0 to 7.
@@ -714,9 +791,40 @@ pub struct Race {
     /// How far its run motion goes in a second at movement speed 100, in
     /// metres.
     pub run_speed: f64,
+    /// How long it lies when thrown down; without it, it never falls.
+    #[serde(default)]
+    pub falls: Option<Falls>,
+    /// What its combo's swings do, by weapon.
+    #[serde(default)]
+    pub swings: Vec<Swings>,
+}
+
+/// What the swings of a race's combo do with one kind of weapon.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Swings {
+    /// The weapon's subtype (items.toml).
+    pub weapon: u8,
+    /// Whether they are those of a rider.
+    #[serde(default)]
+    pub riding: bool,
+    /// Each step's, the first first.
+    pub steps: Vec<Blow>,
 }
 
 impl Race {
+    /// What step `step` (from 1) of its combo does with a weapon of subtype
+    /// `weapon`, riding or on foot.
+    pub fn swing(&self, weapon: u8, riding: bool, step: u8) -> Option<Blow> {
+        let step = usize::from(step).checked_sub(1)?;
+        self.swings
+            .iter()
+            .find(|swings| swings.weapon == weapon && swings.riding == riding)?
+            .steps
+            .get(step)
+            .copied()
+    }
+
     /// [`Race::run_speed`] in centimetres a second.
     pub fn run_speed_cm(&self) -> u32 {
         speed_cm(self.run_speed)
@@ -975,6 +1083,10 @@ pub struct Skill {
     /// How far around it hits, in metres.
     #[serde(default)]
     pub splash_range: f64,
+    /// What its hits do besides their damage: the first hit on a monster,
+    /// the second, …; the last is every later hit's too.
+    #[serde(default)]
+    pub blows: Vec<Blow>,
 }
 
 impl Skill {
