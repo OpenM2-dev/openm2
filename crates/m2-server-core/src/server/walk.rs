@@ -12,6 +12,9 @@ pub(super) struct Walk {
     pub from: (i32, i32),
     pub started: Millis,
     pub duration: u32,
+    /// A hit pushed it there: it slides, faster at first (`combat.md`,
+    /// "Hits that push and throw down").
+    pub glide: bool,
 }
 
 /// Where a walker heading for `to` is at `now`: along its walk, or at `to`
@@ -25,6 +28,12 @@ pub(super) fn position_at(to: (i32, i32), walk: Option<Walk>, now: Millis) -> (i
         return to;
     }
     let part = elapsed as f64 / f64::from(walk.duration);
+    // A push slows down evenly until it stops.
+    let part = if walk.glide {
+        part * (2.0 - part)
+    } else {
+        part
+    };
     let along = |from: i32, to: i32| {
         // Between two i32 values, so it fits an i32.
         (f64::from(from) + (f64::from(to) - f64::from(from)) * part).round() as i32
@@ -194,6 +203,7 @@ mod tests {
             from: (0, 0),
             started: Millis(1_000),
             duration: 1_000,
+            glide: false,
         });
         assert_eq!(position_at((100, -50), walk, Millis(1_500)), (50, -25));
         assert_eq!(position_at((100, -50), walk, Millis(9_000)), (100, -50));

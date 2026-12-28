@@ -107,7 +107,7 @@ impl Talker {
         }
         let here = me.track.point(now);
         let there = npc.track.point(now);
-        let walking = me.track.is_moving(now);
+        let walking = me.track.is_walking(now);
         let distance = here.distance(there);
         if distance <= TALK_REACH {
             let upgrade = self.upgrade;
@@ -550,6 +550,8 @@ mod tests {
             mount: 0,
             skills: Vec::new(),
             line: None,
+            fall: None,
+            attacked: None,
         }
     }
 

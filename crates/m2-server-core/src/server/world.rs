@@ -6,6 +6,7 @@ use m2_protocol::profile::openm2::{
     MoveRefused, SendChat, ServerMessage,
 };
 
+use super::blows::Swing;
 use super::grid::within;
 use super::hello::shown;
 use super::walk::{length, remaining, walk_duration};
@@ -53,6 +54,8 @@ const SKILL_MOVE: u8 = 0x80;
 const WAIT: u8 = 0;
 /// The move kind of a walk to a point.
 const WALK: u8 = 1;
+/// The move kind of a swing of a combo.
+const COMBO: u8 = 3;
 /// How long before it reaches the server a move may say it was made, in
 /// milliseconds: the lag the server makes up for (`session.md`, "Moving").
 const MOVE_LAG: u64 = 500;
@@ -111,7 +114,7 @@ impl Server {
             character,
             vid,
         });
-        self.update_view(conn);
+        self.update_view(conn, now);
         self.update_mob_view(conn, now);
         self.update_ground_view(conn);
         self.provoke_near(conn, now);
@@ -168,6 +171,22 @@ impl Server {
         if self.player(conn).is_some_and(|player| !player.alive()) {
             return;
         }
+        // Who lies on the ground gets up to walk, and does nothing else.
+        if self.lies(conn, now) && m.kind != WALK {
+            self.event(Event::Ignored {
+                conn,
+                message: "a move of a player on the ground",
+            });
+            return;
+        }
+        if m.kind != WAIT
+            && let Some(player) = self.player_mut(conn)
+        {
+            if let Some(fall) = &mut player.fall {
+                fall.ends(now);
+            }
+            player.swing = (m.kind == COMBO).then(|| Swing::after(player.swing, m.argument, now));
+        }
         // Moving or fighting ends a line out; a stop where
         // it stands doesn't.
         if self
@@ -223,6 +242,7 @@ impl Server {
             from,
             started: at,
             duration,
+            glide: false,
         });
         player.character.x = m.x;
         player.character.y = m.y;
@@ -286,7 +306,7 @@ impl Server {
         };
         let before = std::mem::replace(&mut player.seen_from, here);
         self.grid.move_player(conn, before, here);
-        self.update_view(conn);
+        self.update_view(conn, now);
         self.update_mob_view(conn, now);
         self.update_ground_view(conn);
         self.provoke_near(conn, now);
@@ -316,7 +336,7 @@ impl Server {
     /// Links the player with every player now in reach and unlinks those
     /// out of it: each side gets the other's EntitySpawn and EntityInfo, or
     /// EntityRemove.
-    pub(super) fn update_view(&mut self, conn: ConnId) {
+    pub(super) fn update_view(&mut self, conn: ConnId, now: Millis) {
         let Some(at) = self.player(conn).map(|player| player.seen_from) else {
             return;
         };
@@ -333,14 +353,14 @@ impl Server {
                 .is_some_and(|player| player.seen.contains(&theirs.vid));
             let near = within(at, theirs.seen_from, self.view_distance(linked));
             match (near, linked) {
-                (true, false) => self.link(conn, other),
+                (true, false) => self.link(conn, other, now),
                 (false, true) => self.unlink(conn, other),
                 _ => {}
             }
         }
     }
 
-    fn link(&mut self, a: ConnId, b: ConnId) {
+    fn link(&mut self, a: ConnId, b: ConnId, now: Millis) {
         for (from, to) in [(a, b), (b, a)] {
             let Some(vid) = self.player(to).map(|player| player.vid) else {
                 continue;
@@ -354,6 +374,7 @@ impl Server {
                 self.show_rider(from, to);
                 self.show_skills(from, to);
                 self.show_line(from, to);
+                self.show_fall(from, to, now);
             }
         }
     }

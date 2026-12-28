@@ -584,6 +584,11 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
         id: 66,
         secrets: &[],
     },
+    MessageSpec {
+        name: "EntityPushed",
+        id: 67,
+        secrets: &[],
+    },
 ];
 
 /// A character of the account, as the character list shows it.
@@ -3313,7 +3318,7 @@ pub struct EntityMove {
     pub vid: u32,
     /// As in CharacterMove.
     pub kind: u8,
-    /// As in CharacterMove.
+    /// As in CharacterMove; a monster's attack: which of its attack motions, from 1, or 0 for any.
     pub argument: u8,
     /// Direction faced, in degrees.
     pub angle: u16,
@@ -5008,6 +5013,53 @@ impl Message for Wearables {
     const NAME: &'static str = "Wearables";
 }
 
+/// A hit pushed an entity or threw it down; our own character too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityPushed {
+    /// The entity.
+    pub vid: u32,
+    /// Where it ends, in centimetres.
+    pub x: i32,
+    /// As x.
+    pub y: i32,
+    /// Milliseconds it takes to slide there, from now; 0 when it isn't moved.
+    pub slide: u32,
+    /// 0 it stays up, 1 it falls on its back, 2 on its face.
+    pub fall: u8,
+    /// Milliseconds until it may get up; 0 when it stays up.
+    pub lies: u32,
+}
+
+impl Decode for EntityPushed {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            x: Decode::decode(r)?,
+            y: Decode::decode(r)?,
+            slide: Decode::decode(r)?,
+            fall: Decode::decode(r)?,
+            lies: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for EntityPushed {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        self.x.encode(w)?;
+        self.y.encode(w)?;
+        self.slide.encode(w)?;
+        self.fall.encode(w)?;
+        self.lies.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for EntityPushed {
+    const ID: u16 = 67;
+    const NAME: &'static str = "EntityPushed";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -5534,6 +5586,8 @@ pub enum ServerMessage {
     CharacterStart(CharacterStart),
     /// What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number.
     Wearables(Wearables),
+    /// A hit pushed an entity or threw it down; our own character too.
+    EntityPushed(EntityPushed),
 }
 
 impl ServerMessage {
@@ -5606,6 +5660,7 @@ impl ServerMessage {
             64 => MonsterLoot::from_bytes(bytes).map(Self::MonsterLoot),
             65 => CharacterStart::from_bytes(bytes).map(Self::CharacterStart),
             66 => Wearables::from_bytes(bytes).map(Self::Wearables),
+            67 => EntityPushed::from_bytes(bytes).map(Self::EntityPushed),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -5678,6 +5733,7 @@ impl ServerMessage {
             Self::MonsterLoot(m) => m.to_bytes(),
             Self::CharacterStart(m) => m.to_bytes(),
             Self::Wearables(m) => m.to_bytes(),
+            Self::EntityPushed(m) => m.to_bytes(),
         }
     }
 
@@ -5749,6 +5805,7 @@ impl ServerMessage {
             Self::MonsterLoot(_) => MonsterLoot::ID,
             Self::CharacterStart(_) => CharacterStart::ID,
             Self::Wearables(_) => Wearables::ID,
+            Self::EntityPushed(_) => EntityPushed::ID,
         }
     }
 
@@ -5820,6 +5877,7 @@ impl ServerMessage {
             Self::MonsterLoot(_) => MonsterLoot::NAME,
             Self::CharacterStart(_) => CharacterStart::NAME,
             Self::Wearables(_) => Wearables::NAME,
+            Self::EntityPushed(_) => EntityPushed::NAME,
         }
     }
 
@@ -5891,6 +5949,7 @@ impl ServerMessage {
             Self::MonsterLoot(m) => Self::MonsterLoot(m.clone()),
             Self::CharacterStart(m) => Self::CharacterStart(m.clone()),
             Self::Wearables(m) => Self::Wearables(m.clone()),
+            Self::EntityPushed(m) => Self::EntityPushed(m.clone()),
         }
     }
 }

@@ -82,6 +82,10 @@ race_flags = 1            # what it is and the element it attacks with, below; 0
 immune_flags = 0          # what never comes on it: stun 1, slowness 2, poison 16
 poison = 5                # percent chance its bite poisons, 0 to 100; 0 when left out
 calls = [104, 105, 106]   # optional, stones only: the packs it calls as it loses health
+attacks = [{ weight = 60, lands = 0.4 }, { weight = 40, lands = 0.55, throws = true }]
+                          # optional: its attacks, in the order of its attack motions
+falls = { front = [1.17, 1.33], back = [1.0, 0.0] }   # optional: seconds it lies, then gets up
+firm = false              # true: hits neither push it nor throw it down
 ```
 - Required: `vnum`, `name`, `kind`. Defaults: `level` 1, `hp` 1, `damage_multiplier` 1, `attack_speed` and `move_speed` 100, `moves` true, the rest 0, false or absent.
 - `kind` decides EntitySpawn's kind ([`entities.md`](../protocol/openm2/entities.md), "Kinds and races"): monster 0, npc 1, stone 2, warp 3, door 4, building 5, horse 8, goto 9.
@@ -90,6 +94,8 @@ calls = [104, 105, 106]   # optional, stones only: the packs it calls as it lose
 - Only `monster` and `stone` entries of groups can be fought; only monsters fight back.
 - Without `run_speed` the server times its walks with its own default (4.5 m/s).
 - `calls`: a stone's packs (`packs.toml`), one of which comes each time its health falls into a lower tenth ([`world.md`](world.md), "Stones"); a number may be there more than once, to come more often.
+- `attacks`: how often each is picked (`weight`; all alike when they are 0), when it lands in seconds after it began, and whether it throws a player down ([`world.md`](world.md), "Hits that push and throw down"). Without them its attacks are all alike and throw nobody.
+- `falls`: how long it lies and how long it takes to get up, hit from the front and from behind. Without it, it never falls, but is pushed; `firm` keeps it from both.
 - `to`: a warp takes the players who come within 3 m of it to this point of the world; a goto to this point of the map it stands on, from the map's corner ([`world.md`](world.md), "Warps"). Without it, they take nobody. `content check` counts those that take players somewhere and the warps among them that lead to no map.
 
 ### Item
@@ -178,8 +184,15 @@ The others do nothing yet: those for fights between players (25 burning mana, 29
 [[race]]
 race = 0                  # class and gender, 0 to 7, as on the wire
 run_speed = 4.5           # metres a second at movement speed 100
+falls = { front = [1.27, 1.73], back = [1.0, 1.17] }   # optional: as a monster's
+
+[[race.swings]]           # what its combo's swings do with one kind of weapon
+weapon = 0                # the weapon's subtype
+riding = false            # true: a rider's
+steps = [{ push = 1.03 }, { push = 0.39 }, {}, { push = 4.73, throws = true }]
+                          # each step's: metres it pushes, whether it throws down
 ```
-A race without an entry walks at the server's default (4.5 m/s).
+A race without an entry walks at the server's default (4.5 m/s). Without `falls` its players are never thrown down; swings with no entry only do damage.
 
 ### Level
 ```toml
@@ -376,8 +389,10 @@ cooldown = "10"           # seconds before it can be used again
 max_hit = 2               # the most monsters one use hits
 target_range = 25         # metres; 0 for a hit's reach
 splash_range = 1          # metres around that it hits
+blows = [{}, { push = 0.39, throws = true }]   # what its first hit on a monster does, its second, …;
+                          # the last is every later hit's too
 ```
-Defaults: `level` 0, `kind` normal, no flags, points or formulas, `max_hit` 0 (one monster), ranges 0. Flags and points keep the client's skill table's words in lower case; the server reads the flags `attack`, `selfonly`, `toggle`, `compute_magic_damage`, `attack_poison`, `attack_fire_cont`, `attack_slow`, `attack_stun`, `crush`, `penetrate` and `ignore_target_rating` and the points `hp` (damage, or a heal for a skill that doesn't attack), `att_speed`, `mov_speed`, `att_grade`, `def_grade`, `resist_normal`, `reflect_melee`, `critical`, `dodge`, `hit_hp_recover`, `manashield` and `casting_speed`, and keeps the rest for later ([`world.md`](world.md), "Skills"). `duration_sp_cost` is the import's from the skill table's eleventh value.
+Defaults: `level` 0, `kind` normal, no flags, points or formulas, `max_hit` 0 (one monster), ranges 0. Flags and points keep the client's skill table's words in lower case; the server reads the flags `attack`, `selfonly`, `toggle`, `compute_magic_damage`, `attack_poison`, `attack_fire_cont`, `attack_slow`, `attack_stun`, `crush`, `crush_long`, `keeps_feet` (openm2's own word), `penetrate` and `ignore_target_rating` and the points `hp` (damage, or a heal for a skill that doesn't attack), `att_speed`, `mov_speed`, `att_grade`, `def_grade`, `resist_normal`, `reflect_melee`, `critical`, `dodge`, `hit_hp_recover`, `manashield` and `casting_speed`, and keeps the rest for later ([`world.md`](world.md), "Skills"). `duration_sp_cost` is the import's from the skill table's eleventh value.
 
 ### Formulas
 A skill's amounts, durations, mana cost and cooldown are formulas in a string: numbers (at most 3 decimals), `+ - * /`, brackets, and
@@ -434,9 +449,9 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Names** (content, monsters, items): not empty, at most 64 bytes, no control characters.
 - **Maps:** names unique and as above; base from 0, size above 0, the far corner inside the world (21,474,836.47 m); `walk` a walk mask's path (`walk/<name>.png`) that is in the folder, as large as the map (above), and at most 8,192 m on a side.
 - **Walk masks:** a PNG as above, at most 8,192 pixels on a side; every mask in `walk/` named by a map.
-- **Monsters:** numbers unique, from 1 to 65,535 (EntitySpawn's race is 16 bits); `to` only on warps and gotos, each number from 0 to 21,474,836.47 m; `calls` only on stones, at most 64, each a pack of `packs.toml`; `poison` 0 to 100; gold and damage least ≤ most; `damage_multiplier` 0 to 1,000; `attack_range` and `aggressive_sight` 0 to 1,000 m; `run_speed` above 0, at most 100 m/s; `hp_regen` every above 0 and at most an hour, percent at most 100.
+- **Monsters:** numbers unique, from 1 to 65,535 (EntitySpawn's race is 16 bits); `to` only on warps and gotos, each number from 0 to 21,474,836.47 m; `calls` only on stones, at most 64, each a pack of `packs.toml`; `poison` 0 to 100; gold and damage least ≤ most; `damage_multiplier` 0 to 1,000; `attack_range` and `aggressive_sight` 0 to 1,000 m; `run_speed` above 0, at most 100 m/s; `hp_regen` every above 0 and at most an hour, percent at most 100; at most 32 `attacks`, `lands` 0 to 60 s; the times of `falls` 0 to 60 s.
 - **Items:** numbers unique, not 0; `size` 1 to 9; at most 8 limits and 8 applies.
-- **Races:** 0 to 7, unique; `run_speed` above 0, at most 100 m/s.
+- **Races:** 0 to 7, unique; `run_speed` above 0, at most 100 m/s; `falls` as a monster's; each weapon's `swings` once on foot and once riding, at most 16 `steps`, `push` 0 to 50 m. A skill's `blows` likewise.
 - **Levels:** 1, 2, 3, … in order with none missing; `experience` above 0; at most 254 (a level is a byte on the wire).
 - **Drops:** the monster exists and is not an npc; the item exists and is not item 1; `count` from 1 to its stack (200 if it stacks, else 1); `chance` above 0 and at most 100.
 - **Gold:** the monster exists and is not an npc, with one `[[gold]]` at most; `amount` least at most most, most from 1 to 2,000,000,000; `chance` above 0 and at most 100.
@@ -463,6 +478,12 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Warps' places:** a warp's or goto's name is a word and two whole numbers, metres east and south (`Yongan_Area 4503 9050`): they become its `to`, as the original's server reads them, a point of the world for a warp and of its own map for a goto. A name without them gives none, and the summary counts those. In a TMP4 client: 213 of 217 warps and gotos (four names glue the word to the first number, as `.233 780`).
 - **A stone's calls:** a stone whose attack speed is above 0 and below its move speed holds there the numbers of the groups it calls, from the first up to, not with, the second (QCX), at most 64: they become `calls`, kept where the folder's `packs.toml` has the pack (the summary lists the others, stone by stone), and its speeds are 100. In a TMP4 client: 40 stones, calling 4 to 13 groups each, 215 different numbers (the 72 speeds the import clamped before were theirs).
 - **Run speeds:** for each monster, the motion `play` moves it with (`RUN` in its motion list, else `WALK`), and for each player race its `general/run.msa`: the motion's `Accumulation` over its `MotionDuration` (or its animation's length), to the centimetre. Monsters without a model or motion get none.
+- **Hits and falls**, from the motions `play` plays ([`script.md`](../formats/script.md), "What a hit does"), each model's read once:
+  - a monster's `attacks`: its `NORMAL_ATTACK` and the numbered variants, with their weights, when their first hit lands, and whether one of their hits throws. One attack alone that throws nobody is left out;
+  - its `falls`: `FRONT_KNOCKDOWN` then `FRONT_STANDUP`, `BACK_KNOCKDOWN` then `BACK_STANDUP`; from behind the front's when it has no other. One that attacks but has no knockdown is `firm`;
+  - a race's `falls`: `general/damage_flying.msa` then `falling_stand.msa`, and the same after `back_`; its `swings`: `combo_01` onwards of each weapon's folder, on foot and riding, each step the farthest push of its hits, and a fall if one of them throws;
+  - a skill's `blows`: its motion's at normal grade. A skill whose state in the skill table is `CHEONGEUN`, or its bit 16, gets the flag `keeps_feet`.
+  - In a TMP4 client: 664 monsters fall, 12 are `firm`, 67 throw players down, all but four of them from level 80 up.
 - **Items:** each `item_proto` record except number 0; the name as for monsters (`item <number>` when empty); size clamped to 1–9; limits and applies only where set.
 - **Skills:** each line of the locale's `skilltable.txt` ([`script.md`](../formats/script.md), "Skill table"), numbered 1 to 254 (the client's monster skills, 256 and up, are left out) and of a known category (0 passive, 1 warrior, 2 ninja, 3 sura, 4 shaman, 5 horse). The name is the first name of the skill descriptions (`skilldesc.txt`), else the table's own, decoded as above (`skill <number>` when empty). Flags and points in lower case (`NONE` is none), the kind as is (`NORMAL` for anything else), formulas as they are; a formula openm2 cannot read, or a word that is not one, is left out and counted. Centimetres become metres. Without a skill table there is no `skills.toml`. In a TMP4 client: 70 skills, every formula read.
 - **Spawns**: each map's spawn list in its folder ([`script.md`](../formats/script.md), "Spawn lists"), `regen.txt`, else `monsterareainfo.txt`, into `spawns/imported.toml`, maps by name and then each list's lines in order:

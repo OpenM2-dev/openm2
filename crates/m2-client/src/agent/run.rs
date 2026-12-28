@@ -738,7 +738,7 @@ impl Runner {
             now.next();
             return Ok(Progress::Going);
         };
-        let walking = me.track.is_moving(at) || world.path.is_some();
+        let walking = me.track.is_walking(at) || world.path.is_some();
         if walking || now.phase_since.elapsed() < BEGIN {
             if now.since.elapsed() > WALK_LIMIT {
                 return Err("still walking after two minutes".to_owned());
@@ -1085,6 +1085,8 @@ mod tests {
             mount: 0,
             skills: Vec::new(),
             line: None,
+            fall: None,
+            attacked: None,
         }
     }
 

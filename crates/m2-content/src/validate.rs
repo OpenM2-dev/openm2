@@ -14,6 +14,7 @@ use crate::model::{
     ShopGood, Skill, Spawned, StartItem, Stones, Teacher, UpgradeCost, UpgradeSet, Upgrades, cm,
     rotation_steps, shop,
 };
+use crate::model::{Blow, Falls};
 use crate::sources::{SPAWNS_DIR, WALK_DIR, valid_spawn_name, walk_file};
 use crate::walk::{MAX_WALK_SIDE, WalkMap};
 
@@ -53,6 +54,15 @@ pub const MAX_RESPAWN: f64 = 86_400.0;
 pub const MAX_RUN_SPEED: f64 = 100.0;
 /// The farthest reach or sight, in metres.
 pub const MAX_REACH: f64 = 1_000.0;
+/// The most attacks a monster has.
+pub const MAX_ATTACKS: usize = 32;
+/// The most swings of a combo, or hits of a skill, that say what they do.
+pub const MAX_BLOWS: usize = 16;
+/// The farthest a hit pushes, in metres.
+pub const MAX_PUSH: f64 = 50.0;
+/// The longest a fall, getting up or an attack before it lands takes, in
+/// seconds.
+pub const MAX_FALL: f64 = 60.0;
 /// The most limits or bonuses on an item.
 pub const MAX_BONUSES: usize = 8;
 /// The tallest item, in bag slots (a bag page's height).
@@ -736,6 +746,35 @@ fn check_monster(ctx: &mut Ctx<'_>, monster: &Located<Monster>) {
     if m.poison > 100 {
         ctx.error(loc, "poison is above 100 percent");
     }
+    if m.attacks.len() > MAX_ATTACKS {
+        ctx.error(loc, format!("more than {MAX_ATTACKS} attacks"));
+    }
+    for attack in &m.attacks {
+        check_range(ctx, loc, "an attack's lands", attack.lands, 0.0, MAX_FALL);
+    }
+    check_falls(ctx, loc, m.falls);
+}
+
+/// How long a fall takes, each part of it.
+fn check_falls(ctx: &mut Ctx<'_>, loc: &Loc, falls: Option<Falls>) {
+    let Some(Falls { front, back }) = falls else {
+        return;
+    };
+    for (what, times) in [("falls' front", front), ("falls' back", back)] {
+        for seconds in times {
+            check_range(ctx, loc, what, seconds, 0.0, MAX_FALL);
+        }
+    }
+}
+
+/// What a combo's swings or a skill's hits do.
+fn check_blows(ctx: &mut Ctx<'_>, loc: &Loc, what: &str, blows: &[Blow]) {
+    if blows.len() > MAX_BLOWS {
+        ctx.error(loc, format!("more than {MAX_BLOWS} {what}"));
+    }
+    for blow in blows {
+        check_range(ctx, loc, "push", blow.push, 0.0, MAX_PUSH);
+    }
 }
 
 fn check_item(ctx: &mut Ctx<'_>, item: &Located<Item>) {
@@ -774,6 +813,18 @@ fn check_race(ctx: &mut Ctx<'_>, race: &Located<Race>) {
         0.0,
         MAX_RUN_SPEED,
     );
+    check_falls(ctx, &race.loc, race.value.falls);
+    let mut seen = BTreeSet::new();
+    for swings in &race.value.swings {
+        check_blows(ctx, &race.loc, "steps", &swings.steps);
+        if !seen.insert((swings.weapon, swings.riding)) {
+            let how = if swings.riding { "riding" } else { "on foot" };
+            ctx.error(
+                &race.loc,
+                format!("swings of weapon {} {how} twice", swings.weapon),
+            );
+        }
+    }
 }
 
 /// A level: in order from 1 with none missing, and some experience.
@@ -1002,6 +1053,7 @@ fn check_skill(ctx: &mut Ctx<'_>, skill: &Located<Skill>) {
     }
     check_range(ctx, loc, "target_range", s.target_range, 0.0, MAX_REACH);
     check_range(ctx, loc, "splash_range", s.splash_range, 0.0, MAX_REACH);
+    check_blows(ctx, loc, "blows", &s.blows);
 }
 
 /// The places of one shop that goods already cover.

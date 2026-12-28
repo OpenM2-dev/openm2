@@ -15,6 +15,7 @@ use m2_protocol::profile::openm2::{
 use rand_chacha::ChaCha20Rng;
 use rand_core::Rng as _;
 
+use super::blows::Fall;
 use super::combat::NORMAL_HIT;
 use super::effects::{Afflicted, State};
 use super::grid::{GroupId, within};
@@ -136,6 +137,10 @@ pub(super) struct Mob {
     follows: Option<ConnId>,
     /// The states skills put on it.
     pub(super) states: BTreeMap<State, Afflicted>,
+    /// How a hit last threw it down.
+    pub(super) fall: Option<Fall>,
+    /// The player whose hits push it, and when it last hit (`blows.rs`).
+    pub(super) pusher: Option<(ConnId, Millis)>,
 }
 
 impl Mob {
@@ -197,6 +202,17 @@ impl Mob {
     /// Whether it ever walks: monsters that move.
     pub(super) fn moves(&self) -> bool {
         self.chases
+    }
+
+    /// Whether it fights the player on `conn`.
+    pub(super) fn fights(&self, conn: ConnId) -> bool {
+        self.doing == Doing::Fighting(conn)
+    }
+
+    /// Until when it does nothing, if it is stunned or lies at `now`.
+    pub(super) fn held(&self, now: Millis) -> Option<Millis> {
+        let lies = self.fall.map(|fall| fall.until).filter(|at| *at > now);
+        lies.max(self.stunned(now))
     }
 
     /// Until when it is stunned, if it is at `now`.
@@ -293,6 +309,12 @@ pub(super) const MAGIC_SHOTS: u8 = 2;
 /// Whether a monster shoots: its bites are shots.
 pub(super) fn shoots(monster: &Monster) -> bool {
     matches!(monster.battle, ARROW_SHOTS | MAGIC_SHOTS)
+}
+
+/// How near a monster bites, in world units: its reach, and a little more
+/// for a target that moves.
+pub(super) fn reach_to_bite(monster: &Monster) -> i32 {
+    reach(monster).saturating_add(REACH_SLACK)
 }
 
 /// How far `monster` reaches, in world units.
@@ -512,6 +534,8 @@ impl Server {
             called: Vec::new(),
             follows: None,
             states: BTreeMap::new(),
+            fall: None,
+            pusher: None,
         };
         self.grid.insert_mob(vid, at);
         self.mobs.insert(vid, mob);
@@ -567,6 +591,8 @@ impl Server {
             called: Vec::new(),
             follows: Some(owner),
             states: BTreeMap::new(),
+            fall: None,
+            pusher: None,
         };
         self.grid.insert_mob(vid, at);
         self.mobs.insert(vid, mob);
@@ -716,6 +742,7 @@ impl Server {
             }
             self.think(vid, now);
         }
+        self.land_blows(now);
     }
 
     /// Sets monster `vid`'s timer to `at`, replacing the one it had.
@@ -773,8 +800,9 @@ impl Server {
             self.follow(vid, owner, now);
             return;
         }
-        // A stunned monster waits: whatever woke it, it acts once it ends.
-        if let Some(until) = mob.stunned(now)
+        // One that is stunned or lies waits: whatever woke it, it acts once
+        // that ends.
+        if let Some(until) = mob.held(now)
             && !matches!(mob.doing, Doing::Dead | Doing::Gone)
         {
             self.set_timer(vid, until);
@@ -945,6 +973,7 @@ impl Server {
             from,
             started: now,
             duration,
+            glide: false,
         });
         mob.at = to;
         mob.rotation = rotation;
@@ -958,7 +987,7 @@ impl Server {
             y: to.1,
             duration,
         };
-        self.mob_moved(vid, now, &packet);
+        self.mob_moved(vid, now, &ServerMessage::EntityMove(packet));
     }
 
     /// Monster `vid` stops where it is at `now`; the players that see it get
@@ -992,7 +1021,7 @@ impl Server {
 
     /// A monster moved: the players that still see it get the move, those
     /// now near its end point see it appear, those now far see it go.
-    pub(super) fn mob_moved(&mut self, vid: u32, now: Millis, packet: &EntityMove) {
+    pub(super) fn mob_moved(&mut self, vid: u32, now: Millis, packet: &ServerMessage) {
         let Some(mob) = self.mobs.get(&vid) else {
             return;
         };
@@ -1016,7 +1045,7 @@ impl Server {
             )
             .collect();
         for conn in watchers.intersection(&near) {
-            self.send(*conn, ServerMessage::EntityMove(packet.clone()));
+            self.send(*conn, packet.clone());
         }
         for conn in near.difference(&watchers) {
             self.link_mob(*conn, vid, now);
@@ -1061,7 +1090,7 @@ impl Server {
                 level: 0,
             }));
         }
-        let left = remaining(mob.walk, now);
+        let left = remaining(mob.walk.filter(|walk| !walk.glide), now);
         if left > 0 {
             packets.push(ServerMessage::EntityMove(EntityMove {
                 vid,
@@ -1073,6 +1102,7 @@ impl Server {
                 duration: left,
             }));
         }
+        packets.extend(self.mob_down(vid, now));
         if let Some(player) = self.player_mut(conn) {
             player.seen.insert(vid);
         }
@@ -1409,7 +1439,10 @@ impl Server {
         };
         let reach = reach(monster);
         let here = mob.position(now);
-        let walking = remaining(mob.walk, now) > 0;
+        // A push ends before it walks; it may bite while it slides.
+        let going = remaining(mob.walk, now) > 0;
+        let slides = going && mob.walk.is_some_and(|walk| walk.glide);
+        let walking = going && !slides;
         // It runs to where its target is, and gives up by where its target
         // is going (distances between end points, as for the view).
         let (there, going) = match self.player(target) {
@@ -1437,8 +1470,8 @@ impl Server {
         let chase_every = c.chase_every.max(1);
         let mut next = now.plus(chase_every);
         // A wall between them keeps it from biting: it goes round.
-        let biting = within(here, there, reach.saturating_add(REACH_SLACK))
-            && self.passable(there, here).is_ok();
+        let biting =
+            within(here, there, reach_to_bite(monster)) && self.passable(there, here).is_ok();
         if biting {
             let bites = now >= mob.next_bite;
             if walking {
@@ -1455,7 +1488,7 @@ impl Server {
             {
                 next = next.min(mob.next_bite);
             }
-        } else if mob.chases && (!walking || !within(mob.at, there, reach)) {
+        } else if mob.chases && !slides && (!walking || !within(mob.at, there, reach)) {
             let going_to = mob.at;
             match self.chase_step(here, there, reach) {
                 // Already on its way there.
@@ -1487,23 +1520,35 @@ impl Server {
             });
         let gear = self.gear(target);
         let damage = self.monster_damage(monster, &character, &gear);
+        let attack = self.pick_attack(monster);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
         };
-        let here = mob.position(now);
-        let rotation = direction(here, there);
+        let rotation = direction(mob.position(now), there);
+        // It stands, or slides on to there while it bites.
+        let here = mob.at;
         mob.rotation = rotation;
         mob.next_bite = now.plus(every * 100 / u64::from(mob.attack_speed.max(1)));
         let watchers = mob.watchers.clone();
         let target_vid = self.player(target).map(|p| p.vid);
-        let (died, reflected) = self.bitten(now, target, monster, damage);
-        if died {
+        let bitten = self.bitten(now, target, monster, damage);
+        if bitten.died {
             self.fall(target, now);
+        }
+        // A heavy attack throws the player down once it lands.
+        if let Some((_, attack)) = attack
+            && attack.throws
+            && bitten.landed
+            && !bitten.died
+            && !shoots(monster)
+        {
+            let lands = now.plus(attack.lands_ms());
+            self.landing.insert((lands, vid, target));
         }
         let packet = EntityMove {
             vid,
             kind: ATTACK,
-            argument: 0,
+            argument: attack.map_or(0, |(number, _)| number),
             angle: degrees(rotation),
             x: here.0,
             y: here.1,
@@ -1526,8 +1571,8 @@ impl Server {
             }
         }
         // What the player's reflection sends back, as its hit.
-        if reflected > 0 {
-            self.mob_hit(vid, target, reflected, now);
+        if bitten.back > 0 {
+            self.mob_hit(vid, target, bitten.back, now);
         }
     }
 
@@ -1701,7 +1746,8 @@ impl Server {
 
     /// Monster `vid` dies: it stops where it is, the players that see it
     /// get EntityDied, and it lies for [`crate::Config::corpse_time`].
-    /// Returns its number and where it fell.
+    /// One a blow pushes slides to where that ends, and lies there. Returns
+    /// its number and where it was hit.
     fn mob_falls(&mut self, vid: u32, now: Millis) -> Option<(u32, (i32, i32))> {
         let corpse = self.config.corpse_time;
         let mob = self.mobs.get_mut(&vid)?;
@@ -1711,8 +1757,13 @@ impl Server {
             Doing::Fighting(old) => Some(old),
             _ => None,
         };
-        mob.at = here;
+        let rests = match mob.walk {
+            Some(walk) if walk.glide => mob.at,
+            _ => here,
+        };
+        mob.at = rests;
         mob.walk = None;
+        mob.pusher = None;
         mob.doing = Doing::Dead;
         mob.hits.clear();
         mob.last_hit = None;
@@ -1720,7 +1771,7 @@ impl Server {
         mob.states.clear();
         let (vnum, watchers) = (mob.vnum, mob.watchers.clone());
         self.afflicted.remove(&vid);
-        self.grid.move_mob(vid, before, here);
+        self.grid.move_mob(vid, before, rests);
         if let Some(old) = old
             && let Some(player) = self.player_mut(old)
         {
@@ -1835,6 +1886,7 @@ impl Server {
             mob.regen_from = now;
             mob.next_bite = now;
             mob.tenth = CALL_STEPS;
+            mob.fall = None;
             self.grid.insert_mob(*vid, at);
             self.show_mob(*vid, now);
         }

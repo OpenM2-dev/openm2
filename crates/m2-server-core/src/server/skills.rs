@@ -9,7 +9,7 @@ use m2_content::{Formula, ONE, Skill, Values, skill_power};
 use m2_protocol::profile::openm2::{Hit, ServerMessage, SkillGroup, SkillState, Skills, UseSkill};
 
 use super::combat::hit_rating;
-use super::effects::Toggle;
+use super::effects::{Strike, Toggle};
 use super::grid::within;
 use super::mobs::below;
 use super::{Event, Holder, Server, Stage};
@@ -36,6 +36,13 @@ pub(super) struct Cast {
     until: Millis,
     /// The monsters it hit, in order, with how many times.
     targets: Vec<(u32, u8)>,
+}
+
+impl Cast {
+    /// Whether its hits still count at `now`.
+    pub fn runs(&self, now: Millis) -> bool {
+        now < self.until
+    }
 }
 
 /// A point a skill raises for a while (Affects' `point`).
@@ -169,7 +176,7 @@ fn grade(level: u8) -> u8 {
 }
 
 /// The level of skill `skill` the character has learned, 0 for none.
-fn level_of(character: &Character, skill: u8) -> u8 {
+pub(super) fn level_of(character: &Character, skill: u8) -> u8 {
     character
         .skills
         .iter()
@@ -498,6 +505,7 @@ impl Server {
         let level = level_of(c, skill);
         let horse = self.is_horse_skill(skill);
         if !player.alive()
+            || self.lies(conn, now)
             || level == 0
             || !(horse || group_skills(c.class, c.skill_group).any(|s| s == skill))
         {
@@ -795,6 +803,7 @@ impl Server {
             || !player.seen.contains(&vid)
             || hits >= self.config.skill_hits
             || (chain.is_none() && !room)
+            || self.lies(conn, now)
         {
             return;
         }
@@ -828,7 +837,13 @@ impl Server {
                 None => cast.targets.push((vid, 1)),
             }
         }
-        self.strike(now, conn, vid, damage, flags, Some((data, level)));
+        let strike = Strike {
+            damage,
+            flags,
+            skill: Some((data, level)),
+            blow: self.skill_blow(data, hits),
+        };
+        self.strike(now, conn, vid, strike);
     }
 
     /// The skills' raised points that have ended come off; the players

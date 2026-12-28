@@ -16,11 +16,15 @@ monsters.toml:21:1: monster number 70000: it must be from 1 to 65535
 monsters.toml:21:1: hp_regen's every is 0; it must be above 0 and at most 3600
 monsters.toml:21:1: hp_regen's percent is above 100
 monsters.toml:38:1: poison is above 100 percent
+monsters.toml:38:1: an attack's lands is -1; it must be from 0 to 60
+monsters.toml:38:1: falls' front is 61; it must be from 0 to 60
 items.toml:3:1: item number 0 is not allowed
 items.toml:3:1: size 0: it must be from 1 to 9
 races.toml:3:1: race 9: races are 0 to 7
 races.toml:7:1: race 9: races are 0 to 7
 races.toml:7:1: run_speed is 0; it must be above 0 and at most 100
+races.toml:7:1: push is 51; it must be from 0 to 50
+races.toml:7:1: swings of weapon 1 on foot twice
 races.toml:7:1: race 9 again (first at races.toml:3)
 levels.toml:3:1: level 1: its experience is 0
 levels.toml:7:1: level 3: levels go 1, 2, 3, … in order, and this one should be 2
@@ -49,8 +53,9 @@ skills.toml:3:1: a skill's name is empty
 skills.toml:3:1: "Attack": flags and points are lower-case ASCII letters, digits and _, at most 32 bytes
 skills.toml:3:1: "hp points": flags and points are lower-case ASCII letters, digits and _, at most 32 bytes
 skills.toml:3:1: target_range is 2000; it must be from 0 to 1000
-skills.toml:11:1: skill number 255: it must be from 1 to 254
-skills.toml:21:1: skill 7 again (first at skills.toml:16)
+skills.toml:3:1: push is -1; it must be from 0 to 50
+skills.toml:12:1: skill number 255: it must be from 1 to 254
+skills.toml:22:1: skill 7 again (first at skills.toml:17)
 shops.toml:4:5: monster 1001 is a monster: only an npc has a shop
 shops.toml:5:5: no item 9999 in items.toml
 shops.toml:6:5: count 201: it must be from 1 to 200 (item 2002 stacks to that)

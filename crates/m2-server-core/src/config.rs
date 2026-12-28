@@ -222,10 +222,17 @@ pub struct Config {
     pub stun: StateRule,
     /// Milliseconds between the health poison and fire take.
     pub state_tick: u64,
-    /// How far a skill with `crush` pushes a monster, in world units.
+    /// How far a skill with `crush` whose motion doesn't push pushes a
+    /// monster, in world units; one with `crush_long` twice as far.
     pub crush_reach: i32,
-    /// Milliseconds the push takes.
-    pub crush_time: u32,
+    /// Milliseconds a push takes.
+    pub push_time: u32,
+    /// From how near a player's hits begin to push a monster, in world
+    /// units.
+    pub push_from: i32,
+    /// Milliseconds after its last hit until another player's hits may push
+    /// the monster it pushed.
+    pub push_held: u64,
     /// Milliseconds between the mana a skill that stays on costs.
     pub toggle_every: u64,
     /// Milliseconds between the hits of an attack skill that stays on
@@ -409,8 +416,10 @@ impl Default for Config {
                 amount: 0,
             },
             state_tick: 1_000,
-            crush_reach: 300,
-            crush_time: 200,
+            crush_reach: 200,
+            push_time: 1_000,
+            push_from: 250,
+            push_held: 3_000,
             toggle_every: 5_000,
             spirit_every: 2_000,
             manashield_share: 50,

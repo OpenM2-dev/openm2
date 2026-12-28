@@ -83,6 +83,59 @@ pub struct MotionData {
     pub events: Vec<MotionEvent>,
 }
 
+/// What one of a motion's hits does to what it strikes, besides its damage
+/// (`docs/specs/formats/script.md`, "What a hit does").
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Blow {
+    /// Seconds into the motion it lands from.
+    pub at: f32,
+    /// It throws what it hits down, however far it pushes it.
+    pub heavy: bool,
+    /// `ExternalForce`: how hard it pushes ([`Blow::push`]).
+    pub force: f32,
+    /// `InvisibleTime`: how long what it hit can't be hit again, in seconds.
+    pub untouchable: f32,
+}
+
+/// What a push loses of its speed each step.
+const FRICTION: f32 = 0.3;
+/// The steps a push takes at most.
+const PUSH_STEPS: usize = 100;
+/// A push longer than this throws down, in centimetres.
+const THROWN_FROM: f32 = 150.0;
+
+impl Blow {
+    fn new(at: f32, hitting_type: u32, force: f32, untouchable: f32) -> Option<Self> {
+        (hitting_type != 0).then_some(Self {
+            at,
+            heavy: hitting_type == 1,
+            force,
+            untouchable,
+        })
+    }
+
+    /// How far it pushes what it hits, in centimetres: its force is the
+    /// push's first speed, a step's length, and each step loses
+    /// [`FRICTION`] of it before it goes on.
+    pub fn push(&self) -> f32 {
+        let mut speed = self.force;
+        let mut far = 0.0;
+        for _ in 0..PUSH_STEPS {
+            speed -= FRICTION;
+            if speed.is_nan() || speed <= 0.001 {
+                break;
+            }
+            far += speed;
+        }
+        far
+    }
+
+    /// True if what it hits falls: it is heavy, or pushes that far.
+    pub fn throws(&self) -> bool {
+        self.heavy || self.push() > THROWN_FROM
+    }
+}
+
 /// `Group ComboInputData`, in seconds into the motion. What the client does
 /// with each is not confirmed; openm2's reading is in the spec.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -121,7 +174,8 @@ pub struct Attacking {
     /// `MotionType` (newer layout): 0 to 3, meaning not known (2 in the
     /// players' combos).
     pub motion_type: Option<u32>,
-    /// `HittingType`: 0, 1 or 2, meaning not known.
+    /// `HittingType`: 0 does nothing to what it hits, 1 throws it down, 2
+    /// makes it flinch.
     pub hitting_type: u32,
     /// `StiffenTime`, seconds.
     pub stiffen_time: f32,
@@ -276,7 +330,7 @@ pub struct AttackEvent {
     pub enable_hit: Option<bool>,
     /// `AttackType`: 0 or 1, meaning not known.
     pub attack_type: Option<u32>,
-    /// `HittingType`: 1 or 2, meaning not known.
+    /// `HittingType`, as [`Attacking::hitting_type`].
     pub hitting_type: u32,
     /// `StiffenTime`, seconds.
     pub stiffen_time: f32,
@@ -314,6 +368,35 @@ pub struct Fly {
 }
 
 impl MotionData {
+    /// What its hits do to what they strike, by when they land: its hits
+    /// that have a time, and its attack events, those with
+    /// `EnableHitProcess` 0 too (the server gives their damage; the rest is
+    /// alike). Those that do nothing are left out.
+    pub fn blows(&self) -> Vec<Blow> {
+        let sweeps = self.attacking.iter().flat_map(|a| {
+            a.hits.iter().filter(|hit| hit.strikes()).filter_map(|hit| {
+                Blow::new(
+                    hit.start,
+                    a.hitting_type,
+                    a.external_force,
+                    a.invisible_time,
+                )
+            })
+        });
+        let spheres = self.events.iter().filter_map(|event| match &event.kind {
+            EventKind::Attack(a) => Blow::new(
+                event.time,
+                a.hitting_type,
+                a.external_force,
+                a.invisible_time,
+            ),
+            _ => None,
+        });
+        let mut blows: Vec<Blow> = sweeps.chain(spheres).collect();
+        blows.sort_by(|a, b| a.at.total_cmp(&b.at));
+        blows
+    }
+
     /// Parses a motion script.
     pub fn parse(bytes: &[u8]) -> Result<Self, FormatError> {
         Self::read(&script::parse(bytes)?)

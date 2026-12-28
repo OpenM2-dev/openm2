@@ -19,22 +19,29 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result};
 use m2_assets::Vfs;
-use m2_assets::actor::{monster_run_motion, motion_speed, player_run_motion, read_npc_list};
+use m2_assets::actor::{
+    GENERAL_MOTIONS, MAX_COMBO, MONSTER_ATTACK, MONSTER_FALL, MONSTER_FALL_BACK, PLAYER_FALL,
+    PLAYER_FALL_BACK, combo_motion, find_motion, grip, monster_motions, monster_run_motion,
+    monster_script, motion_speed, player_base_model, player_motion, player_run_motion, read_motion,
+    read_npc_list,
+};
 use m2_assets::items::decode;
 use m2_assets::items::{locale_file, read_locale_in};
 use m2_assets::map::{
     PropertyIndex, read_area_objects, read_atlas, read_parsed, read_setting, read_spawn_list,
 };
-use m2_assets::skills::read_skills;
+use m2_assets::skills::{read_skills, skill_motion_paths};
 use m2_client::walls::walk_and_water;
 use m2_content::{
-    Content, Formula, Group, Header, IMPORTED_FILES, IMPORTED_SPAWNS, Item, ItemBonus, MAX_CALLS,
-    MAX_GROUP_COUNT, MAX_ITEM_SIZE, MAX_MONSTER_VNUM, MAX_NAME, MAX_RADIUS, MAX_REACH, MAX_RESPAWN,
-    MAX_RUN_SPEED, MAX_SKILL_VNUM, MAX_WORD, Map, Monster, MonsterKind, Npc, Pack, Parts, Race,
-    Regen, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats, WALK_DIR, WalkMap,
+    Blow, Content, Falls, Formula, Group, Header, IMPORTED_FILES, IMPORTED_SPAWNS, Item, ItemBonus,
+    MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE, MAX_MONSTER_VNUM,
+    MAX_NAME, MAX_PUSH, MAX_RADIUS, MAX_REACH, MAX_RESPAWN, MAX_RUN_SPEED, MAX_SKILL_VNUM,
+    MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc, Pack, Parts, Race, Regen, SPAWNS_DIR,
+    Skill, SkillJob, SkillKind, SpawnFile, Stats, Swings, WALK_DIR, WalkMap,
 };
 use m2_formats::map::AREA_CELLS;
 use m2_formats::proto::TypeValue;
+use m2_formats::script::motion;
 use m2_formats::script::npc_list::NpcLine;
 use m2_formats::script::skill_table::{self, SkillTableLine};
 use m2_formats::script::spawn_list::{SpawnKind, SpawnLine};
@@ -46,7 +53,7 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 2;
+pub const IMPORT: u32 = 3;
 
 /// Which of a monster's enchantments is its chance to poison.
 const POISON_ENCHANTMENT: usize = 2;
@@ -120,11 +127,18 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
 
     let (maps, walks) = maps(vfs, &mut tally)?;
     let mut speeds = Speeds::new(vfs, &npcs);
+    let mut fights = Fights::new(vfs, &npcs);
     let mut monsters: BTreeMap<u32, Monster> = BTreeMap::new();
     for record in &mobs.records {
-        let Some(monster) = monster(record, locale.codepage, &mut speeds, &mut tally) else {
+        let Some(mut monster) = monster(record, locale.codepage, &mut speeds, &mut tally) else {
             continue;
         };
+        if monster.kind == MonsterKind::Monster {
+            let fights = fights.of_monster(monster.vnum);
+            monster.attacks = fights.attacks;
+            monster.falls = fights.falls;
+            monster.firm = fights.firm;
+        }
         match monsters.entry(monster.vnum) {
             Entry::Occupied(_) => tally.duplicates += 1,
             Entry::Vacant(slot) => {
@@ -151,7 +165,13 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
         .filter_map(|race| {
             let script = player_run_motion(vfs, u16::from(race))?;
             let run_speed = speeds.of(&script)?;
-            Some(Race { race, run_speed })
+            let (falls, swings) = race_fights(vfs, u16::from(race));
+            Some(Race {
+                race,
+                run_speed,
+                falls,
+                swings,
+            })
         })
         .collect();
 
@@ -799,6 +819,182 @@ impl<'a> Speeds<'a> {
     }
 }
 
+/// How a monster fights and falls, by its motions.
+#[derive(Debug, Clone, Default)]
+struct MonsterFights {
+    attacks: Vec<MonsterAttack>,
+    falls: Option<Falls>,
+    firm: bool,
+}
+
+/// Reads how monsters fight and fall, each model's motions once.
+struct Fights<'a> {
+    vfs: &'a Vfs,
+    npcs: &'a [NpcLine],
+    read: BTreeMap<Vec<u8>, MonsterFights>,
+}
+
+impl<'a> Fights<'a> {
+    fn new(vfs: &'a Vfs, npcs: &'a [NpcLine]) -> Self {
+        Self {
+            vfs,
+            npcs,
+            read: BTreeMap::new(),
+        }
+    }
+
+    fn of_monster(&mut self, vnum: u32) -> MonsterFights {
+        let Some(script) = monster_script(self.vfs, self.npcs, vnum) else {
+            return MonsterFights::default();
+        };
+        if let Some(fights) = self.read.get(&script) {
+            return fights.clone();
+        }
+        let fights = monster_motions(self.vfs, &script)
+            .map(|(list, path)| monster_fights(self.vfs, &list, &path))
+            .unwrap_or_default();
+        self.read.insert(script, fights.clone());
+        fights
+    }
+}
+
+/// How the monster of the motion list at `path` fights and falls. One with
+/// attacks but no motion for falling is `firm`.
+fn monster_fights(vfs: &Vfs, list: &[motion::MotionListEntry], path: &[u8]) -> MonsterFights {
+    let mut attacks: Vec<MonsterAttack> = motion::variants(list, MONSTER_ATTACK)
+        .into_iter()
+        .take(MAX_ATTACKS)
+        .map(|entry| {
+            let blows = read_motion(vfs, &entry.script_path(path))
+                .map(|(data, _)| data.blows())
+                .unwrap_or_default();
+            MonsterAttack {
+                weight: entry.weight,
+                lands: blows.first().map_or(0.0, |blow| seconds(blow.at)),
+                throws: blows.iter().any(motion::Blow::throws),
+            }
+        })
+        .collect();
+    let fights = !attacks.is_empty();
+    // One attack that throws nobody says nothing.
+    if attacks.len() == 1 && !attacks.iter().any(|attack| attack.throws) {
+        attacks.clear();
+    }
+    let length = |name: &str| {
+        let script = find_motion(list, path, &[name])?;
+        read_motion(vfs, &script).ok()?.1.map(seconds)
+    };
+    let falls = falls(MONSTER_FALL.map(length), MONSTER_FALL_BACK.map(length));
+    MonsterFights {
+        attacks,
+        firm: fights && falls.is_none(),
+        falls,
+    }
+}
+
+/// How long who has these motions (falling, then getting up) lies: hit from
+/// the front, and from behind, where the front's do for one without.
+fn falls(front: [Option<f64>; 2], back: [Option<f64>; 2]) -> Option<Falls> {
+    let times = |[falls, rises]: [Option<f64>; 2]| Some([falls?, rises.unwrap_or(0.0)]);
+    let front = times(front)?;
+    Some(Falls {
+        front,
+        back: times(back).unwrap_or(front),
+    })
+}
+
+/// How player race `race` falls, and what its combos' swings do, each
+/// weapon's on foot and riding.
+fn race_fights(vfs: &Vfs, race: u16) -> (Option<Falls>, Vec<Swings>) {
+    let Some(base) = player_base_model(vfs, race) else {
+        return (None, Vec::new());
+    };
+    let length = |name: &[u8]| {
+        let script = player_motion(&base, GENERAL_MOTIONS, name);
+        read_motion(vfs, &script).ok()?.1.map(seconds)
+    };
+    let falls = falls(PLAYER_FALL.map(length), PLAYER_FALL_BACK.map(length));
+    let swings = (0..=u8::MAX)
+        .map_while(|weapon| Some((weapon, grip(weapon)?)))
+        .flat_map(|(weapon, grip)| [(weapon, false, grip.motions), (weapon, true, grip.riding)])
+        .filter_map(|(weapon, riding, folder)| {
+            let steps: Vec<Blow> = (1..=MAX_COMBO)
+                .map_while(|step| {
+                    let script = player_motion(&base, folder, &combo_motion(step));
+                    Some(swing(&read_motion(vfs, &script).ok()?.0.blows()))
+                })
+                .collect();
+            (!steps.is_empty()).then_some(Swings {
+                weapon,
+                riding,
+                steps,
+            })
+        })
+        .collect();
+    (falls, swings)
+}
+
+/// What a swing with these blows does to what it hits once: the farthest
+/// push, and a fall if one of them throws.
+fn swing(blows: &[motion::Blow]) -> Blow {
+    Blow {
+        push: blows.iter().map(push).fold(0.0, f64::max),
+        throws: blows.iter().any(motion::Blow::throws),
+    }
+}
+
+/// How far a blow pushes, in metres to the centimetre.
+fn push(blow: &motion::Blow) -> f64 {
+    (f64::from(blow.push()).round() / 100.0).clamp(0.0, MAX_PUSH)
+}
+
+/// A motion's seconds, to the millisecond.
+fn seconds(value: f32) -> f64 {
+    let value = (f64::from(value) * 1000.0).round() / 1000.0;
+    if value.is_finite() {
+        value.clamp(0.0, MAX_FALL)
+    } else {
+        0.0
+    }
+}
+
+/// What the hits of the skill with icon name `icon` of `job` do, by its
+/// motion at normal grade (the others hit alike but for one skill's push).
+fn skill_blows(vfs: &Vfs, job: SkillJob, icon: &[u8]) -> Vec<Blow> {
+    let race = match job {
+        SkillJob::Warrior => 0,
+        SkillJob::Ninja => 1,
+        SkillJob::Sura => 2,
+        SkillJob::Shaman => 3,
+        SkillJob::Passive | SkillJob::Horse => return Vec::new(),
+    };
+    let Some(base) = player_base_model(vfs, race) else {
+        return Vec::new();
+    };
+    let blows = skill_motion_paths(&base, icon, 0)
+        .iter()
+        .find_map(|script| read_motion(vfs, script).ok())
+        .map(|(data, _)| data.blows())
+        .unwrap_or_default();
+    let blows: Vec<Blow> = blows
+        .iter()
+        .take(MAX_BLOWS)
+        .map(|blow| swing(std::slice::from_ref(blow)))
+        .collect();
+    // Hits that only make flinch say nothing.
+    if blows.iter().all(|blow| *blow == Blow::default()) {
+        return Vec::new();
+    }
+    blows
+}
+
+/// The state that keeps who has it on its feet, as clients' skill tables
+/// name it: by a word, or by its bit.
+const KEEPS_FEET: [&[u8]; 2] = [b"CHEONGEUN", b"16"];
+
+/// openm2's flag for a skill that gives it.
+const KEEPS_FEET_FLAG: &str = "keeps_feet";
+
 /// The skills of the client's skill table (`skilltable.txt`), named by its
 /// skill descriptions where they have the skill; none without the table.
 fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skill> {
@@ -838,9 +1034,11 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
             tally.duplicates += 1;
             continue;
         }
-        let described = descriptions
-            .as_ref()
-            .and_then(|d| d.get(line.vnum))
+        let described = descriptions.as_ref().and_then(|d| d.get(line.vnum));
+        let blows = described
+            .map(|d| skill_blows(vfs, job, d.icon.as_bytes()))
+            .unwrap_or_default();
+        let described = described
             .map(|d| d.names[0].as_bytes().to_vec())
             .filter(|name| !name.is_empty());
         let fallback = format!("skill {}", line.vnum);
@@ -848,7 +1046,13 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
             Some(bytes) => name(&bytes, codepage, fallback, tally),
             None => name(line.name.as_bytes(), codepage, fallback, tally),
         };
-        skills.insert(line.vnum, skill(line, name, job, tally));
+        let mut skill = skill(line, name, job, tally);
+        let states = [&line.affect, &line.affect2];
+        if states.iter().any(|s| KEEPS_FEET.contains(&s.as_bytes())) {
+            skill.flags.push(KEEPS_FEET_FLAG.to_owned());
+        }
+        skill.blows = blows;
+        skills.insert(line.vnum, skill);
     }
     skills.into_values().collect()
 }
@@ -920,6 +1124,7 @@ fn skill(line: &SkillTableLine, name: String, job: SkillJob, tally: &mut Tally) 
         max_hit: u8::try_from(line.max_hit).unwrap_or(u8::MAX),
         target_range: metres(line.target_range),
         splash_range: metres(line.splash_range),
+        blows: Vec::new(),
     }
 }
 
@@ -1070,6 +1275,9 @@ fn monster(
             .enchantments
             .get(POISON_ENCHANTMENT)
             .map_or(0, |chance| (*chance).min(100)),
+        attacks: Vec::new(),
+        falls: None,
+        firm: false,
     })
 }
 

@@ -135,6 +135,13 @@ pub const PLAYER_ATTACKS: [&[u8]; 3] = [b"attack", b"attack_1", b"attack_2"];
 /// Players flinching when hit, in the weapon's motion folder or `general`.
 pub const PLAYER_DAMAGES: [&[u8]; 4] = [b"damage", b"damage_1", b"damage_2", b"damage_3"];
 
+/// Players thrown down on their back by a hit from the front, then getting
+/// up, in `general`.
+pub const PLAYER_FALL: [&[u8]; 2] = [b"damage_flying", b"falling_stand"];
+
+/// The same on their face, by a hit from behind.
+pub const PLAYER_FALL_BACK: [&[u8]; 2] = [b"back_damage_flying", b"back_falling_stand"];
+
 /// Players falling dead, in `general`.
 pub const PLAYER_DEAD: &[u8] = b"dead";
 
@@ -144,6 +151,12 @@ pub const MONSTER_ATTACK: &str = "NORMAL_ATTACK";
 /// Monsters flinching when hit: the first name their motion list has (with
 /// its numbered variants).
 pub const MONSTER_DAMAGE: [&str; 2] = ["FRONT_DAMAGE", "DAMAGE"];
+
+/// Monsters thrown down by a hit from the front, then getting up.
+pub const MONSTER_FALL: [&str; 2] = ["FRONT_KNOCKDOWN", "FRONT_STANDUP"];
+
+/// The same by a hit from behind.
+pub const MONSTER_FALL_BACK: [&str; 2] = ["BACK_KNOCKDOWN", "BACK_STANDUP"];
 
 /// Monsters falling dead: the first name their motion list has.
 pub const MONSTER_DEAD: [&str; 2] = ["FRONT_DEAD", "DEAD"];
@@ -212,7 +225,12 @@ pub fn weapon_grip(record: &ItemRecord) -> Option<Grip> {
     if record.kind != WEAPON {
         return None;
     }
-    let (motions, riding, hands): (&'static [u8], &'static [u8], Hands) = match record.subtype {
+    grip(record.subtype)
+}
+
+/// How a weapon of subtype `subtype` is held ([`weapon_grip`]).
+pub fn grip(subtype: u8) -> Option<Grip> {
+    let (motions, riding, hands): (&'static [u8], &'static [u8], Hands) = match subtype {
         0 => (b"onehand_sword", b"horse_onehand_sword", Hands::Right),
         1 => (b"dualhand_sword", b"horse_dualhand_sword", Hands::Both),
         2 => (b"bow", b"horse_bow", Hands::Left),
@@ -286,19 +304,48 @@ pub fn find_motion(list: &[MotionListEntry], list_path: &[u8], names: &[&str]) -
 /// The motion script a moving monster `vnum` plays ([`MONSTER_RUN`]), if
 /// the client has its model and motion list.
 pub fn monster_run_motion(vfs: &Vfs, lines: &[NpcLine], vnum: u32) -> Option<Vec<u8>> {
-    let script = monster_script(vfs, lines, vnum)?;
-    let race = read_parsed(vfs, &script, RaceData::parse).ok()?;
-    let list_path = motion_list_path(&script, race.motion_list.as_ref());
-    let list = read_parsed(vfs, &list_path, motion::parse_list).ok()?;
+    let (list, list_path) = monster_motions(vfs, &monster_script(vfs, lines, vnum)?)?;
     find_motion(&list, &list_path, &MONSTER_RUN)
+}
+
+/// The motion list of the monster whose model script is at `script`, and
+/// its path, if the client has them.
+pub fn monster_motions(vfs: &Vfs, script: &[u8]) -> Option<(Vec<MotionListEntry>, Vec<u8>)> {
+    let race = read_parsed(vfs, script, RaceData::parse).ok()?;
+    let list_path = motion_list_path(script, race.motion_list.as_ref());
+    let list = read_parsed(vfs, &list_path, motion::parse_list).ok()?;
+    Some((list, list_path))
+}
+
+/// The base model of player race `race`, beside which its motions are.
+pub fn player_base_model(vfs: &Vfs, race: u16) -> Option<Vec<u8>> {
+    let race = read_parsed(vfs, player_script(race)?, RaceData::parse).ok()?;
+    race.base_model.map(|base| base.as_bytes().to_vec())
+}
+
+/// The motion script at `script`, and how long it takes in seconds; its GR2
+/// animation is read only when the script gives no `MotionDuration`.
+pub fn read_motion(vfs: &Vfs, script: &[u8]) -> Result<(MotionData, Option<f32>), AssetError> {
+    let data = read_parsed(vfs, script, MotionData::parse)?;
+    let length = match data.duration {
+        Some(length) => Some(length),
+        None => animation_length(vfs, &data)?,
+    };
+    Ok((data, length))
+}
+
+/// How long the first animation of `data`'s GR2 file takes, in seconds.
+fn animation_length(vfs: &Vfs, data: &MotionData) -> Result<Option<f32>, AssetError> {
+    let gr2_path = data.motion_file.as_bytes();
+    let file = read_parsed(vfs, gr2_path, |bytes| Gr2File::read(&Gr2::parse(bytes)?))?;
+    Ok(file.animations.first().map(|animation| animation.duration))
 }
 
 /// The run motion script of player race `race` without a weapon in hand:
 /// `general/run.msa` beside its base model.
 pub fn player_run_motion(vfs: &Vfs, race: u16) -> Option<Vec<u8>> {
-    let race = read_parsed(vfs, player_script(race)?, RaceData::parse).ok()?;
-    let base = race.base_model?;
-    Some(player_motion(base.as_bytes(), GENERAL_MOTIONS, b"run"))
+    let base = player_base_model(vfs, race)?;
+    Some(player_motion(&base, GENERAL_MOTIONS, b"run"))
 }
 
 /// How fast the motion script at `script` moves its actor forward, in
@@ -312,11 +359,7 @@ pub fn motion_speed(vfs: &Vfs, script: &[u8]) -> Result<Option<f32>, AssetError>
     }
     let animation = match data.duration {
         Some(_) => None,
-        None => {
-            let gr2_path = data.motion_file.as_bytes();
-            let file = read_parsed(vfs, gr2_path, |bytes| Gr2File::read(&Gr2::parse(bytes)?))?;
-            file.animations.first().map(|animation| animation.duration)
-        }
+        None => animation_length(vfs, &data)?,
     };
     Ok(data.forward_speed(animation))
 }

@@ -7,8 +7,10 @@
 //! `play` hands in the world and the bodies around, and sends the commands
 //! that come out.
 
+use std::collections::BTreeMap;
+
 use glam::{Mat4, Vec3};
-use m2_core::{Command, Entity, EntityKind, Millis, MoveKind, Point, World, skill_of_motion};
+use m2_core::{Command, Entity, EntityKind, Millis, MoveKind, Pace, Point, World, skill_of_motion};
 use m2_formats::script::motion::{EventKind, Hit, MotionData, Sphere};
 
 use crate::actors::{FightMotions, Once};
@@ -30,6 +32,18 @@ const STAND: f32 = 0.5;
 /// A swing asked for that the world has not shown after this long (ms) is
 /// forgotten, and asked for again.
 const ASK_TIMEOUT_MS: u64 = 1_000;
+/// Half the width of a blade or a fist, in centimetres (the client's
+/// source).
+const BLADE: f32 = 20.0;
+/// How far from the edge of who stands in its way a swing's step ends, in
+/// centimetres.
+const BESIDE: f32 = 40.0;
+/// Half as wide as the way a step needs, besides the width of who stands
+/// in it, in centimetres.
+const SHOULDER: f32 = 30.0;
+/// The longest step a swing makes: the server takes our word for no more
+/// than 2 m.
+const LONGEST_STEP: f32 = 180.0;
 /// Walking up to a foe is aimed again when it moved this far (cm) from
 /// where it was aimed at.
 const REAIM: f64 = 100.0;
@@ -45,17 +59,42 @@ pub(crate) fn can_fight(entity: &Entity) -> bool {
     matches!(entity.kind, EntityKind::Monster | EntityKind::MetinStone) && !entity.dead
 }
 
+/// How far a swing that carries its actor `forward` centimetres does carry
+/// the one numbered `vid`, at `feet` in the scene and facing `angle`
+/// degrees: up to [`BESIDE`] a living monster or stone in its way.
+pub(crate) fn step_forward(bodies: &[Body], vid: u32, feet: Vec3, angle: u16, forward: f32) -> f32 {
+    let (east, south) = f32::from(angle).to_radians().sin_cos();
+    let ahead = Vec3::new(east, -south, 0.0);
+    bodies
+        .iter()
+        .filter(|body| body.foe && body.vid != vid)
+        .filter_map(|body| {
+            let to = (body.feet - feet).with_z(0.0);
+            let along = to.dot(ahead);
+            let aside = (to - ahead * along).length();
+            let in_the_way = along > 0.0 && aside < body.radius + SHOULDER;
+            in_the_way.then_some((along - body.radius - BESIDE).max(0.0))
+        })
+        .fold(forward.clamp(0.0, LONGEST_STEP), f32::min)
+}
+
 /// One way a motion hits.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Strike {
     /// A weapon or a bone sweeping through its hit positions.
-    Sweep(Hit),
+    Sweep {
+        hit: Hit,
+        /// Seconds what it hit can't be hit again for.
+        untouchable: f32,
+    },
     /// Spheres around the character, hitting from `start` to `end` seconds
     /// into the motion (an attack event).
     Spheres {
         start: f32,
         end: f32,
         spheres: Vec<Sphere>,
+        /// As a sweep's.
+        untouchable: f32,
     },
 }
 
@@ -66,10 +105,12 @@ impl Strike {
         let sweeps = data
             .attacking
             .iter()
-            .flat_map(|a| &a.hits)
-            .filter(|hit| hit.strikes() && !hit.positions.is_empty())
-            .cloned()
-            .map(Strike::Sweep);
+            .flat_map(|a| a.hits.iter().map(|hit| (hit, a.invisible_time)))
+            .filter(|(hit, _)| hit.strikes() && !hit.positions.is_empty())
+            .map(|(hit, untouchable)| Strike::Sweep {
+                hit: hit.clone(),
+                untouchable,
+            });
         let spheres = data.events.iter().filter_map(|event| match &event.kind {
             EventKind::Attack(attack)
                 if attack.enable_hit != Some(false) && !attack.spheres.is_empty() =>
@@ -78,6 +119,7 @@ impl Strike {
                     start: event.time,
                     end: event.time + attack.during.max(0.0),
                     spheres: attack.spheres.clone(),
+                    untouchable: attack.invisible_time,
                 })
             }
             _ => None,
@@ -88,8 +130,15 @@ impl Strike {
     /// Seconds into the motion it hits from and to.
     fn span(&self) -> (f32, f32) {
         match self {
-            Strike::Sweep(hit) => (hit.start, hit.end),
+            Strike::Sweep { hit, .. } => (hit.start, hit.end),
             Strike::Spheres { start, end, .. } => (*start, *end),
+        }
+    }
+
+    /// Seconds what it hit can't be hit again for, by any of our swings.
+    fn untouchable(&self) -> f32 {
+        match self {
+            Strike::Sweep { untouchable, .. } | Strike::Spheres { untouchable, .. } => *untouchable,
         }
     }
 
@@ -103,14 +152,14 @@ impl Strike {
     ) -> impl Iterator<Item = &'b Body> + 'b {
         let at = |p: [f32; 3]| place.transform_point3(Vec3::from_array(p));
         let line = match self {
-            Strike::Sweep(hit) => hit.segment_at(time).map(|(a, b)| (at(a), at(b))),
+            Strike::Sweep { hit, .. } => hit.segment_at(time).map(|(a, b)| (at(a), at(b))),
             Strike::Spheres { .. } => None,
         };
         let spheres: Vec<(Vec3, f32)> = match self {
             Strike::Spheres { spheres, .. } => {
                 spheres.iter().map(|s| (at(s.position), s.radius)).collect()
             }
-            Strike::Sweep(_) => Vec::new(),
+            Strike::Sweep { .. } => Vec::new(),
         };
         bodies.iter().filter(move |body| {
             line.is_some_and(|(a, b)| body.touches_line(a, b))
@@ -147,15 +196,16 @@ pub(crate) struct Body {
 }
 
 impl Body {
-    /// True if the line from `a` to `b` passes through it: through one of
-    /// its spheres, or without them, the line's point nearest to its axis,
-    /// seen from above, within its radius and height.
+    /// True if a blade from `a` to `b`, [`BLADE`] wide either side, passes
+    /// through it: through one of its spheres, seen from above, however
+    /// high either is, or without them, the line's point nearest to its
+    /// axis, seen from above, within its radius and height.
     fn touches_line(&self, a: Vec3, b: Vec3) -> bool {
         if !self.spheres.is_empty() {
-            return self
-                .spheres
-                .iter()
-                .any(|s| segment_distance(s.centre, a, b) <= s.radius);
+            let above = |v: Vec3| v.with_z(0.0);
+            return self.spheres.iter().any(|s| {
+                segment_distance(above(s.centre), above(a), above(b)) <= s.radius + BLADE
+            });
         }
         let flat = |v: Vec3| v.truncate();
         let (a2, b2, c2) = (flat(a), flat(b), flat(self.feet));
@@ -311,6 +361,8 @@ pub(crate) struct Fighter {
     swing: Option<Swing>,
     /// Where our walk to reach the foe ends, and where the foe was then.
     approach: Option<(Point, Point)>,
+    /// Until when what we hit can't be hit again.
+    untouchable: BTreeMap<u32, Millis>,
 }
 
 impl Fighter {
@@ -405,6 +457,13 @@ impl Fighter {
                 key,
                 ..Fighter::default()
             };
+            return out;
+        }
+        // On the ground we swing at nothing until we may get up.
+        if me.lying(now).is_some() {
+            self.swing = None;
+            self.asked = None;
+            self.approach = None;
             return out;
         }
         // The foe gone or dead: the button held on it no longer swings, and
@@ -526,6 +585,10 @@ impl Fighter {
             return Vec::new();
         };
         let time = seconds(stance.now.since(swing.start)).min(motion.animation.duration);
+        let start_of = swing.start;
+        let moment = |at: f32| start_of.plus((f64::from(at.max(0.0)) * 1000.0) as u64);
+        let untouchable = &mut self.untouchable;
+        untouchable.retain(|_, until| *until > start_of);
         let mut out = Vec::new();
         for (index, strike) in motion.strikes.iter().enumerate() {
             let key = if swing.skill == 0 { 0 } else { index };
@@ -537,8 +600,15 @@ impl Fighter {
             let mut at = from;
             loop {
                 for body in strike.touching(at, stance.place, stance.bodies) {
-                    if body.foe && body.vid != me && !swing.hit.contains(&(key, body.vid)) {
+                    let again = moment(at);
+                    let touchable = untouchable.get(&body.vid).is_none_or(|t| *t <= again);
+                    if body.foe
+                        && body.vid != me
+                        && touchable
+                        && !swing.hit.contains(&(key, body.vid))
+                    {
                         swing.hit.push((key, body.vid));
+                        untouchable.insert(body.vid, moment(at + strike.untouchable()));
                         out.push(Command::Hit {
                             vid: body.vid,
                             skill: swing.skill,
@@ -612,15 +682,21 @@ impl Fighter {
         let now = stance.now;
         let here = me.track.point(now);
         let foe = self.foe.and_then(|vid| {
-            let at = world.entities.get(&vid)?.track.point(now);
+            let track = world.entities.get(&vid)?.track;
+            // One a push slides away is met where that ends.
+            let at = track.point(now);
+            let ends = match track.pace {
+                Pace::Push => track.to,
+                Pace::Walk | Pace::Lunge => at,
+            };
             let radius = stance
                 .bodies
                 .iter()
                 .find(|b| b.vid == vid)
                 .map_or(0.0, |b| b.radius);
-            Some((at, radius))
+            Some((at, radius, ends))
         });
-        if let Some((at, radius)) = foe {
+        if let Some((at, radius, ends)) = foe {
             let seed = attack_seed(me.vid, now);
             let chain = chain_reach(stance.fight, seed);
             let in_reach = if step > 1 {
@@ -630,14 +706,54 @@ impl Fighter {
             };
             let gap = here.distance(at) - f64::from(radius);
             if gap > f64::from(in_reach) {
-                return self.walk_up(me, here, at, radius + chain * STAND, stance);
+                return self.walk_up(me, here, ends, radius + chain * STAND, stance);
             }
         }
         self.approach = None;
-        let angle = foe.map_or(me.angle, |(at, _)| here.angle_to(at));
+        let angle = foe.map_or(me.angle, |(at, _, _)| here.angle_to(at));
         self.asked = Some(now);
         self.pressed = false;
-        vec![Command::Attack { angle, combo: step }]
+        let mut out = vec![Command::Attack { angle, combo: step }];
+        out.extend(self.step(world, me, stance, (here, angle), step));
+        out
+    }
+
+    /// The step forward of swing `step` of ours from `here`, facing
+    /// `angle`: as far as its motion goes and as nothing is in the way, on
+    /// foot. The next swing starts from where it took us, so a chain keeps
+    /// up with a foe its swings push.
+    fn step(
+        &self,
+        world: &World,
+        me: &Entity,
+        stance: &Stance<'_>,
+        (here, angle): (Point, u16),
+        step: u8,
+    ) -> Option<Command> {
+        if world.riding() {
+            return None;
+        }
+        let once = stance
+            .fight
+            .attack_for((step > 0).then_some(step), attack_seed(me.vid, stance.now))?;
+        let motion = stance.fight.get(once)?;
+        let forward = motion.forward();
+        let feet = stance.place.transform_point3(Vec3::ZERO);
+        let room = step_forward(stance.bodies, me.vid, feet, angle, forward);
+        let (east, south) = f64::from(angle).to_radians().sin_cos();
+        // As far as no wall is in the way.
+        [room, room / 2.0].into_iter().find_map(|far| {
+            let to = Point::new(
+                here.x + (east * f64::from(far)).round() as i32,
+                here.y + (south * f64::from(far)).round() as i32,
+            );
+            let clear = stance.walls.is_none_or(|walls| walls.clear(here, to));
+            // Shorter than this it isn't worth a move.
+            (far >= 5.0 && clear).then(|| Command::Lunge {
+                to,
+                millis: (motion.animation.duration * far / forward * 1000.0) as u64,
+            })
+        })
     }
 
     /// Walks to `stand` centimetres from the foe at `at`, around walls,
@@ -651,9 +767,11 @@ impl Fighter {
         stand: f32,
         stance: &Stance<'_>,
     ) -> Vec<Command> {
-        let walking = me.track.is_moving(stance.now);
+        let walking = me.track.is_walking(stance.now);
+        // On our way we aim again once it went far; there, once it moved.
+        let moved = if walking { REAIM } else { walls::NOWHERE };
         if let Some((end, aimed)) = self.approach
-            && aimed.distance(at) < REAIM
+            && aimed.distance(at) < moved
             && (walking || end.distance(here) < walls::NOWHERE)
         {
             return Vec::new();
@@ -801,6 +919,8 @@ mod tests {
             mount: 0,
             skills: Vec::new(),
             line: None,
+            fall: None,
+            attacked: None,
         }
     }
 
@@ -998,6 +1118,7 @@ mod tests {
                 position: [0.0, -150.0, 100.0],
                 radius: 80.0,
             }],
+            untouchable: 0.0,
         };
         let skill = |strikes: Vec<Strike>| SkillMotion {
             skill: 1,
@@ -1065,6 +1186,173 @@ mod tests {
         me.track = Track::still(me.track.point(Millis(4_000)), Millis(4_000));
         let said = play(&mut fighter, &mut world, &fight, 4_000, 5_000);
         assert!(!said.iter().any(|(_, c)| *c == hit));
+    }
+
+    #[test]
+    fn what_was_hit_cant_be_hit_again_for_a_moment() {
+        // A skill that hits at 0.2 s and from 0.5 s to 0.7 s, what it hit
+        // untouchable for `after` seconds.
+        let hits = |after: f32| {
+            let strike = |start: f32, end: f32| Strike::Spheres {
+                start,
+                end,
+                spheres: vec![Sphere {
+                    position: [0.0, -150.0, 100.0],
+                    radius: 80.0,
+                }],
+                untouchable: after,
+            };
+            let fight = FightMotions {
+                skills: vec![SkillMotion {
+                    skill: 1,
+                    motion: Motion {
+                        strikes: vec![strike(0.2, 0.3), strike(0.5, 0.7)],
+                        ..motion(1.0, 1)
+                    },
+                }],
+                skill_grades: [((1, 0), 0)].into_iter().collect(),
+                ..sword()
+            };
+            let mut world = world(150);
+            let mut fighter = Fighter::default();
+            fighter.used_skill(Millis(0));
+            let me = world.entities.get_mut(&ME).unwrap();
+            me.track = Track::still(me.track.point(Millis(0)), Millis(0));
+            me.action = MoveKind::Skill(1);
+            play(&mut fighter, &mut world, &fight, 0, 1_000)
+                .iter()
+                .filter(|(_, c)| matches!(c, Command::Hit { .. }))
+                .map(|(at, _)| *at)
+                .collect::<Vec<u64>>()
+        };
+        assert_eq!(hits(0.0), [200, 500]);
+        assert_eq!(hits(0.3), [200, 500], "just in time");
+        // The second strike still goes on when it can be hit again.
+        assert_eq!(hits(0.4), [200, 600]);
+        assert_eq!(hits(1.0), [200]);
+    }
+
+    #[test]
+    fn a_foe_pushed_away_is_walked_up_to_where_it_ends() {
+        let mut world = world(150);
+        let push = |world: &mut World, now: u64, to: i32| {
+            let wolf = world.entities.get_mut(&WOLF).unwrap();
+            wolf.track = Track {
+                from: wolf.track.point(Millis(now)),
+                to: Point::new(1_000, to),
+                start: Millis(now),
+                duration: 1_000,
+                pace: Pace::Push,
+            };
+        };
+        let fight = sword();
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        push(&mut world, 0, 1_600);
+        let ends = |said: &[(u64, Command)]| -> Vec<Point> {
+            said.iter()
+                .filter_map(|(_, c)| match c {
+                    Command::MoveTo { path } => path.last().copied(),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Aimed at where it will be, not at where it is.
+        let first = ends(&play(&mut fighter, &mut world, &fight, 300, 350));
+        assert_eq!(first.len(), 1);
+        let near = |end: Point, foe: i32| (f64::from(foe) - f64::from(end.y)) as i32;
+        let stands = near(first[0], 1_600);
+        // There, pushed on by less than a metre: after it again.
+        push(&mut world, 1_400, 1_680);
+        let again = ends(&play(&mut fighter, &mut world, &fight, 2_500, 2_600));
+        if let Some(end) = again.last() {
+            assert_eq!(near(*end, 1_680), stands);
+        }
+        let me = world.my_entity().unwrap().track.to;
+        assert!(near(me, 1_680) <= 180, "in reach: {me:?}");
+    }
+
+    #[test]
+    fn a_swing_steps_forward_up_to_who_stands_in_its_way() {
+        let body = |vid: u32, east: f32, south: f32, foe: bool| Body {
+            vid,
+            feet: Vec3::new(east, -south, 0.0),
+            radius: 40.0,
+            height: 150.0,
+            spheres: Vec::new(),
+            foe,
+        };
+        // Facing south, from the origin.
+        let step = |bodies: &[Body], forward| step_forward(bodies, ME, Vec3::ZERO, 0, forward);
+        assert_eq!(step(&[], 130.0), 130.0);
+        assert_eq!(step(&[], 400.0), LONGEST_STEP);
+        // 1.5 m ahead: to 40 cm from its edge.
+        assert_eq!(step(&[body(WOLF, 0.0, 150.0, true)], 130.0), 70.0);
+        assert_eq!(step(&[body(WOLF, 60.0, 150.0, true)], 130.0), 70.0);
+        // Too near already: no step.
+        assert_eq!(step(&[body(WOLF, 0.0, 60.0, true)], 130.0), 0.0);
+        // Beside us, behind us, ourselves, a player or a corpse: none is in
+        // the way.
+        for other in [
+            body(WOLF, 80.0, 150.0, true),
+            body(WOLF, 0.0, -100.0, true),
+            body(ME, 0.0, 0.0, true),
+            body(WOLF, 0.0, 100.0, false),
+        ] {
+            assert_eq!(
+                step(std::slice::from_ref(&other), 130.0),
+                130.0,
+                "{other:?}"
+            );
+        }
+        // East, as the world's angles turn.
+        let east = step_forward(&[body(WOLF, 150.0, 0.0, true)], ME, Vec3::ZERO, 90, 130.0);
+        assert!((east - 70.0).abs() < 0.01, "{east}");
+    }
+
+    #[test]
+    fn a_swing_that_moves_asks_for_its_step() {
+        // The first swing goes 1.32 m in its second; the foe's edge is
+        // 1.1 m away.
+        let mut fight = sword();
+        let first = &mut fight.combo[0];
+        first.speed = Some(132.0 / first.animation.duration);
+        let millis = (first.animation.duration * 70.0 / 132.0 * 1000.0) as u64;
+        let mut world = world(150);
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        let said = play(&mut fighter, &mut world, &fight, 0, 100);
+        let steps: Vec<_> = said
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::Lunge { .. }))
+            .collect();
+        let to = Point::new(1_000, 1_070);
+        assert_eq!(steps, [&(0, Command::Lunge { to, millis })], "{said:?}");
+        // Riding, the mount stands.
+        world.entities.get_mut(&ME).unwrap().mount = 20_101;
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        let said = play(&mut fighter, &mut world, &fight, 2_000, 2_100);
+        assert!(!said.iter().any(|(_, c)| matches!(c, Command::Lunge { .. })));
+    }
+
+    #[test]
+    fn on_the_ground_we_swing_at_nothing_until_we_may_get_up() {
+        let fight = sword();
+        let mut world = world(150);
+        let me = world.entities.get_mut(&ME).unwrap();
+        me.fall = Some(m2_core::Fall {
+            behind: false,
+            since: Millis(0),
+            until: Millis(1_000),
+        });
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        let said = play(&mut fighter, &mut world, &fight, 0, 1_500);
+        let first = said
+            .iter()
+            .find(|(_, c)| matches!(c, Command::Attack { .. } | Command::MoveTo { .. }));
+        assert_eq!(first.map(|(at, _)| *at), Some(1_000), "{said:?}");
     }
 
     #[test]
@@ -1244,6 +1532,7 @@ mod tests {
             to: path[0],
             start: Millis(0),
             duration: 2_000,
+            pace: m2_core::Pace::Walk,
         };
         let later = Stance {
             walls: Some(&walls),
@@ -1349,8 +1638,18 @@ mod tests {
                 }];
             }
         };
+        // A tall one's sphere, all of it over the blade: seen from above,
+        // the blade passes through it all the same.
+        let tall = |body: &mut Body| {
+            if body.vid == WOLF {
+                body.spheres = vec![HitSphere {
+                    centre: body.feet + Vec3::new(0.0, 0.0, 300.0),
+                    radius: 40.0,
+                }];
+            }
+        };
         let mut hits = Vec::new();
-        for shape in [&low as &dyn Fn(&mut Body), &spheres] {
+        for shape in [&low as &dyn Fn(&mut Body), &spheres, &tall] {
             let mut world = world(150);
             let mut fighter = Fighter::default();
             fighter.key_down(None);
@@ -1362,7 +1661,7 @@ mod tests {
                 }
             }));
         }
-        assert_eq!(hits, [false, true]);
+        assert_eq!(hits, [false, true, true]);
         // Behind us, the spheres are not hit either.
         let mut world = world(-150);
         let mut fighter = Fighter::default();

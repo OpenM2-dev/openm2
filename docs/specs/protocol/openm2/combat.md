@@ -16,10 +16,29 @@ The client leads its own attacks, as it leads its walks: it plays the motion and
 
 What the server does with them:
 - CharacterMove `kind` 2 and 3: passed on to the players around ([`movement.md`](movement.md)).
-- Hit: it checks the hit (the player in the game and alive, a living monster or stone it sees, within 5 m, not too soon after its last hit on it) and ignores one that breaks a rule, without an answer ([`server/world.md`](../../server/world.md), "Hits"). There are no fights between players.
+- Hit: it checks the hit (the player in the game, alive and not lying on the ground, a living monster or stone it sees, within 5 m, not too soon after its last hit on it) and ignores one that breaks a rule, without an answer ([`server/world.md`](../../server/world.md), "Hits"). There are no fights between players.
 - A hit that counts: **Damage** to the attacker and TargetHealth to everyone looking at the target. The target fights back or dies.
 
 **openm2:** `openm2 play` swings with `kind` 3 and the step (1 to 4) with a weapon, `kind` 2 bare-handed, and sends Hit when the motion's hit data touches a monster ([`render.md`](../../render.md), "Our fighting"); `openm2 bot` hits 200 ms after each step, without motion data.
+
+### Swings step forward
+A swing on foot carries its character forward, as far as its motion's `Accumulation` goes ([`formats/script.md`](../../formats/script.md), "Motion data"), so a chain keeps up with what its swings push.
+- **The client** leads this step as it leads its walks. It sends nothing for it: the next swing's CharacterMove says where the last one took the character. A chain's last swing, or a walk begun in the middle of one, sends CharacterMove `kind` 0 at the point reached.
+- **The server** takes the point as any move's ([`server/world.md`](../../server/world.md), "Moves"): at most 2 m from where it has the character, with no wall between.
+- **The players around** see the step from the swing's motion; the next EntityMove puts the character where it really went.
+
+## Hits that push and throw down
+A hit may push what it hits away and throw it down. The server decides both and tells the players that see it, the one hit too:
+
+**EntityPushed** {`vid`, `x`, `y`, `slide`, `fall`, `lies`} (s2c 67):
+- **The push:** the entity slides from where it is to (`x`, `y`) in `slide` milliseconds. It is fast at first and slows down evenly until it stops: after a part *t* of the time it has gone 2*t* − *t*² of the way. It doesn't turn, and doesn't walk. `slide` 0: it isn't moved, and stands or lies at the point.
+- **The fall:** `fall` 1, hit from the front, it falls on its back; 2, hit from behind, on its face; 0, it stays up. It may get up `lies` milliseconds from now.
+- A monster's next EntityMove comes once it may get up. An attack whose point is where the push ends doesn't stop the slide; any other move does.
+- For a blow that kills, EntityPushed comes before Damage and EntityDied: the dead lies as it fell, where the push ends.
+- A player that comes to see an entity while it slides or lies gets the rest of it, after its EntitySpawn.
+- **Our own character** thrown down stops where the message says. Until it may get up it doesn't attack, hit or use skills, on either side. Walking gets it up at once.
+
+What pushes, how far, and who falls: [`server/world.md`](../../server/world.md), "Hits that push and throw down".
 
 ## Damage
 - **Damage** carries the entity hit (`vid`), `flags` and `amount`, the health taken. It goes to the attacker and, when a player is hit, to that player.
@@ -29,7 +48,9 @@ What the server does with them:
 ## Monsters fight back
 A monster that is hit fights the player who hit it: it chases it to its reach and bites ([`server/world.md`](../../server/world.md), "Monsters fighting back"). Aggressive monsters also turn on a player who comes near. A bite sends, in this order:
 1. Damage and PointsChanged to the player bitten, and TargetHealth to the players looking at it;
-2. EntityMove `kind` 2 to the players that see the monster: where it stands, facing its victim, `duration` 0. The client plays its attack motion there.
+2. EntityMove `kind` 2 to the players that see the monster: where it stands (or where a push takes it), facing its victim, `duration` 0. Its `argument` says which of its attacks it makes, from 1 in the order of its attack motions; 0 for any. The client plays that motion there.
+
+A heavy attack throws the player down once it lands, with an EntityPushed of its own.
 
 A monster that stops without biting sends EntityMove `kind` 0 where it stands.
 
@@ -61,8 +82,10 @@ The client turns it into a `Flight` event (`FlightKind::Experience`) when it see
 - `Entity::health`: the last percent TargetHealth gave for an entity.
 - `Entity::argument`: an entity's last move's `argument`, the step of another player's combo, which `openm2 play` plays.
 - `Entity::dead`: set by EntityDied, cleared by a spawn without `state` 1.
-- Events: `Damaged` (vid, amount, flags), `Died` (vid), `Shot` (shooter, target, where), `Flight` (kind, from, to).
-- `Command::Target { vid }`, `Attack { angle, combo }`, `Hit { vid, skill }` and `Restart { town }` work in the game only (an `Ignored` event otherwise); `Attack` and `Hit` not while we are dead.
+- `Entity::fall`: how it was thrown down and until when it lies (`Entity::lying`), until it moves.
+- `Track::pace`: whether it walks, is pushed or steps forward with its swing.
+- Events: `Damaged` (vid, amount, flags), `Pushed` (vid, thrown), `Died` (vid), `Shot` (shooter, target, where), `Flight` (kind, from, to).
+- `Command::Target { vid }`, `Attack { angle, combo }`, `Hit { vid, skill }` and `Restart { town }` work in the game only (an `Ignored` event otherwise); `Attack` and `Hit` not while we are dead or lie on the ground. `Lunge { to, millis }`, right after `Attack`, is the swing's step forward.
 
 ## Not covered yet
 - Players' arrows and spells, fights between players. Skills (Hit with a skill number, CharacterMove with bit 7) are in [`skills.md`](skills.md).

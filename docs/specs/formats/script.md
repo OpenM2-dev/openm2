@@ -177,7 +177,7 @@ Not read: `LoopData` (60 skill motions: a part that repeats; openm2 plays them o
 - **`MotionDuration`** is not always the animation's length: 450 of 5,992 differ by more than 1 ms, the most by 33 s (`pc/sura/action/dance_4.msa` says 1 s, and its animation lasts 34.3 s).
   - openm2 plays the animation's own length, and `view model` notes the difference.
   - Which one the original client uses is open.
-- **Moving motions do not move the model:** the animations play in place. In the warrior's sword `combo_01` (`Accumulation` 132 cm forward) and `combo_04`, `run` and `dead`, the root bone ends where it started, lunging at most 40 cm on the way. The client moves the character itself.
+- **Moving motions do not move the model:** the animations play in place. In the warrior's sword `combo_01` (`Accumulation` 132 cm forward) and `combo_04`, `run` and `dead`, the root bone ends where it started, lunging at most 40 cm on the way. The client moves the character itself: a swing's `Accumulation` over its length, so 0.70, 0.50 and 0.56 m before the next swing of the warrior's sword begins, about as far as the swings push.
 
 ### Combo input (`ComboInputData`)
 Four times in seconds into the motion: `PreInputTime`, `DirectInputTime`, `InputLimitTime`, and `LinkTime` (59 of 168). Only players' attack motions have it: the weapon folders' `combo_01.msa` … `combo_07.msa` (the ninja's daggers to `combo_08.msa`), the single attacks (`attack.msa` …) in the weapon folders and in `general/`.
@@ -191,7 +191,7 @@ How the motion hits, in one of two layouts:
 - **Older** (47 scripts): `AttackingType`, then one hit's keys in the group itself.
 - **Newer** (371): `AttackType`, `MotionType`, `HitLimitCount` (most), and `HitDataCount` blocks `HitData00`, … (0 to 3).
 
-Both have `HittingType`, `StiffenTime`, `InvisibleTime` and `ExternalForce`. What `AttackType` (0, 1), `AttackingType` (0–2), `MotionType` (0–3, 2 in the players' combos) and `HittingType` (0–2) mean is not known; openm2 keeps them as numbers.
+Both have `HittingType`, `StiffenTime`, `InvisibleTime` and `ExternalForce`. What `AttackType` (0, 1), `AttackingType` (0–2) and `MotionType` (0–3, 2 in the players' combos) mean is not known; openm2 keeps them as numbers. The others: "What a hit does", below.
 
 **A hit:** `AttackingStartTime` and `AttackingEndTime` (seconds), `AttackingBone` (the bone that strikes: `equip_right_hand`, `Bip01 R Hand`, empty for none), `WeaponLength` (cm, 0 for a fist or a bite), and `List HitPosition`. A hit whose times are both 0 strikes nothing: those motions hit with an attack event instead (the warriors' `combo_04`).
 
@@ -227,6 +227,16 @@ openm2 reads the line between the two points at any time of the hit by blending 
 - a count above 256, or a block missing below its count (`HitDataCount is 2, but there is no block HitData01`).
 
 **Writing** (for test data): the older layout when `attacking_type` is set (one hit), else the newer; the keys in the client's order.
+
+### What a hit does
+Besides its damage, by the numbers of `AttackingData` or of its attack event (the client's source; `MotionData::blows`):
+- **`HittingType`:** 0 does nothing to what it hits; 1 throws it down; 2 makes it flinch.
+- **`ExternalForce`** pushes it straight away from the attacker. The force is the push's first speed, in centimetres a step; each of at most 100 steps loses 0.3 of it, then moves that far. So 5 pushes 39 cm, 8 pushes 1.03 m, 15 pushes 3.67 m, 17 pushes 4.73 m and 20 pushes 6.57 m. A push over 1.5 m throws down too, whatever the type.
+- **`InvisibleTime`:** for so long after it, the same attacker's hits don't touch what it hit.
+- **`StiffenTime`** would hold both sides still for a moment. It is 0 in every motion of the client, and openm2 doesn't read it.
+- An event with `EnableHitProcess` 0 does all of it but the damage, which comes from the server.
+
+**In the client:** in the players' chains the first three swings push 14 cm to 1.03 m, and `combo_04` and `combo_07` throw 3.67 to 6.57 m; every swing of a rider throws. Monsters' attacks don't push, but for three. 296 of the 303 monsters that attack have a fall.
 
 ### Attack motions
 Where the motions a character fights with are (`m2_assets::actor`):

@@ -87,13 +87,28 @@ A player's points ([`entities.md`](../protocol/openm2/entities.md), "Points"): a
 
 ### Hits
 The client leads its attacks ([`combat.md`](../protocol/openm2/combat.md)): it plays the motion and sends **Hit** {vid, 0} when a hit lands. The server checks every hit (openm2: QCX checks none of this); a hit that breaks a rule is ignored, without an answer:
-- the player is in game and alive;
+- the player is in game, alive and not lying on the ground;
 - `skill` is 0; a skill's hits have rules of their own (Skills, below);
 - the vid is one the player sees, and a monster or stone that lives (no fights between players, and a corpse takes no hits: openm2; QCX pays a corpse's experience again for every hit);
 - the player and its target, where each is when the hit arrives, are at most **5 m** apart (`Config::attack_reach`);
 - the player's last hit on that target was at least **150 ms** before (`Config::hit_gap`). `play`'s sword combo hits a monster every 0.9 s or more in our captures.
 
 A hit that counts: **Damage** {vid, 1, amount} to the attacker, TargetHealth to everyone looking at the target, and the target reacts (below) or dies.
+
+### Hits that push and throw down
+A hit may push a monster away and throw it down (`server/blows.rs`). The rules are the client's (its source), but the server decides and tells everyone (openm2); in the client's own rules, whoever hits says where the monster lands.
+- **What a hit does** is the content's ([`content.md`](content.md)): by the player's race, its weapon and the combo's step for a swing, by the hit's number for a skill. A bare-handed hit does nothing more than its damage.
+- **Combo steps count in order:** a step does something only within 3 s of the step before it; the first always does. A client that calls every swing the last throws nothing (openm2).
+- **The push:** straight away from the player, over **1 s** (`Config::push_time`), half as far or a quarter when a wall is in the way, else not at all (openm2: the client's rules leave out a push into a wall). The monster doesn't turn. It may bite while it slides, and walks again once it stops.
+- **Who pushes:** one player at a time. The first to hit a monster from within **2.5 m** (`Config::push_from`) pushes it, until 3 s after that player's last hit (`Config::push_held`). Another's hits do damage and throw down, without a push.
+- **The fall:** a hit that throws puts a monster that has `falls` on the ground, on its back when it faced the player, else on its face. It lies for the first of its two times and does nothing: it is hit all the same, but its next step or bite waits. Then it gets up, for the second; what it does meanwhile cuts that short. Until both have passed nothing throws it down again.
+- **Never:** a monster that doesn't move or is `firm` (one whose model can't fall), stones and NPCs.
+- **A killing blow** pushes and throws too: the corpse lies where the push ends. What it drops is where it was hit.
+
+**Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds. If the monster still fights the player then, and has it in reach with no wall between:
+- the player stops where it is and falls, for its race's `falls` times. It isn't pushed;
+- until it may get up its swings, hits and skills are ignored. A walk gets it up at once; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
+- a rider, a player using an attack skill, one that lies or gets up, and one kept on its feet by a skill with the flag `keeps_feet` at grand master or above don't fall.
 
 ### Damage
 QCX's rule, in whole thousandths (openm2) so every platform gets the same numbers:
@@ -133,10 +148,10 @@ A monster with `poison` poisons the player its bite hurts with that percent chan
 - A fight begins at the next tick and goes in steps every **300 ms** (`Config::chase_every`):
   - **chasing:** out of its reach (its `attack_range`, at least 1 m), it walks to 0.8 × its reach short of where its target is, again whenever its target is out of reach of where its walk ends (QCX's rule, in steps), around walls ("Walls"). Monsters with `moves = false` do not chase;
   - **biting:** within its reach (and 0.5 m more, for the target's last steps), it bites every **2 s** × 100 / its attack speed (QCX: every 2 s). Within reach on its way, it stops where it is first (openm2: QCX's monsters bite only standing, and pass a player coming towards them between two steps).
-- **A bite:** after what the player's skills raise ("Skill effects": dodging, resistance, a mana shield), Damage {the player's vid, 1, amount} and PointsChanged to the player, TargetHealth to those looking at the player, then **EntityMove** {vid, kind 2, argument 0, its angle towards the player, where it stands, 0} to the players that see the monster (QCX's order). A stop without a bite is EntityMove kind 0 where it stands (openm2).
+- **A bite:** after what the player's skills raise ("Skill effects": dodging, resistance, a mana shield), Damage {the player's vid, 1, amount} and PointsChanged to the player, TargetHealth to those looking at the player, then **EntityMove** {vid, kind 2, argument its attack's number (picked by the content's weights; 0 when it tells none apart), its angle towards the player, where it stands, 0} to the players that see the monster (QCX's order). A stop without a bite is EntityMove kind 0 where it stands (openm2).
 - **Shooting:** a monster of `battle` 1 (range, QCX) or 2 (magic: openm2, QCX doesn't handle it yet) bites from its reach as any, and after each bite's EntityMove the players that see it get **Projectile** {its vid, the player's vid, where the player is} (QCX sends it before the damage): their client flies its attack motion's flying effect there. The damage doesn't wait for the shot to arrive (QCX).
 - **Giving up** (QCX): its target died, left the game, or is going to a point 40 m or more away (where its walk ends: openm2), or no path leads to it (openm2); or 15 s have passed since it was last hit (or its fight began) and its target is out of its reach or the monster is 50 m from where it was last hit. It then fights the player who did it the most damage that is in game, alive and within 40 m, else walks back to where its fight began (QCX: to where it appeared).
-- **States:** a stunned monster takes no step of its fight, nor strolls, until it ends; a slowed one walks slower ("Skill effects").
+- **States:** a stunned monster, or one that lies ("Hits that push and throw down"), takes no step of its fight, nor strolls, until it ends; a slowed one walks slower ("Skill effects").
 - **Healing:** out of fights it regains its `hp_regen` percent of its health every `hp_regen` seconds (openm2: QCX's monsters never heal).
 
 ## A monster's death
@@ -285,7 +300,7 @@ What skills do besides their damage and the speeds and grades they raise (openm2
   | stunned | 40 % | 2 s | it stops (EntityMove kind 0), and neither moves nor bites until it ends |
 
   - Poison and fire take their health every second from the hit (at least 1) as hits of the player who gave them, to that player (Damage) and the players looking at the monster (TargetHealth): the monster turns on it, and a kill is its. A state ends early when its giver leaves the game or no longer sees the monster, and when the monster dies.
-- **How a skill's hit lands:** `crush` pushes the monster away from the user, 3 m (`Config::crush_reach`), else 1.5 m or 75 cm when a wall is in the way, else not at all, over 200 ms (an EntityMove kind 1 to where it ends, the monster still facing the user); a monster that doesn't move stays. `penetrate`: the monster's defence counts for nothing (Damage flags 17). `ignore_target_rating`: the monster's hit rating counts as 0.
+- **How a skill's hit lands:** the skill's `blows` say how each of its hits pushes and throws down ("Hits that push and throw down"). When they don't push, `crush` pushes 2 m (`Config::crush_reach`) and `crush_long` twice as far, and both throw down. `penetrate`: the monster's defence counts for nothing (Damage flags 17). `ignore_target_rating`: the monster's hit rating counts as 0.
 - **Skills that stay on** (flag `toggle`): a use turns the skill on, with its cooldown and mana as any use; the next use turns it off, at once and for nothing. While on, what it raises lasts without a duration, and every 5 s (`Config::toggle_every`) it costs its `duration_sp_cost`, worked out at its level; when the mana doesn't pay, it ends, with `Not enough mana: Enchanted Blade ends.` An attack skill that stays on (Flame Spirit) hits every 2 s (`Config::spirit_every`): the user's target when it is a monster within the skill's `target_range` (else `Config::attack_reach`), else the nearest monster fighting the user within it; its damage as a skill hit's, and the hit lands as above. It doesn't hit while its user rides, as a job's skills are used on foot ("Mounts"); its mana is still taken.
 
 ## Training
