@@ -284,6 +284,11 @@ impl Player for Alone {
         Ok(())
     }
 
+    fn charging(&mut self) -> Result<bool, String> {
+        // Without the motions no skill runs anywhere.
+        Ok(false)
+    }
+
     fn send(&mut self, command: Command) -> Result<(), String> {
         if self.connection.remote.send(command) {
             Ok(())

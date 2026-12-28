@@ -276,6 +276,14 @@ fn an_agent_plays_on_our_own_server_without_the_games_files() {
     agent.cancel(waiting);
     assert_eq!(agent.reply(waiting), Err("cancelled".to_owned()));
 
+    // Of two calls sent together only the one taken back is: the steps
+    // under way go on.
+    let going = agent.call("do", json!({"steps": ["wait 1", "say still here"]}));
+    let waiting = agent.call("look", json!({}));
+    agent.cancel(waiting);
+    assert_eq!(agent.reply(waiting), Err("cancelled".to_owned()));
+    has(&agent.reply(going).unwrap(), &["done, all 2", "still here"]);
+
     // A walk taken back ends where the character is, not where it went.
     let from = agent.place();
     let walking = agent.call("do", json!({"steps": ["walk 40,0"]}));

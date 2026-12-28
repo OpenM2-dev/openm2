@@ -132,6 +132,9 @@ pub(crate) trait Player {
     fn stop(&mut self);
     /// Uses a skill, at `at` or at the target.
     fn skill(&mut self, skill: u8, at: Option<u32>) -> Result<(), String>;
+    /// Whether that skill still runs up to its foe, as some do before they
+    /// are used. Fails, saying why, if it came to nothing on the way.
+    fn charging(&mut self) -> Result<bool, String>;
     /// Asks something of the session.
     fn send(&mut self, command: Command) -> Result<(), String>;
 }
@@ -154,8 +157,9 @@ pub(crate) struct Runner {
     /// Asked while something else was under way.
     queue: VecDeque<Request>,
     doing: Option<Doing>,
-    /// A picture asked for: the next frame drawn is it.
-    picture: Option<(Option<String>, Answer)>,
+    /// A picture asked for, by the request of this number: the next frame
+    /// drawn is it.
+    picture: Option<(u64, Option<String>, Answer)>,
     /// Asked to end the game: answered when it has.
     stopping: Option<Answer>,
     told: Told,
@@ -166,6 +170,8 @@ pub(crate) struct Runner {
 
 /// Steps under way.
 struct Doing {
+    /// Their request's number.
+    id: u64,
     steps: VecDeque<Step>,
     /// How many are done.
     done: usize,
@@ -277,16 +283,8 @@ impl Runner {
                     self.stopping = Some(request.answer);
                     return Turn::Stop;
                 }
-                Ask::Cancel => {
-                    player.stop();
-                    let steps = self.doing.take().map(|doing| doing.answer);
-                    let queued = std::mem::take(&mut self.queue);
-                    for answer in steps
-                        .into_iter()
-                        .chain(queued.into_iter().map(|r| r.answer))
-                    {
-                        answer(Err("cancelled".to_owned()));
-                    }
+                Ask::Cancel(id) => {
+                    self.cancel(player, id);
                     (request.answer)(Ok(Reply::Text("cancelled".to_owned())));
                 }
                 _ => self.queue.push_back(request),
@@ -299,7 +297,7 @@ impl Runner {
         if self.picture.is_some() {
             return Turn::Continue;
         }
-        let Some(Request { ask, answer }) = self.queue.pop_front() else {
+        let Some(Request { id, ask, answer }) = self.queue.pop_front() else {
             return Turn::Continue;
         };
         match ask {
@@ -309,6 +307,7 @@ impl Runner {
             }
             Ask::Do(steps) => {
                 let doing = Doing {
+                    id,
                     done: 0,
                     total: steps.len(),
                     steps: steps.into(),
@@ -319,16 +318,36 @@ impl Runner {
                 };
                 self.go_on(player, doing);
             }
-            Ask::Picture(of) => self.picture = Some((of, answer)),
+            Ask::Picture(of) => self.picture = Some((id, of, answer)),
             // Heard above.
-            Ask::Cancel | Ask::Stop => {}
+            Ask::Cancel(_) | Ask::Stop => {}
         }
         Turn::Continue
     }
 
+    /// Takes back the requests of the number `id`, in the order they came.
+    fn cancel(&mut self, player: &mut dyn Player, id: u64) {
+        let mut answers = Vec::new();
+        if let Some(doing) = self.doing.take_if(|doing| doing.id == id) {
+            player.stop();
+            answers.push(doing.answer);
+        }
+        if let Some((_, _, answer)) = self.picture.take_if(|(of, ..)| *of == id) {
+            answers.push(answer);
+        }
+        let (gone, kept): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|request| request.id == id);
+        self.queue = kept;
+        answers.extend(gone.into_iter().map(|request| request.answer));
+        for answer in answers {
+            answer(Err("cancelled".to_owned()));
+        }
+    }
+
     /// The picture asked for, once: what of it, and who hears it.
     pub(crate) fn take_picture(&mut self) -> Option<(Option<String>, Answer)> {
-        self.picture.take()
+        self.picture.take().map(|(_, of, answer)| (of, answer))
     }
 
     /// The game ended, for `why`: whoever still waits hears it.
@@ -337,7 +356,7 @@ impl Runner {
             answer(Ok(Reply::Text("the game ended".to_owned())));
         }
         let waiting = self.doing.take().map(|doing| doing.answer);
-        let picture = self.picture.take().map(|(_, answer)| answer);
+        let picture = self.picture.take().map(|(_, _, answer)| answer);
         let queued = std::mem::take(&mut self.queue);
         let queued = queued.into_iter().map(|request| request.answer);
         for answer in waiting.into_iter().chain(picture).chain(queued) {
@@ -624,6 +643,10 @@ impl Runner {
                 player.send(Command::Target { vid })?;
                 done
             }
+            Step::Skill(..) if now.phase > 0 => {
+                in_game(player)?;
+                if player.charging()? { going } else { done }
+            }
             Step::Skill(skill, who) => {
                 let (world, at) = in_game(player)?;
                 let vid = match who {
@@ -633,7 +656,8 @@ impl Runner {
                     }
                 };
                 player.skill(skill, vid)?;
-                done
+                now.next();
+                going
             }
             Step::Use(slot) => {
                 let (world, _) = in_game(player)?;
@@ -1008,6 +1032,8 @@ mod tests {
         spots: Vec<&'static str>,
         /// How often a spot was asked for.
         asked: u32,
+        /// What it says of a skill on its way, one look after another.
+        charge: VecDeque<Result<bool, String>>,
     }
 
     impl Fake {
@@ -1161,8 +1187,12 @@ mod tests {
         fn stop(&mut self) {
             self.did.push("stop".to_owned());
         }
-        fn skill(&mut self, _skill: u8, _at: Option<u32>) -> Result<(), String> {
+        fn skill(&mut self, skill: u8, at: Option<u32>) -> Result<(), String> {
+            self.did.push(format!("skill {skill} {at:?}"));
             Ok(())
+        }
+        fn charging(&mut self) -> Result<bool, String> {
+            self.charge.pop_front().unwrap_or(Ok(false))
         }
         fn send(&mut self, command: Command) -> Result<(), String> {
             self.did.push(format!("{command:?}"));
@@ -1181,8 +1211,14 @@ mod tests {
     }
 
     fn ask(asks: &Rc<RefCell<VecDeque<Request>>>, heard: &Heard, ask: Ask) {
+        ask_as(0, asks, heard, ask);
+    }
+
+    /// Asks with the request's number.
+    fn ask_as(number: u64, asks: &Rc<RefCell<VecDeque<Request>>>, heard: &Heard, ask: Ask) {
         let heard = Rc::clone(heard);
         asks.borrow_mut().push_back(Request {
+            id: number,
             ask,
             answer: Box::new(move |reply| heard.borrow_mut().push(reply)),
         });
@@ -1369,13 +1405,73 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_that_runs_up_to_its_foe_is_done_when_it_is_used() {
+        let (mut runner, asks, heard) = runner();
+        let mut player = Fake {
+            charge: [Ok(true), Ok(true), Ok(false)].into(),
+            ..Fake::in_game()
+        };
+        ask(&asks, &heard, steps(&["skill 5 nearest", "say used"]));
+        turn_until(&mut runner, &mut player, &heard, 1);
+        assert_eq!(player.did, ["skill 5 Some(8)", "say used"]);
+        assert!(player.charge.is_empty(), "the next step waited for it");
+
+        // It comes to nothing on the way: the step fails, and says why.
+        player.did.clear();
+        player.charge = [Ok(true), Err("no mana".to_owned())].into();
+        ask(&asks, &heard, steps(&["skill 5 nearest", "say used"]));
+        turn_until(&mut runner, &mut player, &heard, 2);
+        let told = heard.borrow();
+        assert!(
+            text(&told[1]).starts_with("step 1 of 2 (`skill 5 nearest`) failed: no mana"),
+            "{:?}",
+            told[1]
+        );
+        assert_eq!(player.did, ["skill 5 Some(8)", "stop"]);
+    }
+
+    #[test]
+    fn only_the_request_named_is_taken_back() {
+        let (mut runner, asks, heard) = runner();
+        let mut player = Fake::in_game();
+        ask_as(1, &asks, &heard, steps(&["wait 0.05", "say one"]));
+        ask_as(2, &asks, &heard, Ask::Picture(None));
+        ask_as(3, &asks, &heard, steps(&["say three"]));
+        runner.turn(&mut player);
+        // One that waits its turn: the steps under way go on.
+        ask_as(9, &asks, &heard, Ask::Cancel(3));
+        runner.turn(&mut player);
+        assert!(player.did.is_empty(), "{:?}", player.did);
+        turn_until(&mut runner, &mut player, &heard, 3);
+        assert_eq!(player.did, ["say one"]);
+        // The picture, before the frame that would be it.
+        runner.turn(&mut player);
+        ask_as(9, &asks, &heard, Ask::Cancel(2));
+        runner.turn(&mut player);
+        assert!(runner.take_picture().is_none());
+        // One that was answered: nothing.
+        ask_as(4, &asks, &heard, steps(&["wait 60"]));
+        ask_as(9, &asks, &heard, Ask::Cancel(1));
+        runner.turn(&mut player);
+        assert!(runner.step().is_some());
+        // The steps under way.
+        ask_as(9, &asks, &heard, Ask::Cancel(4));
+        runner.turn(&mut player);
+        assert_eq!(player.did, ["say one", "stop"]);
+        let told: Vec<String> = heard.borrow().iter().map(|r| text(r).to_owned()).collect();
+        assert_eq!(told[..2], ["cancelled"; 2]);
+        assert!(told[2].starts_with("done, all 2"), "{told:?}");
+        assert_eq!(told[3..], ["cancelled"; 5]);
+    }
+
+    #[test]
     fn cancelling_and_stopping_do_not_wait_for_the_steps() {
         let (mut runner, asks, heard) = runner();
         let mut player = Fake::in_game();
         ask(&asks, &heard, steps(&["wait 60"]));
         ask(&asks, &heard, Ask::Look(None));
         runner.turn(&mut player);
-        ask(&asks, &heard, Ask::Cancel);
+        ask(&asks, &heard, Ask::Cancel(0));
         runner.turn(&mut player);
         let told: Vec<String> = heard.borrow().iter().map(|r| text(r).to_owned()).collect();
         assert_eq!(told, ["cancelled"; 3]);

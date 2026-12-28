@@ -34,8 +34,10 @@ pub enum Ask {
     Do(Vec<Step>),
     /// The view as a picture, or only a window of it, by id.
     Picture(Option<String>),
-    /// The steps under way stopped, and those still to come forgotten.
-    Cancel,
+    /// The requests of this number taken back: their steps under way are
+    /// stopped, and what still waits its turn is forgotten. The others go
+    /// on.
+    Cancel(u64),
     /// End the game: log out and close it.
     Stop,
 }
@@ -59,6 +61,8 @@ pub type Answer = Box<dyn FnOnce(Result<Reply, String>)>;
 
 /// An [`Ask`] and who hears its reply.
 pub struct Request {
+    /// Its number, to take it back by ([`Ask::Cancel`]).
+    pub id: u64,
     /// What is asked.
     pub ask: Ask,
     /// Who hears the reply.
