@@ -20,8 +20,8 @@ const TURNED: f32 = 0.1;
 /// Closer than this, in degrees, the ring has arrived.
 const ARRIVED: f32 = 0.05;
 /// The camera: how far from the ring, how high it looks from, how much it
-/// sees from top to bottom, and the height over the ground it looks at. The
-/// original stands at 1550, where a tall character behind touches the top.
+/// sees from top to bottom, and the height over the ground it looks at. From
+/// the 1550 of the client's scripts, a tall character behind touches the top.
 const DISTANCE: f32 = 1700.0;
 const PITCH: f32 = 15.0;
 const FIELD: f32 = 10.0;
