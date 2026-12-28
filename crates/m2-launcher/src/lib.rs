@@ -40,8 +40,8 @@ pub mod window;
 
 pub use http::{Body, Http};
 pub use import::{
-    CONTENT, CONTENT_IMPORTING, CONTENT_LOG, IMPORT_LOG, IMPORTED, IMPORTING, Imported,
-    content_imported, import, import_content, imported,
+    CONTENT, CONTENT_IMPORTING, CONTENT_LOG, CONTENT_OLD, IMPORT_LOG, IMPORTED, IMPORTED_OLD,
+    IMPORTING, Imported, content_imported, import, import_content, imported,
 };
 pub use install::{
     APP, AT_ONCE, Install, LOCK, OLD_LAUNCHER, Outcome, PREVIOUS, RECORD, STAGING, counted,

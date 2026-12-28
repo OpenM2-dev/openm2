@@ -22,12 +22,16 @@ use crate::process::{Stop, game_command, run};
 pub const IMPORTED: &str = "imported";
 /// The next import while it's made.
 pub const IMPORTING: &str = "importing";
+/// The last import, moved aside while the next takes its place.
+pub const IMPORTED_OLD: &str = "imported-old";
 /// What the last import and its check reported.
 pub const IMPORT_LOG: &str = "import.log";
 /// The world local saves play in, imported from the player's client.
 pub const CONTENT: &str = "content";
 /// The next content folder while it's made.
 pub const CONTENT_IMPORTING: &str = "content-importing";
+/// The last content folder, moved aside while the next takes its place.
+pub const CONTENT_OLD: &str = "content-old";
 /// What the last content import reported.
 pub const CONTENT_LOG: &str = "content.log";
 
@@ -159,10 +163,8 @@ pub fn import(
             log.display()
         );
     }
-    remove_folder(&imported)
-        .context("deleting the last import (close the game if it's running)")?;
-    fs::rename(&importing, &imported)
-        .with_context(|| format!("putting the import in {}", imported.display()))?;
+    swap_in(&importing, &imported, &root.join(IMPORTED_OLD))
+        .context("putting the import in its place (close the game if it's running)")?;
     // The saves' world comes from the same client: imported again next.
     remove_folder(&root.join(CONTENT))
 }
@@ -209,9 +211,39 @@ pub fn import_content(
         );
     }
     say_first_line(&log, progress);
-    remove_folder(&content).context("deleting the last world (close any save that's open)")?;
-    fs::rename(&importing, &content)
-        .with_context(|| format!("putting the world in {}", content.display()))
+    swap_in(&importing, &content, &root.join(CONTENT_OLD))
+        .context("putting the world in its place (close any save that's open)")
+}
+
+/// Puts the folder `new` in the place of `place`, which is moved to `aside`
+/// first and deleted last: a stop part-way leaves a whole folder in one of
+/// the two ([`put_back`]), and a failure leaves `place` as it was.
+fn swap_in(new: &Path, place: &Path, aside: &Path) -> Result<()> {
+    remove_folder(aside)?;
+    match fs::rename(place, aside) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).with_context(|| format!("moving {} aside", place.display()));
+        }
+    }
+    if let Err(error) = fs::rename(new, place) {
+        let _ = fs::rename(aside, place);
+        return Err(error)
+            .with_context(|| format!("moving {} to {}", new.display(), place.display()));
+    }
+    // What can't be deleted now goes at the next start.
+    let _ = remove_folder(aside);
+    Ok(())
+}
+
+/// Puts the folder a stopped [`swap_in`] left `aside` back in its `place`,
+/// or deletes it when the new one got there.
+pub(crate) fn put_back(place: &Path, aside: &Path) -> Result<()> {
+    if place.exists() || !aside.exists() {
+        return remove_folder(aside);
+    }
+    fs::rename(aside, place).with_context(|| format!("putting {} back", place.display()))
 }
 
 /// The first line of the import's report.
@@ -235,6 +267,77 @@ pub(crate) fn remove_folder(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Install;
+
+    /// An install folder with `folders`, each holding a file that says its
+    /// name; deleted when dropped.
+    struct Root(std::path::PathBuf);
+
+    impl Root {
+        fn new(test: &str, folders: &[&str]) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("openm2-launcher-{test}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            for folder in folders {
+                fs::create_dir_all(root.join(folder)).unwrap();
+                fs::write(root.join(folder).join("whose"), folder).unwrap();
+            }
+            fs::create_dir_all(&root).unwrap();
+            Self(root)
+        }
+
+        /// Whose file each of `folders` holds, if it is there.
+        fn whose<const N: usize>(&self, folders: [&str; N]) -> [Option<String>; N] {
+            folders.map(|folder| fs::read_to_string(self.0.join(folder).join("whose")).ok())
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const FOLDERS: [&str; 3] = [IMPORTED, IMPORTING, IMPORTED_OLD];
+
+    #[test]
+    fn an_import_takes_the_last_ones_place() {
+        for there in [&[IMPORTED, IMPORTING][..], &[IMPORTING]] {
+            let root = Root::new("swap", there);
+            let [imported, importing, old] = FOLDERS.map(|folder| root.0.join(folder));
+            swap_in(&importing, &imported, &old).unwrap();
+            assert_eq!(
+                root.whose(FOLDERS),
+                [Some(IMPORTING.to_owned()), None, None],
+                "{there:?}"
+            );
+        }
+        // One that can't be put there leaves the last as it was.
+        let root = Root::new("swap-fails", &[IMPORTED]);
+        let [imported, importing, old] = FOLDERS.map(|folder| root.0.join(folder));
+        assert!(swap_in(&importing, &imported, &old).is_err());
+        assert_eq!(root.whose(FOLDERS), [Some(IMPORTED.to_owned()), None, None]);
+    }
+
+    #[test]
+    fn an_import_stopped_while_it_took_its_place_leaves_the_last_one() {
+        // Between the two moves: the last one goes back.
+        let root = Root::new("stopped", &[IMPORTING, IMPORTED_OLD, CONTENT_OLD]);
+        let install = Install::open(&root.0).unwrap();
+        assert_eq!(
+            root.whose(FOLDERS),
+            [Some(IMPORTED_OLD.to_owned()), None, None]
+        );
+        assert_eq!(
+            root.whose([CONTENT, CONTENT_OLD]),
+            [Some(CONTENT_OLD.to_owned()), None]
+        );
+        drop(install);
+        // While the last one was deleted: the new one stays.
+        let root = Root::new("stopped-late", &[IMPORTED, IMPORTED_OLD]);
+        Install::open(&root.0).unwrap();
+        assert_eq!(root.whose(FOLDERS), [Some(IMPORTED.to_owned()), None, None]);
+    }
 
     #[test]
     fn the_client_is_imported_when_the_import_isnt_the_games_or_the_player_asks() {

@@ -77,7 +77,7 @@ impl Install {
     /// Takes the folder's lock, deletes the launcher an update replaced
     /// and an import that stopped part-way (`importing/`), and puts
     /// `previous/` back as `app/` when an update stopped between its two
-    /// renames.
+    /// renames, and the last import back when the next one's did.
     pub fn open(root: &Path) -> Result<Self> {
         let lock_path = root.join(LOCK);
         let lock = File::options()
@@ -108,6 +108,13 @@ impl Install {
         // it can't.
         let _ = crate::import::remove_folder(&root.join(crate::IMPORTING));
         let _ = crate::import::remove_folder(&root.join(crate::CONTENT_IMPORTING));
+        // One stopped while it took the last one's place: that one is back.
+        for (place, aside) in [
+            (crate::IMPORTED, crate::IMPORTED_OLD),
+            (crate::CONTENT, crate::CONTENT_OLD),
+        ] {
+            let _ = crate::import::put_back(&root.join(place), &root.join(aside));
+        }
         if !install.app().exists() && install.previous().exists() {
             fs::rename(install.previous(), install.app())
                 .context("putting back the version an update moved aside")?;
