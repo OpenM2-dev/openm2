@@ -87,6 +87,17 @@ pub fn player_script(race: u16) -> Option<&'static [u8]> {
 /// The motion folder of a character without a weapon in hand.
 pub const GENERAL_MOTIONS: &[u8] = b"general";
 
+/// The motion folder of the characters on the select and create screens:
+/// how they stand there (`wait`), what the chosen one does
+/// ([`INTRO_CHOSEN`]) and what the others do then ([`INTRO_PASSED`]).
+pub const INTRO_MOTIONS: &[u8] = b"intro";
+
+/// The chosen character's motion, in [`INTRO_MOTIONS`].
+pub const INTRO_CHOSEN: &[u8] = b"selected";
+
+/// The motion of the characters not chosen, in [`INTRO_MOTIONS`].
+pub const INTRO_PASSED: &[u8] = b"not_selected";
+
 /// The motion folder of a character riding a mount: it stands, runs,
 /// flinches and falls with these, a weapon or not ([`Grip::riding`] has a
 /// weapon's attacks).

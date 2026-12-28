@@ -100,9 +100,11 @@ Publishing a version: upload the files that aren't there yet, then the signed ma
 | `servers.toml` | the player's servers on the game's Servers board, beside `settings.toml`, which the game reads and writes ([`client.md`](client.md), "The player's servers"); updates never touch it |
 | `imported/` | the player's client imported: an asset folder ([`assets.md`](assets.md)) the launcher makes with the version's own game; updates never touch it, channels never carry it |
 | `importing/` | the next import while it's made, deleted at the next start when an import stopped part-way |
+| `imported-old/` | the last import, moved aside while the next takes its place, then deleted; put back at the next start when that stopped part-way |
 | `import.log` | what the last import and its check reported |
 | `content/` | the world local saves play in: a content folder ([`server/content.md`](server/content.md)) imported from the player's client by the version's own game ("Local saves", below); deleted whenever the client is imported again; updates never touch it, channels never carry it |
 | `content-importing/` | the next one while it's made, deleted at the next start when an import stopped part-way |
+| `content-old/` | the last one, as `imported-old/` |
 | `content.log` | what its last import reported |
 | `saves/` | the player's local saves, a folder each ("Local saves", below); updates never touch them, channels never carry them, and the setup's uninstaller leaves them |
 | `device-key.pem` | the device's own key, beside `settings.toml`, which the game makes the first time it is asked for it ([`client.md`](client.md), "The device's key"): the local saves' owner; the uninstaller leaves it |
@@ -131,7 +133,7 @@ Publishing a version: upload the files that aren't there yet, then the signed ma
 - **Unknown keys** are refused in both, naming the file.
 
 ## What the launcher does
-1. **Takes the lock** (`launcher.lock`), deletes `openm2-launcher.old`, `importing/` and `content-importing/` (imports that stopped part-way), and puts `previous/` back as `app/` when `app/` is missing (an update stopped between its two renames).
+1. **Takes the lock** (`launcher.lock`), deletes `openm2-launcher.old`, `importing/` and `content-importing/` (imports that stopped part-way), and puts `previous/` back as `app/` when `app/` is missing (an update stopped between its two renames), and `imported-old/` and `content-old/` back in the same way.
 2. **Fetches the channel's signed manifest** (unless `--no-update`): at most 8 MiB plus its line, 20 s to connect, 60 s for any read.
 3. **Checks it** with `launcher.toml`'s key and channel, and the time now:
    - **the same sequence as `app/.manifest`:** nothing to do;

@@ -38,7 +38,7 @@ It is an MCP server on stdin and stdout, for any client that speaks the Model Co
 ## The tools
 | Tool | What it does |
 |---|---|
-| `start` | ends the game that runs and begins another; replies with the state once the character is in the game. `name` (`Agent`), `class` (`warrior-male`, …), `empire`; `screen: "select"` stops at the character screens instead, without a character |
+| `start` | ends the game that runs and begins another; replies with the state once the character is in the game. `name` (`Agent`), `class` (`warrior-male`, …), `empire`; `screen: "select"` stops at the character screens instead, without a character: at `create` for an account that has none, as on a throwaway server, else at `select` |
 | `look` | the state, whole; with `at`, one part of it: `near`, `bag`, `skills` or a window's id |
 | `do` | `steps`, a list of 1 to 100, one after another; replies with what changed |
 | `picture` | the view as a PNG, or with `of` one window or widget; at most 1280 pixels wide, without what shows of the agent |
@@ -89,7 +89,7 @@ Each step is done before the next begins. The first that fails ends the list, an
 | `use SLOT`, `drop SLOT`, `buy PLACE`, `sell SLOT` | asks the server, without the windows | asked |
 | `restart here`, `restart town` | back to life | alive |
 | `wait SECONDS` | | then |
-| `wait screen=S`, `shown=ID`, `hidden=ID`, `gone=N`, `player`, then the most seconds (30) | waits until it is so | it is so; fails after that long |
+| `wait screen=S` (or any of several, `select\|create`), `shown=ID`, `hidden=ID`, `gone=N`, `player`, then the most seconds (30) | waits until it is so | it is so; fails after that long |
 | `wait words=TEXT` | waits until what happened since the last reply says this | it does |
 
 - **Clicks go the player's way.** The pointer moves, the button goes down and comes up through the same code as the player's (`play/hands.rs`). A widget that is hidden, or covered by another window, can't be clicked. A click waits up to 3 s for its widget to be there, as after a step that opens its window; an id no layout has fails at once.

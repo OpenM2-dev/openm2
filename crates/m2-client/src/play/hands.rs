@@ -56,6 +56,9 @@ fn digit_of(key: PhysicalKey) -> Option<u8> {
 impl Client<'_> {
     /// A mouse button went down or up.
     pub(super) fn mouse_input(&mut self, button: MouseButton, state: ElementState) {
+        if state == ElementState::Pressed {
+            self.interface.hurry();
+        }
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
                 // A click on the interface is not a walk, nor one that

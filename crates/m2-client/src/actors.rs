@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, bail};
 use glam::{Mat4, Vec3};
 use m2_assets::actor::{
-    FISHING_MOTIONS, GENERAL_MOTIONS, Grip, MAX_COMBO, MONSTER_ATTACK, MONSTER_DAMAGE,
-    MONSTER_DEAD, MONSTER_RUN, PLAYER_ATTACKS, PLAYER_DAMAGES, PLAYER_DEAD, RIDING_MOTIONS,
-    combo_motion, find_motion, hand_bones,
+    FISHING_MOTIONS, GENERAL_MOTIONS, Grip, INTRO_CHOSEN, INTRO_MOTIONS, INTRO_PASSED, MAX_COMBO,
+    MONSTER_ATTACK, MONSTER_DAMAGE, MONSTER_DEAD, MONSTER_RUN, PLAYER_ATTACKS, PLAYER_DAMAGES,
+    PLAYER_DEAD, RIDING_MOTIONS, combo_motion, find_motion, hand_bones,
 };
 use m2_assets::actor_file::{ActorFile, MOTION_SUFFIX, MotionFile};
 use m2_assets::effect_file::EffectFile;
@@ -225,6 +225,8 @@ pub(crate) struct ActorModel {
     pub run: Option<Motion>,
     /// The motions it fights with.
     pub fight: FightMotions,
+    /// What it does on the select and create screens once one is chosen.
+    pub intro: IntroMotions,
     /// The box its body and hair fill while it stands, in its own space
     /// (feet at the origin): for picking it and walking up to it.
     pub bounds: Option<Bounds>,
@@ -241,6 +243,17 @@ pub(crate) struct ActorModel {
     pub shine: Vec<Option<(Shining, f32)>>,
     /// Problems worth telling the user.
     pub notes: Vec<String>,
+}
+
+/// What a character on the ring of the select and create screens does,
+/// once, when one is chosen (`docs/specs/render.md`, "Playing"); either may
+/// be missing.
+#[derive(Default)]
+pub(crate) struct IntroMotions {
+    /// The chosen one.
+    pub chosen: Option<Motion>,
+    /// Each of the others.
+    pub passed: Option<Motion>,
 }
 
 /// The motions an actor fights with; any of them may be missing.
@@ -494,6 +507,9 @@ pub(crate) struct Look {
     pub weapon: Option<(String, Grip)>,
     /// Riding a mount: it moves with its riding motions.
     pub riding: bool,
+    /// Standing on the ring of the select and create screens: it has that
+    /// ring's motions and no others.
+    pub ring: bool,
     /// How much the body armour and the weapon shine, 0 to 1 (their
     /// items' shine).
     pub shine: [f32; 2],
@@ -504,7 +520,9 @@ pub(crate) struct Look {
 /// (else its first), holding the weapon `look` names, with the motions of
 /// its job's skills in `skills`: from the asset folder's actor of that
 /// race. Riding (`look.riding`), its motions are the riding ones: the
-/// weapon's riding folder, then [`RIDING_MOTIONS`], and no job skills.
+/// weapon's riding folder, then [`RIDING_MOTIONS`], and no job skills. On
+/// the character screens' ring (`look.ring`), they are [`INTRO_MOTIONS`]
+/// alone, standing as in the world without them.
 pub(crate) fn load_player(
     source: &Source,
     race: u16,
@@ -560,7 +578,8 @@ pub(crate) fn load_player(
         true => RIDING_MOTIONS,
         false => GENERAL_MOTIONS,
     };
-    let folders: Vec<&[u8]> = weapon.into_iter().chain([own]).collect();
+    let ring = look.ring.then_some(INTRO_MOTIONS);
+    let folders: Vec<&[u8]> = ring.into_iter().chain(weapon).chain([own]).collect();
     let motion_paths = |name: &[u8]| {
         folders
             .iter()
@@ -571,14 +590,78 @@ pub(crate) fn load_player(
         &files,
         &specs,
         &motion_paths(b"wait"),
-        &motion_paths(b"run"),
+        &if look.ring {
+            Vec::new()
+        } else {
+            motion_paths(b"run")
+        },
     )?;
     model.notes.splice(0..0, notes);
     place_spheres(&mut model, &data.collisions);
     model.attached.clone_from(&data.effects);
-    // The fight: the weapon's combo, then each single attack, flinch and
-    // fall from the first folder that has it.
     let mut loader = Loader::new(&files, &model.parts);
+    if look.ring {
+        let mut intro = |name: &[u8]| {
+            motions
+                .path(INTRO_MOTIONS, name)
+                .and_then(|path| loader.load(&path, 1))
+        };
+        let intro = IntroMotions {
+            chosen: intro(INTRO_CHOSEN),
+            passed: intro(INTRO_PASSED),
+        };
+        model.notes.append(&mut loader.notes);
+        model.intro = intro;
+    } else {
+        let (fight, mut notes) =
+            fight_motions(loader, &motions, &folders, weapon, race, look, skills);
+        model.notes.append(&mut notes);
+        model.fight = fight;
+    }
+    if let Some((path, grip)) = &look.weapon {
+        hold(&files, &mut model, path, *grip);
+    }
+    let body_shine = if armour_skins.is_empty() {
+        0.0
+    } else {
+        look.shine[0]
+    };
+    model.shine = part_shine(&model.held, body_shine, look.shine[1]);
+    // Which textures shine: the armour's skins on the body, all of a
+    // shining weapon's.
+    for (n, (part, shine)) in model.parts.iter_mut().zip(&model.shine).enumerate() {
+        let Some((what, _)) = shine else {
+            continue;
+        };
+        for (texture, slot) in part.part.textures.iter().zip(&mut part.textures) {
+            let shines = match what {
+                Shining::Weapon => true,
+                Shining::Armour => {
+                    n == 0 && armour_skins.contains(&file_name(&texture.file.to_string()))
+                }
+            };
+            if let Some(data) = slot.take() {
+                *slot = Some(data.with_shine(shines));
+            }
+        }
+    }
+    Ok(model)
+}
+
+/// The motions a player of `race` fights with, read with `loader` from the
+/// sets `folders` of `motions`: the combo of `weapon`'s set, then each
+/// single attack, flinch and fall from the first set that has it, a fishing
+/// pole's motions, and its job's skills in `skills` when `look` is on foot.
+/// With what `loader` noted.
+fn fight_motions(
+    mut loader: Loader<'_>,
+    motions: &PlayerMotions,
+    folders: &[&[u8]],
+    weapon: Option<&[u8]>,
+    race: u16,
+    look: &Look,
+    skills: Option<&Skills>,
+) -> (FightMotions, Vec<String>) {
     let mut fight = FightMotions::default();
     if let Some(weapon) = weapon {
         for step in 1..=MAX_COMBO {
@@ -626,38 +709,9 @@ pub(crate) fn load_player(
     if let (Some(skills), Some(job)) = (skills, u8::try_from(race % 4).ok())
         && !look.riding
     {
-        loader.skills(&mut fight, skills, job, &motions);
+        loader.skills(&mut fight, skills, job, motions);
     }
-    model.notes.append(&mut loader.notes);
-    model.fight = fight;
-    if let Some((path, grip)) = &look.weapon {
-        hold(&files, &mut model, path, *grip);
-    }
-    let body_shine = if armour_skins.is_empty() {
-        0.0
-    } else {
-        look.shine[0]
-    };
-    model.shine = part_shine(&model.held, body_shine, look.shine[1]);
-    // Which textures shine: the armour's skins on the body, all of a
-    // shining weapon's.
-    for (n, (part, shine)) in model.parts.iter_mut().zip(&model.shine).enumerate() {
-        let Some((what, _)) = shine else {
-            continue;
-        };
-        for (texture, slot) in part.part.textures.iter().zip(&mut part.textures) {
-            let shines = match what {
-                Shining::Weapon => true,
-                Shining::Armour => {
-                    n == 0 && armour_skins.contains(&file_name(&texture.file.to_string()))
-                }
-            };
-            if let Some(data) = slot.take() {
-                *slot = Some(data.with_shine(shines));
-            }
-        }
-    }
-    Ok(model)
+    (fight, loader.notes)
 }
 
 /// What each part of a player shines as and how much, by what holds it
@@ -996,6 +1050,7 @@ fn assemble(
         wait,
         run,
         fight: FightMotions::default(),
+        intro: IntroMotions::default(),
         bounds: None,
         spheres: Vec::new(),
         attached: Vec::new(),
@@ -1120,6 +1175,24 @@ pub(crate) mod tests {
     use m2_formats::model::Skeleton;
 
     use super::*;
+
+    /// An actor without a body or a motion.
+    pub(crate) fn model() -> ActorModel {
+        ActorModel {
+            parts: Vec::new(),
+            held: Vec::new(),
+            wait: None,
+            run: None,
+            fight: FightMotions::default(),
+            intro: IntroMotions::default(),
+            bounds: None,
+            spheres: Vec::new(),
+            attached: Vec::new(),
+            smoke: None,
+            shine: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
 
     /// A motion of `duration` seconds that moves nothing.
     pub(crate) fn motion(duration: f32, weight: u32) -> Motion {
@@ -1250,6 +1323,7 @@ pub(crate) mod tests {
                 },
             )),
             riding: false,
+            ring: false,
             shine: [0.0; 2],
         }
     }
@@ -1281,6 +1355,33 @@ pub(crate) mod tests {
         let waiting = |m: &ActorModel| m.pose(m.wait.as_ref(), 0.0);
         assert!(waiting(&warrior).is_some());
         assert_ne!(waiting(&warrior), waiting(&on_foot));
+    }
+
+    /// Against an import of the user's own client: skipped unless
+    /// `OPENM2_ASSETS_DIR` is set.
+    #[test]
+    fn everyone_on_the_ring_has_its_motions_and_no_others() {
+        let Some(source) = imported() else {
+            return;
+        };
+        let ring = Look {
+            ring: true,
+            ..Look::default()
+        };
+        for race in 0..8 {
+            let on_ring = load_player(&source, race, 0, &ring, None).unwrap();
+            let notes = &on_ring.notes;
+            let chosen = on_ring.intro.chosen.as_ref().unwrap();
+            assert!(!chosen.sounds.is_empty(), "{race}: {notes:?}");
+            assert!((1.5..3.0).contains(&chosen.animation.duration), "{race}");
+            assert!(on_ring.intro.passed.is_some(), "{race}: {notes:?}");
+            assert!(on_ring.run.is_none() && on_ring.fight.attack.is_empty());
+            // It stands there in a pose of its own.
+            let plain = load_player(&source, race, 0, &Look::default(), None).unwrap();
+            assert!(plain.intro.chosen.is_none() && plain.run.is_some());
+            let standing = |m: &ActorModel| m.pose(m.wait.as_ref(), 0.0);
+            assert_ne!(standing(&on_ring), standing(&plain), "{race}");
+        }
     }
 
     /// Against an import of the user's own client: skipped unless

@@ -1561,20 +1561,36 @@ fn play_draws_the_select_screen_with_the_character() {
     assert!(!report.contains("playing slot"), "{report}");
     assert!(!report.contains(CODE), "the code printed\n{report}");
 
-    // Bob's picture: 400 × 560 with its centre 150 px left of and 20 px
-    // above the screen's, so at (250, 300). His red wall fills its middle;
-    // the corner shows the screen's background (its fallback colour: the
+    // The ring's picture goes from the board's edge, 330 px in, to the
+    // window's: its middle is at x 565, where Bob stands in front. His red
+    // wall fills it; the corner shows the screen's background (its fallback colour: the
     // client has no interface art, so neither has its import).
     let image = m2_render::png::decode(&std::fs::read(&out).unwrap()).unwrap();
     let pixel = |x: u32, y: u32| image.pixel(x, y).unwrap();
-    let [r, g, b, _] = pixel(250, 300);
-    assert!(r > 180 && g < 60 && b < 60, "{:?}", pixel(250, 300));
+    let [r, g, b, _] = pixel(565, 300);
+    assert!(r > 180 && g < 60 && b < 60, "{:?}", pixel(565, 300));
     let [r, g, b, _] = pixel(4, 4);
     assert!(
         (90..140).contains(&r) && g < 50 && b < 50,
         "{:?}",
         pixel(4, 4)
     );
+}
+
+/// A window narrower than the board beside the ring has no room for it: the
+/// screen is drawn all the same, waiting for nobody.
+#[test]
+fn play_draws_the_select_screen_where_the_ring_has_no_room() {
+    let dir = Dir::new("narrow");
+    let assets = import(&dir, &client(&dir));
+    let out = dir.path("narrow.png");
+    let args = [
+        "--assets", &assets, "--size", "320x240", "--screen", "select", "--stay", "0.2",
+    ];
+    let began = std::time::Instant::now();
+    let (picture, _) = shot(select_script(), &args, &out);
+    assert!(began.elapsed().as_secs() < 60, "it waited");
+    assert!(picture.pixel(319, 239).is_some());
 }
 
 #[test]
@@ -2081,15 +2097,15 @@ fn play_draws_an_imported_client() {
         items.pixel(x, y)
     );
 
-    // The select screen: Bob's red wall, from his actor, in the middle of
-    // his picture (as in `play_draws_the_select_screen_with_the_character`).
+    // The select screen: Bob's red wall, from his actor, in front on the
+    // ring (as in `play_draws_the_select_screen_with_the_character`).
     let out = dir.path("select.png");
     let args = [
         "--assets", &assets, "--size", "800x640", "--screen", "select", "--stay", "0.2",
     ];
     let (select, _) = shot(select_script(), &args, &out);
-    let [r, g, b, _] = select.pixel(250, 300).unwrap();
-    assert!(r > 180 && g < 60 && b < 60, "{:?}", select.pixel(250, 300));
+    let [r, g, b, _] = select.pixel(565, 300).unwrap();
+    assert!(r > 180 && g < 60 && b < 60, "{:?}", select.pixel(565, 300));
 
     // The skills window with Flying Talisman at grand master: its third
     // icon, blue.
