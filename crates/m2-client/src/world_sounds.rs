@@ -113,11 +113,10 @@ impl<B: Backend> WorldSounds<B> {
     }
 
     /// Reads `motion`'s sounds before it plays: from a page's store they
-    /// would come too late to be heard with it.
+    /// would come too late to be heard with it. Without audio too: a page's
+    /// starts at the player's first click or key, when it may be read
+    /// already.
     pub fn read_ahead(&mut self, files: &dyn Files, motion: &Motion) {
-        if self.audio.is_none() {
-            return;
-        }
         for sound in &motion.sounds {
             self.sound(files, &sound.file);
         }
@@ -388,6 +387,23 @@ mod tests {
 
     fn loops(sounds: &WorldSounds<MockBackend>) -> usize {
         sounds.audio.as_ref().map_or(0, Audio::loops)
+    }
+
+    #[test]
+    fn a_motions_sounds_are_read_before_there_is_audio_to_play_them() {
+        let (_folder, assets) = assets("ahead");
+        let late = LateOnce::new(assets);
+        let files = Assets(&late);
+        let mut motion = crate::actors::tests::motion(1.0, 1);
+        motion.sounds = vec![MotionSound {
+            time: 0.5,
+            file: HIT_SOUNDS[0].to_vec(),
+        }];
+        let mut sounds = WorldSounds::<MockBackend>::new(None, hit_sounds());
+        sounds.read_ahead(&files, &motion);
+        assert!(!sounds.sounds.contains_key(HIT_SOUNDS[0]), "on its way");
+        sounds.read_ahead(&files, &motion);
+        assert!(sounds.sounds.contains_key(HIT_SOUNDS[0]));
     }
 
     #[test]

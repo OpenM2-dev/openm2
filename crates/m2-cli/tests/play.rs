@@ -1577,6 +1577,22 @@ fn play_draws_the_select_screen_with_the_character() {
     );
 }
 
+/// A window narrower than the board beside the ring has no room for it: the
+/// screen is drawn all the same, waiting for nobody.
+#[test]
+fn play_draws_the_select_screen_where_the_ring_has_no_room() {
+    let dir = Dir::new("narrow");
+    let assets = import(&dir, &client(&dir));
+    let out = dir.path("narrow.png");
+    let args = [
+        "--assets", &assets, "--size", "320x240", "--screen", "select", "--stay", "0.2",
+    ];
+    let began = std::time::Instant::now();
+    let (picture, _) = shot(select_script(), &args, &out);
+    assert!(began.elapsed().as_secs() < 60, "it waited");
+    assert!(picture.pixel(319, 239).is_some());
+}
+
 #[test]
 fn play_draws_the_login_screen_without_a_server() {
     let dir = Dir::new("login");

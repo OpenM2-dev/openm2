@@ -9,9 +9,8 @@ use glam::{Mat4, Vec3};
 use m2_render::{Camera, Gpu, GpuPart, Offscreen, Renderer, Scene};
 
 use super::{ActorKey, Client, instances};
-use crate::actors::{ActorModel, Motion};
+use crate::actors::{ActorModel, Motion, MotionSound};
 use crate::screens::{PLACES, Ring, Screen, Stander};
-use crate::world_effects::MotionClock;
 
 /// How far from the ring's middle its places are, in centimetres.
 const RADIUS: f32 = 70.7;
@@ -124,20 +123,16 @@ fn last_pose(motion: &Motion) -> f32 {
     motion.animation.duration * 0.999
 }
 
-/// The part of `motion` a flourish `now` seconds in passed since `before`,
-/// for its sounds; `None` once its last pose is reached: a clock that went
-/// back there from later would be taken for the motion begun again, and all
-/// its sounds heard twice.
-fn passed(
-    motion: &Motion,
-    before: Option<f32>,
-    now: f32,
-) -> Option<(Option<MotionClock>, MotionClock)> {
-    let clock = |time: f32| MotionClock { key: 0, time };
-    let last = last_pose(motion);
-    before
-        .is_none_or(|before| before < last)
-        .then(|| (before.map(clock), clock(now.min(last))))
+/// The sounds of `motion`, done once, that came after `before` seconds into
+/// it (without: from its beginning) and up to `now`. Not as the world's
+/// motions, which go round: at its end this one would begin again, and all
+/// its sounds with it.
+fn heard(motion: &Motion, before: Option<f32>, now: f32) -> impl Iterator<Item = &MotionSound> {
+    let end = now.min(motion.animation.duration);
+    motion
+        .sounds
+        .iter()
+        .filter(move |sound| sound.time <= end && before.is_none_or(|from| sound.time > from))
 }
 
 impl Client<'_> {
@@ -154,6 +149,10 @@ impl Client<'_> {
             return Ok(());
         };
         let Some(rect) = self.interface.picture_rect(width, height) else {
+            // A window with no room beside the board: nothing to draw, and
+            // nothing to wait for.
+            self.interface.set_flourish(Some(0.0));
+            self.showcase.ready = true;
             return Ok(());
         };
         let size = (rect.w as u32, rect.h as u32);
@@ -181,7 +180,7 @@ impl Client<'_> {
             };
         }
         self.read_standers(gpu, renderer, &ring)?;
-        self.flourish(&ring, seconds);
+        self.flourish(&ring);
 
         let showcase = &mut self.showcase;
         let Some(picture) = &showcase.picture else {
@@ -262,29 +261,31 @@ impl Client<'_> {
         Ok(())
     }
 
-    /// The flourish `seconds` on, begun when the one in front was chosen,
-    /// with its sounds; the interface hears how long it lasts.
-    fn flourish(&mut self, ring: &Ring, seconds: f32) {
-        let before = self.showcase.flourish;
-        let now = ring
-            .chosen
-            .then(|| before.map_or(0.0, |time| time + seconds));
-        self.showcase.flourish = now;
+    /// The flourish of the one in front, as far as the interface says it is,
+    /// with its sounds; the interface hears how long it lasts, once the
+    /// character is read.
+    fn flourish(&mut self, ring: &Ring) {
+        let before = std::mem::replace(&mut self.showcase.flourish, ring.chosen);
+        let wanted = ring.places.get(ring.front).copied().flatten();
         let front = self.showcase.places.get(ring.front);
+        let front = front.and_then(Option::as_ref);
+        if front.map(|shown| shown.who) != wanted {
+            self.interface.set_flourish(None);
+            return;
+        }
         let motion = front
-            .and_then(Option::as_ref)
             .and_then(|shown| self.game.models.get(shown.model?))
             .and_then(|model| model.intro.chosen.as_ref());
         let lasts = motion.map_or(0.0, |motion| motion.animation.duration + HELD);
-        self.interface.set_flourish(lasts);
-        if let (Some(motion), Some(now)) = (motion, now)
-            && let Some((before, now)) = passed(motion, before, now)
-        {
+        self.interface.set_flourish(Some(lasts));
+        if let (Some(motion), Some(now)) = (motion, ring.chosen) {
             // Heard from where it stands, as loud as it is.
             self.game.sounds.listen(Vec3::ZERO, Vec3::X);
-            self.game
-                .sounds
-                .motion(&self.game.source.files(), motion, Vec3::ZERO, before, now);
+            for sound in heard(motion, before, now) {
+                self.game
+                    .sounds
+                    .play_at(&self.game.source.files(), &sound.file, Vec3::ZERO);
+            }
         }
     }
 }
@@ -292,9 +293,8 @@ impl Client<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actors::IntroMotions;
     use crate::actors::tests::{model, motion};
-    use crate::actors::{IntroMotions, MotionSound};
-    use crate::world_effects::due;
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.01
@@ -378,9 +378,9 @@ mod tests {
 
     #[test]
     fn a_flourish_is_heard_once_at_any_frame_rate() {
-        // The male shaman's: its length and when its sounds come, and one at
-        // the very start as others have.
-        let times = [0.0, 0.429, 0.495, 1.419];
+        // The male shaman's: its length and when its sounds come, one at the
+        // very start as others have, and two at its very end.
+        let times = [0.0, 0.429, 0.495, 1.419, 2.0325, 2.033334];
         let mut chosen = motion(2.033334, 1);
         chosen.sounds = times
             .iter()
@@ -390,16 +390,14 @@ mod tests {
             })
             .collect();
         for rate in 24..=360u16 {
-            let mut heard = Vec::new();
+            let mut all = Vec::new();
             let mut before = None;
             for frame in 0..=rate * 3 {
                 let now = f32::from(frame) / f32::from(rate);
-                if let Some((before, now)) = passed(&chosen, before, now) {
-                    heard.extend(due(&chosen.sounds, &chosen, before, now).map(|s| s.time));
-                }
+                all.extend(heard(&chosen, before, now).map(|s| s.time));
                 before = Some(now);
             }
-            assert_eq!(heard, times, "at {rate} frames a second");
+            assert_eq!(all, times, "at {rate} frames a second");
         }
     }
 

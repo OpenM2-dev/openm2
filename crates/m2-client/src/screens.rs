@@ -301,7 +301,7 @@ pub(crate) struct Stander {
 
 /// The ring of characters the select and create screens show
 /// (`docs/specs/ui.md`, "Play's screens").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Ring {
     /// The screen that shows it.
     pub screen: Screen,
@@ -309,8 +309,21 @@ pub(crate) struct Ring {
     pub places: [Option<Stander>; PLACES],
     /// The place turned to the front.
     pub front: usize,
-    /// The one in front was chosen (Play, Create): it does its flourish.
-    pub chosen: bool,
+    /// The one in front was chosen (Play, Create): how many seconds into its
+    /// flourish it is.
+    pub chosen: Option<f32>,
+}
+
+/// The flourish of the character the player chose (Play, Create), which
+/// keeps its screen up until it is over.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Flourish {
+    /// Seconds into it; it begins once the character is read.
+    since: f32,
+    /// Seconds since the player chose.
+    waited: f32,
+    /// The player pressed on: it holds nothing up any more.
+    hurried: bool,
 }
 
 /// A class's job as a word: `Warrior`, `Ninja`, `Sura` or `Shaman`.
@@ -438,12 +451,11 @@ pub(crate) struct PlayInterface {
     choice: Choice,
     /// A login, pick or creation is under way: their buttons do nothing.
     busy: bool,
-    /// Seconds since the player chose the character in front (Play, Create):
-    /// it does its flourish, and the screen stays until that is over.
-    flourish: Option<f32>,
+    /// The flourish under way, if the player chose the character in front.
+    flourish: Option<Flourish>,
     /// How long the flourish of the character in front lasts, in seconds, as
-    /// `play` says; 0 for one without.
-    flourish_lasts: f32,
+    /// `play` says: 0 for one without, `None` while it is still being read.
+    flourish_lasts: Option<f32>,
     /// The name of the character the server made while its flourish goes on.
     made: Option<String>,
     /// The providers the server offers, one per button.
@@ -501,7 +513,7 @@ impl PlayInterface {
             choice: Choice::default(),
             busy: false,
             flourish: None,
-            flourish_lasts: 0.0,
+            flourish_lasts: Some(0.0),
             made: None,
             providers: Vec::new(),
             asking: false,
@@ -987,30 +999,38 @@ impl PlayInterface {
 
     /// `seconds` went by.
     pub fn advance(&mut self, seconds: f32) {
-        if let Some(since) = &mut self.flourish {
-            *since += seconds;
+        if let Some(flourish) = &mut self.flourish {
+            flourish.waited += seconds;
+            if self.flourish_lasts.is_some() {
+                flourish.since += seconds;
+            }
         }
     }
 
     /// The flourish of the character just chosen keeps its screen up.
     fn flourishing(&self) -> bool {
-        self.flourish
-            .is_some_and(|since| since < self.flourish_lasts)
+        self.flourish.is_some_and(|flourish| {
+            !flourish.hurried
+                && self
+                    .flourish_lasts
+                    .is_none_or(|lasts| flourish.since < lasts)
+        })
     }
 
     /// The flourish of the character in front lasts `seconds`; 0 for one
-    /// without, whose screen waits for nothing.
-    pub fn set_flourish(&mut self, seconds: f32) {
+    /// without, whose screen waits for nothing, and `None` while it is
+    /// still being read: the flourish begins once it is.
+    pub fn set_flourish(&mut self, seconds: Option<f32>) {
         self.flourish_lasts = seconds;
     }
 
     /// The player pressed a key or a button: a flourish under way holds the
     /// next screen back no longer.
     pub fn hurry(&mut self) {
-        if let Some(since) = &mut self.flourish
-            && *since >= FLOURISH_KEPT
+        if let Some(flourish) = &mut self.flourish
+            && flourish.waited >= FLOURISH_KEPT
         {
-            *since = since.max(self.flourish_lasts);
+            flourish.hurried = true;
         }
     }
 
@@ -1127,7 +1147,10 @@ impl PlayInterface {
             screen: self.screen,
             places,
             front,
-            chosen: self.flourish.is_some(),
+            chosen: self
+                .flourish
+                .filter(|_| self.flourish_lasts.is_some())
+                .map(|flourish| flourish.since),
         })
     }
 
@@ -1463,8 +1486,8 @@ impl PlayInterface {
             (Screen::Select, Key::Right) => self.turn(1),
             (Screen::Select, Key::Enter) => self.play(),
             (Screen::Select | Screen::Loading, Key::Escape) => self.actions.push(Action::Back),
-            (Screen::Create, Key::Left) => self.turn_class(-1),
-            (Screen::Create, Key::Right) => self.turn_class(1),
+            (Screen::Create, Key::Left) if turns => self.turn_class(-1),
+            (Screen::Create, Key::Right) if turns => self.turn_class(1),
             (Screen::Create, Key::Enter) => self.create(),
             (Screen::Create, Key::Escape) => self.cancel_create(),
             (Screen::Game, Key::Enter) => {
@@ -1947,7 +1970,7 @@ impl PlayInterface {
         }
         if let Some(c) = self.characters.get(self.shown) {
             self.busy = true;
-            self.flourish = Some(0.0);
+            self.flourish = Some(Flourish::default());
             self.ui.set_text(ids::SELECT_STATUS, "");
             let slot = c.slot;
             self.actions.push(Action::Command(Command::Select { slot }));
@@ -1985,7 +2008,7 @@ impl PlayInterface {
         match NewCharacter::new(&name, self.choice.class(), self.choice.empire()) {
             Ok(new) => {
                 self.busy = true;
-                self.flourish = Some(0.0);
+                self.flourish = Some(Flourish::default());
                 self.ui.blur();
                 self.ui.set_text(ids::CREATE_STATUS, "Creating...");
                 self.actions.push(Action::Command(Command::Create(new)));
@@ -2374,7 +2397,7 @@ mod tests {
             empire: Some(Empire::Chunjo),
             ..World::default()
         };
-        interface.set_flourish(2.5);
+        interface.set_flourish(Some(2.5));
         interface.follow(Progress::Connecting, &World::default());
         interface.follow(Progress::Choosing, &world);
         assert_eq!(interface.screen(), Screen::Select);
@@ -2404,7 +2427,7 @@ mod tests {
             screen: Screen::Select,
             places: [stander(3, 0), None, stander(0, 11299), stander(5, 0)],
             front: 0,
-            chosen: false,
+            chosen: None,
         };
         assert_eq!(interface.ring(), Some(ring));
         press(&mut interface, NamedKey::ArrowLeft);
@@ -2426,7 +2449,7 @@ mod tests {
         // the server lets it in; then loading, then the game.
         let chosen = Ring {
             front: 2,
-            chosen: true,
+            chosen: Some(0.0),
             ..ring
         };
         assert_eq!(interface.ring(), Some(chosen));
@@ -2436,6 +2459,10 @@ mod tests {
         interface.clicked(ids::SELECT_PLAY);
         interface.clicked(ids::SELECT_CREATE);
         assert!(interface.take_actions().is_empty());
+        let chosen = Ring {
+            chosen: Some(2.4),
+            ..chosen
+        };
         assert_eq!(interface.ring(), Some(chosen));
         interface.advance(0.2);
         interface.follow(Progress::Loading(0.5), &world);
@@ -2458,7 +2485,7 @@ mod tests {
             empire: Some(Empire::Chunjo),
             ..World::default()
         };
-        interface.set_flourish(2.5);
+        interface.set_flourish(Some(2.5));
         interface.follow(Progress::Choosing, &world);
         // Nothing chosen: nothing to cut short.
         interface.hurry();
@@ -2476,15 +2503,51 @@ mod tests {
         // session that ends during the flourish shows why at once.
         interface.follow(Progress::Offline, &World::default());
         interface.follow(Progress::Choosing, &world);
-        assert_eq!(interface.ring().map(|ring| ring.chosen), Some(false));
+        assert_eq!(interface.ring().unwrap().chosen, None);
         interface.clicked(ids::SELECT_PLAY);
         interface.follow(Progress::Offline, &World::default());
         assert_eq!(interface.screen(), Screen::Login);
         // One without a flourish (its asset folder has none) waits for
         // nothing.
-        interface.set_flourish(0.0);
+        interface.set_flourish(Some(0.0));
         interface.follow(Progress::Choosing, &world);
         interface.clicked(ids::SELECT_PLAY);
+        interface.follow(Progress::Loading(0.5), &world);
+        assert_eq!(interface.screen(), Screen::Loading);
+    }
+
+    #[test]
+    fn a_flourish_begins_once_its_character_is_read() {
+        let mut interface = interface();
+        let world = World {
+            characters: vec![character(0, "Alice", 3)],
+            empire: Some(Empire::Chunjo),
+            ..World::default()
+        };
+        // Its files come late, as a page's do.
+        interface.set_flourish(None);
+        interface.follow(Progress::Choosing, &world);
+        interface.clicked(ids::SELECT_PLAY);
+        interface.advance(5.0);
+        interface.follow(Progress::Loading(0.5), &world);
+        assert_eq!(interface.screen(), Screen::Select, "it waits");
+        assert_eq!(interface.ring().unwrap().chosen, None);
+        // Read: the whole of it, from its beginning.
+        interface.set_flourish(Some(2.5));
+        assert_eq!(interface.ring().unwrap().chosen, Some(0.0));
+        interface.advance(2.4);
+        interface.follow(Progress::Loading(0.5), &world);
+        assert_eq!(interface.screen(), Screen::Select);
+        interface.advance(0.2);
+        interface.follow(Progress::Loading(0.5), &world);
+        assert_eq!(interface.screen(), Screen::Loading);
+        // A press doesn't wait for the files either.
+        interface.follow(Progress::Offline, &World::default());
+        interface.set_flourish(None);
+        interface.follow(Progress::Choosing, &world);
+        interface.clicked(ids::SELECT_PLAY);
+        interface.advance(0.5);
+        interface.hurry();
         interface.follow(Progress::Loading(0.5), &world);
         assert_eq!(interface.screen(), Screen::Loading);
     }
@@ -2516,6 +2579,10 @@ mod tests {
         press(&mut interface, NamedKey::ArrowLeft);
         type_text(&mut interface, "e");
         assert_eq!(interface.ui.text(ids::CREATE_NAME), Some("Hero"));
+        assert_eq!(races(&interface).1, 1);
+        // Nor do they turn it when a click elsewhere left the field.
+        interface.ui.blur();
+        press(&mut interface, NamedKey::ArrowLeft);
         assert_eq!(races(&interface).1, 1);
         // Clicked, the name keeps the keyboard, to go on at its end.
         interface.ui.layout(1280.0, 800.0);
@@ -2552,7 +2619,7 @@ mod tests {
     #[test]
     fn a_new_account_makes_a_character_first_and_picks_its_empire() {
         let mut interface = interface();
-        interface.set_flourish(2.5);
+        interface.set_flourish(Some(2.5));
         let mut world = World::default();
         interface.follow(Progress::Choosing, &world);
         assert_eq!(interface.screen(), Screen::Create);
@@ -2581,14 +2648,14 @@ mod tests {
         assert_eq!(new.name().as_bytes(), b"Hero");
         assert_eq!(new.class, CharacterClass::NinjaFemale);
         assert_eq!(new.empire, Empire::Jinno);
-        let chosen = |interface: &PlayInterface| interface.ring().map(|ring| ring.chosen);
-        assert_eq!(chosen(&interface), Some(true));
+        let chosen = |interface: &PlayInterface| interface.ring().unwrap().chosen.is_some();
+        assert!(chosen(&interface));
         // The name is taken: say so and stay, the name there to change.
         interface.follow(Progress::Creating, &world);
         interface.on_event(&Event::CreateRefused { error: 0 });
         interface.follow(Progress::Choosing, &world);
         assert_eq!(interface.screen(), Screen::Create);
-        assert_eq!(chosen(&interface), Some(false));
+        assert!(!chosen(&interface));
         assert_eq!(interface.ui.focused(), Some(ids::CREATE_NAME));
         assert_eq!(interface.ui.text(ids::CREATE_NAME), Some("Hero"));
         assert_eq!(
@@ -2607,7 +2674,7 @@ mod tests {
         interface.advance(2.4);
         interface.follow(Progress::Choosing, &world);
         assert_eq!(interface.screen(), Screen::Create);
-        assert_eq!(chosen(&interface), Some(true));
+        assert!(chosen(&interface));
         assert!(interface.ui.is_visible(ids::CREATE_EMPIRE), "nothing jumps");
         press(&mut interface, NamedKey::Enter);
         assert!(interface.take_actions().is_empty(), "made once");
