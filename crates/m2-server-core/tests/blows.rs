@@ -656,11 +656,33 @@ fn a_heavy_attack_throws_the_player_down_when_it_lands() {
     assert!(h.server.mob_hp(FOE, h.now) < health);
 }
 
+#[test]
+fn heavy_attacks_land_with_their_motions() {
+    // Half a second in, at the motion's own speed: also at none.
+    for (speed, lands) in [(200, 300), (50, 1_000), (0, 500)] {
+        let (mut h, hero) = world(&format!("{THROWER}attack_speed = {speed}\n"));
+        let mut bitten = None;
+        until_thrown_with(&mut h, hero, |h| {
+            if !moved(h, 0, hero, ATTACK).is_empty() {
+                bitten.get_or_insert(h.now);
+            }
+        });
+        let after = h.now.since(bitten.expect("a bite"));
+        assert_eq!(after, lands, "at {speed}");
+    }
+}
+
 /// The player on `hero` until a monster threw it down.
 fn until_thrown(h: &mut Harness, hero: ConnId) {
+    until_thrown_with(h, hero, |_| {});
+}
+
+/// Ticks until the player is thrown down, `each` called after every one.
+fn until_thrown_with(h: &mut Harness, hero: ConnId, mut each: impl FnMut(&Harness)) {
     for _ in 0..60 {
         h.wait(100);
         h.tick();
+        each(h);
         if !pushes(h, 0, hero).is_empty() {
             return;
         }

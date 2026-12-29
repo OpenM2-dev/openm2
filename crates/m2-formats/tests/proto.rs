@@ -114,7 +114,7 @@ fn mob() -> MobRecord {
         aggressive_sight: 2000,
         attack_range: 150,
         enchantments: [1, 2, 3, 4, 5, 6],
-        resists: [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+        resists: [7, -8, 9, 10, 11, 12, 13, 14, 15, 16, -100],
         resurrection_vnum: 102,
         drop_item_vnum: 103,
         mount_capacity: 2,
@@ -167,7 +167,7 @@ fn mob_bytes() -> Vec<u8> {
     b.extend_from_slice(&2000u16.to_le_bytes()); // 108 aggressive sight
     b.extend_from_slice(&150u16.to_le_bytes()); // 110 attack range
     b.extend_from_slice(&[1, 2, 3, 4, 5, 6]); // 112 enchantments
-    b.extend_from_slice(&[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]); // 118 resists
+    b.extend_from_slice(&[7, 248, 9, 10, 11, 12, 13, 14, 15, 16, 156]); // 118 resists, signed
     assert_eq!(b.len(), 129);
     b.extend_from_slice(&102u32.to_le_bytes()); // 129 resurrection vnum
     b.extend_from_slice(&103u32.to_le_bytes()); // 133 drop item vnum

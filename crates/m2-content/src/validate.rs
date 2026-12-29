@@ -498,6 +498,7 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
     for (vnum, loc) in &monster_places {
         if let Some(monster) = content.monsters.get(vnum) {
             check_calls(&mut ctx, &content, loc, monster);
+            check_helper(&mut ctx, &content, loc, monster);
         }
     }
 
@@ -746,8 +747,29 @@ fn check_monster(ctx: &mut Ctx<'_>, monster: &Located<Monster>) {
             ctx.error(loc, "hp_regen's percent is above 100");
         }
     }
-    if m.poison > 100 {
-        ctx.error(loc, "poison is above 100 percent");
+    for (what, percent) in [
+        ("poison", m.poison),
+        ("slow", m.slow),
+        ("stun", m.stun),
+        ("critical", m.critical),
+        ("pierce", m.pierce),
+        ("rages", m.rages),
+        ("hardens", m.hardens),
+        ("hastens", m.hastens),
+        ("deadly", m.deadly),
+        ("revives", m.revives),
+    ] {
+        if percent > 100 {
+            ctx.error(loc, format!("{what} is above 100 percent"));
+        }
+    }
+    for (what, percent) in m.resists.named() {
+        if !(-100..=100).contains(&percent) {
+            ctx.error(
+                loc,
+                format!("resists' {what} is outside -100 to 100 percent"),
+            );
+        }
     }
     if m.attacks.len() > MAX_ATTACKS {
         ctx.error(loc, format!("more than {MAX_ATTACKS} attacks"));
@@ -2202,6 +2224,24 @@ fn check_calls(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, monster: &Monste
                 format!("calls pack {number}: no pack {number} in packs.toml"),
             );
         }
+    }
+}
+
+/// Checks the monster another calls to its side: a monster calls a monster.
+fn check_helper(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, monster: &Monster) {
+    let Some(vnum) = monster.helper else {
+        return;
+    };
+    if monster.kind != MonsterKind::Monster {
+        ctx.error(loc, "helper: only a monster calls one to its side");
+    } else if content
+        .monster(vnum)
+        .is_none_or(|helper| helper.kind != MonsterKind::Monster)
+    {
+        ctx.error(
+            loc,
+            format!("helper {vnum}: it must be a monster of monsters.toml"),
+        );
     }
 }
 

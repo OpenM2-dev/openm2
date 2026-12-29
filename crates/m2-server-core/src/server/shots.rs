@@ -8,6 +8,7 @@ use std::sync::Arc;
 use m2_content::{Skill, bonus};
 use m2_protocol::profile::openm2::{Projectile, ServerMessage};
 
+use super::abilities::resisted;
 use super::combat::{NORMAL_HIT, against, hit_rating, monster_defence};
 use super::effects::Strike;
 use super::grid::within;
@@ -118,6 +119,7 @@ impl Server {
         let victim = hit_rating(monster.stats.dx, monster.level);
         let (attack, _) = self.player_attack(&character, &gear, victim);
         let whole = self.after_defence(against(&gear, monster, attack), monster_defence(monster));
+        let whole = resisted(whole, monster.resists.bow);
         let damage = i64::from(whole).saturating_mul(share) / 100;
         let strike = Strike {
             damage: u32::try_from(damage.max(1)).unwrap_or(u32::MAX),
@@ -204,8 +206,8 @@ impl Server {
     }
 
     /// The bursts of the skills in use that land by `now`, around where
-    /// their users then are. One whose user died, left or rides meanwhile
-    /// does nothing.
+    /// their users then are. One whose user died, left, rides or is stunned
+    /// by then does nothing.
     pub(super) fn land_bursts(&mut self, now: Millis) {
         let content = Arc::clone(&self.content);
         while let Some(&(at, conn, skill)) = self.bursts.first() {
@@ -213,7 +215,8 @@ impl Server {
                 break;
             }
             self.bursts.pop_first();
-            if self.stage(conn) != Some(Stage::Game) || self.riding(conn) {
+            if self.stage(conn) != Some(Stage::Game) || self.riding(conn) || self.stunned(conn, now)
+            {
                 continue;
             }
             let Some(player) = self.player(conn).filter(|player| player.alive()) else {

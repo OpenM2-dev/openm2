@@ -15,6 +15,7 @@ use m2_protocol::profile::openm2::{
 use rand_chacha::ChaCha20Rng;
 use rand_core::Rng as _;
 
+use super::abilities::{HASTE, RAGE};
 use super::blows::Fall;
 use super::combat::NORMAL_HIT;
 use super::effects::{Afflicted, State};
@@ -94,7 +95,7 @@ pub(super) struct Mob {
     vnum: u32,
     /// EntitySpawn's kind.
     kind: u8,
-    group: Option<GroupId>,
+    pub(super) group: Option<GroupId>,
     /// Where it stands, or where its walk ends.
     pub(super) at: (i32, i32),
     pub(super) walk: Option<Walk>,
@@ -135,8 +136,9 @@ pub(super) struct Mob {
     /// A stone's tenth of its health when it last called ([`CALL_STEPS`] at
     /// full health).
     tenth: u8,
-    /// The groups a stone called that may still be in the world.
-    called: Vec<GroupId>,
+    /// The groups it called that may still be in the world: a stone's packs
+    /// or a monster's helpers.
+    pub(super) called: Vec<GroupId>,
     /// The experience the monsters a stone called left it.
     gathered: u64,
     /// A player's mount: the player it follows (`mounts.rs`).
@@ -147,6 +149,12 @@ pub(super) struct Mob {
     pub(super) fall: Option<Fall>,
     /// The player whose hits push it, and when it last hit (`blows.rs`).
     pub(super) pusher: Option<(ConnId, Millis)>,
+    /// It bites faster since its health fell low (`abilities.rs`).
+    pub(super) hastened: bool,
+    /// It lies dead, and one of its pack brings it back.
+    pub(super) rises: bool,
+    /// One of its pack brought it back in this life.
+    pub(super) risen: bool,
 }
 
 impl Mob {
@@ -186,8 +194,29 @@ impl Mob {
             .map(|(conn, hits)| (*conn, hits.who, hits.total))
     }
 
-    fn alive(&self) -> bool {
+    pub(super) fn alive(&self) -> bool {
         !matches!(self.doing, Doing::Dead | Doing::Gone)
+    }
+
+    /// Its health and its maximum.
+    pub(super) fn health(&self) -> (u32, u32) {
+        (self.hp, self.max_hp)
+    }
+
+    /// Whether it is a stone.
+    pub(super) fn is_stone(&self) -> bool {
+        self.kind == MonsterKind::Stone.wire()
+    }
+
+    /// Brought back, it stands where it lay with all its health.
+    pub(super) fn stands_up(&mut self, now: Millis) {
+        self.risen = true;
+        self.doing = Doing::Idle;
+        self.hp = self.max_hp;
+        self.regen_from = now;
+        self.next_bite = now;
+        self.home = self.at;
+        self.fall = None;
     }
 
     /// Whether it is an NPC: one players may talk to.
@@ -200,15 +229,16 @@ impl Mob {
         let Some(slowed) = self.states.get(&State::Slowed) else {
             return self.move_speed;
         };
-        let left = 100u32.saturating_sub(slowed.amount.min(90));
-        u8::try_from(u32::from(self.move_speed) * left / 100)
-            .unwrap_or(self.move_speed)
-            .max(1)
+        slower(self.move_speed, slowed.amount)
     }
 
-    /// Its attack speed.
+    /// Its attack speed now.
     pub(super) fn attack_speed(&self) -> u8 {
-        self.attack_speed
+        if self.hastened {
+            self.attack_speed.max(HASTE)
+        } else {
+            self.attack_speed
+        }
     }
 
     /// Its states, as EntitySpawn's and EntityUpdate's `affects`.
@@ -259,8 +289,8 @@ pub(super) struct Group {
     roams: Option<((i32, i32), Area)>,
     /// The vids of its monsters: a pack's leader first.
     members: Vec<u32>,
-    /// The stone that called it: it never comes back, and its place is free
-    /// again once its monsters are gone.
+    /// The stone or monster that called it: it never comes back, and its
+    /// place is free again once its monsters are gone.
     caller: Option<u32>,
     /// The way they face, else a random way.
     rotation: Option<u8>,
@@ -281,6 +311,14 @@ pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {
             return value % n;
         }
     }
+}
+
+/// The movement speed `speed` slowed by `amount` percent.
+pub(super) fn slower(speed: u8, amount: u32) -> u8 {
+    let left = 100u32.saturating_sub(amount.min(90));
+    u8::try_from(u32::from(speed) * left / 100)
+        .unwrap_or(speed)
+        .max(1)
 }
 
 /// A name as EntityInfo carries it: control characters as `?`, at most 64
@@ -509,7 +547,7 @@ impl Server {
     }
 
     /// `rotation`, or a random direction without one.
-    fn facing(&mut self, rotation: Option<u8>) -> u8 {
+    pub(super) fn facing(&mut self, rotation: Option<u8>) -> u8 {
         match rotation {
             Some(rotation) => rotation,
             None => u8::try_from(below(&mut self.world_rng, 72)).unwrap_or(0),
@@ -559,6 +597,9 @@ impl Server {
             states: BTreeMap::new(),
             fall: None,
             pusher: None,
+            hastened: false,
+            rises: false,
+            risen: false,
         };
         self.grid.insert_mob(vid, at);
         self.mobs.insert(vid, mob);
@@ -617,6 +658,9 @@ impl Server {
             states: BTreeMap::new(),
             fall: None,
             pusher: None,
+            hastened: false,
+            rises: false,
+            risen: false,
         };
         self.grid.insert_mob(vid, at);
         self.mobs.insert(vid, mob);
@@ -717,7 +761,7 @@ impl Server {
 
     /// A random point of the area around `centre` on an open square of its
     /// map (the centre after [`TRIES`] misses).
-    fn random_point(&mut self, centre: (i32, i32), area: Area) -> (i32, i32) {
+    pub(super) fn random_point(&mut self, centre: (i32, i32), area: Area) -> (i32, i32) {
         let (east, south) = match area {
             Area::Circle(radius) => (radius, radius),
             Area::Rectangle(east, south) => (east, south),
@@ -844,6 +888,7 @@ impl Server {
             }
             Doing::Fighting(target) => self.fight(vid, target, now),
             Doing::Returning => self.arrive(vid, now),
+            Doing::Dead if mob.rises => self.rise(vid, now),
             Doing::Dead => self.remove_corpse(vid, now),
             Doing::Gone => {}
         }
@@ -883,11 +928,16 @@ impl Server {
         }
     }
 
-    fn members(&self, id: GroupId) -> Vec<u32> {
+    pub(super) fn members(&self, id: GroupId) -> Vec<u32> {
         self.groups
             .get(id.0 as usize)
             .map(|group| group.members.clone())
             .unwrap_or_default()
+    }
+
+    /// The stone or monster that called group `id`.
+    pub(super) fn caller(&self, id: GroupId) -> Option<u32> {
+        self.groups.get(id.0 as usize)?.caller
     }
 
     /// A group's idle monsters start strolling, each at its own time.
@@ -1100,7 +1150,7 @@ impl Server {
             kind: mob.kind,
             race: u16::try_from(mob.vnum).unwrap_or(0),
             move_speed: mob.moving_speed(),
-            attack_speed: mob.attack_speed,
+            attack_speed: mob.attack_speed(),
             state: 0,
             affects: mob.affect_bits(),
         })];
@@ -1259,6 +1309,7 @@ impl Server {
     }
 
     /// [`Self::mob_hit`] with Damage's `flags`: poison, a critical hit, ...
+    /// Returns the damage it did: a hardened monster takes less.
     pub(super) fn mob_hit_flags(
         &mut self,
         vid: u32,
@@ -1266,11 +1317,17 @@ impl Server {
         damage: u32,
         flags: u8,
         now: Millis,
-    ) {
+    ) -> u32 {
         self.settle_regen(vid, now);
         let who = self.player(conn).map_or(0, |player| player.character.id);
         let Some(mob) = self.mobs.get_mut(&vid) else {
-            return;
+            return 0;
+        };
+        let hardens = self.content.monster(mob.vnum).map_or(0, |m| m.hardens);
+        let damage = if mob.weaker_than(hardens) {
+            damage.div_ceil(2)
+        } else {
+            damage
         };
         let here = mob.position(now);
         mob.hp = mob.hp.saturating_sub(damage);
@@ -1304,10 +1361,11 @@ impl Server {
         self.tell_targeters(vid, watchers, health);
         if dead {
             self.mob_died(vid, conn, now);
-            return;
+            return damage;
         }
         self.stone_calls(vid, conn, now);
         self.provoke(vid, conn, now);
+        damage
     }
 
     /// A stone with packs to call, hit by the player on `conn`: when its
@@ -1339,22 +1397,37 @@ impl Server {
             return;
         };
         let centre = self.random_point(at, Area::Circle(CALL_RADIUS));
+        self.call(vid, conn, centre, now, |server, id| {
+            server.place_pack(number, id, centre, None)
+        });
+    }
+
+    /// A group stone or monster `caller` calls comes to `centre`: those
+    /// `place` puts in the world for it. They fight the player on `conn`.
+    pub(super) fn call(
+        &mut self,
+        caller: u32,
+        conn: ConnId,
+        centre: (i32, i32),
+        now: Millis,
+        place: impl FnOnce(&mut Self, GroupId) -> Vec<u32>,
+    ) {
         let id = self.new_group(Group {
             centre,
             area: Area::Circle(PACK_RADIUS),
             roams: None,
             members: Vec::new(),
-            caller: Some(vid),
+            caller: Some(caller),
             rotation: None,
             respawn: 0,
         });
-        let members = self.place_pack(number, id, centre, None);
+        let members = place(self, id);
         if let Some(group) = self.groups.get_mut(id.0 as usize) {
             group.members.clone_from(&members);
         }
         self.grid.insert_group(id, centre);
-        if let Some(stone) = self.mobs.get_mut(&vid) {
-            stone.called.push(id);
+        if let Some(caller) = self.mobs.get_mut(&caller) {
+            caller.called.push(id);
         }
         for member in &members {
             self.show_mob(*member, now);
@@ -1414,18 +1487,15 @@ impl Server {
             Doing::Fighting(target) => target != conn && done(&conn) > done(&target),
             Doing::Dead | Doing::Gone => false,
         };
-        let group = mob.group;
         if turn {
             self.engage(vid, conn, now);
         }
-        if let Some(id) = group {
-            for member in self.members(id) {
-                let idle = self.mobs.get(&member).is_some_and(|m| {
-                    m.fights_back && matches!(m.doing, Doing::Idle | Doing::Returning)
-                });
-                if idle {
-                    self.engage(member, conn, now);
-                }
+        for member in self.kin(vid) {
+            let idle = self.mobs.get(&member).is_some_and(|m| {
+                m.fights_back && matches!(m.doing, Doing::Idle | Doing::Returning)
+            });
+            if idle {
+                self.engage(member, conn, now);
             }
         }
     }
@@ -1513,6 +1583,7 @@ impl Server {
                 self.stop_mob(vid, now, !bites);
             }
             if bites {
+                self.before_a_bite(vid, target, monster, now);
                 self.bite(vid, target, monster, now);
             }
             if let Some(mob) = self.mobs.get(&vid)
@@ -1551,7 +1622,11 @@ impl Server {
                 p.position(now)
             });
         let gear = self.gear(target);
-        let damage = self.monster_damage(monster, &character, &gear);
+        let rages = self
+            .mobs
+            .get(&vid)
+            .is_some_and(|mob| mob.weaker_than(monster.rages));
+        let bite = self.monster_damage(monster, &character, &gear, if rages { RAGE } else { 1 });
         let attack = self.pick_attack(monster);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
@@ -1560,10 +1635,13 @@ impl Server {
         // It stands, or slides on to there while it bites.
         let here = mob.at;
         mob.rotation = rotation;
-        mob.next_bite = now.plus(every * 100 / u64::from(mob.attack_speed.max(1)));
+        // Its attack speed quickens its motion as well as the next bite.
+        let attack_speed = mob.attack_speed();
+        let speed = u64::from(attack_speed.max(1));
+        mob.next_bite = now.plus(every * 100 / speed);
         let watchers = mob.watchers.clone();
         let target_vid = self.player(target).map(|p| p.vid);
-        let bitten = self.bitten(now, target, monster, damage);
+        let bitten = self.bitten(now, target, monster, bite);
         if bitten.died {
             self.fall(target, now);
         }
@@ -1574,7 +1652,9 @@ impl Server {
             && !bitten.died
             && !shoots(monster)
         {
-            let lands = now.plus(attack.lands_ms());
+            // At speed 0 its motion plays at its own, as clients play it.
+            let speed = if attack_speed == 0 { 100 } else { speed };
+            let lands = now.plus(attack.lands_ms() * 100 / speed);
             self.landing.insert((lands, vid, target));
         }
         let packet = EntityMove {
@@ -1605,6 +1685,9 @@ impl Server {
         // What the player's reflection sends back, as its hit.
         if bitten.back > 0 {
             self.mob_hit(vid, target, bitten.back, now);
+        }
+        if bitten.stuns {
+            self.stun_player(now, target);
         }
     }
 
@@ -1650,6 +1733,7 @@ impl Server {
     /// Monster `vid` stops fighting and walks back to where its fight
     /// began; its health comes back from then on.
     fn go_home(&mut self, vid: u32, now: Millis) {
+        self.calms_down(vid);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
         };
@@ -1716,8 +1800,14 @@ impl Server {
             return;
         };
         mob.doing = Doing::Idle;
-        let awake = mob.group.is_some_and(|id| self.awake.contains(&id));
-        if awake {
+        self.settle_down(vid, now);
+    }
+
+    /// Monster `vid`, idle again, strolls if its group is awake, and an
+    /// aggressive one looks around.
+    pub(super) fn settle_down(&mut self, vid: u32, now: Millis) {
+        let group = self.mobs.get(&vid).and_then(|mob| mob.group);
+        if group.is_some_and(|id| self.awake.contains(&id)) {
             let next = self.next_stroll(now);
             self.schedule_stroll(vid, next);
         }
@@ -1727,7 +1817,9 @@ impl Server {
     /// Monster `vid` died, killed by the player on `killer`: it falls
     /// ([`Self::mob_falls`]), and the players who hurt it share its
     /// experience and its loot (`kills.rs`). A stone's called monsters fall
-    /// with it, and give nothing (QCX).
+    /// with it, and give nothing (QCX). One of its pack may bring it back
+    /// (`abilities.rs`): then it left its loot already, and leaves only
+    /// experience the next time.
     fn mob_died(&mut self, vid: u32, killer: ConnId, now: Millis) {
         let content = Arc::clone(&self.content);
         // Its fall forgets who hurt it.
@@ -1735,14 +1827,25 @@ impl Server {
         let Some((vnum, here)) = self.mob_falls(vid, now) else {
             return;
         };
+        let risen = self.mobs.get(&vid).is_some_and(|mob| mob.risen);
+        if self.is_brought_back(vid) {
+            if let Some(mob) = self.mobs.get_mut(&vid) {
+                mob.rises = true;
+            }
+            self.set_timer(vid, now.plus(self.config.rise_after.max(1)));
+        }
         if let Some(monster) = content.monster(vnum) {
             let left = self.experience_left(vid, monster.experience);
             self.share_experience(vid, monster.level, left, &killers);
         }
-        self.drop_loot(vnum, here, &loot_owners(&killers, killer), now);
+        if !risen {
+            self.drop_loot(vnum, here, &loot_owners(&killers, killer), now);
+        }
+        // A monster's helpers fight on.
         let called = self
             .mobs
             .get_mut(&vid)
+            .filter(|mob| mob.is_stone())
             .map(|stone| std::mem::take(&mut stone.called))
             .unwrap_or_default();
         for id in called {
@@ -1768,7 +1871,7 @@ impl Server {
             .and_then(|id| self.groups.get(id.0 as usize))
             .and_then(|group| group.caller);
         match stone.and_then(|vid| self.mobs.get_mut(&vid)) {
-            Some(stone) if stone.alive() => {
+            Some(stone) if stone.is_stone() && stone.alive() => {
                 let half = whole / 2;
                 stone.gathered = stone.gathered.saturating_add(half);
                 whole - half
@@ -1802,8 +1905,11 @@ impl Server {
         mob.last_hit = None;
         // Death ends its states.
         mob.states.clear();
+        mob.hastened = false;
         let (vnum, watchers) = (mob.vnum, mob.watchers.clone());
         self.afflicted.remove(&vid);
+        // What it was about to land never does, even if it stands up again.
+        self.landing.retain(|(_, whose, _)| *whose != vid);
         self.grid.move_mob(vid, before, rests);
         if let Some(old) = old
             && let Some(player) = self.player_mut(old)
@@ -1852,8 +1958,9 @@ impl Server {
         }
     }
 
-    /// A group a stone called is gone: its monsters leave the world for
-    /// good, their vids and its place free again.
+    /// A group a stone or a monster called is gone: its monsters leave the
+    /// world for good, their vids and its place free again, and the helpers
+    /// they called go with them.
     fn dismiss(&mut self, id: GroupId, stone: u32) {
         let Some(group) = self.groups.get_mut(id.0 as usize) else {
             return;
@@ -1862,7 +1969,10 @@ impl Server {
         group.caller = None;
         for vid in members {
             self.clear_timer(vid);
-            self.mobs.remove(&vid);
+            let gone = self.mobs.remove(&vid);
+            for helpers in gone.map(|mob| mob.called).unwrap_or_default() {
+                self.remove_group(helpers);
+            }
             self.warps.remove(&vid);
             self.vids.remove(&vid);
         }
@@ -1921,6 +2031,7 @@ impl Server {
             mob.tenth = CALL_STEPS;
             mob.gathered = 0;
             mob.fall = None;
+            mob.risen = false;
             self.grid.insert_mob(*vid, at);
             self.show_mob(*vid, now);
         }
@@ -1949,7 +2060,7 @@ impl Server {
             return None;
         }
         let monster = self.content.monster(mob.vnum)?;
-        monster.aggressive.then(|| self.sight(monster))
+        (monster.aggressive || mob.risen).then(|| self.sight(monster))
     }
 
     /// An aggressive monster turns on the nearest living player within its

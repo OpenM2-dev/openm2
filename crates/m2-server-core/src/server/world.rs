@@ -172,6 +172,13 @@ impl Server {
         if self.player(conn).is_some_and(|player| !player.alive()) {
             return;
         }
+        // Who is stunned stays where it is, and its client hears where.
+        if self.stunned(conn, now) {
+            if m.kind != WAIT {
+                self.refuse_move(now, conn, "stunned");
+            }
+            return;
+        }
         // Who lies on the ground gets up to walk, and does nothing else.
         // (Its client stops it when it hears of the fall, for a walk that
         // was on its way here.)
@@ -258,6 +265,7 @@ impl Server {
         if m.kind != WALK && m.kind != WAIT {
             player.attacks(now);
         }
+        player.pace = (run_speed, move_speed);
         if charge.is_some() {
             player.mount.charge = None;
         }
@@ -277,10 +285,16 @@ impl Server {
         self.look_from(conn, here, now);
     }
 
-    /// A move refused: the player stops where the server has it now, the
-    /// players that see it see it stop there, and it gets MoveRefused. One
-    /// that lies still does: they all are told again.
+    /// A move refused: the player stands still.
     fn refuse_move(&mut self, now: Millis, conn: ConnId, why: &'static str) {
+        self.stand_still(now, conn);
+        self.event(Event::MoveRefused { conn, why });
+    }
+
+    /// The player on `conn` stops where the server has it now: the players
+    /// that see it see it stop there, and it gets MoveRefused. One that lies
+    /// still does: they all are told again.
+    pub(super) fn stand_still(&mut self, now: Millis, conn: ConnId) {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
@@ -307,7 +321,6 @@ impl Server {
         for to in watchers.into_iter().chain([conn]) {
             self.show_fall(conn, to, now);
         }
-        self.event(Event::MoveRefused { conn, why });
         self.look_from(conn, here, now);
     }
 
@@ -325,6 +338,51 @@ impl Server {
         self.update_mob_view(conn, now);
         self.update_ground_view(conn);
         self.provoke_near(conn, now);
+    }
+
+    /// Who walks when its speed changes walks on at the new one from where
+    /// it is (the rule players know). Its client does the same as it hears
+    /// of it; the players that see it get the rest of the walk.
+    pub(super) fn keep_pace(&mut self, now: Millis) {
+        let told: Vec<ConnId> = self
+            .conns
+            .iter()
+            .filter(|(_, state)| state.player.as_ref().is_some_and(|player| player.repace))
+            .map(|(conn, _)| *conn)
+            .collect();
+        for conn in told {
+            let pace = (self.run_speed(conn), self.gear(conn).move_speed);
+            let Some(player) = self.player_mut(conn) else {
+                continue;
+            };
+            player.repace = false;
+            if player.pace == pace || remaining(player.walk, now) == 0 {
+                continue;
+            }
+            let (from, to) = (player.position(now), player.at());
+            let dx = i64::from(to.0) - i64::from(from.0);
+            let dy = i64::from(to.1) - i64::from(from.1);
+            let duration = walk_duration(length(dx, dy), pace.0, pace.1);
+            player.pace = pace;
+            player.walk = (duration > 0).then_some(super::Walk {
+                from,
+                started: now,
+                duration,
+                glide: false,
+            });
+            let moved = EntityMove {
+                vid: player.vid,
+                kind: WALK,
+                argument: 0,
+                angle: player.angle,
+                x: to.0,
+                y: to.1,
+                duration,
+            };
+            for watcher in self.watchers_of(conn) {
+                self.send(watcher, ServerMessage::EntityMove(moved.clone()));
+            }
+        }
     }
 
     /// Walking players look around again every [`VIEW_STEP`] of their walk

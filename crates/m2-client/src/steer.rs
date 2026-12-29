@@ -4,7 +4,7 @@
 //! straight walk at a time up to the walls, sliding along those met at a
 //! slant (openm2's rules).
 
-use m2_core::{Command, Millis, Point, World};
+use m2_core::{Command, EntityState, Millis, Point, World};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::walls::{self, Walls};
@@ -154,7 +154,7 @@ impl Steering {
             return Vec::new();
         };
         self.fallen &= me.lying(now).is_some();
-        if me.dead || others || self.fallen {
+        if me.dead || others || self.fallen || me.shows(EntityState::Stunned) {
             self.sent = None;
             return Vec::new();
         }
@@ -353,6 +353,20 @@ mod tests {
         steering.release(Way::Forward);
         steering.press(Way::Forward);
         assert!(ask(&mut steering, &world, 400).is_some());
+    }
+
+    #[test]
+    fn a_key_held_through_a_stun_walks_on_once_it_ends() {
+        let mut world = standing(Point::new(50_000, 50_000));
+        let mut steering = Steering::default();
+        steering.press(Way::Forward);
+        let ask = |steering: &mut Steering, world: &World, now: u64| {
+            walk(&steering.frame(world, Millis(now), 0.0, None, false))
+        };
+        world.entities.get_mut(&ME).unwrap().affects = EntityState::Stunned.bit();
+        assert_eq!(ask(&mut steering, &world, 0), None);
+        world.entities.get_mut(&ME).unwrap().affects = 0;
+        assert!(ask(&mut steering, &world, 2_000).is_some());
     }
 
     #[test]

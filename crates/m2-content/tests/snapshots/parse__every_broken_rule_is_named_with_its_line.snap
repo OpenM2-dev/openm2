@@ -15,9 +15,11 @@ monsters.toml:15:1: attack_range is 2000; it must be from 0 to 1000
 monsters.toml:21:1: monster number 70000: it must be from 1 to 65535
 monsters.toml:21:1: hp_regen's every is 0; it must be above 0 and at most 3600
 monsters.toml:21:1: hp_regen's percent is above 100
-monsters.toml:38:1: poison is above 100 percent
-monsters.toml:38:1: an attack's lands is -1; it must be from 0 to 60
-monsters.toml:38:1: falls' front is 61; it must be from 0 to 60
+monsters.toml:39:1: poison is above 100 percent
+monsters.toml:39:1: rages is above 100 percent
+monsters.toml:39:1: resists' bow is outside -100 to 100 percent
+monsters.toml:39:1: an attack's lands is -1; it must be from 0 to 60
+monsters.toml:39:1: falls' front is 61; it must be from 0 to 60
 items.toml:3:1: item number 0 is not allowed
 items.toml:3:1: size 0: it must be from 1 to 9
 races.toml:3:1: race 9: races are 0 to 7
@@ -72,7 +74,9 @@ packs.toml:3:1: member 1001: count 0: it must be at least 1
 packs.toml:8:1: pack 5 holds 65 monsters: at most 64, its leader included
 packs.toml:13:1: pack 5 again (first at packs.toml:8)
 monsters.toml:32:1: calls: monster 1005 is of kind monster; only stones call packs
-monsters.toml:38:1: calls pack 99: no pack 99 in packs.toml
+monsters.toml:32:1: helper 1002: it must be a monster of monsters.toml
+monsters.toml:39:1: calls pack 99: no pack 99 in packs.toml
+monsters.toml:39:1: helper: only a monster calls one to its side
 spawns/a.toml:3:1: no map "nowhere" in maps.toml
 spawns/a.toml:8:1: a group has a monster or a pack, not both
 spawns/a.toml:14:1: a group needs a monster or a pack

@@ -51,7 +51,7 @@ What pushes, how far, and who falls: [`server/world.md`](../../server/world.md),
 
 ## Damage
 - **Damage** carries the entity hit (`vid`), `flags` and `amount`, the health taken. It goes to the attacker and, when a player is hit, to that player.
-- `flags` may be combined: 1 normal, 2 poison, 4 dodged, 8 blocked, 16 piercing, 32 critical, 64 a heal (`amount` the health given), 128 burning. openm2's server sends 1, 2 (a poisoned monster's loss), 4 (a shot dodged, with 0), 8 (a melee bite blocked, with 0), 16 (a skill that pierces), 32 (a critical hit, doubled), 64 (a skill's heal, to the healer and the healed) and 128 (a burning monster's loss).
+- `flags` may be combined: 1 normal, 2 poison, 4 dodged, 8 blocked, 16 piercing, 32 critical, 64 a heal (`amount` the health given), 128 burning. openm2's server sends 1, 2 (a poisoned monster's loss), 4 (a shot dodged, with 0), 8 (a melee bite blocked, with 0), 16 (a hit or a bite that pierces), 32 (a critical one, doubled), 64 (a skill's heal, to the healer and the healed) and 128 (a burning monster's loss).
 - How much a hit takes is the server's rule ([`server/world.md`](../../server/world.md), "Damage").
 
 ## Monsters fight back

@@ -61,6 +61,7 @@ A walk takes as long as the entity's run motion needs for the distance, scaled b
 - `speed` = the run motion's forward distance a second: its `Accumulation` (a motion script value, [`formats/script.md`](../../formats/script.md)) over its duration. A warrior covers 300 cm in 0.667 s: 450 cm/s.
 - `duration` = distance / `speed` × 1000, in whole milliseconds, times `percent` / 100. `percent` is 100 at movement speed 100, 200 − speed below it, and 10000 / speed above it (whole numbers). Players have movement speed 150, which gives 66 %.
 - The server takes `speed` from the race's `run_speed` in its content, else 450 cm/s ([`server/content.md`](../../server/content.md), "Race"), and tells the client in MainCharacter's `run_speed`. The core times our walks with it (`World::run_speed`); without it (0) it walks nowhere. `openm2 play` draws its run motion at the motion's own pace, which a weapon's run can make a little faster or slower than the walk.
+- **A speed that changes on the way:** when an EntityUpdate gives our character another movement speed, or RunSpeed another `speed`, a walk under way goes on from where it is at the new one, with nothing sent. The server does the same for its side, and sends the players that see us an EntityMove with what is left.
 
 ## Other entities walk
 EntityMove: the entity walks in a straight line from where the client shows it now to `x`, `y`, taking `duration` milliseconds from the message's arrival, and faces `angle`. A `duration` of 0 puts it there at once.

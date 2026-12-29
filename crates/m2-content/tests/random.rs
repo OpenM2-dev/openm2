@@ -5,8 +5,8 @@ use m2_content::{
     Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, Header, Item, ItemBonus,
     Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed,
     MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack, PackMember, Parts, Race,
-    Regen, Skill, SkillJob, SkillKind, Sources, SpawnFile, Start, StartItem, Stats, Swings,
-    Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
+    Regen, Resists, Skill, SkillJob, SkillKind, Sources, SpawnFile, Start, StartItem, Stats,
+    Swings, Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
@@ -159,6 +159,42 @@ fn name() -> impl Strategy<Value = String> {
     "[A-Za-z][A-Za-z0-9 'é\"\\\\]{0,20}"
 }
 
+/// Percents of a monster's abilities.
+fn abilities() -> [std::ops::RangeInclusive<u8>; 9] {
+    std::array::from_fn(|_| 0u8..=100)
+}
+
+fn resists() -> impl Strategy<Value = Resists> {
+    let percents: [std::ops::RangeInclusive<i8>; 11] = std::array::from_fn(|_| -100i8..=100);
+    percents.prop_map(
+        |[
+            sword,
+            two_handed,
+            dagger,
+            bell,
+            fan,
+            bow,
+            fire,
+            lightning,
+            magic,
+            wind,
+            poison,
+        ]| Resists {
+            sword,
+            two_handed,
+            dagger,
+            bell,
+            fan,
+            bow,
+            fire,
+            lightning,
+            magic,
+            wind,
+            poison,
+        },
+    )
+}
+
 fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
     (
         name(),
@@ -171,6 +207,7 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
         proptest::option::of(metres(1, 10_000)),
         (any::<u32>(), any::<u32>(), 0u8..=100),
         (attacks(), falls(), any::<bool>()),
+        (abilities(), resists(), any::<u32>()),
     )
         .prop_map(
             move |(
@@ -184,6 +221,21 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
                 run_speed,
                 (race_flags, immune_flags, poison),
                 (attacks, falls, firm),
+                (
+                    [
+                        slow,
+                        stun,
+                        critical,
+                        pierce,
+                        rages,
+                        hardens,
+                        hastens,
+                        deadly,
+                        revives,
+                    ],
+                    resists,
+                    drains,
+                ),
             )| Monster {
                 vnum,
                 name,
@@ -211,6 +263,18 @@ fn monster(vnum: u32, kind: MonsterKind) -> impl Strategy<Value = Monster> {
                 race_flags,
                 immune_flags,
                 poison,
+                slow,
+                stun,
+                critical,
+                pierce,
+                resists,
+                rages,
+                hardens,
+                hastens,
+                deadly,
+                revives,
+                helper: None,
+                drains,
                 attacks,
                 falls,
                 firm,
@@ -395,7 +459,11 @@ fn content() -> impl Strategy<Value = Parts> {
                         }],
                     }],
                     monsters: vec![
-                        beast.clone(),
+                        // It calls its own kind.
+                        Monster {
+                            helper: Some(beast.vnum),
+                            ..beast.clone()
+                        },
                         keeper,
                         Monster {
                             vnum: if beast.vnum <= 65_533 {

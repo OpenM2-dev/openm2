@@ -509,8 +509,8 @@ fn check_gold(h: &Harness) {
     }
 }
 
-/// A group of monsters, an aggressive one that kills, a stone that calls a
-/// pack and an NPC with a shop
+/// A group of monsters with every ability, an aggressive one that kills, a
+/// stone that calls a pack and an NPC with a shop
 /// around Shinsoo's start, where the random moves go; characters starting
 /// at level 5 with items, gold and skill points, a skill that hits and one
 /// that raises points, and gold and potions the monsters drop.
@@ -532,6 +532,17 @@ damage = [5, 9]
 experience = 400
 attack_range = 1.5
 hp_regen = { every = 1, percent = 20 }
+slow = 20
+stun = 20
+critical = 20
+pierce = 20
+resists = { sword = -30, magic = 50, poison = 20 }
+rages = 60
+hardens = 60
+hastens = 60
+revives = 50
+helper = 1001
+drains = 3
 [[monster]]
 vnum = 1002
 name = "B"
@@ -546,6 +557,9 @@ damage = [900, 1000]
 stats = { st = 50, dx = 50 }
 aggressive = true
 aggressive_sight = 15
+stun = 50
+deadly = 10
+helper = 1001
 [[monster]]
 vnum = 1004
 name = "D"

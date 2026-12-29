@@ -350,10 +350,13 @@ pub struct MobRecord {
     pub aggressive_sight: u16,
     /// Attack range.
     pub attack_range: u16,
-    /// Enchantment values.
-    pub enchantments: [u8; 6],
-    /// Resistances.
-    pub resists: [u8; 11],
+    /// The percent chances of what its hits do besides their damage: curse,
+    /// slow, poison, stun, land critically, pierce.
+    pub enchantments: [i8; 6],
+    /// The percent less damage it takes, or more below 0: from swords,
+    /// two-handed weapons, daggers, bells, fans, bows, fire, lightning,
+    /// magic, wind and poison.
+    pub resists: [i8; 11],
     /// Monster it turns into when it dies.
     pub resurrection_vnum: u32,
     /// Item it drops.
@@ -368,9 +371,9 @@ pub struct MobRecord {
     pub folder: RawStr,
     /// Damage multiplier.
     pub damage_multiplier: f32,
-    /// Monster it summons.
+    /// The monster it calls to its side in a fight.
     pub summon_vnum: u32,
-    /// Mana it drains.
+    /// The mana a player's hit on it costs.
     pub drain_sp: u32,
     /// Model colour.
     pub color: u32,
@@ -378,15 +381,15 @@ pub struct MobRecord {
     pub polymorph_item_vnum: u32,
     /// Skills.
     pub skills: [MobSkill; 5],
-    /// Berserk points.
+    /// The percent of its health below which it rages.
     pub berserk_point: u8,
-    /// Stone skin points.
+    /// The percent of its health below which it hardens.
     pub stone_skin_point: u8,
-    /// God speed points.
+    /// The percent of its health below which it attacks faster.
     pub god_speed_point: u8,
-    /// Death blow points.
+    /// The percent chance of a deadly blow.
     pub death_blow_point: u8,
-    /// Revive points.
+    /// The percent chance it brings a fallen one of its pack back.
     pub revive_point: u8,
 }
 
@@ -421,8 +424,8 @@ impl MobRecord {
             aggressive_percent: r.u8()?,
             aggressive_sight: r.u16()?,
             attack_range: r.u16()?,
-            enchantments: r.array()?,
-            resists: r.array()?,
+            enchantments: r.array()?.map(u8::cast_signed),
+            resists: r.array()?.map(u8::cast_signed),
             resurrection_vnum: r.u32()?,
             drop_item_vnum: r.u32()?,
             mount_capacity: r.u8()?,
@@ -472,8 +475,8 @@ impl MobRecord {
         w.u8(self.aggressive_percent);
         w.u16(self.aggressive_sight);
         w.u16(self.attack_range);
-        w.bytes(&self.enchantments);
-        w.bytes(&self.resists);
+        w.bytes(&self.enchantments.map(i8::cast_unsigned));
+        w.bytes(&self.resists.map(i8::cast_unsigned));
         w.u32(self.resurrection_vnum);
         w.u32(self.drop_item_vnum);
         w.u8(self.mount_capacity);

@@ -787,6 +787,43 @@ fn fighting_a_monster() {
     assert_eq!(sent(&s.input(2_810, Input::Command(walk))).len(), 1);
     assert!(s.session.world().my_entity().unwrap().fall.is_none());
     s.input(2_820, Input::Command(Command::Stop));
+    // Stunned we do none of it, nor walk, until it ends.
+    let affected = |affects: u64| {
+        ServerMessage::EntityUpdate(EntityUpdate {
+            vid: MY_VID,
+            parts: [0; 4],
+            move_speed: 100,
+            attack_speed: 100,
+            state: 0,
+            affects,
+            guild: 0,
+        })
+    };
+    s.message(2_830, GAME, affected(1 << 3));
+    let walk = Command::MoveTo {
+        path: vec![Point::new(95_200, 0)],
+    };
+    for command in [
+        Command::Attack { angle: 0, combo: 1 },
+        Command::Hit {
+            vid: WOLF,
+            skill: 0,
+        },
+        Command::UseSkill {
+            skill: 1,
+            angle: 0,
+            target: None,
+            motion: None,
+            to: None,
+        },
+        walk.clone(),
+    ] {
+        let effects = s.input(2_840, Input::Command(command));
+        assert_eq!(sent(&effects), [], "stunned");
+    }
+    s.message(2_850, GAME, affected(0));
+    assert_eq!(sent(&s.input(2_860, Input::Command(walk))).len(), 1);
+    s.input(2_870, Input::Command(Command::Stop));
 
     // It dies, and leaves 5 s later; the target goes with it.
     let died = ServerMessage::EntityDied(EntityDied { vid: WOLF });
@@ -965,6 +1002,49 @@ fn walk_speed_and_direction_rules() {
         [100, 350, 600, 850, 1_100].map(at),
         [0, 438, 750, 938, 1_000]
     );
+}
+
+#[test]
+fn a_walk_goes_on_at_a_speed_that_changes() {
+    let mut s = in_game();
+    let me = |s: &Script| s.session.world().my_entity().unwrap().clone();
+    let (from, before) = (me(&s).track.point(Millis(10_000)), me(&s).move_speed);
+    let to = Point::new(from.x + 4_500, from.y);
+    let walk = Command::MoveTo { path: vec![to] };
+    s.input(10_000, Input::Command(walk));
+    let whole = me(&s).track.duration;
+    let at = 10_000 + whole / 2;
+    let half = me(&s).track.point(Millis(at));
+    let mut told = |now: u64, vid: u32, move_speed: u8| {
+        let update = ServerMessage::EntityUpdate(EntityUpdate {
+            vid,
+            parts: [0; 4],
+            move_speed,
+            attack_speed: 100,
+            state: 0,
+            affects: 0,
+            guild: 0,
+        });
+        let effects = s.message(now, GAME, update);
+        assert_eq!(sent(&effects), [], "the server works it out too");
+        me(&s).track
+    };
+    // Slower from where we are.
+    let slowed = told(at, MY_VID, before / 2);
+    assert_eq!((slowed.from, slowed.to), (half, to));
+    assert_eq!(slowed.start, Millis(at));
+    let run_speed = 450;
+    assert_eq!(
+        slowed.duration,
+        walk_duration(half.distance(to), run_speed, before / 2)
+    );
+    assert!(slowed.duration > whole / 2);
+    // The same speed again changes nothing.
+    assert_eq!(told(at + 100, MY_VID, before / 2), slowed);
+    // Nor does one told once we are there.
+    let there = at + slowed.duration + 10;
+    assert_eq!(told(there, MY_VID, before).to, to);
+    assert_eq!(told(there, MY_VID, before).start, slowed.start);
 }
 
 #[test]

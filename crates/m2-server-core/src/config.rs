@@ -146,6 +146,9 @@ pub struct Config {
     pub leash: i32,
     /// Milliseconds a dead monster lies before it is removed.
     pub corpse_time: u64,
+    /// Milliseconds a dead monster lies before one of its pack brings it
+    /// back.
+    pub rise_after: u64,
     /// Milliseconds between two regenerations of players' health and mana.
     pub regen_every: u64,
     /// Milliseconds a player must have stood still, without attacking, to
@@ -401,6 +404,7 @@ impl Default for Config {
             give_up_after: 15_000,
             leash: 5_000,
             corpse_time: 5_000,
+            rise_after: 3_000,
             regen_every: 3_000,
             rest_after: 3_000,
             kill_reach: 5_000,

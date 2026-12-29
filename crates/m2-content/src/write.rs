@@ -409,10 +409,31 @@ fn write_monster(out: &mut String, m: &Monster) {
         ("race_flags", m.race_flags),
         ("immune_flags", m.immune_flags),
         ("poison", u32::from(m.poison)),
+        ("slow", u32::from(m.slow)),
+        ("stun", u32::from(m.stun)),
+        ("critical", u32::from(m.critical)),
+        ("pierce", u32::from(m.pierce)),
+        ("rages", u32::from(m.rages)),
+        ("hardens", u32::from(m.hardens)),
+        ("hastens", u32::from(m.hastens)),
+        ("deadly", u32::from(m.deadly)),
+        ("revives", u32::from(m.revives)),
+        ("helper", m.helper.unwrap_or(0)),
+        ("drains", m.drains),
     ] {
         if value != 0 {
             let _ = writeln!(out, "{field} = {value}");
         }
+    }
+    let resists: Vec<String> = m
+        .resists
+        .named()
+        .iter()
+        .filter(|(_, percent)| *percent != 0)
+        .map(|(what, percent)| format!("{what} = {percent}"))
+        .collect();
+    if !resists.is_empty() {
+        let _ = writeln!(out, "resists = {{ {} }}", resists.join(", "));
     }
     if !m.attacks.is_empty() {
         let attacks: Vec<String> = m
