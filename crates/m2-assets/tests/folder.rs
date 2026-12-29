@@ -412,6 +412,19 @@ fn resolved(text: &str) -> Result<String, String> {
 }
 
 #[test]
+fn a_motion_shoots_at_its_time_without_what_flies() {
+    let text = "format = 1\nanimation = \"a.glb\"\nmoves = [0, 0, 0]\n\
+        [[event]]\nkind = \"fly\"\ntime = 0.5\nfile = \"\"\nat = [0, 0, 1]\n";
+    let read = MotionFile::parse(text).unwrap();
+    let (data, _) = read.to_motion(&resolved).unwrap();
+    assert_eq!(data.shot(), Some(0.5));
+    assert!(matches!(&data.events[0].kind, EventKind::Fly(f) if f.file == s("")));
+    // There is no file to look for.
+    let named: Vec<&str> = read.references().iter().map(|(_, file)| *file).collect();
+    assert_eq!(named, ["a.glb"]);
+}
+
+#[test]
 fn an_actor_holds_what_its_model_script_says() {
     let mut actor = ActorFile::from_race(&race(), &mut Paths);
     actor.motions.push(MotionEntry {

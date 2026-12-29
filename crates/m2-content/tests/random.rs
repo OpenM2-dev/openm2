@@ -86,6 +86,7 @@ fn skill() -> impl Strategy<Value = Skill> {
         (proptest::option::of(word()), formula(), formula()),
         (formula(), formula(), formula()),
         (any::<u8>(), metres(0, 100_000), metres(0, 100_000)),
+        (metres(0, 1_000), any::<bool>(), metres(0, 6_000)),
         blows(),
     )
         .prop_map(
@@ -97,6 +98,7 @@ fn skill() -> impl Strategy<Value = Skill> {
                 (point2, amount2, duration2),
                 (sp_cost, duration_sp_cost, cooldown),
                 (max_hit, target_range, splash_range),
+                (splash_damage, aimed, lands),
                 blows,
             )| Skill {
                 vnum: 0,
@@ -117,6 +119,9 @@ fn skill() -> impl Strategy<Value = Skill> {
                 max_hit,
                 target_range,
                 splash_range,
+                splash_damage,
+                aimed,
+                lands,
                 blows,
             },
         )

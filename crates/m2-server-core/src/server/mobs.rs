@@ -1632,6 +1632,11 @@ impl Server {
         mob.hits.clear();
         mob.last_hit = None;
         mob.regen_from = now;
+        // One that lies or is stunned goes once that ends.
+        if let Some(until) = mob.held(now) {
+            self.set_timer(vid, until);
+            return;
+        }
         self.walk_home_leg(vid, now);
         let left = self
             .mobs

@@ -311,6 +311,15 @@ fn write_skill(out: &mut String, s: &Skill) {
     if s.splash_range > 0.0 {
         let _ = writeln!(out, "splash_range = {}", float(s.splash_range));
     }
+    if s.splash_damage > 0.0 {
+        let _ = writeln!(out, "splash_damage = {}", float(s.splash_damage));
+    }
+    if s.aimed {
+        let _ = writeln!(out, "aimed = true");
+    }
+    if s.lands > 0.0 {
+        let _ = writeln!(out, "lands = {}", float(s.lands));
+    }
     if !s.blows.is_empty() {
         let _ = writeln!(out, "blows = {}", blows(&s.blows));
     }

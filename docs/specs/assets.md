@@ -181,6 +181,7 @@ time = 0.1                              #   shake: time, during, power, range
 file = "/ymir work/effect/swing.effect.toml"   # attack: time, during, enable_hit?, attack_type?, hitting_type, stiffen_time,
 at = [0.0, 0.0, 1.0]                    #           invisible_time, external_force, hit_limit?, collision_type, spheres
 bone = "equip_right_hand"               #   fly: time, file, at, bone?
+                                        #   a fly's or spot-effect's file is "" when the client doesn't have it: its time still counts
 following = true                        #   other: time, number (the client's MotionEventType)
 
 [[sound]]                               # sounds, in time order

@@ -44,6 +44,18 @@ const SHOULDER: f32 = 30.0;
 /// The longest step a swing makes: the server takes our word for no more
 /// than 2 m.
 const LONGEST_STEP: f32 = 180.0;
+/// From how far a bow shoots: from its shooter to its foe, in centimetres.
+const SHOOTS_FROM: f32 = 2_400.0;
+/// How much nearer than that an archer walks up to a foe too far away.
+const NEARER: f32 = 100.0;
+/// How wide a skill fans out, in degrees to either side of its target: at
+/// its user's feet, and from [`FAN_FAR`] centimetres on.
+const FAN_NEAR_ANGLE: f64 = 40.0;
+const FAN_FAR_ANGLE: f64 = 20.0;
+const FAN_FAR: f64 = 1_000.0;
+/// The most a skill fans out at: the server takes as many as the skill may
+/// hit.
+const FAN_MOST: usize = 8;
 /// Walking up to a foe is aimed again when it moved this far (cm) from
 /// where it was aimed at.
 const REAIM: f64 = 100.0;
@@ -57,6 +69,47 @@ pub(crate) fn attack_seed(vid: u32, start: Millis) -> u64 {
 /// True for the entities our attacks are for: monsters and metin stones.
 pub(crate) fn can_fight(entity: &Entity) -> bool {
     matches!(entity.kind, EntityKind::Monster | EntityKind::MetinStone) && !entity.dead
+}
+
+/// Who a skill that fans out from `here` at `target` flies at: the target,
+/// then the nearest others that can be fought within `reach` centimetres
+/// and its fan.
+pub(crate) fn fan(world: &World, here: Point, target: u32, reach: f64, now: Millis) -> Vec<u32> {
+    let mut aim = vec![target];
+    let Some(there) = world.entities.get(&target).map(|e| e.track.point(now)) else {
+        return aim;
+    };
+    let others = ahead(world, (here, here.angle_to(there)), reach, now);
+    let others = others.into_iter().filter(|vid| *vid != target);
+    aim.extend(others.take(FAN_MOST - 1));
+    aim
+}
+
+/// Those that can be fought within `reach` centimetres of `here` and a fan
+/// towards `angle` degrees, the nearest first.
+pub(crate) fn ahead(
+    world: &World,
+    (here, angle): (Point, u16),
+    reach: f64,
+    now: Millis,
+) -> Vec<u32> {
+    let ahead = f64::from(angle);
+    let mut found: Vec<(f64, u32)> = world
+        .entities
+        .values()
+        .filter(|entity| can_fight(entity))
+        .filter_map(|entity| {
+            let at = entity.track.point(now);
+            let far = here.distance(at);
+            let half =
+                FAN_NEAR_ANGLE - (FAN_NEAR_ANGLE - FAN_FAR_ANGLE) * (far.min(FAN_FAR) / FAN_FAR);
+            let turn = (f64::from(here.angle_to(at)) - ahead).rem_euclid(360.0);
+            let inside = far <= reach && turn.min(360.0 - turn) <= half;
+            inside.then_some((far, entity.vid))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, vid)| vid).collect()
 }
 
 /// How far a swing that carries its actor `forward` centimetres does carry
@@ -316,6 +369,8 @@ struct Swing {
     hit: Vec<(usize, u32)>,
     /// The next step was asked for in its combo window.
     next: bool,
+    /// Who it flies at, for one that shoots; none once it did.
+    aim: Vec<u32>,
 }
 
 /// What a frame of fighting looks at besides the world.
@@ -329,6 +384,8 @@ pub(crate) struct Stance<'a> {
     pub now: Millis,
     /// The walls of the map, to walk around (`walls.rs`).
     pub walls: Option<&'a Walls>,
+    /// We wear arrows.
+    pub arrows: bool,
 }
 
 /// Our character's side of a fight, from the player's clicks and keys.
@@ -363,6 +420,14 @@ pub(crate) struct Fighter {
     approach: Option<(Point, Point)>,
     /// Until when what we hit can't be hit again.
     untouchable: BTreeMap<u32, Millis>,
+    /// Who the swing asked for is to fly at.
+    aim: Vec<u32>,
+    /// Who our shots flew at since the last [`Self::take_shots`].
+    shots: Vec<u32>,
+    /// Why our bow doesn't shoot, while it doesn't.
+    idle: Option<&'static str>,
+    /// [`Self::idle`] is still to be told ([`Self::take_refusal`]).
+    refusal: Option<&'static str>,
 }
 
 impl Fighter {
@@ -420,10 +485,30 @@ impl Fighter {
     }
 
     /// We asked the session to use a skill at `now`: its motion is ours to
-    /// hit with once the world shows it.
-    pub fn used_skill(&mut self, now: Millis) {
+    /// hit with once the world shows it. One that shoots flies at `aim`.
+    pub fn used_skill(&mut self, now: Millis, aim: Vec<u32>) {
         self.asked = Some(now);
+        self.aim = aim;
         self.approach = None;
+    }
+
+    /// Who our shots flew at since this was last asked.
+    pub fn take_shots(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.shots)
+    }
+
+    /// Why our bow doesn't shoot, once each time it doesn't.
+    pub fn take_refusal(&mut self) -> Option<&'static str> {
+        self.refusal.take()
+    }
+
+    /// Our bow doesn't shoot, because of `why`.
+    fn refuse(&mut self, why: &'static str) {
+        if self.pressed || self.idle != Some(why) {
+            self.refusal = Some(why);
+        }
+        self.idle = Some(why);
+        self.pressed = false;
     }
 
     /// We walk elsewhere: stop going for the foe.
@@ -549,6 +634,7 @@ impl Fighter {
             checked: 0.0,
             hit: Vec::new(),
             next: false,
+            aim: std::mem::take(&mut self.aim),
         });
     }
 
@@ -585,6 +671,23 @@ impl Fighter {
             return Vec::new();
         };
         let time = seconds(stance.now.since(swing.start)).min(motion.animation.duration);
+        // One that shoots hits who it is aimed at when it leaves.
+        if let Some(leaves) = motion.shot {
+            if time < leaves {
+                return Vec::new();
+            }
+            let there = |vid: &u32| stance.bodies.iter().any(|b| b.vid == *vid && b.foe);
+            let aim: Vec<u32> = std::mem::take(&mut swing.aim)
+                .into_iter()
+                .filter(there)
+                .collect();
+            self.shots.extend(&aim);
+            let skill = swing.skill;
+            return aim
+                .into_iter()
+                .map(|vid| Command::Hit { vid, skill })
+                .collect();
+        }
         let start_of = swing.start;
         let moment = |at: f32| start_of.plus((f64::from(at.max(0.0)) * 1000.0) as u64);
         let untouchable = &mut self.untouchable;
@@ -681,6 +784,16 @@ impl Fighter {
     ) -> Vec<Command> {
         let now = stance.now;
         let here = me.track.point(now);
+        // A bow shoots arrows, and only at someone.
+        let shoots = stance.fight.shoots();
+        if shoots && !stance.arrows {
+            self.refuse("You need arrows for your bow.");
+            return Vec::new();
+        }
+        if shoots && self.foe.is_none() {
+            self.refuse("Choose a target for your bow first.");
+            return Vec::new();
+        }
         let foe = self.foe.and_then(|vid| {
             let track = world.entities.get(&vid)?.track;
             // One a push slides away is met where that ends.
@@ -705,11 +818,19 @@ impl Fighter {
                 chain * IN_REACH
             };
             let gap = here.distance(at) - f64::from(radius);
+            // A bow's shot counts from its foe's middle, as the server does.
+            let (in_reach, stand) = if shoots {
+                (SHOOTS_FROM - radius, SHOOTS_FROM - NEARER)
+            } else {
+                (in_reach, radius + chain * STAND)
+            };
             if gap > f64::from(in_reach) {
-                return self.walk_up(me, here, ends, radius + chain * STAND, stance);
+                return self.walk_up(me, here, ends, stand, stance);
             }
         }
         self.approach = None;
+        self.idle = None;
+        self.aim = self.foe.filter(|_| shoots).into_iter().collect();
         let angle = foe.map_or(me.angle, |(at, _, _)| here.angle_to(at));
         self.asked = Some(now);
         self.pressed = false;
@@ -976,6 +1097,7 @@ mod tests {
             bodies,
             now: Millis(now),
             walls: None,
+            arrows: true,
         }
     }
 
@@ -1107,6 +1229,169 @@ mod tests {
         assert_eq!(hits, [250, 650, 1050, 1450, 2450, 2850, 3250]);
     }
 
+    /// A bow's one attack, a second long, that shoots halfway.
+    fn bow() -> FightMotions {
+        FightMotions {
+            attack: vec![Motion {
+                shot: Some(0.5),
+                ..motion(1.0, 1)
+            }],
+            ..FightMotions::default()
+        }
+    }
+
+    #[test]
+    fn a_bow_shoots_from_where_its_arrows_reach() {
+        let fight = bow();
+        // 24 m away it shoots from where it stands, a shot a second, each
+        // hitting as it leaves.
+        let mut near = world(2_400);
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        let said = play(&mut fighter, &mut near, &fight, 0, 1_800);
+        let shots: Vec<(u64, bool)> = said
+            .iter()
+            .filter_map(|(at, c)| match c {
+                Command::Attack { angle: 0, combo: 0 } => Some((*at, false)),
+                Command::Hit {
+                    vid: WOLF,
+                    skill: 0,
+                } => Some((*at, true)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shots,
+            [(0, false), (500, true), (1_000, false), (1_500, true)]
+        );
+        assert!(
+            !said
+                .iter()
+                .any(|(_, c)| matches!(c, Command::MoveTo { .. }))
+        );
+        assert_eq!(fighter.take_shots(), [WOLF, WOLF]);
+        assert!(fighter.take_shots().is_empty());
+        // Farther, it walks up to 23 m first.
+        let mut far = world(4_000);
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        let bodies = bodies(&far, &|_| {});
+        let said = fighter.frame(&far, &stance(&fight, &bodies, 0));
+        let walk = said.iter().find_map(|c| match c {
+            Command::MoveTo { path } => path.last().copied(),
+            _ => None,
+        });
+        assert_eq!(walk, Some(Point::new(1000, 1000 + 1_700)));
+        // One that died before the arrow left isn't hit.
+        far = world(500);
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        play(&mut fighter, &mut far, &fight, 0, 300);
+        far.entities.get_mut(&WOLF).unwrap().dead = true;
+        let said = play(&mut fighter, &mut far, &fight, 300, 900);
+        assert!(!said.iter().any(|(_, c)| matches!(c, Command::Hit { .. })));
+        assert!(fighter.take_shots().is_empty());
+    }
+
+    #[test]
+    fn a_bow_without_arrows_or_a_target_says_so_once() {
+        let fight = bow();
+        let near = world(500);
+        let bodies = bodies(&near, &|_| {});
+        let at = |now: u64, arrows: bool| Stance {
+            arrows,
+            ..stance(&fight, &bodies, now)
+        };
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        for now in [0, 100, 200] {
+            let said = fighter.frame(&near, &at(now, false));
+            assert!(!said.iter().any(|c| matches!(c, Command::Attack { .. })));
+        }
+        assert!(fighter.take_refusal().unwrap().contains("arrows"));
+        fighter.frame(&near, &at(300, false));
+        assert_eq!(fighter.take_refusal(), None, "still held: said already");
+        fighter.press_on(WOLF);
+        fighter.frame(&near, &at(400, false));
+        assert!(fighter.take_refusal().is_some(), "pressed again");
+        // Arrows worn: it shoots.
+        let said = fighter.frame(&near, &at(500, true));
+        assert!(said.iter().any(|c| matches!(c, Command::Attack { .. })));
+        // The attack key with nobody chosen.
+        let mut fighter = Fighter::default();
+        fighter.key_down(None);
+        assert_eq!(fighter.frame(&near, &at(0, true)), []);
+        assert!(fighter.take_refusal().unwrap().contains("target"));
+    }
+
+    #[test]
+    fn a_skill_that_shoots_hits_who_it_was_aimed_at() {
+        let fight = FightMotions {
+            skills: vec![SkillMotion {
+                skill: 47,
+                motion: Motion {
+                    shot: Some(0.5),
+                    ..motion(1.0, 1)
+                },
+            }],
+            skill_grades: [((17, 0), 0)].into_iter().collect(),
+            ..bow()
+        };
+        let mut world = world(1_500);
+        let other = 3;
+        let there = entity(other, EntityKind::Monster, Point::new(1_100, 2_000));
+        world.entities.insert(other, there);
+        let mut fighter = Fighter::default();
+        fighter.used_skill(Millis(0), vec![WOLF, other, 99]);
+        let me = world.entities.get_mut(&ME).unwrap();
+        me.track = Track::still(me.track.point(Millis(0)), Millis(0));
+        me.action = MoveKind::Skill(17);
+        let said = play(&mut fighter, &mut world, &fight, 0, 900);
+        let hits: Vec<(u64, u32, u8)> = said
+            .iter()
+            .filter_map(|(at, c)| match c {
+                Command::Hit { vid, skill } => Some((*at, *vid, *skill)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits, [(500, WOLF, 47), (500, other, 47)]);
+    }
+
+    #[test]
+    fn a_fan_opens_from_its_target_and_narrows_with_the_distance() {
+        let mut world = world(1_000);
+        let here = Point::new(1000, 1000);
+        // By how many degrees off the wolf's way they stand, and how far.
+        for (vid, degrees, far) in [
+            (11, 15.0_f64, 1_500.0_f64),
+            (12, 25.0, 1_500.0),
+            (13, 35.0, 200.0),
+            (14, -10.0, 700.0),
+            (15, 0.0, 1_900.0),
+            (16, 180.0, 300.0),
+        ] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let at = Point::new(
+                here.x + (sin * far).round() as i32,
+                here.y + (cos * far).round() as i32,
+            );
+            world
+                .entities
+                .insert(vid, entity(vid, EntityKind::Monster, at));
+        }
+        // Its target first, then the nearest; one 25 degrees off 15 m away
+        // is outside, one 19 m away out of its reach.
+        assert_eq!(
+            fan(&world, here, WOLF, 1_800.0, Millis(0)),
+            [WOLF, 13, 14, 11]
+        );
+        assert_eq!(fan(&world, here, 99, 1_800.0, Millis(0)), [99]);
+        // Without a target, who stands in front of us.
+        let north = ahead(&world, (here, 180), 1_800.0, Millis(0));
+        assert_eq!(north, [16]);
+        assert!(ahead(&world, (here, 180), 200.0, Millis(0)).is_empty());
+    }
+
     #[test]
     fn a_skills_motion_hits_with_the_skill_once_a_strike() {
         // Three-Way Cut (skill 1, motion 1): a sphere 1.5 m in front of us
@@ -1139,7 +1424,7 @@ mod tests {
         let mut fighter = Fighter::default();
         // What the session does with `UseSkill`: the motion starts.
         let use_skill = |world: &mut World, fighter: &mut Fighter, now: u64| {
-            fighter.used_skill(Millis(now));
+            fighter.used_skill(Millis(now), Vec::new());
             let me = world.entities.get_mut(&ME).unwrap();
             me.track = Track::still(me.track.point(Millis(now)), Millis(now));
             me.action = MoveKind::Skill(1);
@@ -1215,7 +1500,7 @@ mod tests {
             };
             let mut world = world(150);
             let mut fighter = Fighter::default();
-            fighter.used_skill(Millis(0));
+            fighter.used_skill(Millis(0), Vec::new());
             let me = world.entities.get_mut(&ME).unwrap();
             me.track = Track::still(me.track.point(Millis(0)), Millis(0));
             me.action = MoveKind::Skill(1);

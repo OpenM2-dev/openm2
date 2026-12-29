@@ -16,6 +16,7 @@ use super::grid::within;
 use super::items::{Held, more_by};
 use super::mobs::{ARROW_SHOTS, MAGIC_SHOTS, below, shoots};
 use super::points::raised;
+use super::shots::ARROWS;
 use super::skills::Boost;
 use super::{Server, Stage};
 use crate::config::StateRule;
@@ -42,6 +43,8 @@ pub(super) struct Strike<'a> {
     pub skill: Option<(&'a Skill, u8)>,
     /// What it does besides.
     pub blow: Blow,
+    /// It hits from afar, or all around: no one's turn to push.
+    pub afar: bool,
 }
 
 /// Damage's flags (`combat.md`, "Damage").
@@ -143,6 +146,12 @@ pub(super) struct Toggle {
 /// defence.
 fn is_magic(data: &Skill) -> bool {
     data.kind == SkillKind::Magic || data.has_flag("compute_magic_damage")
+}
+
+/// Whether the target's defence takes anything off a skill's damage: off a
+/// melee one's, unless it is magic or goes past the defence by itself.
+fn meets_defence(data: &Skill) -> bool {
+    data.kind == SkillKind::Melee && !is_magic(data) && !data.has_flag("penetrate")
 }
 
 /// `percent` of `value`, rounded down.
@@ -395,6 +404,7 @@ impl Server {
             flags,
             skill,
             blow,
+            afar,
         } = strike;
         let worn = self.gear(conn).bonuses;
         let critical = self
@@ -408,7 +418,7 @@ impl Server {
         };
         // A piercing hit does what the monster's defence took off; what
         // works past the defence already has nothing to pierce.
-        let past = flags & PIERCING != 0 || skill.is_some_and(|(data, _)| is_magic(data));
+        let past = skill.is_some_and(|(data, _)| !meets_defence(data));
         if !past && self.chance(worn.of(bonus::PIERCING)) {
             let content = Arc::clone(&self.content);
             let monster = self
@@ -428,7 +438,7 @@ impl Server {
             self.buffs_changed(now, conn);
         }
         // Before it may die of it: it dies the way the blow throws it.
-        self.blow_lands(now, conn, vid, blow);
+        self.blow_lands(now, conn, vid, blow, afar);
         self.mob_hit_flags(vid, conn, damage, flags, now);
         let back = share(damage, self.boosted(conn, Boost::HealthFromHits));
         if back > 0 && self.gain_health(conn, back) > 0 {
@@ -521,15 +531,16 @@ impl Server {
 
     /// The damage of a hit of skill `data` at `level` from the player on
     /// `conn` on monster `vid`, the `chain`th it hit, and Damage's flags:
-    /// the skill's negative amount, less the monster's defence unless it
-    /// works out magic damage or pierces (`penetrate`); its hit rating
-    /// counts for nothing with `ignore_target_rating`.
+    /// the skill's negative amount, less the monster's defence for a melee
+    /// one that doesn't pierce it (`penetrate`) nor works out magic damage;
+    /// its hit rating counts for nothing with `ignore_target_rating`. The
+    /// attack of one that shoots arrows is an arrow's from that far.
     pub(super) fn skill_damage(
         &mut self,
+        now: Millis,
         conn: ConnId,
         vid: u32,
-        data: &Skill,
-        level: u8,
+        (data, level): (&Skill, u8),
         chain: usize,
     ) -> Option<(u32, u8)> {
         let content = Arc::clone(&self.content);
@@ -542,6 +553,11 @@ impl Server {
             hit_rating(monster.stats.dx, monster.level)
         };
         let (attack, roll) = self.player_attack(&character, &gear, victim);
+        let attack = if data.has_flag(ARROWS) {
+            attack.saturating_mul(self.arrow_reaches(conn, vid, now)) / 100
+        } else {
+            attack
+        };
         let magic = self.magic_attack(&gear, roll);
         let defence = monster_defence(monster);
         let amount = self.work_out(
@@ -552,9 +568,8 @@ impl Server {
             chain,
         );
         let raw = (-amount).max(0);
-        let magic = is_magic(data);
         let worn = &gear.bonuses;
-        let raw = if magic && raw > 0 {
+        let raw = if is_magic(data) && raw > 0 {
             raised_by(
                 raw + worn.of(bonus::MAGIC_ATTACK).max(0),
                 worn.of(bonus::MAGIC_PERCENT) + worn.of(bonus::ATTACK_AND_MAGIC_PERCENT),
@@ -563,14 +578,13 @@ impl Server {
             raw
         };
         let raw = against(&gear, monster, raw);
-        let whole = || u32::try_from(raw.max(1)).unwrap_or(u32::MAX);
-        Some(if magic {
-            (whole(), NORMAL_HIT)
-        } else if data.has_flag("penetrate") {
-            (whole(), NORMAL_HIT | PIERCING)
+        let damage = if meets_defence(data) {
+            self.after_defence(raw, defence)
         } else {
-            (self.after_defence(raw, defence), NORMAL_HIT)
-        })
+            u32::try_from(raw.max(1)).unwrap_or(u32::MAX)
+        };
+        let pierces = !is_magic(data) && data.has_flag("penetrate");
+        Some((damage, NORMAL_HIT | if pierces { PIERCING } else { 0 }))
     }
 
     /// A skill's hit on monster `vid` landed: each state its flags name
@@ -636,8 +650,11 @@ impl Server {
             .is_none();
         self.afflicted.insert(vid);
         if state == State::Stunned {
-            self.stop_mob(vid, now, true);
-            self.hold_mob(vid, until);
+            // One a hit pushes or throws down slides on and lies.
+            if !self.is_down(vid, now) {
+                self.stop_mob(vid, now, true);
+            }
+            self.hold_down(vid, now);
         }
         fresh
     }
@@ -814,9 +831,9 @@ impl Server {
     /// A hit of an attack skill that stays on (Flame Spirit): on the
     /// player's target, else the nearest monster fighting it, within the
     /// skill's `target_range`; nothing when there is none, nor while the
-    /// player rides: a job's skills are used on foot (`mounts.rs`).
+    /// player rides (a job's skills are used on foot, `mounts.rs`) or lies.
     fn spirit_hit(&mut self, now: Millis, conn: ConnId, data: &Skill, level: u8) {
-        if self.riding(conn) {
+        if self.riding(conn) || self.lies(conn, now) {
             return;
         }
         let reach = self.config.attack_reach.max(data.target_range_cm());
@@ -849,7 +866,7 @@ impl Server {
         let Some(vid) = target else {
             return;
         };
-        let Some((damage, flags)) = self.skill_damage(conn, vid, data, level, 0) else {
+        let Some((damage, flags)) = self.skill_damage(now, conn, vid, (data, level), 0) else {
             return;
         };
         let strike = Strike {
@@ -857,6 +874,7 @@ impl Server {
             flags,
             skill: Some((data, level)),
             blow: self.skill_blow(data, 0),
+            afar: false,
         };
         self.strike(now, conn, vid, strike);
     }
@@ -864,6 +882,7 @@ impl Server {
     /// Skill effects, a tick: the skills that stay on, the states on
     /// monsters.
     pub(super) fn effects_tick(&mut self, now: Millis) {
+        self.land_bursts(now);
         self.toggle_tick(now);
         self.state_tick(now);
         self.poison_tick(now);

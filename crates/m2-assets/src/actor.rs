@@ -334,6 +334,13 @@ pub fn read_motion(vfs: &Vfs, script: &[u8]) -> Result<(MotionData, Option<f32>)
     Ok((data, length))
 }
 
+/// Whether the motion script at `script` can be played: it reads, and the
+/// client has its animation. An import leaves the others out.
+pub fn motion_plays(vfs: &Vfs, script: &[u8]) -> bool {
+    read_parsed(vfs, script, MotionData::parse)
+        .is_ok_and(|data| vfs.source(data.motion_file.as_bytes()).is_some())
+}
+
 /// How long the first animation of `data`'s GR2 file takes, in seconds.
 fn animation_length(vfs: &Vfs, data: &MotionData) -> Result<Option<f32>, AssetError> {
     let gr2_path = data.motion_file.as_bytes();

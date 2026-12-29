@@ -3939,8 +3939,14 @@ impl Session {
                 until: now.plus(u64::from(pushed.lies)),
             });
         }
+        let angle = entity.angle;
         if me {
             self.end_walk();
+            // A walk still on its way to the server ends here too: the
+            // server doesn't mind one that wasn't.
+            if thrown {
+                self.send_move(now, MoveKind::Wait, to, angle, out);
+            }
         }
         out.push(Effect::Event(Event::Pushed {
             vid: pushed.vid,

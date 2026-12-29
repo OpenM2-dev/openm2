@@ -48,6 +48,7 @@ pub mod bonus {
     pub const POTIONS: u8 = 46;
     pub const HEALTH_FROM_KILLS: u8 = 47;
     pub const SKILL: u8 = 51;
+    pub const BOW_DISTANCE: u8 = 52;
     pub const ATTACK: u8 = 53;
     pub const DEFENCE: u8 = 54;
     pub const MAGIC_ATTACK: u8 = 55;

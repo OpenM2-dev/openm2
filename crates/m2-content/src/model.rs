@@ -477,6 +477,9 @@ pub const GOLD_VNUM: u32 = 1;
 const WEAPON: u8 = 1;
 const ARMOUR: u8 = 2;
 const USE: u8 = 3;
+/// The subtypes of bows and of arrows among the weapons.
+const BOW: u8 = 2;
+const ARROW: u8 = 6;
 /// The subtype of a potion among the items to use.
 const POTION: u8 = 0;
 /// The subtypes of bait, of an item raising a point for a while, of a
@@ -657,6 +660,18 @@ impl Item {
             bonus,
             magic: (low.max(high) > 0).then(|| (low.min(high), low.max(high))),
         })
+    }
+
+    /// True for a bow.
+    pub fn is_bow(&self) -> bool {
+        self.kind == WEAPON && self.subtype == BOW
+    }
+
+    /// What an arrow adds to its bow's attack: its value 3; `None` for
+    /// anything else.
+    pub fn arrow_attack(&self) -> Option<u32> {
+        let arrow = self.kind == WEAPON && self.subtype == ARROW;
+        arrow.then(|| u32::try_from(self.values[3]).unwrap_or(0))
     }
 
     /// The defence it gives when worn: value 1 and twice value 5 of an
@@ -1083,6 +1098,17 @@ pub struct Skill {
     /// How far around it hits, in metres.
     #[serde(default)]
     pub splash_range: f64,
+    /// The share of its damage it does to those around its target; 0 means
+    /// all of it.
+    #[serde(default)]
+    pub splash_damage: f64,
+    /// It lands on who it is aimed at from afar, not where its motion
+    /// strikes: a shot, lightning.
+    #[serde(default)]
+    pub aimed: bool,
+    /// Seconds after its use a skill that bursts around its user lands.
+    #[serde(default)]
+    pub lands: f64,
     /// What its hits do besides their damage: the first hit on a monster,
     /// the second, …; the last is every later hit's too.
     #[serde(default)]
@@ -1103,6 +1129,20 @@ impl Skill {
     /// [`Skill::splash_range`] in world units.
     pub fn splash_range_cm(&self) -> i32 {
         cm(self.splash_range)
+    }
+
+    /// [`Skill::splash_damage`] in percent.
+    pub fn splash_percent(&self) -> i64 {
+        if self.splash_damage > 0.0 {
+            ((self.splash_damage * 100.0).round() as i64).max(1)
+        } else {
+            100
+        }
+    }
+
+    /// [`Skill::lands`] in milliseconds.
+    pub fn lands_ms(&self) -> u64 {
+        (self.lands.max(0.0) * 1000.0).round() as u64
     }
 }
 

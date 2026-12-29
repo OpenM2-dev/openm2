@@ -4081,7 +4081,7 @@ impl Message for MoveRefused {
     const NAME: &'static str = "MoveRefused";
 }
 
-/// A monster shot at a target: its attack motion's flying effect flies there.
+/// A monster or a player shot at a target: the flying effect of the motion it plays flies there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projectile {
     /// The monster that shot.
@@ -5530,7 +5530,7 @@ pub enum ServerMessage {
     SignedIn(SignedIn),
     /// The server refused our last move (through a wall, off the map, out of reach): our character stands at this point instead.
     MoveRefused(MoveRefused),
-    /// A monster shot at a target: its attack motion's flying effect flies there.
+    /// A monster or a player shot at a target: the flying effect of the motion it plays flies there.
     Projectile(Projectile),
     /// A teacher NPC we talked to shows what it teaches.
     TeacherOpened(TeacherOpened),

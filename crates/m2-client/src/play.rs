@@ -197,6 +197,8 @@ const ITEM_NAME_LINE: f32 = 15.0;
 const EFFECT_REACH: f32 = 8_000.0;
 /// The weapon's wear position (`inventory.md`, "Worn items").
 const WEAPON_POSITION: u16 = 4;
+/// Where arrows are worn.
+const ARROW_POSITION: u16 = 9;
 /// `--skill` waits this long after the walks for the server's skill levels.
 const SKILL_WAIT: Duration = Duration::from_secs(2);
 /// How far a skill's target may be without a range of its own: a hit's
@@ -727,6 +729,8 @@ struct Game {
     ready_since: Option<Instant>,
     /// Entities that took damage since the last frame: they flinch.
     hit: Vec<u32>,
+    /// Who shot at whom since the last frame, as the server told.
+    shots: Vec<(u32, u32)>,
     /// Damage taken since the last frame (vid, amount, flags): its numbers
     /// show.
     numbers_due: Vec<(u32, i32, u8)>,
@@ -1176,6 +1180,7 @@ impl Game {
             walking_to: None,
             ready_since: None,
             hit: Vec::new(),
+            shots: Vec::new(),
             numbers_due: Vec::new(),
             numbers,
             ours_turn: 0,
@@ -1230,7 +1235,7 @@ impl Game {
     /// it. A refused move ends the walk under way: what it went for is not
     /// walked to again from where the server put us (`render.md`, "Walking
     /// around walls").
-    fn on_event(&mut self, event: &Event) {
+    fn on_event(&mut self, event: &Event, me: Option<u32>) {
         if let Event::MoveRefused(at) = *event {
             self.walking_to = None;
             self.fighter.refused(at);
@@ -1238,11 +1243,12 @@ impl Game {
             self.talker.refused(at);
             self.steering.refused(at);
         }
+        // Shown once the world says who shoots.
         if let Event::Shot {
             shooter, target, ..
         } = *event
         {
-            self.effects.aim(shooter, target);
+            self.shots.push((shooter, target));
         }
         // The experience a kill gave flies from the monster's feet to who
         // gained it.
@@ -1271,6 +1277,13 @@ impl Game {
         if let Event::Pushed { vid, .. } = *event {
             self.hit.push(vid);
         }
+        // Thrown down, a walk of ours is over. At once: a key pressed after
+        // it gets us up.
+        if let Event::Pushed { vid, thrown: true } = *event
+            && me == Some(vid)
+        {
+            self.steering.thrown();
+        }
         if let Event::Damaged { vid, amount, flags } = *event {
             // A heal, a miss and what poison and fire take neither make it
             // flinch nor show a hit.
@@ -1297,6 +1310,7 @@ impl Game {
         self.walking_to = None;
         self.ready_since = None;
         self.hit.clear();
+        self.shots.clear();
         self.numbers_due.clear();
         self.fighter = Fighter::default();
         self.gatherer = Gatherer::default();
@@ -1681,6 +1695,16 @@ impl Game {
         let Some(me) = world.my_entity() else {
             return Ok(false);
         };
+        // A monster's shot is told before its motion shoots, a player's as
+        // it does.
+        for (shooter, target) in std::mem::take(&mut self.shots) {
+            match world.entities.get(&shooter).map(|entity| entity.kind) {
+                Some(EntityKind::Player | EntityKind::TransformedPlayer) => {
+                    self.effects.shot(shooter, target);
+                }
+                _ => self.effects.aim(shooter, target),
+            }
+        }
         self.hovered = self
             .pointer
             .and_then(|(x, y, aspect)| self.entity_at(me.vid, aspect, x, y));
@@ -2177,6 +2201,8 @@ impl Game {
                 .map(|b| (b.vid, b.feet + Vec3::Z * (b.height * 0.6)))
                 .collect();
             self.effects.fly(&files, seconds, &targets);
+            let feet = |vid| self.bodies.iter().find(|b| b.vid == vid).map(|b| b.feet);
+            self.effects.strike(&files, &feet);
         }
         let target = self.camera.target;
         let alive: Vec<u32> = drawn.entities.keys().copied().collect();
@@ -2605,21 +2631,42 @@ impl Game {
                 return Ok(Some(Command::MoveTo { path }));
             }
         };
-        let angle = target
+        let motion = skill_motion(skill)
+            .zip(self.my_model(me))
+            .and_then(|(number, model)| {
+                let once = model.fight.skill_for(number, grade)?;
+                model.fight.get(once)
+            });
+        // Who it flies at, for one that lands from afar: its target, else
+        // (one that needs none) the nearest in front of us. One that bursts
+        // around us is the server's to land.
+        let lands = flag("ATTACK_SKILL")
+            && !flag("STANDING_SKILL")
+            && motion.is_some_and(|motion| motion.shot.is_some());
+        let near = |vid: &u32| {
+            let there = world.entities.get(vid).map(|them| them.track.point(now));
+            *vid != me.vid && there.is_some_and(|there| here.distance(there) <= reach)
+        };
+        let at = target.filter(|_| lands).filter(near).or_else(|| {
+            let wanted = lands && !flag("NEED_TARGET");
+            wanted
+                .then(|| fight::ahead(world, (here, me.angle), reach, now))
+                .and_then(|found| found.first().copied())
+        });
+        let aim = match at {
+            Some(vid) if flag("FAN_RANGE") => fight::fan(world, here, vid, reach, now),
+            at => at.into_iter().collect(),
+        };
+        let angle = at
+            .or(target)
             .filter(|vid| *vid != me.vid)
             .and_then(|vid| world.entities.get(&vid))
             .map_or(me.angle, |them| here.angle_to(them.track.point(now)));
         // Not again until its motion played out.
-        let length = skill_motion(skill)
-            .zip(self.my_model(me))
-            .and_then(|(number, model)| {
-                let once = model.fight.skill_for(number, grade)?;
-                Some(model.fight.get(once)?.animation.duration)
-            })
-            .unwrap_or(0.0);
+        let length = motion.map_or(0.0, |motion| motion.animation.duration);
         self.skill_until = Some(now.plus((f64::from(length) * 1000.0) as u64));
+        self.fighter.used_skill(now, aim);
         self.start_cooldown(world, now, skill, level);
-        self.fighter.used_skill(now);
         self.charging = None;
         Ok(Some(Command::UseSkill {
             skill,
@@ -2744,19 +2791,17 @@ impl Game {
 
     /// A frame of our fighting: `--fight` goes for the nearest monster once
     /// the says and walks are done; the swings and hits go to the session.
-    fn fight(&mut self, world: &World, now: Millis, remote: &Remote) {
+    /// Returns why our bow doesn't shoot, once each time it doesn't.
+    fn fight(&mut self, world: &World, now: Millis, remote: &Remote) -> Option<&'static str> {
         let (Some(me), Some(place)) = (world.my_entity(), self.my_place) else {
-            return;
+            return None;
         };
-        let Some(model) = self
+        let model = self
             .by_key
             .get(&ActorKey::of(me))
             .copied()
             .flatten()
-            .and_then(|index| self.models.get(index))
-        else {
-            return;
-        };
+            .and_then(|index| self.models.get(index))?;
         if self.fight_script
             && self.ready_since.is_some()
             && !me.dead
@@ -2773,10 +2818,17 @@ impl Game {
             bodies: &self.bodies,
             now,
             walls: self.walls.as_ref().and_then(|(_, walls)| walls.as_ref()),
+            arrows: world
+                .items
+                .contains_key(&(Window::Inventory, WORN_FROM + ARROW_POSITION)),
         };
         for command in self.fighter.frame(world, &stance) {
             remote.send(command);
         }
+        for target in self.fighter.take_shots() {
+            self.effects.shot(me.vid, target);
+        }
+        self.fighter.take_refusal()
     }
 
     /// What a press at a spot of the view (`x`, `y` from −1 to 1, y up)
@@ -3747,9 +3799,10 @@ impl<'a> Client<'a> {
     /// snapshot took.
     fn world_now(&mut self) -> Option<(World, Millis)> {
         let snapshot = self.connection.as_ref()?.snapshot().ok()?;
+        let me = snapshot.world.my_entity().map(|me| me.vid);
         for event in &snapshot.events {
             self.interface.on_event(event);
-            self.game.on_event(event);
+            self.game.on_event(event, me);
         }
         Some((snapshot.world, snapshot.now))
     }
@@ -3837,9 +3890,10 @@ impl<'a> Client<'a> {
             .transpose()?;
         let (mut world, now, stage) = match snapshot {
             Some(snapshot) => {
+                let me = snapshot.world.my_entity().map(|me| me.vid);
                 for event in &snapshot.events {
                     self.interface.on_event(event);
-                    self.game.on_event(event);
+                    self.game.on_event(event, me);
                     if *event == Event::LeftGame {
                         // Changing character: the next one's map comes
                         // as after a login.
@@ -3891,7 +3945,9 @@ impl<'a> Client<'a> {
                 .update(gpu, renderer, &mut self.drawn, &world, now, seconds)?;
             if ready && let Some(connection) = &self.connection {
                 self.game.walk(&world, now, &connection.remote);
-                self.game.fight(&world, now, &connection.remote);
+                if let Some(why) = self.game.fight(&world, now, &connection.remote) {
+                    self.interface.notice(why);
+                }
                 self.game.charge(&world, now, &connection.remote);
                 self.game.gather(&world, now, &connection.remote);
                 self.game.talk(&world, now, &connection.remote);

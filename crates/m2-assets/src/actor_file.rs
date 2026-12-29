@@ -342,7 +342,7 @@ pub enum EventFile {
     Fly {
         /// Seconds into the motion.
         time: f64,
-        /// The flying effect.
+        /// The flying effect; empty for one the client doesn't have.
         file: String,
         /// Metres from the bone or the actor.
         at: [f64; 3],
@@ -733,11 +733,16 @@ impl MotionFile {
         resolve: &dyn Fn(&str) -> Result<String, String>,
     ) -> Result<(MotionData, SoundScript), String> {
         let t = |v: f64| v as f32;
+        // One whose file isn't there names none.
+        let shown = |file: &str| match file {
+            "" => Ok(RawStr::default()),
+            file => resolve(file).map(|path| raw(&path)),
+        };
         let effect = |e: &EffectEvent| -> Result<(f32, Effect), String> {
             Ok((
                 t(e.time),
                 Effect {
-                    file: raw(&resolve(&e.file)?),
+                    file: shown(&e.file)?,
                     position: point_cm(e.at),
                     bone: e.bone.as_deref().map(raw),
                     following: e.following,
@@ -795,7 +800,7 @@ impl MotionFile {
                     } => (
                         t(*time),
                         EventKind::Fly(Fly {
-                            file: raw(&resolve(file)?),
+                            file: shown(file)?,
                             position: point_cm(*at),
                             bone: bone.as_deref().map(raw),
                         }),
@@ -872,6 +877,7 @@ impl MotionFile {
                 EventFile::Shake { .. } | EventFile::Attack(_) | EventFile::Other { .. } => {}
             }
         }
+        out.retain(|(_, file)| !file.is_empty());
         out.extend(self.sounds.iter().map(|s| ("sound", s.file.as_str())));
         out
     }

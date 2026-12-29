@@ -320,6 +320,7 @@ impl Server {
                 cooldowns: BTreeMap::new(),
                 cast: None,
                 swing: None,
+                next_shot: now,
                 fall: None,
                 buffs: Vec::new(),
                 poisoned: None,

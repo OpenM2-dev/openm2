@@ -30,6 +30,7 @@ mod mounts;
 mod points;
 mod select;
 mod shops;
+mod shots;
 mod skills;
 mod training;
 mod upgrades;
@@ -683,6 +684,8 @@ struct Player {
     cast: Option<Cast>,
     /// Its last swing of a combo, while it does nothing else.
     swing: Option<blows::Swing>,
+    /// Until when its bow has no next shot.
+    next_shot: Millis,
     /// How a monster last threw it down.
     fall: Option<blows::Fall>,
     /// What its skills raise for a while.
@@ -830,6 +833,9 @@ pub struct Server {
     /// The heavy attacks of monsters on their way: when each lands, whose
     /// it is and on whom (`blows.rs`).
     landing: BTreeSet<(Millis, u32, ConnId)>,
+    /// The bursts of players' skills that land later: when, whose, which
+    /// skill's; one a player.
+    bursts: BTreeSet<(Millis, ConnId, u8)>,
     /// The monsters with states on them.
     afflicted: BTreeSet<u32>,
     /// The warps and gotos that take players somewhere, by vid.
@@ -908,6 +914,7 @@ impl Server {
             awake: BTreeSet::new(),
             timers: BTreeSet::new(),
             landing: BTreeSet::new(),
+            bursts: BTreeSet::new(),
             group_timers: BTreeSet::new(),
             afflicted: BTreeSet::new(),
             warps: BTreeMap::new(),

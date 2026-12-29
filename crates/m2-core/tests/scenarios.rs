@@ -761,7 +761,13 @@ fn fighting_a_monster() {
     assert!(!effects.contains(&Effect::Event(thrown(999))));
     // Thrown down ourselves, we neither swing, hit nor use skills; walking
     // gets us up.
-    s.message(2_700, GAME, pushed(MY_VID, 0, 2, 1_000));
+    let effects = s.message(2_700, GAME, pushed(MY_VID, 0, 2, 1_000));
+    // The server hears where we stopped, for a walk still on its way there.
+    let stopped = effects.iter().any(|e| {
+        matches!(e, Effect::Send { message: ClientMessage::CharacterMove(m), .. }
+            if (m.kind, m.x, m.y) == (0, 95_400, 0))
+    });
+    assert!(stopped, "{effects:?}");
     let me = s.session.world().my_entity().unwrap();
     assert!(me.lying(Millis(2_800)).unwrap().behind);
     assert_eq!(me.track.point(Millis(2_800)), Point::new(95_400, 0));
