@@ -163,6 +163,13 @@ applies = [{{ kind = 5, value = 9 }}]
             ),
         ),
         ("skills.toml", SKILLS.to_owned()),
+        // Levels long enough that no kill's experience is cut.
+        (
+            "levels.toml",
+            (1..=98).fold("format = 1\n".to_owned(), |levels, level| {
+                format!("{levels}\n[[level]]\nlevel = {level}\nexperience = 10000\n")
+            }),
+        ),
         (
             "start.toml",
             "format = 1\n\n[[item]]\nitem = 2001\nwear = true\n\n[[item]]\nitem = 2002\ncount = 5\n\n[[item]]\nitem = 2003\ncount = 2\n\n[[item]]\nitem = 2004\n"

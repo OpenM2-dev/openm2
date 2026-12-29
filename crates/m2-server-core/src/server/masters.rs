@@ -14,7 +14,7 @@ use std::sync::Arc;
 use m2_protocol::profile::openm2::{RunSpeed, ServerMessage};
 
 use super::items::item_set;
-use super::points::{EFFECT_LEVEL_UP, SKILL_POINTS_PER_LEVEL, STAT_POINTS_PER_LEVEL, maxima};
+use super::points::{EFFECT_LEVEL_UP, SKILL_POINTS_PER_LEVEL, maxima, stat_points_by};
 use super::{Event, Server};
 use crate::time::{ConnId, Millis};
 
@@ -118,10 +118,11 @@ impl Server {
         u8::try_from(levels.len().saturating_add(1)).unwrap_or(u8::MAX)
     }
 
-    /// `/level N`: the character's level becomes N, 1 to the highest. Each
-    /// level gained gives the status and skill points of a level-up; going
-    /// down takes none back. Experience starts again from 0, health and
-    /// mana are filled, and it and the players that see it get its
+    /// `/level N`: the character's level becomes N, 1 to the highest. Going
+    /// up gives the status and skill points of the levels gained that it
+    /// has not had yet; going down takes none back. What its levels give in
+    /// health and mana is drawn again, experience starts again from 0,
+    /// health and mana are filled, and it and the players that see it get its
     /// EntityInfo, as after a level-up, and its level-up's effect when it
     /// went up.
     fn gm_level(&mut self, conn: ConnId, arguments: &[&str]) {
@@ -132,6 +133,10 @@ impl Server {
         };
         let config = self.config.clone();
         let worn = self.gear(conn).bonuses;
+        let Some(class) = self.player(conn).map(|player| player.character.class) else {
+            return;
+        };
+        let grown = self.grow(class, level);
         let Some(player) = self.player_mut(conn) else {
             return;
         };
@@ -141,9 +146,14 @@ impl Server {
         let gained = u16::from(level.saturating_sub(character.level));
         character.level = level;
         character.exp = 0;
-        character.stat_points = character
-            .stat_points
-            .saturating_add(gained * STAT_POINTS_PER_LEVEL);
+        character.grown = Some(grown);
+        if level != before {
+            // The quarters of the level it leaves gave some already.
+            let had = stat_points_by(before) + u16::from(character.quarters);
+            let more = stat_points_by(level).saturating_sub(had);
+            character.stat_points = character.stat_points.saturating_add(more);
+            character.quarters = 0;
+        }
         character.skill_points = character
             .skill_points
             .saturating_add(gained * SKILL_POINTS_PER_LEVEL);

@@ -7,7 +7,7 @@ expression: h.log
    -> event: character 1: 1 of item 3005 had no place in its bag and were left out
    -> send conn#4 Phase 2
    -> send conn#4 MainCharacter vid=2 Alice class=0 (475000, 966100) empire=1 group=0 run=450
-   -> send conn#4 Points 1=1 4=300 5=796 6=796 7=304 8=304 11=500 12=6 13=4 14=3 15=3 16=4 17=110 18=14 19=150 20=4 27=1
+   -> send conn#4 Points 1=1 4=302 5=760 6=760 7=260 8=260 11=500 12=6 13=4 14=3 15=3 16=4 17=110 18=14 19=150 20=4 27=1
 @1000 conn#4 sends EnterGame
    -> send conn#4 Phase 3
    -> send conn#4 GameTime 1000

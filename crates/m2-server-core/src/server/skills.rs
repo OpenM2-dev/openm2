@@ -608,6 +608,9 @@ impl Server {
         player.character.sp -= cost;
         player.cooldowns.insert(skill, now.plus(cooldown));
         let attacks = data.has_flag("attack");
+        if attacks {
+            player.attacks(now);
+        }
         let bursts = bursts(data);
         if attacks {
             let lands = data.lands_ms();

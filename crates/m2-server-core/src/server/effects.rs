@@ -487,10 +487,10 @@ impl Server {
         self.send_points(conn);
     }
 
-    /// What a kill worth `experience` brings the player on `conn` by what
-    /// it wears: health and mana, a percent of its maxima, one kill in
-    /// [`GIVES_BACK_ONE_IN`]; and more experience, which it returns.
-    pub(super) fn kill_rewards(&mut self, conn: ConnId, experience: u32) -> u32 {
+    /// What a kill gives back to the player on `conn` by what it wears:
+    /// health and mana, a percent of its maxima, one kill in
+    /// [`GIVES_BACK_ONE_IN`].
+    pub(super) fn kill_gives_back(&mut self, conn: ConnId) {
         let worn = self.gear(conn).bonuses;
         let (health, mana) = (
             worn.of(bonus::HEALTH_FROM_KILLS),
@@ -503,6 +503,12 @@ impl Server {
                 .map_or((0, 0), |player| (player.max_hp, player.max_sp));
             self.give_back(conn, [share(max_hp, health), share(max_sp, mana)]);
         }
+    }
+
+    /// A kill's `experience` for the player on `conn`, more by what it
+    /// wears.
+    pub(super) fn more_experience(&mut self, conn: ConnId, experience: u32) -> u32 {
+        let worn = self.gear(conn).bonuses;
         let experience = more_by(experience, worn.of(bonus::EXPERIENCE_PERCENT));
         if self.chance(worn.of(bonus::MORE_EXPERIENCE)) {
             return more_by(experience, MORE_EXPERIENCE);
@@ -876,6 +882,9 @@ impl Server {
             blow: self.skill_blow(data, 0),
             afar: false,
         };
+        if let Some(player) = self.player_mut(conn) {
+            player.attacks(now);
+        }
         self.strike(now, conn, vid, strike);
     }
 
@@ -1025,6 +1034,10 @@ impl Server {
                 player.character.sp -= u32::try_from(cost).unwrap_or(0);
                 damage -= u32::try_from(paid).unwrap_or(0);
             }
+        }
+        // Who is bitten gets no rest.
+        if let Some(player) = self.player_mut(conn) {
+            player.stirred = now;
         }
         let died = self.hurt_player(conn, damage, NORMAL_HIT);
         let poison = i64::from(monster.poison) - worn.of(bonus::RESIST_POISON);

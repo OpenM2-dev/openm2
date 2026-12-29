@@ -102,4 +102,4 @@ expression: h.log
 @1000 conn#4 sends SelectCharacter 3
    -> send conn#4 Phase 2
    -> send conn#4 MainCharacter vid=1 Third class=2 (475000, 966100) empire=1 group=0 run=450
-   -> send conn#4 Points 1=1 4=300 5=806 6=806 7=344 8=344 12=5 13=3 14=3 15=5 16=3 17=100 18=12 19=150 20=3 27=1
+   -> send conn#4 Points 1=1 4=302 5=770 6=770 7=300 8=300 12=5 13=3 14=3 15=5 16=3 17=100 18=12 19=150 20=3 27=1

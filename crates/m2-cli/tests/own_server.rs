@@ -732,7 +732,8 @@ fn the_bot_kills_a_monster_on_our_own_server() {
         ["Damage", "TargetHealth", "EntityDied", "PointsChanged"],
         "{report}"
     );
-    assert_eq!(points(&packets).get(&3), Some(&50), "{report}");
+    // Of its 50, a tenth of the 302 level 1 needs: the most one kill gives.
+    assert_eq!(points(&packets).get(&3), Some(&30), "{report}");
 }
 
 #[test]
@@ -1038,12 +1039,15 @@ fn the_bot_uses_a_skill_on_our_own_server() {
         )),
         "{report}"
     );
-    // The swing's mana (10 of a warrior's 480 at level 5), then its
-    // damage on a monster.
+    // The swing's mana (10 of all a warrior has at level 5: 260 and what
+    // four levels gave it), then its damage on a monster.
+    let mana = points(&packets).get(&8).copied().unwrap();
+    assert!((260 + 4 * 18..=260 + 4 * 22).contains(&mana), "{mana}");
     assert!(
         packets.iter().any(|packet| matches!(
             packet,
-            ServerMessage::PointsChanged(p) if p.points.iter().any(|p| p.point == 7 && p.value == 470)
+            ServerMessage::PointsChanged(p)
+                if p.points.iter().any(|p| p.point == 7 && p.value == mana - 10)
         )),
         "{report}"
     );

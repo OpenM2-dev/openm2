@@ -2133,6 +2133,20 @@ kind = 3
 subtype = 12
 
 [[item]]
+vnum = 2431
+name = "Quiet Medal"
+kind = 3
+subtype = 8
+values = [511, 0, 0, 0, 0, 0]
+
+[[item]]
+vnum = 2432
+name = "Loud Medal"
+kind = 3
+subtype = 8
+values = [510, 66, 50, 0, 0, 0]
+
+[[item]]
 vnum = 2429
 name = "Grilled Trout"
 kind = 3
@@ -2276,6 +2290,8 @@ fn fishing_reads_with_its_rules_fish_waters_and_uses() {
     assert_eq!(content.item_use(2426), Some(ItemUse::Fire));
     assert_eq!(content.item_use(2427), Some(ItemUse::Hide));
     assert_eq!(content.item_use(2428), Some(ItemUse::Cure));
+    assert_eq!(content.item_use(2431), Some(ItemUse::Guard));
+    assert_eq!(content.item_use(2432), None, "another lasting effect");
     assert_eq!(
         content.item_use(2423),
         Some(ItemUse::Boost(m2_content::ItemBoost {

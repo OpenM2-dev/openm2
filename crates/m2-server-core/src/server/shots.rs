@@ -105,6 +105,7 @@ impl Server {
             return;
         };
         player.next_shot = now.plus(every);
+        player.attacks(now);
         if player.character.sp < cost {
             self.info(conn, "You do not have enough mana.");
             return;

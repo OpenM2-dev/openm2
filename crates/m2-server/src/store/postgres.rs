@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
-    AccountId, Character, CreateRefusal, QuickSlot, StoreAnswer, StoreError, StoreRequest,
+    AccountId, Character, CreateRefusal, Grown, QuickSlot, StoreAnswer, StoreError, StoreRequest,
     StoredFriend, StoredItem, StoredSkill,
 };
 use secrecy::{ExposeSecret as _, SecretString};
@@ -69,6 +69,7 @@ const MIGRATIONS: &[(i32, &str, &str)] = &[
         "item sockets",
         include_str!("migrations/0012_item_sockets.sql"),
     ),
+    (13, "levels", include_str!("migrations/0013_levels.sql")),
 ];
 
 /// The advisory lock that keeps two servers from migrating at once.
@@ -414,7 +415,8 @@ impl PgStore {
         let rows = sqlx::query(
             "SELECT id, slot, name, class, level, st, ht, dx, iq, x, y, empire, playtime,
                  hp, sp, exp, gold, stat_points, skill_points, saves, skill_group, read_bonus,
-                 mount_level, mount_stamina, mount_skill_points, incognito
+                 mount_level, mount_stamina, mount_skill_points, incognito,
+                 grown_hp, grown_sp, quarters, guard
              FROM characters WHERE account_id = $1 ORDER BY slot",
         )
         .bind(account_id(account)?)
@@ -551,9 +553,10 @@ impl PgStore {
         let inserted = sqlx::query_scalar::<_, i32>(
             "INSERT INTO characters (account_id, slot, name, class, level, st, ht, dx, iq, x, y,
                  empire, playtime, hp, sp, exp, gold, stat_points, skill_points, saves,
-                 skill_group, mount_level, mount_stamina, mount_skill_points)
+                 skill_group, mount_level, mount_stamina, mount_skill_points,
+                 grown_hp, grown_sp, quarters, guard)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                 $17, $18, $19, $20, $21, $22, $23, $24)
+                 $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
              RETURNING id",
         )
         .bind(id)
@@ -580,6 +583,10 @@ impl PgStore {
         .bind(i16::from(character.mount_level))
         .bind(i32::from(character.mount_stamina))
         .bind(i16::from(character.mount_skill_points))
+        .bind(points.grown_hp)
+        .bind(points.grown_sp)
+        .bind(i16::from(character.quarters))
+        .bind(i64::from(character.guard))
         .fetch_one(&mut *tx)
         .await;
         let new_id = match inserted {
@@ -625,7 +632,7 @@ impl PgStore {
                  dx = $9, iq = $10, hp = $11, sp = $12, exp = $13, gold = $14, stat_points = $15,
                  skill_points = $16, saves = $17, skill_group = $18, read_bonus = $19,
                  mount_level = $20, mount_stamina = $21, mount_skill_points = $22,
-                 incognito = $23,
+                 incognito = $23, grown_hp = $24, grown_sp = $25, quarters = $26, guard = $27,
                  saved_at = now()
              WHERE id = $1 AND account_id = $2 AND saves < $17",
         )
@@ -652,6 +659,10 @@ impl PgStore {
         .bind(i32::from(character.mount_stamina))
         .bind(i16::from(character.mount_skill_points))
         .bind(character.incognito)
+        .bind(points.grown_hp)
+        .bind(points.grown_sp)
+        .bind(i16::from(character.quarters))
+        .bind(i64::from(character.guard))
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
@@ -792,11 +803,16 @@ struct Points {
     stat_points: i32,
     skill_points: i32,
     saves: i64,
+    grown_hp: Option<i32>,
+    grown_sp: Option<i32>,
 }
 
 impl Points {
     fn of(character: &Character) -> Result<Self, sqlx::Error> {
+        let grown = character.grown;
         Ok(Self {
+            grown_hp: grown.map(|g| convert(g.hp, "grown health")).transpose()?,
+            grown_sp: grown.map(|g| convert(g.sp, "grown mana")).transpose()?,
             hp: convert(character.hp, "health")?,
             sp: convert(character.sp, "mana")?,
             exp: i64::from(character.exp),
@@ -847,6 +863,16 @@ where
 }
 
 fn character_of(row: &PgRow) -> Result<Character, sqlx::Error> {
+    let grown = match (
+        row.try_get::<Option<i32>, _>("grown_hp")?,
+        row.try_get::<Option<i32>, _>("grown_sp")?,
+    ) {
+        (Some(hp), Some(sp)) => Some(Grown {
+            hp: convert(hp, "grown_hp")?,
+            sp: convert(sp, "grown_sp")?,
+        }),
+        _ => None,
+    };
     let small = |column: &str| -> Result<u8, sqlx::Error> {
         convert(row.try_get::<i16, _>(column)?, column)
     };
@@ -881,6 +907,9 @@ fn character_of(row: &PgRow) -> Result<Character, sqlx::Error> {
         mount_stamina: convert(row.try_get::<i32, _>("mount_stamina")?, "mount_stamina")?,
         mount_skill_points: small("mount_skill_points")?,
         incognito: row.try_get("incognito")?,
+        grown,
+        quarters: small("quarters")?,
+        guard: convert(row.try_get::<i64, _>("guard")?, "guard")?,
     })
 }
 

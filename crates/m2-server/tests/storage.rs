@@ -16,8 +16,9 @@ use m2_core::{
 use m2_net::Controller;
 use m2_server::store::{FileStore, OpenError, PgStore, SaveError, Store, WORLD_FILE};
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, Economy, KeptDrop, KeptGood, Loot, PlaceKind,
-    Placement, QuickSlot, StoreAnswer, StoreRequest, StoredFriend, StoredItem, StoredSkill,
+    Account, AccountId, Character, CreateRefusal, Economy, Grown, KeptDrop, KeptGood, Loot,
+    PlaceKind, Placement, QuickSlot, StoreAnswer, StoreRequest, StoredFriend, StoredItem,
+    StoredSkill,
 };
 use sqlx::Row as _;
 use support::{As, Harness, Schema};
@@ -71,6 +72,9 @@ fn character(slot: u8, name: &str) -> Character {
         mount_stamina: 0,
         mount_skill_points: 0,
         incognito: false,
+        quarters: 0,
+        grown: None,
+        guard: 0,
     }
 }
 
@@ -228,6 +232,9 @@ fn check_rules(harness: &Harness, store: &Store) {
         mount_stamina: 65_535,
         mount_skill_points: 255,
         incognito: true,
+        quarters: 3,
+        grown: Some(Grown { hp: 443, sp: 219 }),
+        guard: u32::MAX,
         ..mage.clone()
     };
     let save = |account, character| match run(StoreRequest::SaveCharacter { account, character }) {
@@ -518,7 +525,7 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
     assert!(dir.join(WORLD_FILE).is_file());
 
     let text = std::fs::read_to_string(dir.join(WORLD_FILE)).unwrap();
-    assert!(text.contains("\"format\": 2"), "a world with placements");
+    assert!(text.contains("\"format\": 3"), "what levels gave one");
     let again = FileStore::open(&dir).unwrap();
     assert_eq!(harness.runtime.block_on(again.characters()), characters);
     let placements = harness.runtime.block_on(again.placements());
@@ -558,10 +565,10 @@ fn a_damaged_or_newer_save_is_refused_and_left_as_it_is() {
     assert!(error.to_string().contains(WORLD_FILE), "{error}");
     assert_eq!(std::fs::read_to_string(&world).unwrap(), "not a save");
 
-    std::fs::write(&world, r#"{"format": 3}"#).unwrap();
+    std::fs::write(&world, r#"{"format": 4}"#).unwrap();
     let error = FileStore::open(&dir).unwrap_err();
     assert!(
-        matches!(error, SaveError::Newer { format: 3, .. }),
+        matches!(error, SaveError::Newer { format: 4, .. }),
         "{error}"
     );
 
@@ -596,7 +603,7 @@ fn migrations_run_once_and_refuse_a_newer_database() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
         );
         assert!(store.migrate().await.unwrap().is_empty());
         // A server that knows fewer migrations than the database has.
@@ -813,7 +820,7 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
         }
 
         let store = PgStore::connect_with(schema.options()).await.unwrap();
-        assert_eq!(store.migrate().await.unwrap(), [6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(store.migrate().await.unwrap(), [6, 7, 8, 9, 10, 11, 12, 13]);
         let accounts: Vec<String> = sqlx::query_scalar("SELECT name FROM accounts")
             .fetch_all(&mut conn)
             .await
@@ -841,6 +848,17 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
             .map(|row| row.get::<String, _>("column_name"))
             .collect();
         assert!(!columns.iter().any(|c| c == "password_hash"), "{columns:?}");
+        // What came with a later migration, a character from before it has
+        // none of: its levels count as average ones.
+        let store = Store::Postgres(store);
+        let account = AccountId(u64::try_from(provider).unwrap());
+        match store.handle(StoreRequest::LoadCharacters { account }).await {
+            StoreAnswer::Characters(Ok(characters)) => {
+                let hero = &characters[0];
+                assert_eq!((hero.grown, hero.quarters, hero.guard), (None, 0, 0));
+            }
+            other => panic!("{other:?}"),
+        }
         store.close().await;
     });
     schema.drop(&harness);

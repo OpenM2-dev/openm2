@@ -971,12 +971,13 @@ impl EntityEffectKind {
 pub struct ItemBoost {
     /// The item that raised it.
     pub item: u32,
-    /// What it raises, as [`Affect`]'s `point` (13 strength, 14 dexterity).
+    /// What it raises, as [`Affect`]'s `point` (13 strength, 14 dexterity);
+    /// 0 for nothing: it takes the price of our next death.
     pub point: u8,
     /// By how much.
     pub amount: i32,
-    /// When it ends, by our clock.
-    pub until: Millis,
+    /// When it ends, by our clock; `None` for one with no time of its own.
+    pub until: Option<Millis>,
 }
 
 /// Items an upgrade uses up.

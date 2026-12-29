@@ -2505,7 +2505,8 @@ impl Session {
                 item: boost.item,
                 point: boost.point,
                 amount: boost.amount,
-                until: now.plus(u64::from(boost.seconds).saturating_mul(1_000)),
+                until: (boost.seconds > 0)
+                    .then(|| now.plus(u64::from(boost.seconds).saturating_mul(1_000))),
             })
             .collect();
         out.push(Effect::Event(Event::AffectsChanged));
@@ -3476,6 +3477,7 @@ impl Session {
             self.world.upgrade = None;
             self.world.mount = None;
             self.world.affects.clear();
+            self.world.item_boosts.clear();
             self.world.items.clear();
             self.world.quickslots.clear();
             self.world.skills.clear();

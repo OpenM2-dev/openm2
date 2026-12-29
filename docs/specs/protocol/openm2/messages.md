@@ -1283,9 +1283,9 @@ A point an item used raises on our character for now.
 | Field | Type | Description |
 |---|---|---|
 | `item` | `u32` | The item that raised it. |
-| `point` | `u8` | What it raises, as Affect's point. |
+| `point` | `u8` | What it raises, as Affect's point; 0 for nothing: it takes the price of our next death. |
 | `amount` | `i32` | By how much, as Affect's amount. |
-| `seconds` | `u32` | Seconds left, rounded up. |
+| `seconds` | `u32` | Seconds left, rounded up; 0 for one with no time of its own. |
 
 ### Provider
 

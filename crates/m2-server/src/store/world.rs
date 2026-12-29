@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use m2_content::{Start, StartItem};
 use m2_server_core::rules::{MAX_CHARACTERS, valid_character_name};
 use m2_server_core::{
-    Account, AccountId, Character, Economy, KeptDrop, KeptGood, Loot, PlaceKind, Placement,
+    Account, AccountId, Character, Economy, Grown, KeptDrop, KeptGood, Loot, PlaceKind, Placement,
     QuickSlot, StoredItem, StoredSkill,
 };
 use serde::{Deserialize, Serialize};
@@ -22,10 +22,14 @@ pub const WORLD_FILE: &str = "world.json";
 pub const TEMP_FILE: &str = "world.json.tmp";
 /// What a server holds while it runs on the save.
 pub const LOCK_FILE: &str = "world.lock";
-/// The newest format this server reads and writes: 2 holds what builders
-/// made (Build mode: placements, shops, loot and the start). A world
-/// nobody built is written in format 1, which an older server still reads.
-pub(crate) const FORMAT: u32 = 2;
+/// The newest format this server reads and writes: 3 holds what a
+/// character's levels gave it, the quarters of its level it has had and
+/// what takes its next death's price. A world is written in the oldest
+/// format that holds it, which an older server still reads.
+pub(crate) const FORMAT: u32 = 3;
+/// The format of a world whose characters have none of those: it holds what
+/// builders made (Build mode: placements, shops, loot and the start).
+const FORMAT_BUILT: u32 = 2;
 /// The format of a world nobody built.
 const FORMAT_NOT_BUILT: u32 = 1;
 /// The most goods in a shop, items in a monster's loot and items new
@@ -78,6 +82,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MemoryData, ParseError> {
         return Err(damaged(
             "placements, shops, loot or a start in a world of format 1".to_owned(),
         ));
+    }
+    if format < FORMAT && file.characters.iter().any(CharacterRow::has_grown) {
+        return Err(damaged(format!(
+            "what a character's levels gave it in a world of format {format}"
+        )));
     }
     file.into_data().map_err(damaged)
 }
@@ -414,6 +423,29 @@ struct CharacterRow {
     mount_stamina: u16,
     mount_skill_points: u8,
     incognito: bool,
+    /// The health and mana its levels gave it, left out at level 1 and for
+    /// a character from before they were kept; only in format 3, as are the
+    /// next two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grown: Option<[u32; 2]>,
+    /// The quarters of its level it has had, left out when none.
+    #[serde(default, skip_serializing_if = "none")]
+    quarters: u8,
+    /// The item that takes its next death's price, left out when none.
+    #[serde(default, skip_serializing_if = "none")]
+    guard: u32,
+}
+
+/// Whether a number is 0: a field left out of the save.
+fn none<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+impl CharacterRow {
+    /// Whether it has anything only format 3 holds.
+    fn has_grown(&self) -> bool {
+        self.grown.is_some() || self.quarters != 0 || self.guard != 0
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -452,11 +484,11 @@ impl WorldFile {
 
     fn of(data: &MemoryData) -> Self {
         let (shops, loot, start) = economy_rows(&data.economy);
-        Self {
+        let mut world = Self {
             format: if data.placements.is_empty() && data.economy.is_empty() {
                 FORMAT_NOT_BUILT
             } else {
-                FORMAT
+                FORMAT_BUILT
             },
             next_account: data.next_account,
             next_character: data.next_character,
@@ -537,6 +569,12 @@ impl WorldFile {
                     mount_stamina: c.mount_stamina,
                     mount_skill_points: c.mount_skill_points,
                     incognito: c.incognito,
+                    grown: c
+                        .grown
+                        .filter(|grown| c.level > 1 || *grown != Grown::default())
+                        .map(|grown| [grown.hp, grown.sp]),
+                    quarters: c.quarters,
+                    guard: c.guard,
                 })
                 .collect(),
             friendships: data.friendships.iter().map(|&(a, b)| [a, b]).collect(),
@@ -544,7 +582,11 @@ impl WorldFile {
             shops,
             loot,
             start,
+        };
+        if world.characters.iter().any(CharacterRow::has_grown) {
+            world.format = FORMAT;
         }
+        world
     }
 
     /// The data, once every rule a database's constraints would keep
@@ -697,6 +739,9 @@ impl CharacterRow {
                 return bad("skills are not each learned once at a level of 1 to 40");
             }
         }
+        if self.quarters > 3 {
+            return bad("the quarters of a level are not 0 to 3");
+        }
         let character = Character {
             id,
             slot: self.slot,
@@ -753,6 +798,9 @@ impl CharacterRow {
             mount_stamina: self.mount_stamina,
             mount_skill_points: self.mount_skill_points,
             incognito: self.incognito,
+            grown: self.grown.map(|[hp, sp]| Grown { hp, sp }),
+            quarters: self.quarters,
+            guard: self.guard,
         };
         Ok((self.account, character))
     }
@@ -801,10 +849,62 @@ mod tests {
     }
 
     #[test]
+    fn what_levels_gave_is_read_and_written_back_in_format_3() {
+        let old = parse(world(HERO).as_bytes()).unwrap();
+        let hero = |data: &MemoryData| data.characters.values().next().unwrap().1.clone();
+        // From before they were kept: nothing said, and written so.
+        assert_eq!((hero(&old).grown, hero(&old).quarters), (None, 0));
+        assert_eq!(WorldFile::of(&old).format, FORMAT_NOT_BUILT);
+        let grown = |fields: &str, format: u32| {
+            let hero = HERO.replacen("\"incognito\": false", fields, 1);
+            world(&hero).replacen("\"format\": 1,", &format!("\"format\": {format},"), 1)
+        };
+        let fields = r#""incognito": false, "grown": [812, 401], "quarters": 2, "guard": 71004"#;
+        let data = parse(grown(fields, 3).as_bytes()).unwrap();
+        let c = hero(&data);
+        assert_eq!(c.grown, Some(Grown { hp: 812, sp: 401 }));
+        assert_eq!((c.quarters, c.guard), (2, 71_004));
+        let file = WorldFile::of(&data);
+        assert_eq!(file.format, FORMAT);
+        let written = serde_json::to_vec(&file).unwrap();
+        assert_eq!(parse(&written).unwrap(), data);
+        // Any of them alone needs the format; level 1's nothing doesn't.
+        for (field, format) in [
+            (r#""grown": [812, 401]"#, FORMAT),
+            (r#""quarters": 1"#, FORMAT),
+            (r#""guard": 1"#, FORMAT),
+            (r#""grown": [0, 0]"#, FORMAT_NOT_BUILT),
+        ] {
+            let fields = format!("\"incognito\": false, {field}");
+            let data = parse(grown(&fields, 3).as_bytes()).unwrap();
+            assert_eq!(WorldFile::of(&data).format, format, "{field}");
+            assert!(matches!(
+                parse(grown(&fields, 2).as_bytes()),
+                Err(ParseError::Damaged(_))
+            ));
+        }
+        // Past level 1 nothing given is said too, not taken for unknown.
+        let none = grown(r#""incognito": false, "grown": [0, 0]"#, 3).replacen(
+            "\"level\": 1,",
+            "\"level\": 2,",
+            1,
+        );
+        let data = parse(none.as_bytes()).unwrap();
+        let written = serde_json::to_vec(&WorldFile::of(&data)).unwrap();
+        assert_eq!(parse(&written).unwrap(), data);
+        assert_eq!(hero(&data).grown, Some(Grown::default()));
+        let past = r#""incognito": false, "quarters": 4"#;
+        assert!(matches!(
+            parse(grown(past, 3).as_bytes()),
+            Err(ParseError::Damaged(_))
+        ));
+    }
+
+    #[test]
     fn a_newer_format_is_told_apart_from_damage() {
         assert_eq!(
-            parse(br#"{"format": 3, "whatever": true}"#),
-            Err(ParseError::Newer(3))
+            parse(br#"{"format": 4, "whatever": true}"#),
+            Err(ParseError::Newer(4))
         );
         assert!(matches!(parse(b"not json"), Err(ParseError::Damaged(_))));
         assert!(matches!(

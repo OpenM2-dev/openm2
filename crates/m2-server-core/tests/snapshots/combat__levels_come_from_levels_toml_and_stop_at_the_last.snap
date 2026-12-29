@@ -2,7 +2,7 @@
 source: crates/m2-server-core/tests/combat.rs
 expression: h.log
 ---
--- a hopper's 100 experience: level 1 needs 150
+-- a hopper's 100 experience: 15, a tenth of the 150 level 1 needs
 @3000 conn#2 sends Hit vid=1 skill=0
    -> send conn#2 Damage vid=1 flags=1 amount=24
 @3200 conn#2 sends Hit vid=1 skill=0
@@ -11,69 +11,127 @@ expression: h.log
    -> send conn#2 Damage vid=1 flags=1 amount=17
    -> send conn#2 EntityDied vid=1
    -> send conn#4 EntityDied vid=1
-   -> send conn#2 PointsChanged 3=100
+   -> send conn#2 PointsChanged 3=15
    -> send conn#2 Flight kind=0 from=1 to=7
    -> send conn#4 Flight kind=0 from=1 to=7
+-- she comes back almost there
+@3400 conn#2 closed: the client left
+   -> store #9: save #1 at (475000, 966800) played 2s
+   -> send conn#4 EntityRemove vid=7
+   -> event: conn#2: closed: the client left
+@3400 store answers #9: saved: Ok(())
+@3400 conn#5 accepted on auth from 10.0.0.1
+   -> event: conn#5: accepted on auth
+@3400 conn#5 sends Hello protocol=4 "openm2 test"
+   -> event: conn#5: openm2 test speaks protocol 4
+   -> send conn#5 Welcome protocol=4
+@3400 conn#5 sends StartSignIn
+   -> send conn#5 SignInOptions [example] nonce="de0ea89a53f1ecf3f3d0a462fb77d2ba"
+@3400 conn#5 sends ProviderLogin example http://127.0.0.1:50000/callback
+   -> check sign-in #10: example http://127.0.0.1:50000/callback nonce=de0ea89a53f1ecf3f3d0a462fb77d2ba
+@3400 sign-in #10 checked: https://id.example alice
+   -> store #11: identity login example https://id.example alice
+@3400 store answers #11: login ok, account 1 Some(1)
+   -> event: conn#5: account 1 signed in with example
+   -> send conn#5 SignedIn example:alice f5e0… (32 bytes)
+@3400 conn#5 closed: the client left
+   -> event: conn#5: closed: the client left
+@3400 conn#6 accepted on game from 10.0.0.1
+   -> event: conn#6: accepted on game
+@3400 conn#6 sends Hello protocol=4 "openm2 test"
+   -> event: conn#6: openm2 test speaks protocol 4
+   -> send conn#6 Welcome protocol=4
+@3400 conn#6 sends TicketLogin example:alice f5e0… (32 bytes)
+   -> event: conn#6: account 1 joined the game server
+   -> store #12: load characters of 1
+@3400 store answers #12: characters [0:Hero]
+   -> send conn#6 Empire 1
+   -> send conn#6 Phase 1
+   -> send conn#6 CharacterList [0: #1 Hero lv1]
+@3400 conn#6 sends SelectCharacter 0
+   -> send conn#6 Phase 2
+   -> send conn#6 MainCharacter vid=9 Hero class=0 (475000, 966800) empire=1 group=0 run=450
+   -> send conn#6 Points 1=1 3=140 4=150 5=760 6=760 7=260 8=260 12=6 13=4 14=3 15=3 16=4 17=100 18=14 19=150 20=4 26=3 27=1
+@3400 conn#6 sends EnterGame
+   -> send conn#6 Phase 3
+   -> send conn#6 GameTime 3400
+   -> send conn#6 Channel 1
+   -> send conn#6 EntitySpawn vid=9 (475000, 966800) kind=6 race=0 angle=0 speed=150/100
+   -> send conn#6 EntityInfo vid=9 Hero empire=1 level=1
+   -> send conn#6 Skills
+   -> event: conn#6: character 1 entered as vid 9
+   -> send conn#4 EntitySpawn vid=9 (475000, 966800) kind=6 race=0 angle=0 speed=150/100
+   -> send conn#4 EntityInfo vid=9 Hero empire=1 level=1
+   -> send conn#6 EntitySpawn vid=8 (475000, 966100) kind=6 race=0 angle=0 speed=150/100
+   -> send conn#6 EntityInfo vid=8 Bob empire=1 level=1
+   -> send conn#6 EntitySpawn vid=2 (477000, 966100) kind=0 race=1001 angle=195 speed=100/100
+   -> send conn#6 EntitySpawn vid=3 (477000, 966100) kind=0 race=1001 angle=125 speed=100/100
+   -> send conn#6 EntitySpawn vid=4 (475000, 972000) kind=0 race=1003 angle=5 speed=100/100
+   -> send conn#6 EntitySpawn vid=5 (473000, 966100) kind=2 race=1004 angle=295 speed=100/100
+   -> send conn#6 EntitySpawn vid=6 (474000, 966100) kind=1 race=1002 angle=0 speed=100/100
+   -> send conn#6 EntityInfo vid=6 Keeper Ilsa empire=0 level=0
 @6000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
 @8400 tick
-   -> send conn#2 EntityRemove vid=1
+   -> send conn#6 Ping
    -> send conn#4 EntityRemove vid=1
 @11000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
+@13400 tick
+   -> send conn#6 Ping
 @16000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
 @18400 tick
-   -> send conn#2 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=40 speed=100/100
+   -> send conn#6 Ping
    -> send conn#4 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=40 speed=100/100
--- a second one: level 2, the last, full health, 3 status points, 1 skill point
-@19600 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=19
-@19800 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=16
-@20000 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=17
-@20200 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=16
-   -> send conn#2 EntityDied vid=1
+   -> send conn#6 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=40 speed=100/100
+-- a second one: level 2, the last, full health, 1 skill point
+@19600 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=19
+@19800 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=16
+@20000 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=17
+@20200 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=16
    -> send conn#4 EntityDied vid=1
-   -> send conn#2 PointsChanged 1=2 3=0 4=0 5=832 6=832 7=348 8=348 16=5 18=16 20=5 26=3 28=1
-   -> event: conn#2: character 1 reached level 2
-   -> send conn#2 EntityEffect kind=2 vid=7
-   -> send conn#4 EntityEffect kind=2 vid=7
-   -> send conn#2 EntityInfo vid=7 Hero empire=1 level=2
-   -> send conn#4 EntityInfo vid=7 Hero empire=1 level=2
-   -> send conn#2 Flight kind=0 from=1 to=7
-   -> send conn#4 Flight kind=0 from=1 to=7
+   -> send conn#6 EntityDied vid=1
+   -> send conn#6 PointsChanged 1=2 3=0 4=0 5=797 6=797 7=281 8=281 16=5 18=16 20=5 28=1
+   -> event: conn#6: character 1 reached level 2
+   -> send conn#6 EntityEffect kind=2 vid=9
+   -> send conn#4 EntityEffect kind=2 vid=9
+   -> send conn#6 EntityInfo vid=9 Hero empire=1 level=2
+   -> send conn#4 EntityInfo vid=9 Hero empire=1 level=2
+   -> send conn#4 Flight kind=0 from=1 to=9
+   -> send conn#6 Flight kind=0 from=1 to=9
 -- at the last level no experience is gathered, but it flies, as in the original
 @21000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
+@23400 tick
+   -> send conn#6 Ping
 @25200 tick
-   -> send conn#2 EntityRemove vid=1
    -> send conn#4 EntityRemove vid=1
+   -> send conn#6 EntityRemove vid=1
 @26000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
+@28400 tick
+   -> send conn#6 Ping
 @31000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
+@33400 tick
+   -> send conn#6 Ping
 @35200 tick
-   -> send conn#2 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=240 speed=100/100
-   -> send conn#4 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=240 speed=100/100
+   -> send conn#4 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=20 speed=100/100
+   -> send conn#6 EntitySpawn vid=1 (475000, 967000) kind=0 race=1001 angle=20 speed=100/100
 @36000 tick
-   -> send conn#2 Ping
    -> send conn#4 Ping
-@36400 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=25
-@36600 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=22
-@36800 conn#2 sends Hit vid=1 skill=0
-   -> send conn#2 Damage vid=1 flags=1 amount=23
-   -> send conn#2 EntityDied vid=1
+@36400 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=23
+@36600 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=26
+@36800 conn#6 sends Hit vid=1 skill=0
+   -> send conn#6 Damage vid=1 flags=1 amount=26
    -> send conn#4 EntityDied vid=1
-   -> send conn#2 Flight kind=0 from=1 to=7
-   -> send conn#4 Flight kind=0 from=1 to=7
+   -> send conn#6 EntityDied vid=1
+   -> send conn#4 Flight kind=0 from=1 to=9
+   -> send conn#6 Flight kind=0 from=1 to=9

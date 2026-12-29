@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use m2_content::{Area, GroupSpawn, Monster, MonsterKind, Spawned};
 use m2_protocol::profile::openm2::{
-    Damage, EntityDied, EntityInfo, EntityMove, EntityRemove, EntitySpawn, Flight, Projectile,
+    Damage, EntityDied, EntityInfo, EntityMove, EntityRemove, EntitySpawn, Projectile,
     ServerMessage,
 };
 use rand_chacha::ChaCha20Rng;
@@ -20,15 +20,14 @@ use super::combat::NORMAL_HIT;
 use super::effects::{Afflicted, State};
 use super::grid::{GroupId, within};
 use super::hello::shown;
-use super::points::{kill_experience, percent};
+use super::kills::loot_owners;
+use super::points::percent;
 use super::walk::{
     DIRECTIONS, Walk, degrees, direction, length, position_at, remaining, walk_duration,
 };
 use super::{Holder, Server, Stage};
 use crate::time::{ConnId, Millis};
 
-/// Flight's kind for the experience a kill gave.
-const FLIGHT_EXPERIENCE: u8 = 0;
 /// The move kind of a stop (`movement.md`).
 const WAIT: u8 = 0;
 /// The move kind of a walk to a point.
@@ -78,8 +77,13 @@ enum Doing {
 /// One player's hits on a monster in a fight.
 #[derive(Debug, Clone, Copy)]
 struct Hits {
-    /// The damage done in all.
+    /// The character that hit it: another may play on the same connection
+    /// later.
+    who: u32,
+    /// The damage done in all: its part of what the monster leaves.
     total: u64,
+    /// The damage it is after the player for: none once it gave it up.
+    anger: u64,
     /// When it last hit.
     last: Millis,
 }
@@ -133,6 +137,8 @@ pub(super) struct Mob {
     tenth: u8,
     /// The groups a stone called that may still be in the world.
     called: Vec<GroupId>,
+    /// The experience the monsters a stone called left it.
+    gathered: u64,
     /// A player's mount: the player it follows (`mounts.rs`).
     follows: Option<ConnId>,
     /// The states skills put on it.
@@ -162,6 +168,22 @@ impl Mob {
     /// When the player on `conn` last hit it in this fight.
     pub(super) fn last_hit_by(&self, conn: ConnId) -> Option<Millis> {
         self.hits.get(&conn).map(|hits| hits.last)
+    }
+
+    /// It is after the player on `conn` no more; what that did to it still
+    /// counts when it dies.
+    fn forgive(&mut self, conn: ConnId) {
+        if let Some(hits) = self.hits.get_mut(&conn) {
+            hits.anger = 0;
+        }
+    }
+
+    /// The players that hurt it in this fight: the connection, the
+    /// character and the damage each did.
+    pub(super) fn hurt_by(&self) -> impl Iterator<Item = (ConnId, u32, u64)> {
+        self.hits
+            .iter()
+            .map(|(conn, hits)| (*conn, hits.who, hits.total))
     }
 
     fn alive(&self) -> bool {
@@ -532,6 +554,7 @@ impl Server {
             regen_from: Millis(0),
             tenth: CALL_STEPS,
             called: Vec::new(),
+            gathered: 0,
             follows: None,
             states: BTreeMap::new(),
             fall: None,
@@ -589,6 +612,7 @@ impl Server {
             regen_from: Millis(0),
             tenth: CALL_STEPS,
             called: Vec::new(),
+            gathered: 0,
             follows: Some(owner),
             states: BTreeMap::new(),
             fall: None,
@@ -1168,7 +1192,7 @@ impl Server {
             .unwrap_or_default();
         for vid in hunters {
             if let Some(mob) = self.mobs.get_mut(&vid) {
-                mob.hits.remove(&conn);
+                mob.forgive(conn);
             }
             if self
                 .mobs
@@ -1244,16 +1268,24 @@ impl Server {
         now: Millis,
     ) {
         self.settle_regen(vid, now);
+        let who = self.player(conn).map_or(0, |player| player.character.id);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
         };
         let here = mob.position(now);
         mob.hp = mob.hp.saturating_sub(damage);
-        let hits = mob.hits.entry(conn).or_insert(Hits {
+        let none = Hits {
+            who,
             total: 0,
+            anger: 0,
             last: now,
-        });
+        };
+        let hits = mob.hits.entry(conn).or_insert(none);
+        if hits.who != who {
+            *hits = none;
+        }
         hits.total = hits.total.saturating_add(u64::from(damage));
+        hits.anger = hits.anger.saturating_add(u64::from(damage));
         hits.last = now;
         mob.last_hit = Some((now, here));
         let (dead, health, watchers) = (
@@ -1376,7 +1408,7 @@ impl Server {
         if !mob.fights_back {
             return;
         }
-        let done = |c: &ConnId| mob.hits.get(c).map_or(0, |hits| hits.total);
+        let done = |c: &ConnId| mob.hits.get(c).map_or(0, |hits| hits.anger);
         let turn = match mob.doing {
             Doing::Idle | Doing::Returning => true,
             Doing::Fighting(target) => target != conn && done(&conn) > done(&target),
@@ -1585,12 +1617,13 @@ impl Server {
         let Doing::Fighting(old) = mob.doing else {
             return;
         };
-        mob.hits.remove(&old);
+        mob.forgive(old);
         let here = mob.position(now);
         let candidates: Vec<(ConnId, u64)> = mob
             .hits
             .iter()
-            .map(|(conn, hits)| (*conn, hits.total))
+            .filter(|(_, hits)| hits.anger > 0)
+            .map(|(conn, hits)| (*conn, hits.anger))
             .collect();
         if let Some(player) = self.player_mut(old) {
             player.hunted_by.remove(&vid);
@@ -1692,25 +1725,21 @@ impl Server {
     }
 
     /// Monster `vid` died, killed by the player on `killer`: it falls
-    /// ([`Self::mob_falls`]), and the killer gains its experience and its loot.
-    /// Its experience flies from it to the killer, for the players that see
-    /// it (Flight), however much it was: none at all, a high
-    /// level's 1 % rounded down, or at the highest level, as the original
-    /// server flies it. A stone's called monsters fall with it, and give
-    /// nothing (QCX).
+    /// ([`Self::mob_falls`]), and the players who hurt it share its
+    /// experience and its loot (`kills.rs`). A stone's called monsters fall
+    /// with it, and give nothing (QCX).
     fn mob_died(&mut self, vid: u32, killer: ConnId, now: Millis) {
         let content = Arc::clone(&self.content);
+        // Its fall forgets who hurt it.
+        let killers = self.killers(vid, killer, now);
         let Some((vnum, here)) = self.mob_falls(vid, now) else {
             return;
         };
-        let level = self.player(killer).map_or(1, |p| p.character.level);
         if let Some(monster) = content.monster(vnum) {
-            let gained = kill_experience(monster.experience, monster.level, level);
-            let gained = self.kill_rewards(killer, gained);
-            self.gain_experience(killer, gained);
-            self.experience_flies(vid, killer);
+            let left = self.experience_left(vid, monster.experience);
+            self.share_experience(vid, monster.level, left, &killers);
         }
-        self.drop_loot(vnum, here, killer, now);
+        self.drop_loot(vnum, here, &loot_owners(&killers, killer), now);
         let called = self
             .mobs
             .get_mut(&vid)
@@ -1726,26 +1755,25 @@ impl Server {
         }
     }
 
-    /// The experience monster `vid` gave the player on `killer` flies to
-    /// it (Flight of kind 0), for the players that see the monster, as the
-    /// original server sends it (the original server's
-    /// source).
-    fn experience_flies(&mut self, vid: u32, killer: ConnId) {
-        let Some(to) = self.player(killer).map(|p| p.vid) else {
-            return;
+    /// The experience dead monster `vid`, worth `own`, leaves the players:
+    /// with what the monsters it called left it. One a stone called that
+    /// still stands leaves half of its to the stone.
+    fn experience_left(&mut self, vid: u32, own: u32) -> u64 {
+        let Some(mob) = self.mobs.get_mut(&vid) else {
+            return u64::from(own);
         };
-        let watchers = self
-            .mobs
-            .get(&vid)
-            .map(|mob| mob.watchers.clone())
-            .unwrap_or_default();
-        let flight = Flight {
-            kind: FLIGHT_EXPERIENCE,
-            from: vid,
-            to,
-        };
-        for watcher in watchers {
-            self.send(watcher, ServerMessage::Flight(flight.clone()));
+        let whole = std::mem::take(&mut mob.gathered).saturating_add(u64::from(own));
+        let stone = mob
+            .group
+            .and_then(|id| self.groups.get(id.0 as usize))
+            .and_then(|group| group.caller);
+        match stone.and_then(|vid| self.mobs.get_mut(&vid)) {
+            Some(stone) if stone.alive() => {
+                let half = whole / 2;
+                stone.gathered = stone.gathered.saturating_add(half);
+                whole - half
+            }
+            _ => whole,
         }
     }
 
@@ -1891,6 +1919,7 @@ impl Server {
             mob.regen_from = now;
             mob.next_bite = now;
             mob.tenth = CALL_STEPS;
+            mob.gathered = 0;
             mob.fall = None;
             self.grid.insert_mob(*vid, at);
             self.show_mob(*vid, now);

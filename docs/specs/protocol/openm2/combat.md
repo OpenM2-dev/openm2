@@ -71,18 +71,18 @@ A monster that shoots (battle type 1 or 2, [`server/world.md`](../../server/worl
 The client turns it into a `Shot` event; `openm2 play` flies the flying effect of the attack motion's fly events from the shooter at the target ([`render.md`](../../render.md), "Flying effects"). A Projectile from an entity the client doesn't see is ignored.
 
 ### Flights
-**Flight** {`kind`, `from`, `to`} (s2c 54): something flies from one entity to another, to the players that see `from`. Kind 0 is the experience a kill gave: from the monster killed to the player who gained it, right after that player's PointsChanged, as the original server sends it (its source). It flies for every kill that rewards the killer, however much experience that was: none (a monster far below the player gives 1 %, rounded down) or at the highest level, as the original's does.
+**Flight** {`kind`, `from`, `to`} (s2c 54): something flies from one entity to another, to the players that see `from`. Kind 0 is the experience a kill gave: from the monster killed to a player who gained some of it, right after that player's PointsChanged; one for each player who shares the kill, who did the most damage first. It flies however much experience that was: none (a monster far below the player gives 1 %, rounded down) or at the highest level.
 
 The client turns it into a `Flight` event (`FlightKind::Experience`) when it sees both entities; a kind it doesn't know, or an entity it doesn't see, is ignored. `openm2 play` flies the asset folder's `[flies]` `experience` from the monster's feet at the player ([`render.md`](../../render.md), "Flying effects").
 
 ## Dying
-- **A monster:** its killing blow sends Damage, TargetHealth 0, then EntityDied to the players that see it, then the killer's PointsChanged with its experience, then Flight of its experience to the players that see it. It lies there 5 s, then the players that see it get EntityRemove. What it leaves on the ground comes after ([`ground-items.md`](ground-items.md)).
+- **A monster:** its killing blow sends Damage, TargetHealth 0, then EntityDied to the players that see it, then for each player who shares its experience ([`server/world.md`](../../server/world.md), "Experience and levels") its PointsChanged, and Flight to the players that see the monster. It lies there 5 s, then the players that see it get EntityRemove. What it leaves on the ground comes after ([`ground-items.md`](ground-items.md)).
 - **Our character:** EntityDied with our own `vid`, to us and to the players that see us. The client ends its walk there, and while we are dead it ignores our walks, attacks, hits, skills, picking up, dropping and shopping. `openm2 play` shows the restart window ([`ui.md`](../../ui.md), "The in-game interface"). The server ignores the moves and hits of the dead.
 - **Restart** comes back to life: with `town` false where we fell, with `town` true at our empire's start. The server takes it only while we are dead (a living player's restart is ignored); outside the game it closes the connection. It then:
   1. brings the character back with 50 health and mana, at most its maxima;
   2. sends us our own EntityRemove, EntitySpawn (`state` 0) and EntityInfo;
   3. sends what comes into and goes out of our view: the players that still see us get our EntityRemove, EntitySpawn and EntityInfo, those near our new place our EntitySpawn and EntityInfo;
-  4. sends PointsChanged.
+  4. sends PointsChanged. Where we fell it may cost experience, never at our empire's start: from level 10 and below the highest level an info line before it says which ([`server/world.md`](../../server/world.md), "Dying").
 - The client keeps our character through the EntityRemove (it never removes its own). The spawn with `state` 0 says it lives, and `openm2 play` closes the restart window.
 - A character that leaves the game dead enters dead, with the restart window ([`server/world.md`](../../server/world.md), "Dying").
 

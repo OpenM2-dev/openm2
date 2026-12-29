@@ -820,11 +820,11 @@ impl Encode for Affect {
 pub struct ItemBoost {
     /// The item that raised it.
     pub item: u32,
-    /// What it raises, as Affect's point.
+    /// What it raises, as Affect's point; 0 for nothing: it takes the price of our next death.
     pub point: u8,
     /// By how much, as Affect's amount.
     pub amount: i32,
-    /// Seconds left, rounded up.
+    /// Seconds left, rounded up; 0 for one with no time of its own.
     pub seconds: u32,
 }
 

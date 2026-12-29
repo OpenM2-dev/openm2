@@ -23,10 +23,10 @@ const NPC: u32 = 6;
 /// Where the lone hopper and the rock jaw stand.
 const HOPPER_AT: (i32, i32) = (475_000, 967_000);
 const ROCK_JAW_AT: (i32, i32) = (475_000, 972_000);
-/// The experience a level 1 player needs for level 2 with the server's
-/// own table, and a hopper's experience.
-const LEVEL_1: u32 = 300;
-const HOPPER_EXPERIENCE: u32 = 100;
+/// The experience a level 1 player needs for level 2 by the server's own
+/// curve, and what a hopper's 100 gives it: a tenth of that at most.
+const LEVEL_1: u32 = 302;
+const HOPPER_EXPERIENCE: u32 = 30;
 
 const MONSTERS: &str = r#"format = 1
 
@@ -435,21 +435,26 @@ fn health_and_mana_come_back_every_3_s() {
     run_for(&mut h, 10_000);
     h.restart(alice, true);
     let p = points(&h, alice);
-    assert_eq!((p[5], p[6], p[7], p[8]), (50, 796, 50, 304));
-    // Standing: 15 and 5 % of the maximum, 3 s after the restart.
+    assert_eq!((p[5], p[6], p[7], p[8]), (50, 760, 50, 260));
+    // At rest 3 s after the restart: 15 and 5 % of the most health, 2 and
+    // 1 % of the most mana.
     run_for(&mut h, 2_900);
     assert_eq!(points(&h, alice)[5], 50);
     run_for(&mut h, 100);
     let p = points(&h, alice);
-    assert_eq!((p[5], p[7]), (50 + 15 + 39, 50 + 15 + 15));
-    // Walking: 15 and 1 %.
+    assert_eq!((p[5], p[7]), (50 + 15 + 38, 50 + 2 + 2));
+    // Walking: 15 and 1 %; the mana as before.
     h.walk(alice, 1, START.0 + 5_000, START.1);
     run_for(&mut h, 3_000);
     let p = points(&h, alice);
-    assert_eq!((p[5], p[7]), (104 + 15 + 7, 80 + 15 + 3));
-    run_for(&mut h, 60_000);
+    assert_eq!((p[5], p[7]), (103 + 15 + 7, 54 + 2 + 2));
+    // Whole again, its mana comes back faster: 9 and 1 %.
+    for _ in 0..4 {
+        run_for(&mut h, 30_000);
+        h.pong(alice);
+    }
     let p = points(&h, alice);
-    assert_eq!((p[5], p[7]), (796, 304));
+    assert_eq!((p[5], p[7]), (760, 260));
 }
 
 const LEVELS: &str = "format = 1\n\n[[level]]\nlevel = 1\nexperience = 150\n";
@@ -459,22 +464,35 @@ fn levels_come_from_levels_toml_and_stop_at_the_last() {
     let mut h = harness_with(Some(LEVELS));
     let alice = enter(&mut h, "alice", "Hero");
     let bob = enter(&mut h, "bob", "Bob");
-    let vid = h.client(alice).vid.unwrap();
     h.walk(alice, 1, 475_000, 966_800);
     h.wait(2_000);
     assert_eq!(points(&h, alice)[4], 150);
     h.log.clear();
-    h.note("a hopper's 100 experience: level 1 needs 150");
+    h.note("a hopper's 100 experience: 15, a tenth of the 150 level 1 needs");
     assert!(hit_until_dead(&mut h, alice, HOPPER, 10));
-    assert_eq!((points(&h, alice)[1], points(&h, alice)[3]), (1, 100));
+    assert_eq!((points(&h, alice)[1], points(&h, alice)[3]), (1, 15));
+    h.note("she comes back almost there");
+    h.close(alice);
+    let (_, c) = h
+        .store
+        .characters
+        .values_mut()
+        .find(|(_, c)| c.name == "Hero")
+        .unwrap();
+    (c.exp, c.quarters, c.stat_points) = (140, 3, 3);
+    let alice = h.join("alice");
+    h.select(alice, 0);
+    h.enter(alice);
+    let vid = h.client(alice).vid.unwrap();
     run_for(&mut h, 16_000);
-    h.note("a second one: level 2, the last, full health, 3 status points, 1 skill point");
+    h.note("a second one: level 2, the last, full health, 1 skill point");
     let before = h.sent.len();
     h.wait(200);
     assert!(hit_until_dead(&mut h, alice, HOPPER, 10));
     let p = points(&h, alice);
     assert_eq!((p[1], p[3], p[4]), (2, 0, 0));
-    assert_eq!((p[5], p[6]), (832, 832));
+    assert_eq!(p[5], p[6]);
+    assert!((760 + 36..=760 + 44).contains(&p[6]), "{}", p[6]);
     assert_eq!((p[26], p[28]), (3, 1));
     // Alice and Bob both get her new level.
     for to in [alice, bob] {

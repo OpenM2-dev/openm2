@@ -400,7 +400,7 @@ impl Server {
             return;
         };
         let fall = Fall::new(falls, from_behind(faces, player.angle), now);
-        player.walk = None;
+        player.stop_walking(now);
         player.character.x = here.0;
         player.character.y = here.1;
         player.moved_at = now;

@@ -586,6 +586,35 @@ fn fighting_and_horseback_skills_from_a_mount() {
 }
 
 #[test]
+fn a_riders_attack_grows_with_its_mounts_level() {
+    // (class, skill group), its attack on foot and on a mount of level 2.
+    let cases = [
+        // A warrior: 20 for level 10 and twice its strength, and a thirtieth
+        // more for each of the mount's levels.
+        ((0, 0), 40, 42),
+        // A ninja's stats count at least twice its strength from the saddle.
+        ((1, 0), 33, 42),
+        // A sura of the blade gains half as much.
+        ((2, 1), 40, 41),
+        ((2, 2), 40, 42),
+    ];
+    for ((class, group), on_foot, riding) in cases {
+        let mut h = harness(|_| {});
+        let game = player(&mut h, "alice", |c| {
+            (c.class, c.skill_group) = (class, group);
+            (c.level, c.st, c.dx) = (10, 10, 0);
+        });
+        assert_eq!(h.point(game, 18), on_foot, "class {class}");
+        h.say(game, 0, "/mount 2");
+        h.ride(game, true);
+        assert_eq!(h.point(game, 18), riding, "class {class}, group {group}");
+        h.wait(2_000);
+        h.ride(game, false);
+        assert_eq!(h.point(game, 18), on_foot, "class {class}, on foot again");
+    }
+}
+
+#[test]
 fn a_skill_that_stays_on_does_not_hit_from_a_mount() {
     let mut h = harness(|_| {});
     let game = player(&mut h, "alice", |c| {
