@@ -26,6 +26,21 @@ pub(crate) struct UpgradeWindow {
     /// The offer shown (its item's place and number), to tell when one
     /// opens.
     open: Option<(u16, u32)>,
+    /// The upgrade it offers.
+    offered: Option<Asked>,
+    /// The upgrade asked for last, until the server's line about it comes.
+    asked: Option<Asked>,
+}
+
+/// An upgrade the server was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Asked {
+    /// The item's place in the bag, what it is and what it becomes.
+    slot: u16,
+    vnum: u32,
+    next: u32,
+    /// Our gold when asked.
+    gold: u32,
 }
 
 /// The window's text: the item now, what it becomes, the chance, the gold,
@@ -45,6 +60,8 @@ impl UpgradeWindow {
         Self {
             items: Items::default(),
             open: None,
+            offered: None,
+            asked: None,
         }
     }
 
@@ -56,6 +73,7 @@ impl UpgradeWindow {
     /// Forgets the game (on leaving it).
     pub fn reset(&mut self, ui: &mut Ui) {
         self.open = None;
+        self.asked = None;
         ui.set_visible(ids::UPGRADE, false);
     }
 
@@ -65,8 +83,30 @@ impl UpgradeWindow {
     }
 
     /// Upgrade: the command, while an offer is shown.
-    pub fn upgrade(&self) -> Option<Command> {
-        self.open.map(|_| Command::Upgrade)
+    pub fn upgrade(&mut self) -> Option<Command> {
+        self.open?;
+        self.asked = self.offered;
+        Some(Command::Upgrade)
+    }
+
+    /// The server said something: whether the upgrade asked for worked, if
+    /// that is what it was about. Its line comes last, after what changed:
+    /// the item is the next one, or it failed and something was used up. A
+    /// refusal changes nothing, and is neither.
+    pub fn answered(&mut self, world: &World) -> Option<bool> {
+        let asked = self.asked.take()?;
+        let there = world
+            .items
+            .get(&(Window::Inventory, asked.slot))
+            .map(|item| item.vnum);
+        let gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
+        if there == Some(asked.next) {
+            Some(true)
+        } else if there != Some(asked.vnum) || gold < asked.gold {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     /// An item's name, its number without one.
@@ -137,6 +177,12 @@ impl UpgradeWindow {
         let shown = offer.map(|offer| (offer.slot, offer.vnum));
         let opened = shown.is_some() && shown != self.open;
         self.open = shown;
+        self.offered = offer.map(|offer| Asked {
+            slot: offer.slot,
+            vnum: offer.vnum,
+            next: offer.next,
+            gold: world.points.get(&GOLD_POINT).copied().unwrap_or(0),
+        });
         ui.set_visible(ids::UPGRADE, offer.is_some());
         let Some(offer) = offer else {
             return;
@@ -195,7 +241,7 @@ mod tests {
 
     #[test]
     fn the_window_says_what_the_upgrade_takes_and_risks() {
-        let window = UpgradeWindow::new();
+        let mut window = UpgradeWindow::new();
         let mut world = World {
             upgrade: Some(offer(UpgradeFailure::Destroyed)),
             ..World::default()
@@ -238,5 +284,56 @@ mod tests {
         let lines = window.lines(&world, &offer(UpgradeFailure::Kept));
         assert_eq!(lines.fail, "If it fails, the item stays as it is.");
         assert!(window.upgrade().is_none(), "nothing shown yet");
+    }
+
+    #[test]
+    fn it_tells_an_upgrade_that_worked_from_one_that_failed() {
+        let item = |vnum| Item {
+            vnum,
+            count: 1,
+            flags: 0,
+            anti_flags: 0,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        let before = |on_fail| {
+            let mut world = World {
+                upgrade: Some(offer(on_fail)),
+                ..World::default()
+            };
+            world.points.insert(GOLD_POINT, 5_000);
+            let slot = offer(on_fail).slot;
+            world.items.insert((Window::Inventory, slot), item(2301));
+            world
+        };
+        let mut ui = Ui::new(
+            m2_ui::Skins::parse(crate::interface::SKIN).unwrap(),
+            m2_ui::Fonts::empty(),
+        );
+        let slot = offer(UpgradeFailure::Kept).slot;
+        // What lies there and our gold once the server's line came, and what
+        // it means.
+        for (there, gold, worked) in [
+            (Some(2302), 3_800, Some(true)),
+            (Some(2300), 3_800, Some(false)),
+            (None, 3_800, Some(false)),
+            (Some(2301), 3_800, Some(false)),
+            (Some(2301), 5_000, None),
+        ] {
+            let mut window = UpgradeWindow::new();
+            let mut world = before(UpgradeFailure::Kept);
+            window.update(&mut ui, &world, None);
+            assert_eq!(window.answered(&world), None, "nothing asked yet");
+            assert_eq!(window.upgrade(), Some(Command::Upgrade));
+            world.upgrade = None;
+            world.points.insert(GOLD_POINT, gold);
+            match there {
+                Some(vnum) => world.items.insert((Window::Inventory, slot), item(vnum)),
+                None => world.items.remove(&(Window::Inventory, slot)),
+            };
+            window.update(&mut ui, &world, None);
+            assert_eq!(window.answered(&world), worked, "{there:?} {gold}");
+            assert_eq!(window.answered(&world), None, "told once");
+        }
     }
 }

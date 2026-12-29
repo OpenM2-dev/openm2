@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use m2_assets::folder::{FOLDER_FILE, FolderFile, MapEntry, resolve};
-pub use m2_assets::folder::{GameEffect, Music};
+pub use m2_assets::folder::{GameEffect, InterfaceSound, Music};
 use m2_assets::items::{Items, MonsterInfo, Monsters};
 use m2_assets::items_file::ItemsFile;
 use m2_assets::map_file::MapFile;
@@ -349,6 +349,27 @@ impl Source {
                 None
             }
         }
+    }
+
+    /// The interface's sounds the folder has, each with its file; one that
+    /// can't be named is left out (a note says why).
+    pub fn interface_sounds(&self) -> Vec<(InterfaceSound, Vec<u8>)> {
+        let Some(sounds) = self.index.sounds.as_ref() else {
+            return Vec::new();
+        };
+        InterfaceSound::ALL
+            .into_iter()
+            .filter_map(|sound| {
+                let reference = sounds.get(sound)?;
+                match Self::named(reference) {
+                    Ok(path) => Some((sound, path.into_bytes())),
+                    Err(error) => {
+                        say!("note: {FOLDER_FILE}: interface sound: {error}");
+                        None
+                    }
+                }
+            })
+            .collect()
     }
 
     /// The picture `what` reflects when it shines; none

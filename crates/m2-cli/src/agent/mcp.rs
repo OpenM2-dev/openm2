@@ -207,7 +207,7 @@ fn tools(windows: bool) -> Vec<Value> {
         "inputSchema": {"type": "object", "properties": {"at": {"type": "string"}}},
     });
     let clicks = if windows {
-        "click ID [CELL] | click X,Y | click ground EAST,SOUTH | rclick … | point … | drag ID CELL to ID CELL | set SLIDER 0-1 | fill FIELD TEXT (replaces) | type TEXT (adds) | wheel N | key KEY (enter, escape, f1, i, shift+2) | hold KEY SECONDS | camera yaw=DEG pitch=DEG distance=M | "
+        "click ID [CELL] | click X,Y | click ground EAST,SOUTH | rclick … | click … shift (how many of a stack or a good?) | point … | drag ID CELL to ID CELL | set SLIDER 0-1 | fill FIELD TEXT (replaces) | type TEXT (adds) | wheel N | key KEY (enter, escape, f1, i, shift+2) | hold KEY SECONDS | camera yaw=DEG pitch=DEG distance=M | "
     } else {
         ""
     };

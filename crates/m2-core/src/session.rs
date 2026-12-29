@@ -1053,7 +1053,7 @@ pub enum Command {
         from: (Window, u16),
         /// Window and slot it goes to.
         to: (Window, u16),
-        /// How many.
+        /// How many: the stack's count, or fewer to split it.
         count: u8,
     },
     /// Put an item or a skill on quickslot `index`, 0 to 31 (in game only).
@@ -1136,10 +1136,12 @@ pub enum Command {
         /// The place, below [`SHOP_PLACES`].
         position: u8,
     },
-    /// Sell the item in a slot of the bag to the open shop: the whole stack.
+    /// Sell some of the item in a slot of the bag to the open shop.
     Sell {
         /// Its slot, below [`crate::BAG_SLOTS`].
         slot: u16,
+        /// How many, 1 to the stack's count.
+        count: u8,
     },
     /// Close the open shop.
     CloseShop,
@@ -2043,7 +2045,7 @@ impl Session {
             Command::DropGold { amount } => self.drop_gold(amount, out),
             Command::Talk { vid } => self.talk(vid, out),
             Command::Buy { position } => self.buy(position, out),
-            Command::Sell { slot } => self.sell(slot, out),
+            Command::Sell { slot, count } => self.sell(slot, count, out),
             Command::CloseShop => {
                 if self.world.shop.is_none() {
                     out.push(ignored("CloseShop", "no shop is open"));
@@ -2405,8 +2407,9 @@ impl Session {
         }
     }
 
-    /// Sells an item of the bag to the open shop (`shops.md`).
-    fn sell(&mut self, slot: u16, out: &mut Vec<Effect>) {
+    /// Sells some of the item in a slot of the bag to the open shop
+    /// (`shops.md`).
+    fn sell(&mut self, slot: u16, count: u8, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Sell", why));
             return;
@@ -2421,11 +2424,11 @@ impl Session {
         }
         match self.world.items.get(&(Window::Inventory, slot)) {
             None => out.push(ignored("Sell", "no item in that slot")),
-            Some(item) => {
-                let message = msg::ShopSell {
-                    slot,
-                    count: item.count,
-                };
+            Some(item) if count == 0 || count > item.count => {
+                out.push(ignored("Sell", "more than the stack, or none"));
+            }
+            Some(_) => {
+                let message = msg::ShopSell { slot, count };
                 self.send(ClientMessage::ShopSell(message), out);
             }
         }

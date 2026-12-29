@@ -333,6 +333,40 @@ fn the_next_arrows_come_out_of_the_bag() {
 }
 
 #[test]
+fn some_of_a_stack_of_arrows_are_worn_and_taken_off() {
+    let (mut h, hero) = world(0, |c| {
+        c.items.push(item(7, 2002, 50));
+    });
+    let before = h.sent.len();
+    h.move_some(hero, 7, ARROWS, 20);
+    assert_eq!(left(&h, before, hero), [(7, 30), (ARROWS, 20)]);
+    // One shot is one of those worn.
+    let before = h.sent.len();
+    h.attack(hero, NEAR);
+    assert_eq!(left(&h, before, hero), [(ARROWS, 19)]);
+    // Five of them back onto the others, the rest onto a free place: the
+    // client still counts the one just shot.
+    let before = h.sent.len();
+    h.move_some(hero, ARROWS, 7, 5);
+    assert_eq!(left(&h, before, hero), [(ARROWS, 14), (7, 35)]);
+    let before = h.sent.len();
+    h.move_some(hero, ARROWS, 8, 15);
+    assert_eq!(left(&h, before, hero), [(ARROWS, 0), (8, 14)]);
+    // Put on again, and more onto those worn.
+    let before = h.sent.len();
+    h.move_item(hero, 8, ARROWS);
+    h.move_some(hero, 7, ARROWS, 6);
+    assert_eq!(
+        left(&h, before, hero),
+        [(8, 0), (ARROWS, 14), (7, 29), (ARROWS, 20)]
+    );
+    // All of them off, onto the others.
+    let before = h.sent.len();
+    h.move_item(hero, ARROWS, 7);
+    assert_eq!(left(&h, before, hero), [(ARROWS, 0), (7, 49)]);
+}
+
+#[test]
 fn a_shot_costs_mana_unless_one_is_an_archer() {
     for (group, sp, costs) in [
         (0, 100, Some(0)),

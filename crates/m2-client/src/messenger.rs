@@ -194,6 +194,7 @@ impl FriendsWindow {
             Question::Remove(name) => format!("End your friendship with {}?", printable(name)),
         };
         ui.set_text(ids::FRIEND_QUESTION_TEXT, &text);
+        ui.put_home(ids::FRIEND_QUESTION);
         ui.set_visible(ids::FRIEND_QUESTION, true);
         ui.raise(ids::FRIEND_QUESTION);
         self.question = Some(question);

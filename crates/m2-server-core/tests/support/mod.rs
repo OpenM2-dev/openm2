@@ -739,12 +739,17 @@ impl Harness {
     }
 
     pub fn move_item(&mut self, conn: ConnId, from: u16, to: u16) {
+        self.move_some(conn, from, to, 0);
+    }
+
+    /// `count` of the item at `from` to `to`; 0 for all of it.
+    pub fn move_some(&mut self, conn: ConnId, from: u16, to: u16, count: u8) {
         let moved = MoveItem {
             from_window: 1,
             from_slot: from,
             to_window: 1,
             to_slot: to,
-            count: 0,
+            count,
         };
         self.send(conn, ClientMessage::MoveItem(moved));
     }

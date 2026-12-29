@@ -17,7 +17,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 - The server never sends a close of its own.
 
 ## Buying
-- **ShopBuy** `position`. The client asks only for a place that holds a good whose price our gold pays.
+- **ShopBuy** `position`. The client asks only for a place that holds a good whose price our gold pays. To buy a good several times it is sent as many times.
 - What the server does ([`server/world.md`](../../server/world.md), "Shops"):
   - less gold than the price: **ShopRefused** `reason` 1;
   - no room in the bag (onto stacks of the item first, then the first free place): ShopRefused `reason` 2;
@@ -26,7 +26,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
   - an empty place, or no shop open, is ignored.
 
 ## Selling
-- **ShopSell** `slot`, `count`: `count` (1 to the stack's) of the item in a slot of the bag. The client sells only items of the bag (slots below 90), with the stack's whole count.
+- **ShopSell** `slot`, `count`: `count` (1 to the stack's) of the item in a slot of the bag. The client sells only items of the bag (slots below 90).
 - The server pays the item's sell value for each, then sends the slot's ItemSet (what is left, or empty), then PointsChanged.
 - Gold past the most a character holds is refused with the info line `You cannot carry more gold.`; anything else is ignored. Worn items cannot be sold.
 
@@ -39,7 +39,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 ## What the client keeps
 - `m2_core::World::shop`: the NPC's vid and what it sells by place (item number, price, count). Set by ShopOpened; cleared by `Command::CloseShop`, by the NPC's EntityRemove, and by Phase 1 or 2.
 - Events: `ShopOpened` (the NPC's vid), `ShopClosed`, `ShopRefused` (`NotEnoughGold` or `BagFull`).
-- `Command::Talk { vid }`, `Buy { position }` and `Sell { slot }` work in the game only, with our character in the world and alive; `CloseShop` needs only an open shop. Otherwise, or for anything the rules above refuse, an `Ignored` event. The bag and our gold change when the server answers.
+- `Command::Talk { vid }`, `Buy { position }` and `Sell { slot, count }` work in the game only, with our character in the world and alive; `CloseShop` needs only an open shop. Otherwise, or for anything the rules above refuse, an `Ignored` event. The bag and our gold change when the server answers.
 
 ## Not covered yet
 - Quests and dialogs at NPCs.

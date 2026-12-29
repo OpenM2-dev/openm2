@@ -238,6 +238,7 @@ fn items_say_what_the_clients_tables_say() {
         icon: Some("icons.png#xywh=0,0,32,64".to_owned()),
         model: Some("weapon/sword.glb".to_owned()),
         kind: 1,
+        stacks: true,
         wear_flags: 16,
         glow: 7,
         shine: 100,
@@ -250,7 +251,7 @@ fn items_say_what_the_clients_tables_say() {
     };
     let text = to_toml(&file, false).unwrap();
     assert!(
-        text.contains("[[item]]\nvnum = 19\nname = \"Sword+9\"\nicon = \"icons.png#xywh=0,0,32,64\"\nmodel = \"weapon/sword.glb\"\nkind = 1\nwear_flags = 16\nglow = 7\nshine = 100\n"),
+        text.contains("[[item]]\nvnum = 19\nname = \"Sword+9\"\nicon = \"icons.png#xywh=0,0,32,64\"\nmodel = \"weapon/sword.glb\"\nkind = 1\nstacks = true\nwear_flags = 16\nglow = 7\nshine = 100\n"),
         "{text}"
     );
     let read = ItemsFile::parse(&text).unwrap();
@@ -260,6 +261,8 @@ fn items_say_what_the_clients_tables_say() {
         .unwrap();
     assert_eq!(items.bag.as_deref(), Some(&b"tables/etc/bag.glb"[..]));
     assert_eq!(items.get(19).unwrap().glow, 7);
+    // The table's flag for what stacks comes back; of the others, none.
+    assert_eq!(items.get(19).unwrap().record.flags, 4);
     assert_eq!(items.get(19).unwrap().record.specular, 100);
     let info = items.get(11299).unwrap();
     assert_eq!(

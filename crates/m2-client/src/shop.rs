@@ -8,13 +8,17 @@
 //!   has one, with the inventory beside it.
 //! - A click on a place of the shop asks before buying it. When it costs
 //!   more than our gold or the bag has no room for it, the chat says so
-//!   instead.
-//! - An item of the bag put on the shop asks before selling it.
+//!   instead. With Shift it asks how many times to buy it first
+//!   (`amount.rs`).
+//! - An item of the bag put on the shop, or part of a stack, asks before
+//!   selling it.
 //! - The X, Escape or walking away closes the shop.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
+use m2_content::{MAX_STACK, STACKABLE};
 use m2_core::{
     BAG_SLOTS, ChatKind, Command, EntityKind, GOLD_POINT, Item, Millis, Point, SHOP_PLACES,
     ShopGood, ShopRefusal, Window, World,
@@ -34,6 +38,10 @@ pub(crate) const TALK_REACH: f64 = 250.0;
 /// The shop closes once our character is farther than this from its NPC,
 /// in centimetres (openm2's choice; the server forgets it past 12 m).
 pub(crate) const SHOP_REACH: f64 = 1_000.0;
+
+/// The most purchases one question makes: each is a message of its own, and
+/// the server takes 100 a second (openm2's choice).
+const MOST_TIMES: u32 = 50;
 
 /// Columns of a page of the bag; a tall item takes the cells below its slot.
 const BAG_COLUMNS: u16 = 5;
@@ -184,9 +192,15 @@ pub(crate) fn nearest_npc(
 /// What the question asks about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trade {
-    /// Buying what lies in a place of the shop, as it was when asked.
-    Buy { position: u8, good: ShopGood },
-    /// Selling the item in a slot of the bag, as it was when asked.
+    /// Buying what lies in a place of the shop, as it was when asked, so
+    /// many times.
+    Buy {
+        position: u8,
+        good: ShopGood,
+        times: u32,
+    },
+    /// Selling so many of the item in a slot of the bag, as it was when
+    /// asked.
     Sell { slot: u16, vnum: u32, count: u8 },
 }
 
@@ -201,6 +215,8 @@ pub(crate) struct ShopWindow {
     /// The world's bag and gold as last seen.
     bag: BTreeMap<(Window, u16), Item>,
     gold: u32,
+    /// What was heard, not taken yet.
+    sounds: Vec<InterfaceSound>,
 }
 
 impl ShopWindow {
@@ -212,7 +228,13 @@ impl ShopWindow {
             asking: None,
             bag: BTreeMap::new(),
             gold: 0,
+            sounds: Vec::new(),
         }
+    }
+
+    /// What trading sounded like since the last call.
+    pub fn take_sounds(&mut self) -> Vec<InterfaceSound> {
+        std::mem::take(&mut self.sounds)
     }
 
     /// The asset folder's items (names, sizes, icons, prices).
@@ -241,26 +263,51 @@ impl ShopWindow {
         asked
     }
 
+    /// What lies in place `cell` of the shop.
+    pub fn good_at(&self, cell: usize) -> Option<(u8, ShopGood)> {
+        let position = u8::try_from(cell).ok()?;
+        Some((position, *self.goods.get(&position)?))
+    }
+
+    /// How many times `good` can be bought from its place at once: as our
+    /// gold pays for and the bag takes, at most [`MOST_TIMES`]. None when it
+    /// is no longer there.
+    pub fn most_times(&self, position: u8, good: ShopGood) -> u32 {
+        if self.goods.get(&position) != Some(&good) {
+            return 0;
+        }
+        let paid = self.gold.checked_div(good.price).unwrap_or(MOST_TIMES);
+        let taken = self.room(good.vnum) / u32::from(good.count.max(1));
+        paid.min(taken).min(MOST_TIMES)
+    }
+
     /// A click on place `cell` of the shop: the question, or what stands in
     /// the way, in the chat.
     pub fn ask_buy(&mut self, ui: &mut Ui, cell: usize) {
-        let Some((position, good)) = u8::try_from(cell)
-            .ok()
-            .and_then(|position| Some((position, *self.goods.get(&position)?)))
-        else {
-            return;
-        };
-        if good.price > self.gold {
-            notice(ui, "You do not have enough gold.");
-        } else if !self.bag_has_room(self.height(good.vnum)) {
-            notice(ui, "There is no room in your bag.");
-        } else {
-            self.asking = Some(Trade::Buy { position, good });
+        if let Some((position, good)) = self.good_at(cell) {
+            self.ask_buy_times(ui, position, good, 1);
         }
     }
 
-    /// An item of the bag put on the shop: the question.
-    pub fn ask_sell(&mut self, ui: &mut Ui, slot: u16) {
+    /// The question before buying `good` from its place `times` times, or
+    /// what stands in the way, in the chat.
+    pub fn ask_buy_times(&mut self, ui: &mut Ui, position: u8, good: ShopGood, times: u32) {
+        if u64::from(good.price) * u64::from(times) > u64::from(self.gold) {
+            notice(ui, "You do not have enough gold.");
+        } else if self.room(good.vnum) < times.saturating_mul(u32::from(good.count)) {
+            notice(ui, "There is no room in your bag.");
+        } else {
+            self.sounds.push(InterfaceSound::PickUp);
+            self.asking = Some(Trade::Buy {
+                position,
+                good,
+                times,
+            });
+        }
+    }
+
+    /// `count` of an item of the bag put on the shop: the question.
+    pub fn ask_sell(&mut self, ui: &mut Ui, slot: u16, count: u8) {
         let Some(item) = self.bag.get(&(Window::Inventory, slot)) else {
             return;
         };
@@ -271,22 +318,36 @@ impl ShopWindow {
         self.asking = Some(Trade::Sell {
             slot,
             vnum: item.vnum,
-            count: item.count,
+            count: count.min(item.count),
         });
     }
 
     /// The question's answer (`yes`: buy or sell), if what it asked about
-    /// is still there.
-    pub fn answer(&mut self, ui: &mut Ui, yes: bool) -> Option<Command> {
-        let asked = self.asking.take()?;
+    /// is still there: a purchase as often as it was asked for, or a sale.
+    pub fn answer(&mut self, ui: &mut Ui, yes: bool) -> Vec<Command> {
+        let Some(asked) = self.asking.take() else {
+            return Vec::new();
+        };
         ui.set_visible(ids::TRADE, false);
         if !yes || !self.still_there(asked) {
-            return None;
+            return Vec::new();
         }
-        Some(match asked {
-            Trade::Buy { position, .. } => Command::Buy { position },
-            Trade::Sell { slot, .. } => Command::Sell { slot },
-        })
+        match asked {
+            Trade::Buy {
+                position, times, ..
+            } => (0..times).map(|_| Command::Buy { position }).collect(),
+            Trade::Sell { slot, count, .. } => {
+                self.sounds.push(InterfaceSound::Gold);
+                let there = self
+                    .bag
+                    .get(&(Window::Inventory, slot))
+                    .map_or(0, |item| item.count);
+                vec![Command::Sell {
+                    slot,
+                    count: count.min(there),
+                }]
+            }
+        }
     }
 
     /// The server refused a purchase: the chat says why.
@@ -303,7 +364,7 @@ impl ShopWindow {
 
     fn still_there(&self, asked: Trade) -> bool {
         match asked {
-            Trade::Buy { position, good } => self.goods.get(&position) == Some(&good),
+            Trade::Buy { position, good, .. } => self.goods.get(&position) == Some(&good),
             Trade::Sell { slot, vnum, .. } => self
                 .bag
                 .get(&(Window::Inventory, slot))
@@ -318,9 +379,31 @@ impl ShopWindow {
             .map_or(1, |info| u16::from(info.record.size.clamp(1, 3)))
     }
 
-    /// True if some slot of the bag has `height` free cells from it down,
-    /// on one page (the server places what we buy).
-    fn bag_has_room(&self, height: u16) -> bool {
+    /// How many of item `vnum` the bag takes: onto its stacks of it, then in
+    /// the free places (the server places what we buy).
+    fn room(&self, vnum: u32) -> u32 {
+        let places = self.places(self.height(vnum));
+        let stacks = self
+            .items
+            .get(vnum)
+            .is_some_and(|info| info.record.flags & STACKABLE != 0);
+        if !stacks {
+            return places;
+        }
+        let onto: u32 = self
+            .bag
+            .iter()
+            .filter(|((window, slot), item)| {
+                *window == Window::Inventory && *slot < BAG_SLOTS && item.vnum == vnum
+            })
+            .map(|(_, item)| u32::from(MAX_STACK.saturating_sub(item.count)))
+            .sum();
+        onto + places * u32::from(MAX_STACK)
+    }
+
+    /// How many items `height` cells tall find a place in the bag, each in
+    /// the first slot with that many free cells from it down on one page.
+    fn places(&self, height: u16) -> u32 {
         let mut taken = [false; BAG_SLOTS as usize];
         for ((window, slot), item) in &self.bag {
             if *window != Window::Inventory || *slot >= BAG_SLOTS {
@@ -332,12 +415,23 @@ impl ShopWindow {
                 }
             }
         }
-        (0..BAG_SLOTS).any(|slot| {
+        let mut places = 0;
+        for slot in 0..BAG_SLOTS {
             let row = slot % PAGE_CELLS / BAG_COLUMNS;
-            row + height <= PAGE_CELLS / BAG_COLUMNS
-                && (0..height)
-                    .all(|below| taken.get(usize::from(slot + below * BAG_COLUMNS)) == Some(&false))
-        })
+            let cells = || (0..height).map(|below| usize::from(slot + below * BAG_COLUMNS));
+            if row + height > PAGE_CELLS / BAG_COLUMNS
+                || cells().any(|cell| taken.get(cell) != Some(&false))
+            {
+                continue;
+            }
+            for cell in cells() {
+                if let Some(cell) = taken.get_mut(cell) {
+                    *cell = true;
+                }
+            }
+            places += 1;
+        }
+        places
     }
 
     /// The icon, size and count of an item for a place.
@@ -380,14 +474,15 @@ impl ShopWindow {
     /// The question's text and its button.
     fn question(&self, asked: Trade) -> (String, &'static str) {
         match asked {
-            Trade::Buy { good, .. } => (
-                format!(
-                    "Buy {} for {} gold?",
-                    self.named(good.vnum, good.count),
-                    grouped(good.price)
-                ),
-                "Buy",
-            ),
+            Trade::Buy { good, times, .. } => {
+                let what = match (times, good.count) {
+                    (1, count) => self.named(good.vnum, count),
+                    (times, 0 | 1) => format!("{times} {}", self.name(good.vnum)),
+                    (times, count) => format!("{times} × {}", self.named(good.vnum, count)),
+                };
+                let price = good.price.saturating_mul(times);
+                (format!("Buy {what} for {} gold?", grouped(price)), "Buy")
+            }
             Trade::Sell { vnum, count, .. } => {
                 // What the shop pays is the server's; the item table says
                 // what one piece sells for.
@@ -459,6 +554,7 @@ impl ShopWindow {
         }
         let question = self.asking.map(|asked| self.question(asked));
         if question.is_some() && !ui.is_visible(ids::TRADE) {
+            ui.put_home(ids::TRADE);
             ui.raise(ids::TRADE);
         }
         ui.set_visible(ids::TRADE, question.is_some());
@@ -732,21 +828,18 @@ mod tests {
             Some("Buy 5 Red Potion (S) for 50 gold?")
         );
         assert_eq!(ui.text(ids::TRADE_YES), Some("Buy"));
-        assert_eq!(
-            window.answer(&mut ui, true),
-            Some(Command::Buy { position: 0 })
-        );
+        assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
         assert!(!ui.is_visible(ids::TRADE));
         // Cancel and Escape buy nothing.
         window.ask_buy(&mut ui, 0);
-        assert_eq!(window.answer(&mut ui, false), None);
+        assert_eq!(window.answer(&mut ui, false), []);
         window.ask_buy(&mut ui, 0);
         assert!(window.cancel_question(&mut ui));
-        assert_eq!(window.answer(&mut ui, true), None);
+        assert_eq!(window.answer(&mut ui, true), []);
         // Too dear, an empty place: no question.
         window.ask_buy(&mut ui, 5);
         window.ask_buy(&mut ui, 7);
-        assert_eq!(window.answer(&mut ui, true), None);
+        assert_eq!(window.answer(&mut ui, true), []);
         assert_eq!(ui.lines(ids::CHAT_LOG), ["You do not have enough gold."]);
         // A full bag: no room for the potions.
         let mut full = world();
@@ -755,7 +848,7 @@ mod tests {
         }
         window.update(&mut ui, &full, None);
         window.ask_buy(&mut ui, 0);
-        assert_eq!(window.answer(&mut ui, true), None);
+        assert_eq!(window.answer(&mut ui, true), []);
         assert_eq!(
             ui.lines(ids::CHAT_LOG).last().copied(),
             Some("There is no room in your bag.")
@@ -778,20 +871,92 @@ mod tests {
             }
         }
         window.update(&mut ui, &world, None);
-        assert!(window.bag_has_room(1));
-        assert!(window.bag_has_room(2));
-        assert!(!window.bag_has_room(3));
+        assert_eq!([1, 2, 3].map(|height| window.places(height)), [2, 1, 0]);
         // A sword in slot 80 takes slot 85 too.
         world.items.insert((Window::Inventory, 80), item(10, 1));
         window.update(&mut ui, &world, None);
-        assert!(!window.bag_has_room(1));
+        assert_eq!(window.places(1), 0);
+        // An empty bag: 90 of one cell; of three cells, three rows a page.
+        world.items.clear();
+        window.update(&mut ui, &world, None);
+        assert_eq!([1, 2, 3].map(|height| window.places(height)), [90, 40, 30]);
+    }
+
+    #[test]
+    fn a_good_is_bought_several_times_after_asking_once() {
+        let (mut ui, mut window) = (ui(), window());
+        window.update(&mut ui, &world(), None);
+        // 200 gold: four times 50.
+        let (position, good) = window.good_at(0).unwrap();
+        assert_eq!(window.most_times(position, good), 4);
+        window.ask_buy_times(&mut ui, position, good, 3);
+        window.update(&mut ui, &world(), None);
+        assert_eq!(
+            ui.text(ids::TRADE_TEXT),
+            Some("Buy 3 × 5 Red Potion (S) for 150 gold?")
+        );
+        assert_eq!(
+            window.answer(&mut ui, true),
+            vec![Command::Buy { position: 0 }; 3]
+        );
+        // Our gold went meanwhile.
+        window.ask_buy_times(&mut ui, position, good, 5);
+        assert_eq!(window.answer(&mut ui, true), []);
+        assert_eq!(ui.lines(ids::CHAT_LOG), ["You do not have enough gold."]);
+        // One at a time, and with much gold: as the bag takes them, at most
+        // 50 at once.
+        let single = ShopGood { count: 1, ..good };
+        let mut rich = world();
+        rich.points.insert(GOLD_POINT, 1_000_000);
+        rich.shop.as_mut().unwrap().goods.insert(0, single);
+        window.update(&mut ui, &rich, None);
+        assert_eq!(window.most_times(0, single), 50);
+        assert_eq!(window.most_times(0, good), 0, "no longer what lies there");
+        window.ask_buy_times(&mut ui, 0, single, 2);
+        window.update(&mut ui, &rich, None);
+        assert_eq!(
+            ui.text(ids::TRADE_TEXT),
+            Some("Buy 2 Red Potion (S) for 100 gold?")
+        );
+        // The sword is two cells tall: four in each column of nine cells,
+        // the potions in one of the cells left over.
+        let sword = window.good_at(5).unwrap().1;
+        assert_eq!(window.most_times(5, sword), 40);
+    }
+
+    #[test]
+    fn stacks_make_room_for_what_we_buy() {
+        let (mut ui, mut window) = (ui(), window());
+        let mut stackable = items().get(27_001).unwrap().record.clone();
+        stackable.flags = STACKABLE;
+        window.set_items(Items::new(vec![stackable], &[]));
+        // Every slot full of potions, one stack 7 short of full.
+        let mut world = world();
+        world.points.insert(GOLD_POINT, 1_000_000);
+        for slot in 0..BAG_SLOTS {
+            let count = if slot == 40 { 193 } else { MAX_STACK };
+            world
+                .items
+                .insert((Window::Inventory, slot), item(27_001, count));
+        }
+        window.update(&mut ui, &world, None);
+        assert_eq!(window.room(27_001), 7);
+        let (position, good) = window.good_at(0).unwrap();
+        assert_eq!(window.most_times(position, good), 1, "five at a time");
+        window.ask_buy(&mut ui, 0);
+        assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
+        // A free slot more takes a stack.
+        world.items.remove(&(Window::Inventory, 3));
+        window.update(&mut ui, &world, None);
+        assert_eq!(window.room(27_001), 207);
+        assert_eq!(window.most_times(position, good), 41);
     }
 
     #[test]
     fn selling_asks_first() {
         let (mut ui, mut window) = (ui(), window());
         window.update(&mut ui, &world(), None);
-        window.ask_sell(&mut ui, 3);
+        window.ask_sell(&mut ui, 3, 5);
         window.update(&mut ui, &world(), None);
         assert_eq!(
             ui.text(ids::TRADE_TEXT),
@@ -800,18 +965,30 @@ mod tests {
         assert_eq!(ui.text(ids::TRADE_YES), Some("Sell"));
         assert_eq!(
             window.answer(&mut ui, true),
-            Some(Command::Sell { slot: 3 })
+            [Command::Sell { slot: 3, count: 5 }]
+        );
+        assert_eq!(window.take_sounds(), [InterfaceSound::Gold]);
+        // Part of the stack.
+        window.ask_sell(&mut ui, 3, 1);
+        window.update(&mut ui, &world(), None);
+        assert_eq!(
+            ui.text(ids::TRADE_TEXT),
+            Some("Sell Red Potion (S) for 12 gold?")
+        );
+        assert_eq!(
+            window.answer(&mut ui, true),
+            [Command::Sell { slot: 3, count: 1 }]
         );
         // A worn item: take it off first.
-        window.ask_sell(&mut ui, 94);
-        assert_eq!(window.answer(&mut ui, true), None);
+        window.ask_sell(&mut ui, 94, 1);
+        assert_eq!(window.answer(&mut ui, true), []);
         assert_eq!(ui.lines(ids::CHAT_LOG), ["Take it off before selling it."]);
         // The item went meanwhile: the question goes too.
-        window.ask_sell(&mut ui, 3);
+        window.ask_sell(&mut ui, 3, 5);
         let mut sold = world();
         sold.items.remove(&(Window::Inventory, 3));
         window.update(&mut ui, &sold, None);
         assert!(!ui.is_visible(ids::TRADE));
-        assert_eq!(window.answer(&mut ui, true), None);
+        assert_eq!(window.answer(&mut ui, true), []);
     }
 }

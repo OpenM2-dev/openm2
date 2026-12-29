@@ -1124,3 +1124,173 @@ fn a_slider_needs_panel_skins_for_its_bar_and_knob() {
     let list = ui.draw(800.0, 600.0).0.clone();
     assert!(quads_of(&list, TextureRef::White).contains(&[90.0, 0.0, 100.0, 10.0]));
 }
+
+/// A window the pointer drags, a grid and a button in it, over one that
+/// stays where it is.
+const MOVABLE: &str = r#"(
+    windows: [
+        (id: "still", pos: (0, 0), size: (100, 100), kind: Panel(skin: "board")),
+        (
+            id: "bag",
+            anchor: Right,
+            pos: (8, 0),
+            size: (100, 200),
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (id: "bag.title", size: (Fill(20), 20), kind: Text(text: "Bag")),
+                (id: "bag.close", anchor: TopRight, size: (16, 16), kind: Button(skin: "button", text: "")),
+                (id: "bag.slots", pos: (10, 40), size: (32, 32), kind: Slots()),
+            ],
+        ),
+    ],
+)"#;
+
+fn movable() -> Ui {
+    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), Fonts::empty());
+    ui.add(&Layout::parse(MOVABLE).unwrap()).unwrap();
+    ui.layout(800.0, 600.0);
+    ui
+}
+
+/// Takes what is at `from` and lets go of it at `to`: whether the interface
+/// took the press.
+fn drag(ui: &mut Ui, from: (f32, f32), to: (f32, f32)) -> bool {
+    ui.pointer_moved(from.0, from.1);
+    let taken = ui.press();
+    ui.pointer_moved(to.0, to.1);
+    ui.release();
+    taken
+}
+
+#[test]
+fn a_movable_window_is_dragged_by_its_bare_parts() {
+    let mut ui = movable();
+    let home = Rect::new(692.0, 200.0, 100.0, 200.0);
+    assert_eq!(ui.rect("bag"), Some(home));
+    // By its title, which takes no click of its own; its children follow.
+    assert!(drag(&mut ui, (700.0, 205.0), (300.0, 105.0)));
+    assert_eq!(ui.rect("bag"), Some(Rect::new(292.0, 100.0, 100.0, 200.0)));
+    assert_eq!(
+        ui.rect("bag.slots"),
+        Some(Rect::new(302.0, 140.0, 32.0, 32.0))
+    );
+    assert!(ui.take_events().is_empty());
+    // It stays there, and moves no more once let go of.
+    ui.pointer_moved(500.0, 500.0);
+    ui.layout(800.0, 600.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(292.0, 100.0, 100.0, 200.0)));
+    // Its button and its slots are pressed, not dragged by.
+    assert!(drag(&mut ui, (380.0, 105.0), (200.0, 105.0)));
+    assert!(drag(&mut ui, (310.0, 150.0), (200.0, 150.0)));
+    assert_eq!(ui.rect("bag"), Some(Rect::new(292.0, 100.0, 100.0, 200.0)));
+    // A window that isn't movable stays.
+    assert!(drag(&mut ui, (50.0, 50.0), (400.0, 400.0)));
+    assert_eq!(ui.rect("still"), Some(Rect::new(0.0, 0.0, 100.0, 100.0)));
+    // Back home.
+    assert!(ui.put_home("bag"));
+    assert!(!ui.put_home("still"));
+    assert!(!ui.put_home("nothing"));
+    ui.layout(800.0, 600.0);
+    assert_eq!(ui.rect("bag"), Some(home));
+}
+
+#[test]
+fn a_dragged_window_stays_on_the_screen() {
+    let mut ui = movable();
+    // Past the top left corner, and back: the pointer finds it again where
+    // it took it.
+    ui.pointer_moved(700.0, 205.0);
+    assert!(ui.press());
+    ui.pointer_moved(-300.0, -300.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(0.0, 0.0, 100.0, 200.0)));
+    ui.pointer_moved(58.0, 65.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(50.0, 60.0, 100.0, 200.0)));
+    ui.pointer_moved(5_000.0, 5_000.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(700.0, 400.0, 100.0, 200.0)));
+    assert!(ui.release(), "the end of a drag is the interface's");
+    // A smaller screen keeps it inside, a large one gives it its place back.
+    ui.layout(400.0, 300.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(300.0, 100.0, 100.0, 200.0)));
+    ui.layout(800.0, 600.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(700.0, 400.0, 100.0, 200.0)));
+    // One smaller than the window shows its top left corner.
+    ui.layout(80.0, 150.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(0.0, 0.0, 100.0, 200.0)));
+}
+
+#[test]
+fn a_window_is_dragged_at_every_scale_and_let_go_when_it_closes() {
+    let mut ui = movable();
+    ui.set_scale(1.5);
+    ui.layout(1200.0, 900.0);
+    let home = ui.rect("bag").unwrap();
+    assert_eq!(home, Rect::new(1038.0, 300.0, 150.0, 300.0));
+    assert!(drag(&mut ui, (1040.0, 305.0), (641.0, 206.0)));
+    ui.layout(1200.0, 900.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(639.0, 201.0, 150.0, 300.0)));
+    // The button came up elsewhere: it doesn't follow the pointer back.
+    ui.pointer_moved(645.0, 210.0);
+    assert!(ui.press());
+    ui.let_go();
+    ui.pointer_moved(100.0, 700.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(639.0, 201.0, 150.0, 300.0)));
+    // Closed while it is dragged: it doesn't follow the pointer hidden.
+    ui.pointer_moved(645.0, 210.0);
+    assert!(ui.press());
+    ui.set_visible("bag", false);
+    ui.pointer_moved(100.0, 700.0);
+    ui.set_visible("bag", true);
+    ui.layout(1200.0, 900.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(639.0, 201.0, 150.0, 300.0)));
+}
+
+#[test]
+fn a_number_field_takes_digits_and_a_chosen_text_is_replaced() {
+    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), Fonts::empty());
+    let layout = r#"(windows: [
+        (id: "amount", size: (100, 20), kind: Edit(max_chars: 3, digits: true)),
+        (id: "name", pos: (0, 30), size: (100, 20), kind: Edit(max_chars: 9)),
+    ])"#;
+    ui.add(&Layout::parse(layout).unwrap()).unwrap();
+    ui.layout(800.0, 600.0);
+    ui.focus("amount");
+    ui.set_text("amount", "9");
+    ui.set_text("amount", "");
+    ui.key(Key::Backspace);
+    ui.text_input("x");
+    assert!(!ui.take_typed(), "no key changed it");
+    ui.text_input("1a-2 3,45");
+    assert!(ui.take_typed() && !ui.take_typed());
+    assert_eq!(ui.text("amount"), Some("123"));
+    // Chosen: what is typed takes its place, once.
+    assert!(!ui.is_text_chosen("amount"));
+    assert!(ui.choose_text("amount"));
+    assert!(ui.is_text_chosen("amount"));
+    ui.text_input("x");
+    assert_eq!(ui.text("amount"), Some("123"), "nothing it takes");
+    ui.text_input("7");
+    assert!(!ui.is_text_chosen("amount"));
+    ui.text_input("8");
+    assert_eq!(ui.text("amount"), Some("78"));
+    // So does what is pasted; Backspace empties it; a move lets go.
+    ui.choose_text("amount");
+    ui.paste("40 pieces");
+    assert_eq!(ui.text("amount"), Some("40"));
+    ui.choose_text("amount");
+    ui.take_typed();
+    ui.key(Key::Backspace);
+    assert_eq!(ui.text("amount"), Some(""));
+    assert!(ui.take_typed());
+    ui.set_text("amount", "5");
+    ui.choose_text("amount");
+    ui.key(Key::End);
+    ui.text_input("0");
+    assert_eq!(ui.text("amount"), Some("50"));
+    // A click on the field lets go too.
+    ui.choose_text("amount");
+    click(&mut ui, 50.0, 10.0);
+    ui.text_input("0");
+    assert_eq!(ui.text("amount"), Some("500"));
+    assert!(!ui.choose_text("nothing"));
+}

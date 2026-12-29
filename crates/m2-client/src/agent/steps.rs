@@ -24,6 +24,8 @@ pub enum Step {
         at: Target,
         /// The right button.
         right: bool,
+        /// Shift is held.
+        shift: bool,
     },
     /// The main button pressed at one place and let go of at another.
     Drag {
@@ -200,11 +202,16 @@ impl Step {
                 _ => return wrong("point ID [CELL]"),
             },
             "click" | "rclick" => match target(&words) {
-                Some((at, [])) => Self::Click {
+                Some((at, rest @ ([] | ["shift"]))) => Self::Click {
                     at,
                     right: verb == "rclick",
+                    shift: !rest.is_empty(),
                 },
-                _ => return wrong("click ID [CELL], click X,Y or click ground EAST,SOUTH"),
+                _ => {
+                    return wrong(
+                        "click ID [CELL], click X,Y or click ground EAST,SOUTH, `shift` after it with Shift held",
+                    );
+                }
             },
             "drag" => {
                 let mut halves = words.split(|word| *word == "to");
@@ -499,9 +506,12 @@ impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Point(at) => write!(f, "point {at}"),
-            Self::Click { at, right } => {
-                write!(f, "{} {at}", if *right { "rclick" } else { "click" })
-            }
+            Self::Click { at, right, shift } => write!(
+                f,
+                "{} {at}{}",
+                if *right { "rclick" } else { "click" },
+                if *shift { " shift" } else { "" }
+            ),
             Self::Drag { from, to } => write!(f, "drag {from} to {to}"),
             Self::Wheel(notches) => write!(f, "wheel {notches}"),
             Self::Set { id, value } => write!(f, "set {id} {value}"),
@@ -564,6 +574,7 @@ mod tests {
             "rclick inventory.bag 0",
             "click 640,400",
             "click ground 3,-1.5",
+            "click inventory.bag 3 shift",
             "drag inventory.bag 3 to taskbar.quick 0",
             "drag inventory.bag 3 to ground 1,1",
             "wheel -2",
@@ -621,6 +632,7 @@ mod tests {
             ("click", "click ID [CELL]"),
             ("click a b", "click ID [CELL]"),
             ("click a 1 2", "click ID [CELL]"),
+            ("click a shift 1", "click ID [CELL]"),
             ("click -5,3", "click X,Y"),
             ("drag a 1", "drag ID [CELL] to ID [CELL]"),
             ("drag a to b to c", "drag ID [CELL] to ID [CELL]"),

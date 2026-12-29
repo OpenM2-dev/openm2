@@ -46,6 +46,16 @@ impl Rect {
         Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
     }
 
+    /// The same rectangle moved as little as it takes to lie inside `outer`;
+    /// where it is too large to, its left and top edges are inside.
+    pub fn kept_inside(&self, outer: &Rect) -> Rect {
+        Rect {
+            x: self.x.min(outer.right() - self.w).max(outer.x),
+            y: self.y.min(outer.bottom() - self.h).max(outer.y),
+            ..*self
+        }
+    }
+
     /// True if it has no area.
     pub fn is_empty(&self) -> bool {
         self.w <= 0.0 || self.h <= 0.0

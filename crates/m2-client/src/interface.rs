@@ -37,6 +37,8 @@ pub(crate) const SERVERS: &str = include_str!("../ui/servers.ron");
 pub(crate) const SELECT: &str = include_str!("../ui/select.ron");
 /// The inventory and the quickslot bar.
 pub(crate) const INVENTORY: &str = include_str!("../ui/inventory.ron");
+/// How many: of a stack, of our gold, or times a good.
+pub(crate) const AMOUNT: &str = include_str!("../ui/amount.ron");
 /// An NPC's shop and the question before trading.
 pub(crate) const SHOP: &str = include_str!("../ui/shop.ron");
 /// A teacher NPC's window: the skill group it teaches.
@@ -131,6 +133,7 @@ pub(crate) mod ids {
     pub const INVENTORY_PAGE2: &str = "inventory.page2";
     pub const INVENTORY_BAG: &str = "inventory.bag";
     pub const INVENTORY_GOLD: &str = "inventory.gold";
+    pub const INVENTORY_GOLD_PICK: &str = "inventory.gold_pick";
     pub const WORN_BODY: &str = "inventory.body";
     pub const WORN_HEAD: &str = "inventory.head";
     pub const WORN_SHOES: &str = "inventory.shoes";
@@ -142,6 +145,14 @@ pub(crate) mod ids {
     pub const WORN_UNIQUE2: &str = "inventory.unique2";
     pub const WORN_ARROW: &str = "inventory.arrow";
     pub const WORN_SHIELD: &str = "inventory.shield";
+    // amount.ron
+    pub const AMOUNT: &str = "amount";
+    pub const AMOUNT_TITLE: &str = "amount.title";
+    pub const AMOUNT_CLOSE: &str = "amount.close";
+    pub const AMOUNT_VALUE: &str = "amount.value";
+    pub const AMOUNT_MOST: &str = "amount.most";
+    pub const AMOUNT_OK: &str = "amount.ok";
+    pub const AMOUNT_CANCEL: &str = "amount.cancel";
     // shop.ron
     pub const SHOP: &str = "shop";
     pub const SHOP_TITLE: &str = "shop.title";
@@ -627,7 +638,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 433] = [
+    pub const ALL: [&str; 441] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -670,6 +681,14 @@ pub(crate) mod ids {
         INVENTORY_PAGE2,
         INVENTORY_BAG,
         INVENTORY_GOLD,
+        INVENTORY_GOLD_PICK,
+        AMOUNT,
+        AMOUNT_TITLE,
+        AMOUNT_CLOSE,
+        AMOUNT_VALUE,
+        AMOUNT_MOST,
+        AMOUNT_OK,
+        AMOUNT_CANCEL,
         WORN_BODY,
         WORN_HEAD,
         WORN_SHOES,

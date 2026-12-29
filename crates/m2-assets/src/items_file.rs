@@ -45,6 +45,9 @@ fn one() -> u8 {
     1
 }
 
+/// The flag of the client's table on items that stack.
+const STACKS: u32 = 4;
+
 fn is_one(value: &u8) -> bool {
     *value == 1
 }
@@ -91,6 +94,9 @@ pub struct ItemFile {
     /// A weapon's: 0 sword, 1 dagger, 2 bow, 3 two-handed, 4 bell, 5 fan.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub subtype: u8,
+    /// Several of it lie in one place of the bag.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stacks: bool,
     /// Where it is worn, the client's flags: 1 body, 2 head, 4 shoes, …
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wear_flags: u32,
@@ -152,6 +158,7 @@ impl Default for ItemFile {
             size: 1,
             kind: 0,
             subtype: 0,
+            stacks: false,
             wear_flags: 0,
             shape: None,
             level: None,
@@ -210,6 +217,7 @@ impl ItemFile {
             size: record.size.clamp(1, MAX_SIZE),
             kind: record.kind,
             subtype: record.subtype,
+            stacks: record.flags & STACKS != 0,
             wear_flags: record.wear_flags,
             shape,
             level,
@@ -263,6 +271,7 @@ impl ItemFile {
             kind: self.kind,
             subtype: self.subtype,
             size: self.size,
+            flags: if self.stacks { STACKS } else { 0 },
             wear_flags: self.wear_flags,
             buy_price: self.buy_price,
             sell_price: self.sell_price,

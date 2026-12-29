@@ -474,6 +474,9 @@ fn check(dir: &Path) -> Result<ExitCode> {
             if let Some(sound) = &file.potion_sound {
                 checked.reference(&folder, FOLDER_FILE, "potion sound", sound);
             }
+            for sound in file.sounds.iter().flat_map(|s| s.files()) {
+                checked.reference(&folder, FOLDER_FILE, "interface sound", sound);
+            }
             let shine = file.shine.iter().flat_map(|s| [&s.armour, &s.weapon]);
             for map in shine.flatten() {
                 checked.reference(&folder, FOLDER_FILE, "shine map", map);

@@ -8,7 +8,7 @@
 - `layout.rs`: layout files: `Layout`, `Node`, `Kind`, `Align`.
 - `skin.rs`: the skin file: `Skins` (with the tooltip's skin), `Font`, `Skin` (colour, frame, bar, image, tile, button, gauge).
 - `slots.rs`: item slots: `SlotItem` (icon, count, height in cells, dimmed), `PointerButton`, the grid state and its cell geometry (`Slots`: an item covers cells below its top cell; the chosen cell of a grid to pick from).
-- `ui.rs`: `Ui`: nodes in an arena, ids, sprites, hover, press, focus, events (`UiEvent`), `Key`, the carried item, the tooltip and the labels over the game (`Label`); the `Painter` that turns nodes into quads.
+- `ui.rs`: `Ui`: nodes in an arena, ids, sprites, hover, press, focus, the window dragged, events (`UiEvent`), `Key`, the carried item, the tooltip and the labels over the game (`Label`); the `Painter` that turns nodes into quads.
 - `text.rs`: `Fonts` (cosmic-text's font system and swash cache), the glyph `Atlas` and its `GlyphPage`s, shaped texts kept for reuse.
 - `draw.rs`: `DrawList`, `Batch`, `Vertex` (`Pod`, uploaded as it is), `TextureRef`, `ImageId`, `Sprite`, `Colour`.
 - `error.rs`: `UiError`, and `from_ron` (RON with plain optional values).

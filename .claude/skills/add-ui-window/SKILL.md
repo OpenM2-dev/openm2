@@ -8,8 +8,8 @@ description: Add or change a window of openm2's interface (a RON layout in crate
 openm2's windows are data: a layout file (RON) says what is where, the skin file says how it looks with the user's own interface art, and a little Rust fills in values by node id and acts on events. The rules are in `docs/specs/ui.md`; read its "Layout files" and "The skin file" sections first.
 
 ## 1. Where things are
-- Layouts: `crates/m2-client/ui/` (one per screen or window: `intro`, `login`, `servers`, `select`, `game`, `inventory`, `shop`, `teacher`, `choose_skill`, `stable`, `upgrade`, `character`, `menu`, `whisper`, `messenger`), embedded with `include_str!` in `crates/m2-client/src/interface.rs`. The skin: `crates/m2-ui/skin.ron` (`m2_ui::skin::BUILT_IN`).
-- The code that fills windows in: `interface.rs` (`ids`, `Hud`), `inventory.rs` (the inventory and quickslot bar), `shop.rs`, `teacher.rs` (skill teachers), `choose_skill.rs` (items that train a chosen skill), `stable.rs`, `upgrade.rs`, `character.rs` (the character window), `skills.rs` (its Skills tab), `affects.rs` (the affects bar), `whisper.rs`, `messenger.rs` (the friends list), `server_list.rs` (the login screen's Servers board), `minimap.rs`, `menu.rs` and `screens.rs` (`PlayInterface`: which windows each screen shows, values from the session, clicks and keys turned into `Action`s); `play.rs` passes input to it and carries the actions out.
+- Layouts: `crates/m2-client/ui/` (one per screen or window: `intro`, `login`, `servers`, `select`, `game`, `inventory`, `amount`, `shop`, `teacher`, `choose_skill`, `stable`, `upgrade`, `character`, `menu`, `whisper`, `messenger`), embedded with `include_str!` in `crates/m2-client/src/interface.rs`. The skin: `crates/m2-ui/skin.ron` (`m2_ui::skin::BUILT_IN`).
+- The code that fills windows in: `interface.rs` (`ids`, `Hud`), `inventory.rs` (the inventory and quickslot bar), `amount.rs` (how many), `shop.rs`, `teacher.rs` (skill teachers), `choose_skill.rs` (items that train a chosen skill), `stable.rs`, `upgrade.rs`, `character.rs` (the character window), `skills.rs` (its Skills tab), `affects.rs` (the affects bar), `whisper.rs`, `messenger.rs` (the friends list), `server_list.rs` (the login screen's Servers board), `minimap.rs`, `menu.rs` and `screens.rs` (`PlayInterface`: which windows each screen shows, values from the session, clicks and keys turned into `Action`s); `play.rs` passes input to it and carries the actions out.
 - A window of a new screen: add the screen to `Screen` and its windows to `Screen::windows` in `screens.rs`.
 - The toolkit: `crates/m2-ui` (its `AGENTS.md`). Only change it if no combination of the existing kinds does the job.
 
@@ -29,6 +29,7 @@ target/release/openm2 script dump --client "$C" --keys local/keys.toml "d:/ymir 
 ## 3. Write the layout
 - One window per top-level node; give every node the code touches an `id` (`inventory.gold`), unique across layouts.
 - Place by `anchor` and `pos` (inwards from the anchored edges) and `size` (pixels or `Fill(m)`).
+- A window that opens over the game is `movable: true`; a question that comes up again starts in its own place (`put_home`).
 - Use `click_through: true` for windows over the world that should not block walking (only their buttons and fields take clicks).
 - A new skin goes into `skin.ron` with a comment saying what it is.
 

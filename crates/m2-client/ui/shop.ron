@@ -10,6 +10,7 @@
             pos: (192, -132),
             size: (176, 312),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
@@ -29,6 +30,7 @@
             pos: (0, -140),
             size: (320, 88),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (id: "trade.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "", align: Center)),

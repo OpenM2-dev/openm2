@@ -64,6 +64,10 @@ pub struct Node {
     /// fields (a chat log over the world).
     #[serde(default)]
     pub click_through: bool,
+    /// For windows: the pointer drags it by any part that takes no click of
+    /// its own (its title bar, its board), and it stays on the screen.
+    #[serde(default)]
+    pub movable: bool,
     /// What it is.
     pub kind: Kind,
     /// Nodes inside it, drawn after it in order.
@@ -142,6 +146,9 @@ pub enum Kind {
         /// Shows `*` for each character (passwords).
         #[serde(default)]
         secret: bool,
+        /// Takes digits only (an amount).
+        #[serde(default)]
+        digits: bool,
     },
     /// A bar filled from the left (or from the bottom) by a value from 0
     /// to 1.

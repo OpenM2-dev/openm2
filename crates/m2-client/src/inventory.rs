@@ -8,6 +8,9 @@
 //!   on a slot puts it there: a move in the bag, wearing it, taking it off,
 //!   or a quickslot. Dragging and letting go does the same. Let go over the
 //!   world, an item of the bag is dropped on the ground after a question.
+//! - Shift and a left click on a stack asks how many to pick up, a click on
+//!   our gold how much (`amount.rs`): that many follow the pointer, and go
+//!   where they are put.
 //! - An item of the bag put onto another (an upgrade scroll onto what it
 //!   upgrades) asks the server what that does (`upgrade.rs`); let go over
 //!   an NPC, the NPC is asked about upgrading it (`play.rs`).
@@ -26,14 +29,16 @@
 use std::collections::BTreeMap;
 
 use m2_assets::actor::ROD;
+use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
 use m2_core::{
-    BAG_SLOTS, Command, GOLD_POINT, Item, QUICK_PAGE_SLOTS, QUICK_PAGES, QuickSlot, QuickSlotKind,
-    WORN_FROM, Window, World,
+    BAG_SLOTS, Command, GOLD_POINT, GOLD_VNUM, Item, QUICK_PAGE_SLOTS, QUICK_PAGES, QuickSlot,
+    QuickSlotKind, WORN_FROM, Window, World,
 };
 use m2_ui::{Colour, Cooldown, PointerButton, SlotItem, Ui, UiEvent};
 
 use crate::interface::{ids, text};
+use crate::item_sounds;
 use crate::item_values::value_lines;
 
 /// Cells of one page of the bag (5 × 9); the bag has two.
@@ -64,8 +69,11 @@ pub(crate) const WORN: [(&str, u16, &str); 11] = [
 /// What the pointer carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
-    /// The item in this slot of the inventory window (bag or worn).
-    Item(u16),
+    /// The item in this slot of the inventory window (bag or worn): so
+    /// many of its stack, all of it without a count.
+    Item(u16, Option<u8>),
+    /// So much of our gold.
+    Gold(u32),
     /// What this quickslot holds.
     Quick(u8),
     /// This skill, from the skills window.
@@ -97,6 +105,14 @@ struct Dropping {
     count: u8,
 }
 
+/// What the question before dropping asks about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Item(Dropping),
+    /// So much of our gold.
+    Gold(u32),
+}
+
 /// The item kind of books that make a character forget its skills (the
 /// client's numbering): `play` asks before using one.
 const FORGET_KIND: u8 = 22;
@@ -113,14 +129,16 @@ pub(crate) struct Inventory {
     /// The slot grid and cell it was picked up from (letting go there
     /// keeps it on the pointer).
     held_at: Option<(String, usize)>,
-    /// The item the drop question asks about.
-    asking: Option<Dropping>,
+    /// What the drop question asks about.
+    asking: Option<Asked>,
     /// The book the question before forgetting asks about: its slot and
     /// number.
     forgetting: Option<(u16, u32)>,
     /// The world's items and quickslots as last seen.
     bag: BTreeMap<(Window, u16), Item>,
     quick: BTreeMap<u8, QuickSlot>,
+    /// Our gold as last seen.
+    gold: u32,
     /// The quickslot bar's page, 0 to 3.
     quick_page: u8,
     /// Alt is held: the bar shows the next page.
@@ -131,6 +149,8 @@ pub(crate) struct Inventory {
     cooldowns: BTreeMap<u8, Cooldown>,
     /// Skills a quickslot was used for, not taken yet.
     used_skills: Vec<u8>,
+    /// What was heard, not taken yet.
+    sounds: Vec<InterfaceSound>,
 }
 
 impl Inventory {
@@ -144,12 +164,57 @@ impl Inventory {
             forgetting: None,
             bag: BTreeMap::new(),
             quick: BTreeMap::new(),
+            gold: 0,
             quick_page: 0,
             alt: false,
             skills: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
             used_skills: Vec::new(),
+            sounds: Vec::new(),
         }
+    }
+
+    /// What items sounded like since the last call.
+    pub fn take_sounds(&mut self) -> Vec<InterfaceSound> {
+        std::mem::take(&mut self.sounds)
+    }
+
+    /// The stack in cell `cell` of slot grid `id`: its slot, its item and
+    /// how many, if something of the bag or the body lies there.
+    pub fn stack_at(&self, id: &str, cell: usize) -> Option<(u16, u32, u8)> {
+        match self.place(id, cell)? {
+            Place::Slot(slot) => self.item_at(slot).map(|item| (slot, item.vnum, item.count)),
+            Place::Quick(_) => None,
+        }
+    }
+
+    /// How many of item `vnum` lie in `slot`: none when it is gone or
+    /// another item lies there.
+    pub fn count_at(&self, slot: u16, vnum: u32) -> u8 {
+        self.item_at(slot)
+            .filter(|item| item.vnum == vnum)
+            .map_or(0, |item| item.count)
+    }
+
+    /// Takes `count` of the item in `slot` onto the pointer.
+    pub fn hold_some(&mut self, slot: u16, count: u32) {
+        let Some(there) = self.item_at(slot).map(|item| item.count) else {
+            return;
+        };
+        let count = u8::try_from(count).unwrap_or(u8::MAX);
+        self.held = Some(Held::Item(slot, (count < there).then_some(count)));
+        self.held_at = None;
+    }
+
+    /// Takes `amount` of our gold onto the pointer.
+    pub fn hold_gold(&mut self, amount: u32) {
+        self.held = Some(Held::Gold(amount));
+        self.held_at = None;
+    }
+
+    /// Our gold, as last seen.
+    pub fn gold(&self) -> u32 {
+        self.gold
     }
 
     /// The skills cooling down, for their quickslots.
@@ -191,6 +256,7 @@ impl Inventory {
         self.alt = false;
         self.bag.clear();
         self.quick.clear();
+        self.gold = 0;
         self.used_skills.clear();
         ui.set_held(None);
         ui.set_tooltip(Vec::new());
@@ -203,7 +269,7 @@ impl Inventory {
         ui.set_visible(ids::INVENTORY, open);
         if open {
             ui.raise(ids::INVENTORY);
-        } else if matches!(self.held, Some(Held::Item(_))) {
+        } else if matches!(self.held, Some(Held::Item(..) | Held::Gold(_))) {
             self.drop_held();
         }
     }
@@ -242,8 +308,8 @@ impl Inventory {
     /// one (not a worn item, a quickslot or a skill).
     pub fn held_bag_item(&self) -> Option<u16> {
         match self.held? {
-            Held::Item(slot) if slot < BAG_SLOTS => Some(slot),
-            Held::Item(_) | Held::Quick(_) | Held::Skill(_) => None,
+            Held::Item(slot, _) if slot < BAG_SLOTS => Some(slot),
+            Held::Item(..) | Held::Gold(_) | Held::Quick(_) | Held::Skill(_) => None,
         }
     }
 
@@ -274,49 +340,64 @@ impl Inventory {
     }
 
     /// Puts back what the pointer carries (it went onto a shop): the slot
-    /// of the item, if one of the bag or the body was carried.
-    pub fn put_back(&mut self) -> Option<u16> {
+    /// of the item and how many of it were carried, if one of the bag or
+    /// the body was.
+    pub fn put_back(&mut self) -> Option<(u16, u8)> {
         let held = self.held?;
         self.drop_held();
         match held {
-            Held::Item(slot) => Some(slot),
-            Held::Quick(_) | Held::Skill(_) => None,
+            Held::Item(slot, count) => {
+                let there = self.item_at(slot)?.count;
+                Some((slot, count.unwrap_or(there).min(there)))
+            }
+            Held::Gold(_) | Held::Quick(_) | Held::Skill(_) => None,
         }
     }
 
     /// A press on the world (not on a window) while something is carried:
-    /// an item of the bag is asked about before it is dropped, a carried
-    /// quickslot is emptied, a worn item is put back.
+    /// an item of the bag, or some of our gold, is asked about before it is
+    /// dropped, a carried quickslot is emptied, a worn item is put back.
     pub fn world_press(&mut self) -> Option<Command> {
         let held = self.held?;
         self.drop_held();
         match held {
             Held::Quick(index) => Some(Command::ClearQuickSlot { index }),
-            Held::Item(slot) if slot < BAG_SLOTS => {
+            Held::Item(slot, count) if slot < BAG_SLOTS => {
                 let item = self.item_at(slot)?;
-                self.asking = Some(Dropping {
+                self.asking = Some(Asked::Item(Dropping {
                     slot,
                     vnum: item.vnum,
-                    count: item.count,
-                });
+                    count: count.unwrap_or(item.count).min(item.count),
+                }));
                 self.forgetting = None;
                 None
             }
-            Held::Item(_) | Held::Skill(_) => None,
+            Held::Gold(amount) => {
+                self.asking = Some(Asked::Gold(amount));
+                self.forgetting = None;
+                None
+            }
+            Held::Item(..) | Held::Skill(_) => None,
         }
     }
 
-    /// The drop question's answer (`drop`: yes): the whole stack goes, if
-    /// it is still there.
+    /// The drop question's answer (`drop`: yes): what it asked about goes,
+    /// if it is still there.
     pub fn answer_drop(&mut self, drop: bool) -> Option<Command> {
-        let asked = self.asking.take()?;
-        let item = self
-            .item_at(asked.slot)
-            .filter(|item| item.vnum == asked.vnum)?;
-        drop.then_some(Command::Drop {
-            slot: asked.slot,
-            count: asked.count.min(item.count),
-        })
+        let asked = self.asking.take().filter(|_| drop)?;
+        match asked {
+            Asked::Item(asked) => {
+                let count = asked.count.min(self.count_at(asked.slot, asked.vnum));
+                (count > 0).then_some(Command::Drop {
+                    slot: asked.slot,
+                    count,
+                })
+            }
+            Asked::Gold(amount) => (amount > 0 && amount <= self.gold).then(|| {
+                self.sounds.push(InterfaceSound::Gold);
+                Command::DropGold { amount }
+            }),
+        }
     }
 
     /// The answer to the question before forgetting (`forget`: yes): the
@@ -324,9 +405,12 @@ impl Inventory {
     pub fn answer_forget(&mut self, forget: bool) -> Option<Command> {
         let (slot, vnum) = self.forgetting.take()?;
         self.item_at(slot).filter(|item| item.vnum == vnum)?;
-        forget.then_some(Command::UseItem {
-            window: Window::Inventory,
-            slot,
+        forget.then(|| {
+            self.sounds.extend(item_sounds::used(&self.items, vnum));
+            Command::UseItem {
+                window: Window::Inventory,
+                slot,
+            }
         })
     }
 
@@ -427,16 +511,17 @@ impl Inventory {
     /// Using the item at `slot`: UseItem, but a book that forgets asks
     /// first.
     fn use_slot(&mut self, slot: u16) -> Option<Command> {
-        let item = self.item_at(slot)?;
+        let vnum = self.item_at(slot)?.vnum;
         let forgets = self
             .items
-            .get(item.vnum)
+            .get(vnum)
             .is_some_and(|info| info.record.kind == FORGET_KIND);
         if forgets && slot < BAG_SLOTS {
-            self.forgetting = Some((slot, item.vnum));
+            self.forgetting = Some((slot, vnum));
             self.asking = None;
             return None;
         }
+        self.sounds.extend(item_sounds::used(&self.items, vnum));
         Some(Command::UseItem {
             window: Window::Inventory,
             slot,
@@ -489,13 +574,16 @@ impl Inventory {
             return self.put(place);
         }
         let held = match place {
-            Place::Slot(slot) => self.item_at(slot).map(|_| Held::Item(slot)),
+            Place::Slot(slot) => self.item_at(slot).map(|_| Held::Item(slot, None)),
             Place::Quick(index) => self
                 .quick
                 .contains_key(&index)
                 .then_some(Held::Quick(index)),
         };
         if held.is_some() {
+            if matches!(held, Some(Held::Item(..))) {
+                self.sounds.push(InterfaceSound::PickUp);
+            }
             self.held = held;
             self.held_at = Some((id.to_owned(), cell));
         }
@@ -507,7 +595,7 @@ impl Inventory {
         let held = self.held?;
         self.drop_held();
         match (held, place) {
-            (Held::Item(from), Place::Slot(to)) if from < BAG_SLOTS && to < BAG_SLOTS => {
+            (Held::Item(from, count), Place::Slot(to)) if from < BAG_SLOTS && to < BAG_SLOTS => {
                 let vnum = self.item_at(from)?.vnum;
                 match self.covering(to) {
                     // Onto itself: nothing.
@@ -517,25 +605,13 @@ impl Inventory {
                     Some(onto) if self.item_at(onto).is_some_and(|item| item.vnum != vnum) => {
                         Some(Command::UseItemOnItem { slot: from, onto })
                     }
-                    _ => {
-                        let count = self.item_at(from)?.count;
-                        Some(Command::MoveItem {
-                            from: (Window::Inventory, from),
-                            to: (Window::Inventory, to),
-                            count,
-                        })
-                    }
+                    _ => self.move_item(from, to, count),
                 }
             }
-            (Held::Item(from), Place::Slot(to)) if from != to => {
-                let count = self.item_at(from)?.count;
-                Some(Command::MoveItem {
-                    from: (Window::Inventory, from),
-                    to: (Window::Inventory, to),
-                    count,
-                })
+            (Held::Item(from, count), Place::Slot(to)) if from != to => {
+                self.move_item(from, to, count)
             }
-            (Held::Item(from), Place::Quick(index)) if from < BAG_SLOTS => {
+            (Held::Item(from, _), Place::Quick(index)) if from < BAG_SLOTS => {
                 let position = u8::try_from(from).ok()?;
                 let slot = QuickSlot {
                     kind: QuickSlotKind::Item,
@@ -554,9 +630,21 @@ impl Inventory {
                 Some(Command::SetQuickSlot { index, slot })
             }
             // Put back where it was, a worn item on the quickslot bar, a
-            // quickslot in the bag: nothing.
+            // quickslot or our gold in the bag: nothing.
             _ => None,
         }
+    }
+
+    /// `count` of the item in slot `from`, all of it without one, moved to
+    /// slot `to`.
+    fn move_item(&mut self, from: u16, to: u16, count: Option<u8>) -> Option<Command> {
+        let (vnum, there) = self.item_at(from).map(|item| (item.vnum, item.count))?;
+        self.sounds.push(item_sounds::put_down(&self.items, vnum));
+        Some(Command::MoveItem {
+            from: (Window::Inventory, from),
+            to: (Window::Inventory, to),
+            count: count.unwrap_or(there).min(there),
+        })
     }
 
     /// The icon, size and count of an item for a slot.
@@ -577,14 +665,46 @@ impl Inventory {
         }
     }
 
+    /// The item in `slot` as it lies there while the pointer carries
+    /// `held` (a slot, and how many of its stack): dimmed when all of it is
+    /// carried, else what is left of it.
+    fn lying(&self, slot: u16, item: &Item, held: Option<(u16, Option<u8>)>) -> SlotItem {
+        match held.filter(|(from, _)| *from == slot) {
+            Some((_, Some(count))) => SlotItem {
+                count: u32::from(item.count.saturating_sub(count)),
+                ..self.slot_item(item, false)
+            },
+            Some((_, None)) => self.slot_item(item, true),
+            None => self.slot_item(item, false),
+        }
+    }
+
+    /// Gold on the pointer: the icon the item table gives it.
+    fn gold_item(&self, amount: u32) -> SlotItem {
+        let gold = Item {
+            vnum: GOLD_VNUM,
+            count: 1,
+            flags: 0,
+            anti_flags: 0,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        SlotItem {
+            count: amount,
+            ..self.slot_item(&gold, false)
+        }
+    }
+
     /// Writes the bag's open page, the worn items, the quickslots, gold, the
     /// carried item and the tooltip into the windows.
     pub fn update(&mut self, ui: &mut Ui, world: &World) {
         self.bag.clone_from(&world.items);
         self.quick.clone_from(&world.quickslots);
+        self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
         // What was picked up may be gone (used up, moved by the server).
         let still_there = match self.held {
-            Some(Held::Item(slot)) => self.item_at(slot).is_some(),
+            Some(Held::Item(slot, _)) => self.item_at(slot).is_some(),
+            Some(Held::Gold(amount)) => amount <= self.gold,
             Some(Held::Quick(index)) => self.quick.contains_key(&index),
             Some(Held::Skill(_)) | None => true,
         };
@@ -592,7 +712,7 @@ impl Inventory {
             self.drop_held();
         }
         let held_slot = match self.held {
-            Some(Held::Item(slot)) => Some(slot),
+            Some(Held::Item(slot, count)) => Some((slot, count)),
             _ => None,
         };
 
@@ -601,7 +721,7 @@ impl Inventory {
         for cell in 0..PAGE_CELLS {
             let slot = first + cell;
             if let Some(item) = self.item_at(slot) {
-                let shown = self.slot_item(item, held_slot == Some(slot));
+                let shown = self.lying(slot, item, held_slot);
                 ui.set_slot(ids::INVENTORY_BAG, usize::from(cell), Some(shown));
             }
         }
@@ -609,7 +729,7 @@ impl Inventory {
             let slot = WORN_FROM + position;
             let shown = self
                 .item_at(slot)
-                .map(|item| self.slot_item(item, held_slot == Some(slot)));
+                .map(|item| self.lying(slot, item, held_slot));
             ui.set_slot(id, 0, shown);
         }
         let first = self.shown_quick_page() * QUICK_PAGE_SLOTS;
@@ -635,13 +755,19 @@ impl Inventory {
             ids::TASKBAR_PAGE,
             PAGE_NUMBERS[usize::from(self.shown_quick_page())],
         );
-        let gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
-        ui.set_text(ids::INVENTORY_GOLD, &grouped(gold));
+        ui.set_text(ids::INVENTORY_GOLD, &grouped(self.gold));
         ui.set_latched(ids::INVENTORY_PAGE1, self.page == 0);
         ui.set_latched(ids::INVENTORY_PAGE2, self.page == 1);
 
         let held = match self.held {
-            Some(Held::Item(slot)) => self.item_at(slot).map(|item| self.slot_item(item, false)),
+            Some(Held::Item(slot, count)) => self.item_at(slot).map(|item| {
+                let shown = self.slot_item(item, false);
+                SlotItem {
+                    count: count.map_or(shown.count, u32::from),
+                    ..shown
+                }
+            }),
+            Some(Held::Gold(amount)) => Some(self.gold_item(amount)),
             Some(Held::Quick(index)) => self
                 .quick_item(index)
                 .map(|(item, _)| SlotItem {
@@ -658,15 +784,17 @@ impl Inventory {
         ui.set_held(held);
 
         // The question goes when its item does.
-        if let Some(asked) = self.asking
-            && self
-                .item_at(asked.slot)
-                .is_none_or(|item| item.vnum != asked.vnum)
-        {
+        let gone = match self.asking {
+            Some(Asked::Item(asked)) => self.count_at(asked.slot, asked.vnum) == 0,
+            Some(Asked::Gold(amount)) => amount > self.gold,
+            None => false,
+        };
+        if gone {
             self.asking = None;
         }
         let asking = self.asking.map(|asked| self.drop_question(asked));
         if asking.is_some() && !ui.is_visible(ids::DROP) {
+            ui.put_home(ids::DROP);
             ui.raise(ids::DROP);
         }
         ui.set_visible(ids::DROP, asking.is_some());
@@ -679,6 +807,7 @@ impl Inventory {
             self.forgetting = None;
         }
         if self.forgetting.is_some() && !ui.is_visible(ids::FORGET) {
+            ui.put_home(ids::FORGET);
             ui.raise(ids::FORGET);
         }
         ui.set_visible(ids::FORGET, self.forgetting.is_some());
@@ -726,8 +855,13 @@ impl Inventory {
         )
     }
 
-    /// The drop question: `Drop Sword+0?`, `Drop 5 Red Potion (S)?`.
-    fn drop_question(&self, asked: Dropping) -> String {
+    /// The drop question: `Drop Sword+0?`, `Drop 5 Red Potion (S)?`, `Drop
+    /// 1,000 gold?`.
+    fn drop_question(&self, asked: Asked) -> String {
+        let asked = match asked {
+            Asked::Item(asked) => asked,
+            Asked::Gold(amount) => return format!("Drop {} gold?", grouped(amount)),
+        };
         let name = self.name(asked.vnum);
         if asked.count > 1 {
             format!("Drop {} {name}?", asked.count)
@@ -1156,9 +1290,85 @@ mod tests {
         // What the pointer carries for an NPC: only an item of the bag.
         inventory.on_event(&press(ids::INVENTORY_BAG, 7, main));
         assert_eq!(inventory.held_bag_item(), Some(7));
-        assert_eq!(inventory.put_back(), Some(7));
+        assert_eq!(inventory.put_back(), Some((7, 5)));
         inventory.on_event(&press(ids::WORN_WEAPON, 0, main));
         assert_eq!(inventory.held_bag_item(), None);
+    }
+
+    #[test]
+    fn part_of_a_stack_goes_where_it_is_put() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        inventory.update(&mut ui, &world());
+        let main = PointerButton::Main;
+        let moved = |from, to, count| {
+            Some(Command::MoveItem {
+                from: (Window::Inventory, from),
+                to: (Window::Inventory, to),
+                count,
+            })
+        };
+        assert_eq!(
+            inventory.stack_at(ids::INVENTORY_BAG, 7),
+            Some((7, 27_001, 5))
+        );
+        assert_eq!(inventory.stack_at(ids::INVENTORY_BAG, 8), None);
+        // Two of the five, onto a free place; back onto their stack nothing.
+        inventory.hold_some(7, 2);
+        assert_eq!(
+            inventory.on_event(&press(ids::INVENTORY_BAG, 12, main)),
+            moved(7, 12, 2)
+        );
+        inventory.hold_some(7, 2);
+        assert_eq!(
+            inventory.on_event(&press(ids::INVENTORY_BAG, 7, main)),
+            None
+        );
+        assert!(!inventory.holding());
+        // As many as there are, or more, is the stack.
+        inventory.hold_some(7, 5);
+        inventory.update(&mut ui, &world());
+        assert_eq!(ui.slot(ids::INVENTORY_BAG, 7).map(|s| s.dimmed), Some(true));
+        assert_eq!(
+            inventory.on_event(&press(ids::INVENTORY_BAG, 12, main)),
+            moved(7, 12, 5)
+        );
+        // Of a stack used up to less than was taken, what is left.
+        inventory.hold_some(7, 4);
+        let mut used = world();
+        used.items.insert((Window::Inventory, 7), item(27_001, 3));
+        inventory.update(&mut ui, &used);
+        assert_eq!(
+            inventory.on_event(&press(ids::INVENTORY_BAG, 12, main)),
+            moved(7, 12, 3)
+        );
+        // On a shop or an NPC: the slot, and how many.
+        inventory.hold_some(7, 2);
+        assert_eq!(inventory.held_bag_item(), Some(7));
+        assert_eq!(inventory.put_back(), Some((7, 2)));
+        // Nothing there: nothing is taken.
+        inventory.hold_some(33, 2);
+        assert!(!inventory.holding());
+    }
+
+    #[test]
+    fn items_and_gold_are_heard() {
+        use InterfaceSound as Sound;
+        let (mut ui, mut inventory) = (ui(), inventory());
+        inventory.update(&mut ui, &world());
+        let main = PointerButton::Main;
+        // The sword picked up and put on; a potion used is heard when it
+        // works, the sword taken off at once.
+        inventory.on_event(&press(ids::INVENTORY_BAG, 0, main));
+        assert_eq!(inventory.take_sounds(), [Sound::PickUp]);
+        inventory.on_event(&press(ids::WORN_WEAPON, 0, main));
+        assert_eq!(inventory.take_sounds(), [Sound::Weapon]);
+        inventory.on_event(&press(ids::INVENTORY_BAG, 0, PointerButton::Secondary));
+        assert_eq!(inventory.take_sounds(), [Sound::Weapon]);
+        // Put back where it was, and off its quickslot: silent.
+        inventory.on_event(&press(ids::INVENTORY_BAG, 7, main));
+        inventory.on_event(&press(ids::INVENTORY_BAG, 7, main));
+        assert_eq!(inventory.take_sounds(), [Sound::PickUp]);
+        assert!(inventory.take_sounds().is_empty());
     }
 
     #[test]

@@ -566,6 +566,14 @@ impl Player for Acting<'_, '_, '_> {
         }
     }
 
+    fn shift(&mut self, held: bool) {
+        self.client.modifiers(if held {
+            ModifiersState::SHIFT
+        } else {
+            ModifiersState::empty()
+        });
+    }
+
     fn wheel(&mut self, notches: f32) -> Result<(), String> {
         self.client.wheel(notches);
         Ok(())
@@ -724,7 +732,12 @@ fn typed(ui: &mut Ui, text: &str, replace: bool) -> Result<(), String> {
         ui.set_text(&field, "");
     }
     let length = |ui: &Ui| ui.text(&field).map_or(0, |text| text.chars().count());
-    let before = length(ui);
+    // A chosen text gives way to what is typed.
+    let before = if ui.is_text_chosen(&field) {
+        0
+    } else {
+        length(ui)
+    };
     ui.text_input(text);
     let (took, all) = (length(ui).saturating_sub(before), text.chars().count());
     if took < all {
@@ -751,6 +764,25 @@ fn around((x, y): (f32, f32)) -> m2_ui::Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_over_a_chosen_text_takes_all_of_it() {
+        let mut ui = Ui::new(
+            m2_ui::Skins::parse(crate::interface::SKIN).unwrap(),
+            m2_ui::Fonts::empty(),
+        );
+        let layout = m2_ui::Layout::parse(crate::interface::AMOUNT).unwrap();
+        ui.add(&layout).unwrap();
+        ui.set_text(ids::AMOUNT_VALUE, "1");
+        ui.focus(ids::AMOUNT_VALUE);
+        ui.choose_text(ids::AMOUNT_VALUE);
+        assert_eq!(typed(&mut ui, "40", false), Ok(()));
+        assert_eq!(ui.text(ids::AMOUNT_VALUE), Some("40"));
+        assert_eq!(typed(&mut ui, "5", false), Ok(()));
+        assert_eq!(ui.text(ids::AMOUNT_VALUE), Some("405"));
+        // Letters it doesn't take.
+        assert!(typed(&mut ui, "ab", false).is_err());
+    }
 
     /// 5 × 4 pixels, the red of each its number.
     fn numbered() -> RgbaImage {

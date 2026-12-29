@@ -106,6 +106,8 @@ pub(crate) trait Player {
     }
     /// A button of the pointer goes down or comes up.
     fn button(&mut self, right: bool, down: bool);
+    /// Shift is held from now on, or let go of.
+    fn shift(&mut self, held: bool);
     /// Turns the wheel.
     fn wheel(&mut self, notches: f32) -> Result<(), String>;
     /// A key goes down or comes up.
@@ -504,7 +506,7 @@ impl Runner {
                 }
                 done
             }
-            Step::Click { at, right } => match now.phase {
+            Step::Click { at, right, shift } => match now.phase {
                 0 => {
                     if let Some(spot) = reached(player, &at, now)? {
                         player.point(spot);
@@ -514,12 +516,24 @@ impl Runner {
                 }
                 1 if player.gliding() => going,
                 1 => {
+                    if shift {
+                        player.shift(true);
+                    }
                     player.button(right, true);
                     now.next();
                     going
                 }
-                _ => {
+                2 => {
                     player.button(right, false);
+                    if !shift {
+                        return done;
+                    }
+                    now.next();
+                    going
+                }
+                // Let go once the window has seen the click.
+                _ => {
+                    player.shift(false);
                     done
                 }
             },
@@ -686,8 +700,8 @@ impl Runner {
                 if world.shop.is_none() {
                     return Err("no shop is open: talk first".to_owned());
                 }
-                holds(&world, slot)?;
-                player.send(Command::Sell { slot })?;
+                let count = holds(&world, slot)?;
+                player.send(Command::Sell { slot, count })?;
                 done
             }
             Step::Restart { town } => {
@@ -1149,6 +1163,10 @@ mod tests {
             let way = if down { "down" } else { "up" };
             self.did.push(format!("{button} {way}"));
         }
+        fn shift(&mut self, held: bool) {
+            let way = if held { "down" } else { "up" };
+            self.did.push(format!("shift {way}"));
+        }
         fn wheel(&mut self, _notches: f32) -> Result<(), String> {
             Ok(())
         }
@@ -1265,6 +1283,7 @@ mod tests {
             steps(&[
                 "click menu",
                 "rclick later 3",
+                "click later 3 shift",
                 "key i",
                 "set volume 0.5",
                 "fill menu 1",
@@ -1280,6 +1299,11 @@ mod tests {
                 "point 3,4",
                 "right down",
                 "right up",
+                "point 3,4",
+                "shift down",
+                "left down",
+                "left up",
+                "shift up",
                 "i down",
                 "i up",
                 "point 5,6",
@@ -1291,7 +1315,7 @@ mod tests {
                 "fill 1",
             ]
         );
-        assert!(text(&heard.borrow()[0]).starts_with("done, all 5"));
+        assert!(text(&heard.borrow()[0]).starts_with("done, all 6"));
     }
 
     #[test]

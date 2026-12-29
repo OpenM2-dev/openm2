@@ -57,6 +57,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use glam::{Mat4, Vec3};
 use m2_assets::actor::{ROD, body_shape, weapon_grip};
+use m2_assets::folder::InterfaceSound;
 use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::{Skills, weapon_allows};
 use m2_assets::{AssetFolder, AssetStore, LateOnce};
@@ -96,6 +97,7 @@ use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_figh
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
 use crate::interface::{ScaleArgs, readable, wheel_lines};
+use crate::item_sounds;
 use crate::map_folder::AssetMap;
 use crate::minimap::{MapPictures, MarkKind, MinimapView};
 use crate::nametags::{self, NAME_HEIGHT, NAME_LINE, NAME_REACH};
@@ -125,6 +127,10 @@ const RUN_SPEED: u32 = 450;
 /// How far out `play` looks for water to cast at, in centimetres (the
 /// original client's 6 m).
 const FISHING_REACH: f64 = 600.0;
+
+/// How long after we enter the game what appears on the ground lay there
+/// already.
+const SETTLED: Duration = Duration::from_secs(1);
 
 /// The shortest time between two reel-ins a move or a click sends.
 const REEL_GAP: Duration = Duration::from_millis(500);
@@ -818,6 +824,14 @@ struct Game {
     /// The sound of our character drinking a potion, as the source names
     /// it.
     potion_sound: Option<Vec<u8>>,
+    /// The interface's sounds, and those of them not read yet.
+    interface_sounds: BTreeMap<InterfaceSound, Vec<u8>>,
+    unread_sounds: Vec<Vec<u8>>,
+    /// Items that landed on the ground since the last frame: what and
+    /// where.
+    landed: Vec<(u32, Point)>,
+    /// When we entered the game: what lies there already makes no sound.
+    entered: Option<Instant>,
     /// What happened to entities since the last frame, to show on them.
     shown: Vec<(u32, EntityEffectKind)>,
     /// The fishing steps of players since the last frame.
@@ -1144,6 +1158,7 @@ impl Game {
         let game_effects = GameEffect::ALL.map(|effect| source.game_effect(effect));
         let experience_flight = source.flight(FlightKind::Experience);
         let potion_sound = source.potion_sound();
+        let interface_sounds: BTreeMap<_, _> = source.interface_sounds().into_iter().collect();
         let upgrade_glows = source.upgrade_glows();
         let numbers = source.numbers();
         let skill_looks = match source.skill_looks() {
@@ -1227,6 +1242,10 @@ impl Game {
             game_effects,
             experience_flight,
             potion_sound,
+            unread_sounds: interface_sounds.values().cloned().collect(),
+            interface_sounds,
+            landed: Vec::new(),
+            entered: None,
             shown: Vec::new(),
             fishing_steps: Vec::new(),
             pointer: None,
@@ -1261,6 +1280,17 @@ impl Game {
         } = *event
         {
             self.shots.push((shooter, target));
+        }
+        if matches!(event, Event::EnteredGame(_)) {
+            self.entered = Some(Instant::now());
+            self.landed.clear();
+        }
+        // An item that comes into view lands, but for those that lay there
+        // when we came; one we walk up to is too far to be heard.
+        if let Event::GroundItemAppeared { vnum, at, .. } = *event
+            && self.entered.is_some_and(|at| at.elapsed() > SETTLED)
+        {
+            self.landed.push((vnum, at));
         }
         // The experience a kill gave flies from the monster's feet to who
         // gained it.
@@ -1304,6 +1334,24 @@ impl Game {
                 self.hits_shown.push((vid, flags));
             }
             self.numbers_due.push((vid, amount, flags));
+        }
+    }
+
+    /// Plays what the interface sounded like, and reads one of its sounds
+    /// not read yet: from a page's store they would come too late for the
+    /// first click.
+    fn interface_sounds(&mut self, heard: &[InterfaceSound]) {
+        let files = self.source.files();
+        for path in heard
+            .iter()
+            .filter_map(|sound| self.interface_sounds.get(sound))
+        {
+            let _ = self.sounds.play(&files, path);
+        }
+        if let Some(path) = self.unread_sounds.pop()
+            && !self.sounds.read(&files, &path)
+        {
+            self.unread_sounds.insert(0, path);
         }
     }
 
@@ -2206,6 +2254,17 @@ impl Game {
         if let Some(position) = position {
             self.camera.target = position + Vec3::Z * (EYE_HEIGHT + my_seat);
             self.sounds.listen(position, self.camera.view().right);
+        }
+        for (vnum, at) in std::mem::take(&mut self.landed) {
+            let sound = self
+                .items
+                .as_ref()
+                .map(|items| item_sounds::put_down(items, vnum))
+                .and_then(|sound| self.interface_sounds.get(&sound));
+            let spot = self.to_scene(f64::from(at.x), f64::from(at.y));
+            if let (Some(sound), Some(spot)) = (sound, spot) {
+                self.sounds.play_at(&self.source.files(), sound, spot);
+            }
         }
         self.show_hits();
         self.show_numbers(world);
@@ -4066,6 +4125,9 @@ impl<'a> Client<'a> {
                 Action::GiveBack => self.agent_given(),
             }
         }
+
+        let sounds = self.interface.take_sounds();
+        self.game.interface_sounds(&sounds);
 
         let screen = self.interface.screen();
         let music = match screen {

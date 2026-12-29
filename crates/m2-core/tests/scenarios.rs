@@ -2190,8 +2190,17 @@ fn buying_and_selling_in_a_shop() {
         assert_eq!(effects, vec![Effect::Event(Event::ShopRefused(why))]);
     }
 
-    // Selling: the whole stack in a bag slot.
-    let effects = command(&mut s, 400, Command::Sell { slot: 3 });
+    // Selling: some or all of the stack in a bag slot.
+    let effects = command(&mut s, 400, Command::Sell { slot: 3, count: 2 });
+    let sell = ShopSell { slot: 3, count: 2 };
+    assert_eq!(sent(&effects), vec![ClientMessage::ShopSell(sell)]);
+    for count in [0, 6] {
+        assert_eq!(
+            command(&mut s, 400, Command::Sell { slot: 3, count }),
+            ignored("Sell", "more than the stack, or none")
+        );
+    }
+    let effects = command(&mut s, 400, Command::Sell { slot: 3, count: 5 });
     let sell = ShopSell { slot: 3, count: 5 };
     assert_eq!(sent(&effects), vec![ClientMessage::ShopSell(sell)]);
     for (slot, why) in [
@@ -2200,7 +2209,7 @@ fn buying_and_selling_in_a_shop() {
         (7, "no item in that slot"),
     ] {
         assert_eq!(
-            command(&mut s, 401, Command::Sell { slot }),
+            command(&mut s, 401, Command::Sell { slot, count: 1 }),
             ignored("Sell", why)
         );
     }
@@ -2215,7 +2224,7 @@ fn buying_and_selling_in_a_shop() {
         ignored("CloseShop", "no shop is open")
     );
     assert_eq!(
-        command(&mut s, 501, Command::Sell { slot: 4 }),
+        command(&mut s, 501, Command::Sell { slot: 4, count: 1 }),
         ignored("Sell", "no shop is open")
     );
 

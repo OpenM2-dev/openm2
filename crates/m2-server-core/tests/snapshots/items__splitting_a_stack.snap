@@ -1,0 +1,28 @@
+---
+source: crates/m2-server-core/tests/items.rs
+expression: h.log
+---
+-- 50 of the 150 onto a free place, the rest stays
+@1000 conn#4 sends MoveItem 1:0 -> 1:10 count=50
+   -> send conn#4 ItemSet 1:0 3004x100
+   -> send conn#4 ItemSet 1:10 3004x50
+-- 30 onto the 180: the stack takes 20 of them
+@1000 conn#4 sends MoveItem 1:0 -> 1:1 count=30
+   -> send conn#4 ItemSet 1:0 3004x80
+   -> send conn#4 ItemSet 1:1 3004x200
+-- 10 of the 80 back onto the 50
+@1000 conn#4 sends MoveItem 1:0 -> 1:10 count=10
+   -> send conn#4 ItemSet 1:0 3004x70
+   -> send conn#4 ItemSet 1:10 3004x60
+-- more than there are: all of them
+@1000 conn#4 sends MoveItem 1:0 -> 1:11 count=200
+   -> send conn#4 ItemSet 1:0 empty
+   -> send conn#4 ItemSet 1:11 3004x70
+-- refused: onto a blade's lower half, onto the body, onto themselves
+@1000 conn#4 sends MoveItem 1:10 -> 1:7 count=5
+@1000 conn#4 sends MoveItem 1:10 -> 1:94 count=5
+@1000 conn#4 sends MoveItem 1:10 -> 1:10 count=5
+-- a blade is one: it moves
+@1000 conn#4 sends MoveItem 1:2 -> 1:4 count=1
+   -> send conn#4 ItemSet 1:2 empty
+   -> send conn#4 ItemSet 1:4 3001x1

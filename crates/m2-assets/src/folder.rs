@@ -557,6 +557,9 @@ pub struct FolderFile {
     /// The music of `play`'s screens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<MusicFile>,
+    /// The interface's sounds; it makes none without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounds: Option<InterfaceSoundsFile>,
     /// The effects `play` shows on a hit and over items on the ground.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<GameEffectsFile>,
@@ -681,6 +684,166 @@ pub struct MusicFile {
     /// The game's, on every map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+}
+
+/// The sounds `play` makes of itself, heard as they are, from nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InterfaceSound {
+    /// A button clicked, or Enter in a field.
+    Click,
+    /// A letter typed into a field, or deleted.
+    Type,
+    /// An item taken onto the pointer.
+    PickUp,
+    /// An item put down, used or landing on the ground that has no
+    /// sound of its own below.
+    Put,
+    /// A weapon put on, put down or landing on the ground.
+    Weapon,
+    /// A bow, as a weapon.
+    Bow,
+    /// A body armour, as a weapon.
+    Armour,
+    /// A necklace or earrings, as a weapon.
+    Jewel,
+    /// An item used that raises something of ours for a while.
+    Drink,
+    /// A scroll used that takes us elsewhere.
+    Scroll,
+    /// Gold dropped, or something sold.
+    Gold,
+    /// An upgrade worked.
+    Upgraded,
+    /// An upgrade failed.
+    UpgradeFailed,
+    /// Signed in on a server.
+    SignedIn,
+    /// A sign-in failed.
+    SignInFailed,
+}
+
+impl InterfaceSound {
+    /// Each of them.
+    pub const ALL: [InterfaceSound; 15] = [
+        InterfaceSound::Click,
+        InterfaceSound::Type,
+        InterfaceSound::PickUp,
+        InterfaceSound::Put,
+        InterfaceSound::Weapon,
+        InterfaceSound::Bow,
+        InterfaceSound::Armour,
+        InterfaceSound::Jewel,
+        InterfaceSound::Drink,
+        InterfaceSound::Scroll,
+        InterfaceSound::Gold,
+        InterfaceSound::Upgraded,
+        InterfaceSound::UpgradeFailed,
+        InterfaceSound::SignedIn,
+        InterfaceSound::SignInFailed,
+    ];
+}
+
+/// The interface's sounds (sound files), each optional ([`InterfaceSound`]
+/// says when each is heard).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceSoundsFile {
+    /// [`InterfaceSound::Click`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
+    /// [`InterfaceSound::Type`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+    /// [`InterfaceSound::PickUp`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick_up: Option<String>,
+    /// [`InterfaceSound::Put`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub put: Option<String>,
+    /// [`InterfaceSound::Weapon`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon: Option<String>,
+    /// [`InterfaceSound::Bow`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bow: Option<String>,
+    /// [`InterfaceSound::Armour`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armour: Option<String>,
+    /// [`InterfaceSound::Jewel`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jewel: Option<String>,
+    /// [`InterfaceSound::Drink`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drink: Option<String>,
+    /// [`InterfaceSound::Scroll`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll: Option<String>,
+    /// [`InterfaceSound::Gold`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gold: Option<String>,
+    /// [`InterfaceSound::Upgraded`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgraded: Option<String>,
+    /// [`InterfaceSound::UpgradeFailed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_failed: Option<String>,
+    /// [`InterfaceSound::SignedIn`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<String>,
+    /// [`InterfaceSound::SignInFailed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_failed: Option<String>,
+}
+
+impl InterfaceSoundsFile {
+    /// The file of `sound`.
+    pub fn get(&self, sound: InterfaceSound) -> Option<&String> {
+        match sound {
+            InterfaceSound::Click => self.click.as_ref(),
+            InterfaceSound::Type => self.typed.as_ref(),
+            InterfaceSound::PickUp => self.pick_up.as_ref(),
+            InterfaceSound::Put => self.put.as_ref(),
+            InterfaceSound::Weapon => self.weapon.as_ref(),
+            InterfaceSound::Bow => self.bow.as_ref(),
+            InterfaceSound::Armour => self.armour.as_ref(),
+            InterfaceSound::Jewel => self.jewel.as_ref(),
+            InterfaceSound::Drink => self.drink.as_ref(),
+            InterfaceSound::Scroll => self.scroll.as_ref(),
+            InterfaceSound::Gold => self.gold.as_ref(),
+            InterfaceSound::Upgraded => self.upgraded.as_ref(),
+            InterfaceSound::UpgradeFailed => self.upgrade_failed.as_ref(),
+            InterfaceSound::SignedIn => self.signed_in.as_ref(),
+            InterfaceSound::SignInFailed => self.sign_in_failed.as_ref(),
+        }
+    }
+
+    /// Where the file of `sound` goes.
+    pub fn get_mut(&mut self, sound: InterfaceSound) -> &mut Option<String> {
+        match sound {
+            InterfaceSound::Click => &mut self.click,
+            InterfaceSound::Type => &mut self.typed,
+            InterfaceSound::PickUp => &mut self.pick_up,
+            InterfaceSound::Put => &mut self.put,
+            InterfaceSound::Weapon => &mut self.weapon,
+            InterfaceSound::Bow => &mut self.bow,
+            InterfaceSound::Armour => &mut self.armour,
+            InterfaceSound::Jewel => &mut self.jewel,
+            InterfaceSound::Drink => &mut self.drink,
+            InterfaceSound::Scroll => &mut self.scroll,
+            InterfaceSound::Gold => &mut self.gold,
+            InterfaceSound::Upgraded => &mut self.upgraded,
+            InterfaceSound::UpgradeFailed => &mut self.upgrade_failed,
+            InterfaceSound::SignedIn => &mut self.signed_in,
+            InterfaceSound::SignInFailed => &mut self.sign_in_failed,
+        }
+    }
+
+    /// Every file it names.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        InterfaceSound::ALL
+            .into_iter()
+            .filter_map(|sound| self.get(sound))
+    }
 }
 
 /// The effects `play` shows of itself (effect files), each optional.

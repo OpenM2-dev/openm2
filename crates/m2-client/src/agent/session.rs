@@ -200,6 +200,8 @@ impl Player for Alone {
 
     fn button(&mut self, _right: bool, _down: bool) {}
 
+    fn shift(&mut self, _held: bool) {}
+
     fn wheel(&mut self, _notches: f32) -> Result<(), String> {
         Err(NO_WINDOWS.to_owned())
     }

@@ -25,6 +25,8 @@ How openm2 plays an asset folder's sounds and music ([`assets.md`](assets.md), "
 | An effect starts once (a hit's, a motion event's) | the sounds of its sound script (`sound/X.mss` beside `X.mse`), or of an asset folder's effect file, each at its time | where the effect starts |
 | A hit (any Damage but a miss) | `sound/common/hit/hit_sword_1.wav`, `_2`, `_3` in turn (an asset folder's `hit_sounds`) | the hit's flash |
 | Our character drinks a potion that gives health or mana back (EntityEffect) | `sound/ui/eat_potion.wav`, once a drink (an asset folder's `potion_sound`), as the client's scripts set it and its source plays it, for its own character only | our feet |
+| Something is done in the interface | its sound (an asset folder's `[sounds]`): [below](#the-interface) | nowhere: as it is, in both speakers |
+| An item lands on the ground near us | its kind's sound ([below](#the-interface)); not those that lay there when we came | where it lies |
 | A character gains a level | the level-up effect's own sound (`sound/effect/etc/levelup_1/level_up.mss`), as any effect's | its feet |
 | Our character comes within a sound spot's reach | its property's sound, looped, until we leave it | the spot |
 | A screen shows | its music, looped: below | — |
@@ -34,6 +36,25 @@ How openm2 plays an asset folder's sounds and music ([`assets.md`](assets.md), "
 - **Sound spots:** the spot's distance (`areaambiencedata.txt`) is where the sound fades out; its full-volume part (the spot's last number) is heard at full volume (`Falloff::spot`). All of the client's spots loop (`LOOP`); other play types play as loops too.
 - **Effects placed on maps** loop and play no sound scripts; nor do the twinkles over items.
 - A sound that is missing from the client or does not decode is said once on the console (`note: sound …`) and skipped.
+
+## The interface
+`InterfaceSound` (`m2_assets::folder`) names what is heard, an asset folder's `[sounds]` ([`assets.md`](assets.md)) the files; a sound left out is silent. As the client's scripts play them, by its own files (`sound/ui/`):
+
+| Name | When | The client's file |
+|---|---|---|
+| `click` | a button clicked, on every screen; Enter in a field | `click.wav` |
+| `typed` | a field's text changed by a key | `type.wav` |
+| `pick_up` | an item of the bag or the body, or a shop's good asked about, taken | `pick.wav` |
+| `weapon`, `bow`, `armour`, `jewel`, `put` | an item put down in another slot, put on or taken off, or landing on the ground, by its kind: a weapon, a bow, a body armour, a necklace or earrings, anything else (arrows, helmets, …) | `equip_metal_weapon.wav`, `equip_bow.wav`, `equip_metal_armor.wav`, `equip_ring_amulet.wav`, `drop.wav` |
+| `scroll`, `drink`, `put` | an item used up: a scroll that takes us elsewhere (type 3, subtype 1), one that raises something for a while (subtype 7), anything else; a potion is heard when it works (above) | `potal_scroll.wav`, `eat_potion.wav`, `drop.wav` |
+| `gold` | gold dropped, something sold | `money.wav` |
+| `upgraded`, `upgrade_failed` | an upgrade worked or failed, once the server's line about it came: the item is the next one, or it isn't and something was used up. A refusal is neither | `make_soket.wav`, `jaeryun_fail.wav` |
+| `signed_in`, `sign_in_failed` | signed in on a server, or not | `loginok.wav`, `loginfail.wav` |
+
+- A move or a use is heard when it is asked for, as in the client, not when the server answers.
+- **A window opened or closed by its key makes no sound,** as the client's scripts have it; by a button, the button's click is heard. The client's `window_open.wav` and `window_close.wav` are in no script.
+- They play at the sounds' volume. All of them are read in the first frames, one a frame, so that a page has them for the first click.
+- An item is taken to have landed when it comes into view more than a second after we entered the game; one that comes into view as we walk is too far off to be heard.
 
 ## Music
 An asset folder names each screen's in `assets.toml`'s `[music]` ([`assets.md`](assets.md)); the import copies the client's below.
@@ -57,6 +78,6 @@ The map page (`?map=NAME`, [`../roadmap.md`](../roadmap.md), "In a browser") pla
 The game in a page (`?play`) plays what `play` plays, its music the screen's, and from the player's first click or key (but Escape) too: its audio opens then, at the volumes of the player's settings, which the page keeps in the browser's storage ([`client.md`](client.md), "The player's settings").
 
 ## Not yet
-- Interface sounds (`sound/ui/`: clicks, windows, picking up items, wearing): which action plays which is in the original's interface scripts. The potion's is played (above).
+- The sounds of what openm2 doesn't have yet: a soul stone put into an item, a quest's, trading with a player.
 - Music by map, the spots' `playinterval`. (Skills play their motions' sound scripts like any motion.)
 - Sounds in `view map` and `view model` (the browser's map page plays its spots and music: above).

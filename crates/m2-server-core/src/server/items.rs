@@ -933,12 +933,15 @@ impl Server {
         }
     }
 
-    /// MoveItem: the whole stack moves (the count is not read). Into
-    /// the bag where all its places are free, its own not counting
-    /// (openm2: QCX counts them); onto the body only at a free position
-    /// that suits it and that the player's race and level may wear (QCX);
-    /// a stackable item onto the same item adds to that stack (openm2).
-    /// Anything else is ignored.
+    /// MoveItem: the whole stack moves when the count is 0 or no less than
+    /// the stack's (which an arrow just shot may have made smaller than the
+    /// client knew); a smaller count splits it: that many move, the rest
+    /// stays. Into the bag where all its places are free, its own not
+    /// counting when nothing stays there (openm2: QCX counts them); onto
+    /// the body only at a free position that suits it and that the player's
+    /// race and level may wear (QCX); a stackable item onto the same item,
+    /// in the bag or worn, adds to that stack (openm2). Anything else is
+    /// ignored.
     pub(super) fn move_item(&mut self, now: Millis, conn: ConnId, moved: MoveItem) {
         if !self.may_handle_items(now, conn)
             || moved.from_window != INVENTORY
@@ -958,13 +961,24 @@ impl Server {
         if from == to {
             return;
         }
+        let moving = match moved.count {
+            0 => held.count,
+            count => count.min(held.count),
+        };
+        // What stays where it was, and what goes.
+        let stays = (moving < held.count).then_some(Held {
+            count: held.count - moving,
+            ..held
+        });
+        let goes = Held {
+            count: moving,
+            ..held
+        };
         if let (Some(there), Some(item)) = (player.bag.get(to), item)
             && there.stacks_with(&held)
             && item.stackable()
-            && from < BAG
-            && to < BAG
         {
-            self.merge(conn, from, to, held, there, item.stack());
+            self.merge(conn, (from, held), (to, there), moving, item.stack());
             return;
         }
         let worn_before = position_of(from).is_some();
@@ -977,9 +991,12 @@ impl Server {
                 fits && why.is_none()
             }),
             (Some(_), Some(_)) => false,
-            (_, None) => player
-                .bag
-                .fits(&content, to, size_of(&content, held.vnum), Some(from)),
+            (_, None) => player.bag.fits(
+                &content,
+                to,
+                size_of(&content, held.vnum),
+                stays.is_none().then_some(from),
+            ),
         };
         if !allowed {
             if let Some(line) = why {
@@ -987,22 +1004,30 @@ impl Server {
             }
             return;
         }
-        player.bag.set(from, None);
-        player.bag.set(to, Some(held));
+        player.bag.set(from, stays);
+        player.bag.set(to, Some(goes));
         if worn_before || position_of(to).is_some() {
             self.gear_changed(conn);
         }
         // What lies there now: a line out ended with the pole may
         // have taken its bait.
         let held = self.player(conn).and_then(|player| player.bag.get(to));
-        self.send(conn, item_set(from, None));
+        self.send(conn, item_set(from, stays));
         self.send(conn, item_set(to, held));
     }
 
-    /// A stackable item moved onto the same item: as many as the stack
-    /// takes move onto it, the rest stays.
-    fn merge(&mut self, conn: ConnId, from: u16, to: u16, held: Held, there: Held, stack: u8) {
-        let moved = stack.saturating_sub(there.count).min(held.count);
+    /// `moving` of a stackable item (its place and what lies there) moved
+    /// onto the same item: as many of them as that `stack` takes move onto
+    /// it, the rest stays.
+    fn merge(
+        &mut self,
+        conn: ConnId,
+        (from, held): (u16, Held),
+        (to, there): (u16, Held),
+        moving: u8,
+        stack: u8,
+    ) {
+        let moved = stack.saturating_sub(there.count).min(moving);
         if moved == 0 {
             return;
         }
@@ -1019,6 +1044,9 @@ impl Server {
         };
         player.bag.set(from, left);
         player.bag.set(to, Some(onto));
+        if left.is_none() && position_of(from).is_some() {
+            self.gear_changed(conn);
+        }
         self.send(conn, item_set(from, left));
         self.send(conn, item_set(to, Some(onto)));
     }
