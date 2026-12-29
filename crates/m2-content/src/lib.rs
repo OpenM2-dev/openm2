@@ -16,8 +16,9 @@
 //!   past a master's, written by the operator (optional).
 //! - `mounts.toml`: players' mounts, their grades, levels, food and the
 //!   NPCs that train them, written by the operator (optional).
-//! - `upgrades.toml`: the NPCs and scrolls that upgrade items and what each
-//!   upgrade set takes, written by the operator (optional).
+//! - `upgrades.toml`: the NPCs and scrolls that upgrade items, what each
+//!   upgrade set takes and how spirit stones go into sockets, written by the
+//!   operator (optional).
 //! - `fishing.toml`: how casts go, the fishers, what bites on which maps,
 //!   what opens, the fire and what it grills, written by the operator
 //!   (optional).
@@ -61,14 +62,14 @@ pub use fishing::{
 pub use formula::{Formula, Function, MAX_FORMULA, Name, ONE, SKILL_POWER, Values, skill_power};
 pub use load::{import_number, parse, parse_packs};
 pub use model::{
-    Area, BOOST_APPLIES, Blow, Books, Content, Drop, Falls, GOLD_VNUM, GoldDrop, Good, Group,
-    GroupSpawn, HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost, ItemUse, Level, MAX_STACK,
-    MAX_UPGRADE_LEVEL, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed, MountGrade,
-    MountLevel, MountParts, MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts,
-    Race, Regen, Resists, Rod, STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile,
-    Spawned, Stable, Start, StartItem, Stats, Stones, Swings, Teacher, Training, UpgradeCost,
-    UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop, stacks, wear,
-    wear_position,
+    Area, BOOST_APPLIES, Blow, Books, Content, Drop, FREE_SOCKET, Falls, GOLD_VNUM, GoldDrop, Good,
+    Group, GroupSpawn, HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost, ItemUse, Level,
+    MAX_SOCKETS, MAX_STACK, MAX_UPGRADE_LEVEL, Map, Monster, MonsterAttack, MonsterKind, MountCost,
+    MountFeed, MountGrade, MountLevel, MountParts, MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack,
+    PackMember, Parts, Race, Regen, Resists, Rod, STACKABLE, ShopGood, Skill, SkillJob, SkillKind,
+    Smith, SocketRules, SocketWork, SpawnFile, Spawned, Stable, Start, StartItem, Stats, StoneFits,
+    Stones, Swings, Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet,
+    Upgrades, WeaponDamage, immune, shop, stacks, stone_fits, takes_stones, wear, wear_position,
 };
 pub use sources::{
     IMPORTED_FILES, IMPORTED_SPAWNS, MAX_FILE_BYTES, MAX_SPAWN_FILES, MAX_TOTAL_BYTES,

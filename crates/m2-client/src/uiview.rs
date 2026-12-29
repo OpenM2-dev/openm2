@@ -38,6 +38,7 @@ use crate::parts::Files;
 use crate::screens::{self, Screen};
 use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
+use crate::sockets::SocketWindow;
 use crate::source::Source;
 use crate::stable::StableWindow;
 use crate::surface::Surface;
@@ -115,6 +116,11 @@ pub struct UiArgs {
     /// `--item`'s item; a failure destroys it
     #[arg(long, value_name = "NEXT")]
     upgrade: Option<u32>,
+    /// With --screen game: spirit stone STONE offered to the bag's first
+    /// `--item`, at 30 %, into the first free one of its three sockets; more
+    /// STONEs are in it already (repeatable, 3 at most)
+    #[arg(long, value_name = "STONE")]
+    socket: Vec<u32>,
     /// With --screen game: one of our skills at a level (1-19 normal, 20-29
     /// master, 30-39 grand master, 40 perfect master), SKILL=LEVEL
     /// (repeatable): the character window's Skills tab (`--show skills`)
@@ -417,6 +423,36 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
             on_fail: m2_core::UpgradeFailure::Destroyed,
         });
     }
+    if let Some(used) = args.socket.first() {
+        let (onto, item) = world
+            .items
+            .iter_mut()
+            .find(|((window, slot), _)| {
+                *window == m2_core::Window::Inventory && *slot < m2_core::BAG_SLOTS
+            })
+            .map(|((_, slot), item)| (*slot, item))
+            .context("--socket needs an --item in the bag to put the stone into")?;
+        let mut sockets = [m2_content::FREE_SOCKET; 3];
+        for (socket, stone) in sockets.iter_mut().zip(args.socket.iter().skip(1)) {
+            *socket = *stone;
+        }
+        item.sockets = sockets;
+        if let Some(free) = sockets
+            .iter_mut()
+            .find(|socket| **socket == m2_content::FREE_SOCKET)
+        {
+            *free = *used;
+        }
+        world.sockets = Some(m2_core::SocketOffer {
+            work: m2_core::SocketWork::PutIn,
+            slot: onto + 1,
+            used: *used,
+            onto,
+            vnum: item.vnum,
+            sockets,
+            chance: 30,
+        });
+    }
     Ok(world)
 }
 
@@ -442,6 +478,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
         && args.mount.is_none()
         && args.stable.is_none()
         && args.upgrade.is_none()
+        && args.socket.is_empty()
         && !skills_shown
         && !character_shown
     {
@@ -458,6 +495,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     let mut choice = SkillChoiceWindow::new();
     let mut stable = StableWindow::new();
     let mut upgrade = UpgradeWindow::new();
+    let mut sockets = SocketWindow::new();
     let mut skills = SkillWindow::new();
     let mut character = CharacterWindow::new();
     let mut affects = AffectsBar::new();
@@ -469,6 +507,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
                 shop.set_items(read.clone());
                 stable.set_items(read.clone());
                 upgrade.set_items(read.clone());
+                sockets.set_items(read.clone());
                 items = Some(read);
             }
             Err(error) => say!("note: items: {error:#}; the items show no names or icons"),
@@ -507,6 +546,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     choice.update(ui, &world, None);
     stable.update(ui, &world, None);
     upgrade.update(ui, &world, None);
+    sockets.update(ui, &world);
     if let Some(mount) = world.mount {
         ui.set_visible(interface::ids::STAMINA, true);
         let most = f32::from(mount.most.max(1));

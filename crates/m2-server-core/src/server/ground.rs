@@ -83,7 +83,7 @@ impl Server {
         let at = player.position(now);
         player.bag.set(drop.slot, after);
         player.drops.push(now);
-        self.send(conn, item_set(drop.slot, after));
+        self.send(conn, item_set(&self.content, drop.slot, after));
         self.lay(dropped, 0, at, None, now);
         self.save(now, conn);
     }
@@ -167,7 +167,7 @@ impl Server {
                 return;
             };
             for (slot, held) in changes {
-                self.send(conn, item_set(slot, Some(held)));
+                self.send(conn, item_set(&self.content, slot, Some(held)));
             }
             let name = content
                 .item(vnum)

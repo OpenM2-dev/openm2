@@ -410,8 +410,7 @@ impl Server {
         self.player(conn).map_or(0, |player| {
             player
                 .bag
-                .worn_items()
-                .filter_map(|held| self.content.item(held.vnum))
+                .worn_with_stones(&self.content)
                 .map(|item| item.skill_bonus(skill))
                 .sum()
         })

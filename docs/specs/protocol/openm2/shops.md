@@ -32,12 +32,12 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 
 ## Closing
 - **ShopClose**: the server forgets our shop.
-- The client sends it when the window closes (`Command::CloseShop`), and when the shop's NPC leaves (EntityRemove): the core forgets the shop and says so. `openm2 play` closes the shop when our character walks more than 10 m from the NPC.
+- The client sends it when the window closes (`Command::CloseShop`), when our line goes out to fish, which makes the server forget the shop too, and when the shop's NPC leaves (EntityRemove): the core forgets the shop and says so. `openm2 play` closes the shop when our character walks more than 10 m from the NPC.
 - The server handles requests in the order they come, so buys and sells sent just before a ShopClose still count.
 - Outside the game, Talk and the shop messages close the connection.
 
 ## What the client keeps
-- `m2_core::World::shop`: the NPC's vid and what it sells by place (item number, price, count). Set by ShopOpened; cleared by `Command::CloseShop`, by the NPC's EntityRemove, and by Phase 1 or 2.
+- `m2_core::World::shop`: the NPC's vid and what it sells by place (item number, price, count). Set by ShopOpened; cleared by `Command::CloseShop`, by our own Fishing (cast), by the NPC's EntityRemove, and by Phase 1 or 2.
 - Events: `ShopOpened` (the NPC's vid), `ShopClosed`, `ShopRefused` (`NotEnoughGold` or `BagFull`).
 - `Command::Talk { vid }`, `Buy { position }` and `Sell { slot, count }` (all of the stack without a count) work in the game only, with our character in the world and alive; `CloseShop` needs only an open shop. Otherwise, or for anything the rules above refuse, an `Ignored` event. The bag and our gold change when the server answers.
 

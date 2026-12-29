@@ -12,8 +12,8 @@ use crate::error::{ContentError, Errors};
 use crate::fishing::{Fire, Fish, Fisher, FishingRules, Grill, Open, Timing, Water};
 use crate::model::{
     Books, Drop, GoldDrop, Good, Group, Help, Item, Level, Map, Monster, MountFeed, MountGrade,
-    MountLevel, MountRules, Npc, Pack, Race, Skill, Smith, Stable, StartItem, Stones, Teacher,
-    UpgradeScroll, UpgradeSet,
+    MountLevel, MountRules, Npc, Pack, Race, Skill, Smith, SocketRules, Stable, StartItem, Stones,
+    Teacher, UpgradeScroll, UpgradeSet,
 };
 use crate::sources::{Sources, spawn_name};
 use crate::walk::WalkMap;
@@ -104,6 +104,7 @@ pub(crate) struct LocatedMounts {
 /// `upgrades.toml`'s entries.
 #[derive(Debug, Default)]
 pub(crate) struct LocatedUpgrades {
+    pub sockets: Option<Located<SocketRules>>,
     pub smiths: Vec<Located<Smith>>,
     pub scrolls: Vec<Located<UpgradeScroll>>,
     pub sets: Vec<Located<UpgradeSet>>,
@@ -322,6 +323,7 @@ struct MountsFile {
 struct UpgradesFile {
     #[allow(dead_code)]
     format: i64,
+    sockets: Option<Spanned<SocketRules>>,
     #[serde(default)]
     smith: Vec<Spanned<Smith>>,
     #[serde(default)]
@@ -443,6 +445,7 @@ pub fn parse(sources: &Sources) -> Result<Content, Errors> {
     if let Some(file) = read_file::<UpgradesFile>(&mut ctx, sources, "upgrades.toml") {
         let path = "upgrades.toml";
         parts.upgrades = LocatedUpgrades {
+            sockets: file.sockets.map(|rules| Located::spanned(rules, path)),
             smiths: all(file.smith, path),
             scrolls: all(file.scroll, path),
             sets: all(file.set, path),

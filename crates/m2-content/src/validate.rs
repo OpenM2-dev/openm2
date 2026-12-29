@@ -9,10 +9,10 @@ use crate::load::{
     Ctx, Loc, Located, LocatedFishing, LocatedMounts, LocatedParts, LocatedSpawns, LocatedUpgrades,
 };
 use crate::model::{
-    Area, Content, Drop, GOLD_VNUM, GoldDrop, Good, Group, GroupSpawn, Item, Level, Map, Monster,
-    MonsterKind, MountCost, MountGrade, MountLevel, Mounts, Npc, NpcSpawn, Pack, Parts, Race,
-    ShopGood, Skill, Spawned, StartItem, Stones, Teacher, UpgradeCost, UpgradeSet, Upgrades, cm,
-    rotation_steps, shop,
+    Area, Content, Drop, GOLD_VNUM, GoldDrop, Good, Group, GroupSpawn, Item, ItemUse, Level, Map,
+    Monster, MonsterKind, MountCost, MountGrade, MountLevel, Mounts, Npc, NpcSpawn, Pack, Parts,
+    Race, ShopGood, Skill, Spawned, StartItem, Stones, Teacher, UpgradeCost, UpgradeSet, Upgrades,
+    cm, rotation_steps, shop,
 };
 use crate::model::{Blow, Falls};
 use crate::sources::{SPAWNS_DIR, WALK_DIR, valid_spawn_name, walk_file};
@@ -168,6 +168,10 @@ impl Content {
                 stables: located(parts.mounts.stables, "mounts.toml"),
             },
             upgrades: LocatedUpgrades {
+                sockets: parts
+                    .upgrades
+                    .sockets
+                    .map(|rules| Located::new(rules, "upgrades.toml", None)),
                 smiths: located(parts.upgrades.smiths, "upgrades.toml"),
                 scrolls: located(parts.upgrades.scrolls, "upgrades.toml"),
                 sets: located(parts.upgrades.sets, "upgrades.toml"),
@@ -286,6 +290,8 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
             content.upgraded_from.entry(next).or_insert(item.vnum);
         }
     }
+    let broken = content.items.values().find(|item| item.is_broken_stone());
+    content.broken_stone = broken.map(|item| item.vnum);
 
     let mut first: BTreeMap<u8, Loc> = BTreeMap::new();
     for race in parts.races {
@@ -1322,9 +1328,13 @@ fn check_mounts(ctx: &mut Ctx<'_>, content: &Content, mounts: LocatedMounts) -> 
 }
 
 /// An item the mounts use has no other use: not worn, a potion, a book or
-/// a training item (`Content::item_use`, before the mounts are in it).
+/// a training item (`Content::item_use`, before the mounts are in it). What
+/// its own fields would do to another item's sockets gives way to it.
 fn check_no_use(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, item: &Item, what: &str) {
-    if let Some(other) = content.item_use(item.vnum) {
+    let other = content
+        .item_use(item.vnum)
+        .filter(|other| !matches!(other, ItemUse::Sockets(_)));
+    if let Some(other) = other {
         ctx.error(
             loc,
             format!(
@@ -1478,6 +1488,17 @@ fn check_stable(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, npc: u32) {
 fn check_upgrades(ctx: &mut Ctx<'_>, content: &Content, upgrades: LocatedUpgrades) -> Upgrades {
     let file = "upgrades.toml";
     let mut checked = Upgrades::default();
+
+    if let Some(rules) = upgrades.sockets {
+        let chance = rules.value.chance;
+        if !(1..=100).contains(&chance) {
+            ctx.error(
+                &rules.loc,
+                format!("chance {chance}: it must be from 1 to 100"),
+            );
+        }
+        checked.sockets = rules.value;
+    }
 
     let mut first: BTreeMap<u32, Loc> = BTreeMap::new();
     for smith in capped(ctx, upgrades.smiths, MAX_MONSTERS, file, "smiths") {

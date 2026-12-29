@@ -30,8 +30,8 @@ use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud,
-    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE,
-    WHISPER, chat_colour, ids, new_ui, printable, ui_key,
+    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, SOCKETS, STABLE, TEACHER,
+    UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
 };
 use crate::inventory::Inventory;
 use crate::menu::GameMenu;
@@ -42,6 +42,7 @@ use crate::server_list::{ServerAction, ServerList, ServerRow};
 use crate::settings::Settings;
 use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
+use crate::sockets::SocketWindow;
 use crate::stable::StableWindow;
 use crate::teacher::TeacherWindow;
 use crate::upgrade::UpgradeWindow;
@@ -210,6 +211,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             CHOOSE_SKILL,
             STABLE,
             UPGRADE,
+            SOCKETS,
             CHARACTER_WINDOW,
             MENU,
             WHISPER,
@@ -429,6 +431,7 @@ pub(crate) struct PlayInterface {
     skill_choice: SkillChoiceWindow,
     stable: StableWindow,
     upgrade: UpgradeWindow,
+    sockets: SocketWindow,
     whispers: WhisperWindows,
     friends: FriendsWindow,
     build: BuildWindow,
@@ -505,6 +508,7 @@ impl PlayInterface {
             skill_choice: SkillChoiceWindow::new(),
             stable: StableWindow::new(),
             upgrade: UpgradeWindow::new(),
+            sockets: SocketWindow::new(),
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
             build: BuildWindow::new(),
@@ -594,6 +598,7 @@ impl PlayInterface {
         self.shop.set_items(items.clone());
         self.stable.set_items(items.clone());
         self.upgrade.set_items(items.clone());
+        self.sockets.set_items(items.clone());
         self.affects.set_items(items.clone());
         self.build.set_items(&items);
         self.inventory.set_items(items);
@@ -791,6 +796,7 @@ impl PlayInterface {
             self.skill_choice.reset(&mut self.ui);
             self.stable.reset(&mut self.ui);
             self.upgrade.reset(&mut self.ui);
+            self.sockets.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
             self.build.reset(&mut self.ui);
@@ -952,6 +958,7 @@ impl PlayInterface {
                             .map(|npc| self.hud.name_of(npc)),
                     });
                     self.upgrade.update(&mut self.ui, world, title);
+                    self.sockets.update(&mut self.ui, world);
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
@@ -1482,6 +1489,10 @@ impl PlayInterface {
                     self.actions.push(Action::Command(Command::CloseUpgrade));
                     return true;
                 }
+                if self.sockets.is_open() {
+                    self.actions.push(Action::Command(Command::CloseSockets));
+                    return true;
+                }
                 if self.whispers.cancel(&mut self.ui) || self.friends.cancel(&mut self.ui) {
                     return true;
                 }
@@ -1834,6 +1845,15 @@ impl PlayInterface {
             }
             ids::UPGRADE_OK => {
                 if let Some(command) = self.upgrade.upgrade() {
+                    self.actions.push(Action::Command(command));
+                }
+            }
+            ids::SOCKETS_CLOSE | ids::SOCKETS_CANCEL => {
+                self.actions.push(Action::Command(Command::CloseSockets));
+            }
+            ids::SOCKETS_OK => {
+                if let Some((command, sound)) = self.sockets.accept() {
+                    self.sounds.extend(sound);
                     self.actions.push(Action::Command(command));
                 }
             }
@@ -2199,6 +2219,7 @@ mod tests {
             CHOOSE_SKILL,
             STABLE,
             UPGRADE,
+            SOCKETS,
             CHARACTER_WINDOW,
             MENU,
             WHISPER,

@@ -5,8 +5,8 @@ use m2_content::{
     Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, Header, Item, ItemBonus,
     Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed,
     MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack, PackMember, Parts, Race,
-    Regen, Resists, Skill, SkillJob, SkillKind, Sources, SpawnFile, Start, StartItem, Stats,
-    Swings, Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
+    Regen, Resists, Skill, SkillJob, SkillKind, SocketRules, Sources, SpawnFile, Start, StartItem,
+    Stats, Swings, Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
@@ -690,6 +690,9 @@ fn content() -> impl Strategy<Value = Parts> {
                 };
                 let sure = vnum % 2 == 0;
                 parts.upgrades = UpgradeParts {
+                    sockets: Some(SocketRules {
+                        chance: 1 + percent,
+                    }),
                     smiths: Vec::new(),
                     scrolls: vec![UpgradeScroll {
                         item: scroll.vnum,

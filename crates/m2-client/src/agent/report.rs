@@ -13,8 +13,8 @@ use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_core::{
     BAG_SLOTS, ChatKind, Entity, EntityKind, EntityState, Event, FriendChange, GOLD_POINT, Millis,
-    Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, WORN_FROM, WhisperKind,
-    WhisperRefusal, Window, World,
+    Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, SocketWork, WORN_FROM,
+    WhisperKind, WhisperRefusal, Window, World,
 };
 use m2_ui::{Shown, Shows, SlotItem};
 
@@ -377,6 +377,22 @@ impl Report {
                 offer.chance
             );
             self.add(Of::Offer, "upgrade", line);
+        }
+        if let Some(offer) = &world.sockets {
+            let what = match offer.work {
+                SocketWork::PutIn => "goes into",
+                SocketWork::TakeOut => "takes the stones out of",
+                SocketWork::Clear => "clears the broken stones out of",
+            };
+            let line = format!(
+                "slot {} ({}) {what} slot {} ({}), {}% sure",
+                offer.slot,
+                names.item(offer.used),
+                offer.onto,
+                names.item(offer.vnum),
+                offer.chance
+            );
+            self.add(Of::Offer, "sockets", line);
         }
     }
 
@@ -967,6 +983,8 @@ impl News {
             | Event::StableClosed
             | Event::UpgradeOffered { .. }
             | Event::UpgradeClosed
+            | Event::SocketsOffered { .. }
+            | Event::SocketsClosed
             | Event::UpgradeDone { .. }
             | Event::MountChanged { .. }
             | Event::MountStateChanged

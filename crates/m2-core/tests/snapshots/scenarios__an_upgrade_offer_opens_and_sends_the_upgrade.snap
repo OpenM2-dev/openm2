@@ -43,7 +43,7 @@ expression: s.log
 @150ms Command(GiveItem { vid: 3, slot: 94 })
     -> Event(Ignored { what: "GiveItem", why: "not a slot of the bag" })
 @151ms Command(UseItemOnItem { slot: 7, onto: 7 })
-    -> Event(Ignored { what: "UseItemOnItem", why: "not two slots of the bag" })
+    -> Event(Ignored { what: "UseItemOnItem", why: "not a bag slot onto another slot" })
 @160ms Command(GiveItem { vid: 3, slot: 4 })
     -> Send { conn: ConnId(2), message: GiveItem(GiveItem { vid: 3, slot: 4 }) }
 @170ms Command(UseItemOnItem { slot: 7, onto: 4 })

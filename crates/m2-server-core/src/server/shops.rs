@@ -91,9 +91,7 @@ impl Server {
             return;
         }
         if content.upgrades().smith(vnum).is_some() {
-            if let Some(player) = self.player_mut(conn) {
-                player.shop = None;
-            }
+            // A line only: a shop open stays open, as its window does.
             self.info(
                 conn,
                 "Drag an item from your bag onto the smith to upgrade it.",
@@ -177,7 +175,7 @@ impl Server {
         player.character.gold -= good.price;
         self.send_points(conn);
         for (slot, held) in changes {
-            self.send(conn, item_set(slot, Some(held)));
+            self.send(conn, item_set(&self.content, slot, Some(held)));
         }
     }
 
@@ -220,7 +218,7 @@ impl Server {
         });
         player.bag.set(slot, left);
         player.character.gold = gold;
-        self.send(conn, item_set(slot, left));
+        self.send(conn, item_set(&self.content, slot, left));
         self.send_points(conn);
     }
 

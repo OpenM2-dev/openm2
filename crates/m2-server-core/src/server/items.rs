@@ -13,6 +13,7 @@ use m2_protocol::profile::openm2::{
 use super::mobs::slower;
 use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION, defence};
 use super::skills::{Boost, Buff};
+use super::sockets::shown_sockets;
 use super::{Player, Server, Stage};
 use crate::config::Config;
 use crate::store::{Character, QuickSlot, StoredItem};
@@ -30,6 +31,9 @@ const ROWS: u16 = 9;
 const WORN_FROM: u16 = 90;
 /// The tallest item, in places: the client draws none taller.
 const TALLEST: u8 = 3;
+/// The flag of a skill that is on the weapon in its user's hand, such as a
+/// sword's aura: it ends with that weapon.
+const ON_WEAPON: &str = "on_weapon";
 /// The quickslots (four pages of eight), and what they may hold.
 pub(super) const QUICKSLOTS: usize = 32;
 const QUICK_ITEM: u8 = 1;
@@ -137,10 +141,12 @@ fn part(vnum: u32) -> u16 {
     u16::try_from(vnum).unwrap_or(0)
 }
 
-/// The ItemSet that puts `held` at `slot`, or empties it.
-pub(super) fn item_set(slot: u16, held: Option<Held>) -> ServerMessage {
-    let (vnum, count, sockets) =
-        held.map_or((0, 0, [0; 3]), |held| (held.vnum, held.count, held.sockets));
+/// The ItemSet that puts `held` at `slot`, or empties it. Its sockets say
+/// which are free for a stone ([`shown_sockets`]).
+pub(super) fn item_set(content: &Content, slot: u16, held: Option<Held>) -> ServerMessage {
+    let (vnum, count, sockets) = held.map_or((0, 0, [0; 3]), |held| {
+        (held.vnum, held.count, shown_sockets(content, held))
+    });
     ServerMessage::ItemSet(ItemSet {
         window: INVENTORY,
         slot,
@@ -162,12 +168,22 @@ impl Bag {
     /// What the worn items add, summed.
     pub fn bonuses(&self, content: &Content) -> Bonuses {
         let mut worn = Bonuses::default();
-        for held in self.worn_items() {
-            if let Some(item) = content.item(held.vnum) {
-                worn.wear(item);
-            }
+        for item in self.worn_with_stones(content) {
+            worn.wear(item);
         }
         worn
+    }
+
+    /// The worn items the content has, each followed by the spirit stones
+    /// in it: what adds to the wearer.
+    pub fn worn_with_stones<'a>(&'a self, content: &'a Content) -> impl Iterator<Item = &'a Item> {
+        self.worn_items().flat_map(|held| {
+            let item = content.item(held.vnum);
+            item.into_iter().chain(
+                item.into_iter()
+                    .flat_map(|gear| content.stones_in(gear, held.sockets)),
+            )
+        })
     }
 
     /// A bag of stored items. An item that cannot lie where it was stored
@@ -520,8 +536,8 @@ pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Bu
             gear.arrow = item.arrow_attack();
         }
         gear.defence = gear.defence.saturating_add(item.defence());
-        gear.bonuses.wear(item);
     }
+    gear.bonuses = bag.bonuses(content);
     gear.arrow = gear.arrow.filter(|_| gear.bow);
     let worn = &gear.bonuses;
     let mut attack = worn.of(bonus::ATTACK_SPEED);
@@ -669,7 +685,7 @@ impl Server {
             .map(|player| player.bag.items().collect())
             .unwrap_or_default();
         for (slot, held) in items {
-            self.send(conn, item_set(slot, Some(held)));
+            self.send(conn, item_set(&self.content, slot, Some(held)));
         }
     }
 
@@ -701,6 +717,31 @@ impl Server {
         self.send_update(conn);
         self.send_points(conn);
         self.check_line(conn);
+    }
+
+    /// The player put something on or took it off; `hand` is the weapon it
+    /// held before. With another now, or none, the skills it had on that
+    /// weapon end ([`ON_WEAPON`]).
+    fn worn_changed(&mut self, now: Millis, conn: ConnId, hand: Option<Held>) {
+        let content = Arc::clone(&self.content);
+        let on_weapon = |skill: u8| {
+            let skill = content.skill(u32::from(skill));
+            skill.is_some_and(|skill| skill.has_flag(ON_WEAPON))
+        };
+        let ended = self
+            .player_mut(conn)
+            .filter(|player| player.bag.worn(wear::WEAPON) != hand)
+            .is_some_and(|player| {
+                let before = player.buffs.len() + player.toggles.len();
+                player.buffs.retain(|buff| !on_weapon(buff.skill));
+                player.toggles.retain(|skill, _| !on_weapon(*skill));
+                player.buffs.len() + player.toggles.len() != before
+            });
+        if ended {
+            self.buffs_changed(now, conn);
+        } else {
+            self.gear_changed(conn);
+        }
     }
 
     /// The player's EntityUpdate (parts, speeds, state) to it and the
@@ -744,7 +785,8 @@ impl Server {
     /// the character forget, a soul stone offers the skills it trains, an
     /// item that helps training helps (`training.rs`), the mount's call
     /// calls the mount or sends it away, mount food feeds it (`mounts.rs`),
-    /// an upgrade scroll says it goes onto an item (`upgrades.rs`);
+    /// an upgrade scroll says it goes onto an item (`upgrades.rs`), and so
+    /// does a spirit stone (`sockets.rs`);
     /// anything else does nothing: each item has one use
     /// (`Content::item_use`). Refusals are silent unless the bag is full or
     /// a line says why.
@@ -757,7 +799,7 @@ impl Server {
             return;
         };
         if position_of(slot).is_some() {
-            self.take_off(conn, slot, held);
+            self.take_off(now, conn, slot, held);
             return;
         }
         let content = Arc::clone(&self.content);
@@ -765,7 +807,7 @@ impl Server {
             return;
         };
         match content.item_use(held.vnum) {
-            Some(ItemUse::Wear(_)) => self.put_on(conn, slot, held, item),
+            Some(ItemUse::Wear(_)) => self.put_on(now, conn, slot, held, item),
             Some(ItemUse::Potion {
                 hp,
                 sp,
@@ -799,13 +841,14 @@ impl Server {
             Some(ItemUse::Hide) => self.use_hiding(now, conn, slot, held),
             Some(ItemUse::Cure) => self.use_cure(conn, slot, held),
             Some(ItemUse::Guard) => self.use_guard(now, conn, slot, held),
+            Some(ItemUse::Sockets(work)) => self.say_where_it_goes(conn, held, work),
             None => {}
         }
     }
 
     /// Takes off the item worn at `slot`, to the first free place; with no
     /// room it stays on and the player hears why (QCX).
-    fn take_off(&mut self, conn: ConnId, slot: u16, held: Held) {
+    fn take_off(&mut self, now: Millis, conn: ConnId, slot: u16, held: Held) {
         let content = Arc::clone(&self.content);
         let Some(player) = self.player_mut(conn) else {
             return;
@@ -817,21 +860,22 @@ impl Server {
             self.info(conn, "Your bag is full.");
             return;
         };
+        let hand = player.bag.worn(wear::WEAPON);
         player.bag.set(slot, None);
         player.bag.set(to, Some(held));
-        self.gear_changed(conn);
+        self.worn_changed(now, conn, hand);
         // What lies there now: a line out ended with the pole may
         // have taken its bait.
         let held = self.player(conn).and_then(|player| player.bag.get(to));
-        self.send(conn, item_set(slot, None));
-        self.send(conn, item_set(to, held));
+        self.send(conn, item_set(&self.content, slot, None));
+        self.send(conn, item_set(&self.content, to, held));
     }
 
     /// Puts on the item at `slot`, if the player's race and level may
     /// (QCX). What was worn there goes back to the bag: to the used item's
     /// place if it fits there, else the first free place (QCX puts it at
     /// both); with no room nothing changes and the player hears why.
-    fn put_on(&mut self, conn: ConnId, slot: u16, held: Held, item: &Item) {
+    fn put_on(&mut self, now: Millis, conn: ConnId, slot: u16, held: Held, item: &Item) {
         let content = Arc::clone(&self.content);
         let Some(player) = self.player_mut(conn) else {
             return;
@@ -859,19 +903,20 @@ impl Server {
             };
             back = Some((to, old));
         }
+        let hand = player.bag.worn(wear::WEAPON);
         player.bag.set(slot, None);
         player.bag.set(target, Some(held));
         if let Some((to, old)) = back {
             player.bag.set(to, Some(old));
         }
-        self.gear_changed(conn);
+        self.worn_changed(now, conn, hand);
         // What lies there now: a line out ended with the pole may
         // have taken its bait.
         let now_at = |server: &Self, place: u16| server.player(conn).and_then(|p| p.bag.get(place));
-        self.send(conn, item_set(slot, None));
-        self.send(conn, item_set(target, now_at(self, target)));
+        self.send(conn, item_set(&self.content, slot, None));
+        self.send(conn, item_set(&self.content, target, now_at(self, target)));
         if let Some((to, _)) = back {
-            self.send(conn, item_set(to, now_at(self, to)));
+            self.send(conn, item_set(&self.content, to, now_at(self, to)));
         }
     }
 
@@ -904,9 +949,9 @@ impl Server {
             self.gear_changed(conn);
         }
         if let Some((place, _)) = from {
-            self.send(conn, item_set(place, None));
+            self.send(conn, item_set(&self.content, place, None));
         }
-        self.send(conn, item_set(slot, after));
+        self.send(conn, item_set(&self.content, slot, after));
     }
 
     /// Drinks one of the potions at `slot`: health and mana back, more by
@@ -940,7 +985,7 @@ impl Server {
         });
         player.bag.set(slot, after);
         let (vid, percent) = (player.vid, player.health_percent());
-        self.send(conn, item_set(slot, after));
+        self.send(conn, item_set(&self.content, slot, after));
         self.send_points(conn);
         self.tell_targeters(vid, watchers, percent);
         for (gave, kind) in shown {
@@ -1016,16 +1061,17 @@ impl Server {
             }
             return;
         }
+        let hand = player.bag.worn(wear::WEAPON);
         player.bag.set(from, stays);
         player.bag.set(to, Some(goes));
         if worn_before || position_of(to).is_some() {
-            self.gear_changed(conn);
+            self.worn_changed(now, conn, hand);
         }
         // What lies there now: a line out ended with the pole may
         // have taken its bait.
         let held = self.player(conn).and_then(|player| player.bag.get(to));
-        self.send(conn, item_set(from, stays));
-        self.send(conn, item_set(to, held));
+        self.send(conn, item_set(&self.content, from, stays));
+        self.send(conn, item_set(&self.content, to, held));
     }
 
     /// `moving` of a stackable item (its place and what lies there) moved
@@ -1059,8 +1105,8 @@ impl Server {
         if left.is_none() && position_of(from).is_some() {
             self.gear_changed(conn);
         }
-        self.send(conn, item_set(from, left));
-        self.send(conn, item_set(to, Some(onto)));
+        self.send(conn, item_set(&self.content, from, left));
+        self.send(conn, item_set(&self.content, to, Some(onto)));
     }
 
     /// SetQuickSlot: quickslot 0 to 31 holds an item of the bag or a skill,

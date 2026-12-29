@@ -60,6 +60,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 49 | SetShop | Says what the shop of every NPC of a number sells from now on (Build mode). |
 | 50 | SetLoot | Says what every monster of a number leaves on the ground from now on (Build mode). |
 | 51 | SetStart | Says what new characters start with from now on (Build mode). |
+| 52 | ChangeSockets | Does what a SocketOffer showed: the item put onto another changes its sockets, and one of it is used up. |
 
 ## Server → client
 
@@ -132,6 +133,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 66 | Wearables | What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number. |
 | 67 | EntityPushed | A hit pushed an entity or threw it down; our own character too. |
 | 68 | UpgradeResult | How the upgrade we asked for went, after what it changed. |
+| 69 | SocketOffer | What the item we put onto another of our bag would do to its sockets: a spirit stone put in, stones taken out, or broken ones cleared away. Nothing is done before ChangeSockets. |
 
 ## Message layouts
 
@@ -565,6 +567,17 @@ Says what new characters start with from now on (Build mode).
 |---|---|---|
 | `start` | `opt<Start>` | Their level, gold and items. None: what the server's content says again. |
 
+### ChangeSockets (id 52, client → server)
+
+Does what a SocketOffer showed: the item put onto another changes its sockets, and one of it is used up.
+
+| Field | Type | Description |
+|---|---|---|
+| `slot` | `u16` | The place in the bag of the item put on it, from SocketOffer. |
+| `used` | `u32` | The item the offer showed there: nothing happens if another lies there now. |
+| `onto` | `u16` | The place in the bag of the item with the sockets. |
+| `vnum` | `u32` | The item the offer showed there, as used. |
+
 ### Welcome (id 1, server → client)
 
 The server speaks the client's protocol: the session goes on.
@@ -804,7 +817,7 @@ An item is put in one of our slots, or the slot is cleared.
 | `count` | `u8` | How many; 0 clears the slot. |
 | `flags` | `u32` | Item flags. |
 | `anti_flags` | `u32` | Who may not use or trade it. |
-| `sockets` | `[u32; 3]` | Socket values. |
+| `sockets` | `[u32; 3]` | Of a weapon or a body armour: 0 no socket, 1 a free one, else the stone in it. Of a fishing pole: its points, 0, its bait. |
 | `bonuses` | `list<ItemBonus; 7>` | Its bonuses. |
 
 ### GroundItemAdd (id 26, server → client)
@@ -1212,6 +1225,20 @@ How the upgrade we asked for went, after what it changed.
 |---|---|---|
 | `slot` | `u16` | The item's place in the bag. |
 | `worked` | `bool` | True when the item is the next one now. |
+
+### SocketOffer (id 69, server → client)
+
+What the item we put onto another of our bag would do to its sockets: a spirit stone put in, stones taken out, or broken ones cleared away. Nothing is done before ChangeSockets.
+
+| Field | Type | Description |
+|---|---|---|
+| `work` | `u8` | 0 a stone goes in, 1 the stones come out, 2 the broken ones go. |
+| `slot` | `u16` | The place in the bag of the item put on it; one of it is used up. |
+| `used` | `u32` | That item. |
+| `onto` | `u16` | The place in the bag of the item with the sockets. |
+| `vnum` | `u32` | That item. |
+| `sockets` | `[u32; 3]` | Its sockets when it works, as in ItemSet. |
+| `chance` | `u8` | The percent chance it works; a stone that doesn't go in breaks. |
 
 ## Structs
 

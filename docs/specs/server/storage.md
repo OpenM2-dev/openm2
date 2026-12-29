@@ -37,7 +37,7 @@ Three stores answer the same requests by the same rules (`crates/m2-server/tests
 | gold | gold |
 | stat_points, skill_points | status and skill points not spent yet |
 | saves | how many times the server saved it |
-| items | what it holds: for each, its place (0 to 89 in the bag, 90 and up worn), the item's number, how many and its three sockets (a fishing pole's points and bait; [`world.md`](world.md), "Items"). Storage checks only that the numbers fit (a place up to 65,535, a number above 0, a count 1 to 255, sockets 0 to 4,294,967,295); the core checks where items may be when the character is selected |
+| items | what it holds: for each, its place (0 to 89 in the bag, 90 and up worn), the item's number, how many and its three sockets (a weapon's or a body armour's spirit stones, a fishing pole's points and bait, 0 for nothing; [`world.md`](world.md), "Items"). Storage checks only that the numbers fit (a place up to 65,535, a number above 0, a count 1 to 255, sockets 0 to 4,294,967,295); the core checks where items may be when the character is selected |
 | quickslots | its quickslots that hold something: index 0 to 31, kind, position |
 | skill group | 0 before one is chosen, then 1 or 2 ([`world.md`](world.md), "Skills") |
 | skills | the skills it has learned: for each, its number (1 to 255), level (1 to 40) and `next_read`, when it may train again (Unix seconds, 0 for any time; [`world.md`](world.md), "Training"). Storage checks only that the numbers fit |

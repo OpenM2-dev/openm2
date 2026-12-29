@@ -632,6 +632,8 @@ pub const BAG_SLOTS: u16 = 90;
 /// The first slot of [`Window::Inventory`] that holds a worn item: the bag's
 /// size. The wear position (`inventory.md`, "Worn items") is added to it.
 pub const WORN_FROM: u16 = BAG_SLOTS;
+/// How many places there are for what the character wears.
+pub const WORN_SLOTS: u16 = 11;
 
 /// Quickslots: four pages of [`QUICK_PAGE_SLOTS`] on the bar, as the
 /// original's taskbar has them.
@@ -765,7 +767,9 @@ pub struct Item {
     pub flags: u32,
     /// Who may not use or trade it.
     pub anti_flags: u32,
-    /// Socket values.
+    /// Its sockets. A weapon's or a body armour's: 0 none, 1 a free one,
+    /// else the spirit stone in it. A fishing pole's: its points, 0, and
+    /// its bait.
     pub sockets: [u32; 3],
     /// The bonuses that are set: (bonus number, value).
     pub bonuses: Vec<(u8, u16)>,
@@ -1279,6 +1283,51 @@ pub struct UpgradeOffer {
     pub on_fail: UpgradeFailure,
 }
 
+/// What an item put onto one with sockets does to them (SocketOffer's
+/// `work`, `docs/specs/protocol/openm2/sockets.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketWork {
+    /// A spirit stone goes into a free socket, or breaks there (0).
+    PutIn,
+    /// The stones come out, each leaving a broken one behind (1).
+    TakeOut,
+    /// The broken stones go, and their sockets are free again (2).
+    Clear,
+}
+
+impl SocketWork {
+    /// The wire's number; `None` for one this build does not know.
+    pub fn from_wire(number: u8) -> Option<Self> {
+        match number {
+            0 => Some(SocketWork::PutIn),
+            1 => Some(SocketWork::TakeOut),
+            2 => Some(SocketWork::Clear),
+            _ => None,
+        }
+    }
+}
+
+/// What an item of our bag would do to the sockets of another, as the
+/// server offered it (`SocketOffer`,
+/// `docs/specs/protocol/openm2/sockets.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SocketOffer {
+    /// What it does to them.
+    pub work: SocketWork,
+    /// The bag slot of the item put onto the other, and that item.
+    pub slot: u16,
+    /// That item.
+    pub used: u32,
+    /// The bag slot of the item with the sockets.
+    pub onto: u16,
+    /// That item.
+    pub vnum: u32,
+    /// Its sockets when it works, as [`Item::sockets`] says them.
+    pub sockets: [u32; 3],
+    /// The percent chance it works.
+    pub chance: u8,
+}
+
 /// A point a skill raises on our character for now, as the server said
 /// (`Affects`, `docs/specs/protocol/openm2/skills.md`, "What skills
 /// raise").
@@ -1507,6 +1556,10 @@ pub struct World {
     /// close it, the item's or the scroll's slot changes, the smith leaves,
     /// or a shop, teacher or stable opens.
     pub upgrade: Option<UpgradeOffer>,
+    /// What an item of our bag would do to the sockets of another, until we
+    /// take or close the offer, either's slot changes, or an upgrade, shop,
+    /// teacher or stable opens.
+    pub sockets: Option<SocketOffer>,
     /// Our character's mount, once it has one.
     pub mount: Option<Mount>,
     /// What skills raise on our character for now, in the server's order.

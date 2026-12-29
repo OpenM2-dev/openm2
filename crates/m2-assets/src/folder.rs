@@ -716,6 +716,8 @@ pub enum InterfaceSound {
     Upgraded,
     /// An upgrade failed.
     UpgradeFailed,
+    /// A spirit stone put into an item.
+    Stone,
     /// Signed in on a server.
     SignedIn,
     /// A sign-in failed.
@@ -724,7 +726,7 @@ pub enum InterfaceSound {
 
 impl InterfaceSound {
     /// Each of them.
-    pub const ALL: [InterfaceSound; 15] = [
+    pub const ALL: [InterfaceSound; 16] = [
         InterfaceSound::Click,
         InterfaceSound::Type,
         InterfaceSound::PickUp,
@@ -738,6 +740,7 @@ impl InterfaceSound {
         InterfaceSound::Gold,
         InterfaceSound::Upgraded,
         InterfaceSound::UpgradeFailed,
+        InterfaceSound::Stone,
         InterfaceSound::SignedIn,
         InterfaceSound::SignInFailed,
     ];
@@ -787,6 +790,9 @@ pub struct InterfaceSoundsFile {
     /// [`InterfaceSound::UpgradeFailed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade_failed: Option<String>,
+    /// [`InterfaceSound::Stone`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stone: Option<String>,
     /// [`InterfaceSound::SignedIn`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_in: Option<String>,
@@ -812,6 +818,7 @@ impl InterfaceSoundsFile {
             InterfaceSound::Gold => self.gold.as_ref(),
             InterfaceSound::Upgraded => self.upgraded.as_ref(),
             InterfaceSound::UpgradeFailed => self.upgrade_failed.as_ref(),
+            InterfaceSound::Stone => self.stone.as_ref(),
             InterfaceSound::SignedIn => self.signed_in.as_ref(),
             InterfaceSound::SignInFailed => self.sign_in_failed.as_ref(),
         }
@@ -833,6 +840,7 @@ impl InterfaceSoundsFile {
             InterfaceSound::Gold => &mut self.gold,
             InterfaceSound::Upgraded => &mut self.upgraded,
             InterfaceSound::UpgradeFailed => &mut self.upgrade_failed,
+            InterfaceSound::Stone => &mut self.stone,
             InterfaceSound::SignedIn => &mut self.signed_in,
             InterfaceSound::SignInFailed => &mut self.sign_in_failed,
         }

@@ -243,7 +243,7 @@ impl Server {
         };
         let id = player.character.id;
         for (slot, held) in changes {
-            self.send(conn, item_set(slot, Some(held)));
+            self.send(conn, item_set(&self.content, slot, Some(held)));
         }
         self.info(conn, &format!("Given {count} of {}.", item.name));
         self.gm_event(conn, id, format!("/item {vnum} {count}"));

@@ -3,7 +3,7 @@
 //! for the tooltips over it in the bag, a shop and the Build window.
 
 use m2_assets::items::Items;
-use m2_content::{BOOST_APPLIES, bonus, wear_position};
+use m2_content::{BOOST_APPLIES, bonus, stone_fits, wear_position};
 use m2_formats::ItemRecord;
 use m2_ui::Colour;
 
@@ -14,7 +14,7 @@ const BONUS: Colour = [150, 230, 150, 255];
 /// Colour of what it takes away.
 const PENALTY: Colour = [235, 150, 135, 255];
 /// Colour of what does nothing on openm2's server.
-const NOTHING: Colour = [140, 140, 140, 255];
+pub(crate) const NOTHING: Colour = [140, 140, 140, 255];
 
 /// The client's numbering of the kinds and subtypes read here.
 const WEAPON: u8 = 1;
@@ -26,6 +26,8 @@ const RAISES: u8 = 7;
 const POTION_AT_ONCE: u8 = 11;
 const CURE: u8 = 12;
 const HIDES: u8 = 13;
+const TAKES_STONES_OUT: u8 = 14;
+const CLEARS_SOCKETS: u8 = 17;
 
 /// What item `vnum` does, a line each; none for an item `items` doesn't
 /// have or that says nothing of it.
@@ -33,13 +35,26 @@ pub(crate) fn value_lines(items: &Items, vnum: u32) -> Vec<(String, Colour)> {
     let Some(info) = items.get(vnum) else {
         return Vec::new();
     };
-    let record = &info.record;
-    let mut lines: Vec<(String, Colour)> = own_values(record)
+    let mut lines: Vec<(String, Colour)> = own_values(&info.record)
         .into_iter()
         .map(|line| (line, TOOLTIP_DETAIL))
         .collect();
-    // What isn't worn adds nothing: a costume, a belt, a soul stone.
-    let worn = wear_position(record.kind, record.wear_flags).is_some();
+    lines.extend(bonus_lines(items, vnum));
+    lines
+}
+
+/// What item `vnum` adds, a line each: worn, or in the socket of a worn
+/// item.
+pub(crate) fn bonus_lines(items: &Items, vnum: u32) -> Vec<(String, Colour)> {
+    let Some(info) = items.get(vnum) else {
+        return Vec::new();
+    };
+    let record = &info.record;
+    let mut lines = Vec::new();
+    // What isn't worn adds nothing: a costume, a belt; but a spirit stone
+    // does, in an item that is.
+    let worn = wear_position(record.kind, record.wear_flags).is_some()
+        || stone_fits(record.kind, record.wear_flags).is_some();
     for apply in record.applies.iter().filter(|apply| apply.value != 0) {
         match bonus_line(apply.kind, apply.value) {
             Some((line, Works::Here)) if worn => {
@@ -122,7 +137,20 @@ fn own_values(record: &ItemRecord) -> Vec<String> {
         }
         (USE, CURE) => lines.push("Cures poison".to_owned()),
         (USE, HIDES) => lines.push("Hides you from monsters".to_owned()),
-        _ => {}
+        (USE, TAKES_STONES_OUT) => lines.push("Takes the stones out of an item".to_owned()),
+        (USE, CLEARS_SOCKETS) => lines.push("Clears broken stones out of an item".to_owned()),
+        _ => {
+            if let Some(fits) = stone_fits(record.kind, record.wear_flags) {
+                lines.push(
+                    match (fits.weapons, fits.armour) {
+                        (true, false) => "Goes into weapons",
+                        (false, true) => "Goes into body armour",
+                        _ => "Goes into weapons and body armour",
+                    }
+                    .to_owned(),
+                );
+            }
+        }
     }
     lines
 }
@@ -365,13 +393,6 @@ mod tests {
         };
         let line = |text: &str| vec![(text.to_owned(), NOTHING)];
         assert_eq!(lines(hair), line("Most health +500 (no effect)"));
-        let stone = ItemRecord {
-            kind: 10,
-            wear_flags: 16,
-            applies: bonuses(&[(bonus::CRITICAL, 5)]),
-            ..ItemRecord::default()
-        };
-        assert_eq!(lines(stone), line("Critical hits 5% (no effect)"));
         // Worn nowhere the server has.
         let belt = ItemRecord {
             wear_flags: 1024,
@@ -379,6 +400,39 @@ mod tests {
             ..ItemRecord::default()
         };
         assert_eq!(lines(belt), line("Most health +500 (no effect)"));
+    }
+
+    #[test]
+    fn a_spirit_stone_says_what_it_goes_into_and_adds() {
+        let stone = |wear_flags| ItemRecord {
+            kind: 10,
+            wear_flags,
+            applies: bonuses(&[(bonus::CRITICAL, 5)]),
+            ..ItemRecord::default()
+        };
+        assert_eq!(
+            lines(stone(16)),
+            [
+                ("Goes into weapons".to_owned(), TOOLTIP_DETAIL),
+                ("Critical hits 5%".to_owned(), BONUS)
+            ]
+        );
+        assert_eq!(texts(stone(1))[0], "Goes into body armour");
+        assert_eq!(texts(stone(17))[0], "Goes into weapons and body armour");
+        // A broken one goes nowhere.
+        assert_eq!(texts(stone(0)), ["Critical hits 5% (no effect)"]);
+        let used = |subtype| {
+            texts(ItemRecord {
+                kind: USE,
+                subtype,
+                ..ItemRecord::default()
+            })
+        };
+        assert_eq!(used(TAKES_STONES_OUT), ["Takes the stones out of an item"]);
+        assert_eq!(
+            used(CLEARS_SOCKETS),
+            ["Clears broken stones out of an item"]
+        );
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub(crate) const CHOOSE_SKILL: &str = include_str!("../ui/choose_skill.ron");
 pub(crate) const STABLE: &str = include_str!("../ui/stable.ron");
 /// An upgrade offered at a smith or with a scroll.
 pub(crate) const UPGRADE: &str = include_str!("../ui/upgrade.ron");
+/// A change of an item's sockets offered: a spirit stone put in, or stones
+/// taken out or cleared away.
+pub(crate) const SOCKETS: &str = include_str!("../ui/sockets.ron");
 /// The character window: its stats on one tab, its skills on the other.
 pub(crate) const CHARACTER: &str = include_str!("../ui/character.ron");
 /// The game menu and the Settings window.
@@ -256,6 +259,21 @@ pub(crate) mod ids {
     pub const UPGRADE_FAIL: &str = "upgrade.fail";
     pub const UPGRADE_OK: &str = "upgrade.ok";
     pub const UPGRADE_CANCEL: &str = "upgrade.cancel";
+    // sockets.ron
+    pub const SOCKETS: &str = "sockets";
+    pub const SOCKETS_TITLE: &str = "sockets.title";
+    pub const SOCKETS_CLOSE: &str = "sockets.close";
+    pub const SOCKETS_NAME: &str = "sockets.name";
+    pub const SOCKETS_ICON: &str = "sockets.icon";
+    /// The item's sockets, top to bottom: the stone in each, its name and
+    /// what it adds.
+    pub const SOCKETS_SLOT: [&str; 3] = ["sockets.slot0", "sockets.slot1", "sockets.slot2"];
+    pub const SOCKETS_STONE: [&str; 3] = ["sockets.stone0", "sockets.stone1", "sockets.stone2"];
+    pub const SOCKETS_ADDS: [&str; 3] = ["sockets.adds0", "sockets.adds1", "sockets.adds2"];
+    pub const SOCKETS_CHANCE: &str = "sockets.chance";
+    pub const SOCKETS_FAIL: &str = "sockets.fail";
+    pub const SOCKETS_OK: &str = "sockets.ok";
+    pub const SOCKETS_CANCEL: &str = "sockets.cancel";
     // character.ron
     pub const CHARACTER: &str = "character";
     pub const CHARACTER_TITLE: &str = "character.title";
@@ -638,7 +656,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 441] = [
+    pub const ALL: [&str; 459] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -778,6 +796,24 @@ pub(crate) mod ids {
         UPGRADE_FAIL,
         UPGRADE_OK,
         UPGRADE_CANCEL,
+        SOCKETS,
+        SOCKETS_TITLE,
+        SOCKETS_CLOSE,
+        SOCKETS_NAME,
+        SOCKETS_ICON,
+        SOCKETS_SLOT[0],
+        SOCKETS_SLOT[1],
+        SOCKETS_SLOT[2],
+        SOCKETS_STONE[0],
+        SOCKETS_STONE[1],
+        SOCKETS_STONE[2],
+        SOCKETS_ADDS[0],
+        SOCKETS_ADDS[1],
+        SOCKETS_ADDS[2],
+        SOCKETS_CHANCE,
+        SOCKETS_FAIL,
+        SOCKETS_OK,
+        SOCKETS_CANCEL,
         CHARACTER,
         CHARACTER_TITLE,
         CHARACTER_CLOSE,

@@ -150,15 +150,16 @@ specular = 0
 | `applies` | what it adds while worn ("Bonuses", below) |
 | `kind` 1 (weapon) | `values` 3 and 4: its damage roll; 1 and 2: its magic attack's, when it has one; value 5: its bonus, on both |
 | `kind` 2 (armour) | `values` 1 + 2 × value 5: its defence |
+| `socket_percent` | how many sockets for spirit stones a weapon (but arrows) or a body armour has, 0 to 3, none if it stacks: the client's name for it says a chance, but every such item has them |
 | `kind` 3, `subtype` 0 (potion) | `values` 0 and 1: the health and mana it gives back |
 | `buy_price`, `sell_price` | a good's price without one of its own (buy price × count); what one sells for, at most the buy price when there is one |
 | `upgrade`, `upgrade_set` | the item it upgrades to, and the set of `upgrades.toml` that says what that takes; 0 for none. An item that names itself or an item that isn't there does not upgrade. Read backwards, `upgrade` also gives the item one goes down to (the lowest number when several name it) and an item's level: how many upgrades lead to it |
 
-- **A soul stone** (kind 10) is not worn, whatever its `wear_flags`: they say what it goes into, not where it is worn. Nothing goes into items yet.
+- **A spirit stone** (kind 10) is not worn: its `wear_flags` say what it goes into, 16 weapons and 1 body armour, and its `applies` what it adds there. Its value 5 is its sort, the same for each of its grades: an item holds one of a sort. The first without wear flags is the broken stone, what one that breaks leaves in a socket. An item to use (kind 3) of subtype 14 takes the stones out of an item, one of subtype 17 clears the broken ones away ([`world.md`](world.md), "Spirit stones"). (The soul stones that train a grand master's skill are others: "Training".)
 - Item 1 is gold on the ground (GroundItemAdd's number for it): drops and starting items give gold with their own fields.
 
 #### Bonuses
-An item's `applies`, `{ kind, value }`, add to its wearer while it is worn; the sums of everything worn count ([`world.md`](world.md), "Bonuses", has the rules). The kinds are the client's numbers (`m2_content::bonus`), their meaning as the original server has it (its source):
+An item's `applies`, `{ kind, value }`, add to its wearer while it is worn, and those of the spirit stones in it; the sums of everything worn count ([`world.md`](world.md), "Bonuses", has the rules). The kinds are the client's numbers (`m2_content::bonus`), their meaning as the original server has it (its source):
 
 | Kind | What `value` adds |
 |---|---|
@@ -323,6 +324,9 @@ Defaults: `drain` and `rest` 0, `fights` and `skills` false, `rider_level`, `gol
 
 ### Upgrades (`upgrades.toml`)
 ```toml
+[sockets]
+chance = 30               # percent a spirit stone goes into an item whole: 1 to 100; else it breaks
+
 [[smith]]
 npc = 1401                # an NPC that upgrades: an npc without a shop that does not teach or keep a stable
 on_fail = "destroyed"     # what a failure does: "destroyed", "down" or "kept"
@@ -340,7 +344,7 @@ chance = 90               # percent an upgrade works: 1 to 100
 gold = 500                # what it costs, whether it works or not
 items = [{ item = 1601, count = 2 }]   # and the items it uses up, whether it works or not
 ```
-Defaults: `on_fail` `"destroyed"`, a scroll's `chance` 0, `sure` false and `up_to` 0, a set's `gold` 0 and `items` none, an item's `count` 1. An item of the bag upgrades to its `upgrade` by its `upgrade_set` when this file has that set; `"down"` makes a failed item the one that upgrades to it, and keeps an item nothing upgrades to as it is ([`world.md`](world.md), "Upgrades"). The scrolls' kind and values in the client aren't read: the file names each one.
+Defaults: `[sockets]`' `chance` 30, `on_fail` `"destroyed"`, a scroll's `chance` 0, `sure` false and `up_to` 0, a set's `gold` 0 and `items` none, an item's `count` 1. An item of the bag upgrades to its `upgrade` by its `upgrade_set` when this file has that set; `"down"` makes a failed item the one that upgrades to it, and keeps an item nothing upgrades to as it is ([`world.md`](world.md), "Upgrades"). The scrolls' kind and values in the client aren't read: the file names each one.
 
 ### Fishing (`fishing.toml`)
 The operator's; the import never writes it. Without it no map has fish.
@@ -409,7 +413,7 @@ lands = 0.7               # for one that bursts around its user: seconds after i
 blows = [{}, { push = 0.39, throws = true }]   # what its first hit on a monster does, its second, …;
                           # the last is every later hit's too
 ```
-Defaults: `level` 0, `kind` normal, no flags, points or formulas, `max_hit` 0 (one monster), ranges 0. Flags and points keep the client's skill table's words in lower case; the server reads the flags `attack`, `selfonly`, `toggle`, `compute_magic_damage`, `attack_poison`, `attack_fire_cont`, `attack_slow`, `attack_stun`, `crush`, `crush_long`, `keeps_feet` (openm2's own word), `fire`, `elec` and `wind` (what it hits with: the import adds the first two to the skills clients draw so), `remove_bad_affect`, `splash`, `use_arrow_damage`, `penetrate` and `ignore_target_rating` and the points `hp` (damage, or a heal for a skill that doesn't attack), `att_speed`, `mov_speed`, `att_grade`, `def_grade`, `resist_normal`, `reflect_melee`, `critical`, `dodge`, `hit_hp_recover`, `manashield` and `casting_speed`, and keeps the rest for later ([`world.md`](world.md), "Skills"). `duration_sp_cost` is the import's from the skill table's eleventh value.
+Defaults: `level` 0, `kind` normal, no flags, points or formulas, `max_hit` 0 (one monster), ranges 0. Flags and points keep the client's skill table's words in lower case; the server reads the flags `attack`, `selfonly`, `toggle`, `compute_magic_damage`, `attack_poison`, `attack_fire_cont`, `attack_slow`, `attack_stun`, `crush`, `crush_long`, `keeps_feet` and `on_weapon` (openm2's own words; the import adds the second to the skills the client's descriptions have stand on their user and need a weapon), `fire`, `elec` and `wind` (what it hits with: the import adds the first two to the skills clients draw so), `remove_bad_affect`, `splash`, `use_arrow_damage`, `penetrate` and `ignore_target_rating` and the points `hp` (damage, or a heal for a skill that doesn't attack), `att_speed`, `mov_speed`, `att_grade`, `def_grade`, `resist_normal`, `reflect_melee`, `critical`, `dodge`, `hit_hp_recover`, `manashield` and `casting_speed`, and keeps the rest for later ([`world.md`](world.md), "Skills"). `duration_sp_cost` is the import's from the skill table's eleventh value.
 
 ### Formulas
 A skill's amounts, durations, mana cost and cooldown are formulas in a string: numbers (at most 3 decimals), `+ - * /`, brackets, and
@@ -477,9 +481,9 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Teachers:** the NPC exists, is an npc and has no shop in `shops.toml`, and teaches once; `job` one of the four jobs (not `passive` or `horse`); `group` 1 or 2.
 - **Training:** `chance` 1 to 100 and `wait` at most 2,592,000 s (30 days) for books and stones; a help item's `chance` at most 100, and `skip_wait`, a chance or both; each soul stone and help item an item of `items.toml` with no other use (not worn, a potion, a skill book or a book that forgets), once over the stones and the help.
 - **Mounts:** with any grade, level, food or stable there is a `[mount]`, and with a `[mount]` level 1 at least. The `summon` item exists, is not item 1 and has no other use; grades and levels 1, 2, … in order with none missing (at most 16 grades and 100 levels); a grade's `look` exists and is a monster, an npc or a horse; a level's `grade` exists and is no lower than the level before's; `move_speed` 1 to 255; `stamina` 1 to 65,535; `gold` at most 2,000,000,000; at most 8 kinds of items, each once, existing, not item 1, its count fitting its stack; the levels' `skill_points` at most 255 in all. Food: at most 64 kinds, each item once, existing, not item 1, not the `summon` item and with no other use; `stamina` 1 to 65,535. Stables: the NPC exists, is an npc, has no shop and does not teach, once.
-- **Upgrades:** each smith once: the NPC exists, is an npc, has no shop, does not teach and keeps no stable. Each scroll once: the item exists, is not item 1 and has no other use; `chance` at most 100, and none on a `sure` scroll. Each set once: from 1; `chance` 1 to 100; `gold` at most 2,000,000,000; at most 4 kinds of items, each once, existing, not item 1, its count fitting its stack. Items whose set is not in the file are not refused (they come from the import): they do not upgrade, and `content check` counts them.
+- **Upgrades:** `[sockets]`' `chance` 1 to 100. Each smith once: the NPC exists, is an npc, has no shop, does not teach and keeps no stable. Each scroll once: the item exists, is not item 1 and has no other use; `chance` at most 100, and none on a `sure` scroll. Each set once: from 1; `chance` 1 to 100; `gold` at most 2,000,000,000; at most 4 kinds of items, each once, existing, not item 1, its count fitting its stack. Items whose set is not in the file are not refused (they come from the import): they do not upgrade, and `content check` counts them.
 - **Fishing**: `[rules]`' ranges; each fisher once, an npc that is no smith, teacher or stable; each timing once, a word, 1 to 64 points, times from 0 never going back, percents 0 to 100; each fish once, an item that exists, a difficulty from 1, a timing the file has, caught on some water; each water with maps (each existing, once among the waters), at most 256 catches, each a fish once, the weights not all 0; each item that opens or lights the fire once, existing, with no other use; an opening's gifts at most 32, each existing with a count fitting its stack and a chance above 0, at most 100 % in all; the fire's NPC an npc and its seconds 1 to 3600; each grilled item once, it and what it becomes existing. `content check` counts the maps with water and with fish, the poles, the bait, the fish, the fishers, the items that open and those grilled.
-- **One use an item:** an item is worn (it has wear flags), a potion, a skill book, a book that forgets skills, a soul stone, an item that helps training, the mount's call, mount food or an upgrade scroll, never two of these (`Content::item_use`) ([`world.md`](world.md), "Items").
+- **One use an item:** an item is worn (it has wear flags), a potion, a skill book, a book that forgets skills, a soul stone, an item that helps training, the mount's call, mount food or an upgrade scroll, never two of these; a spirit stone and the items that work on sockets give way to what these files make of them (`Content::item_use`) ([`world.md`](world.md), "Items").
 - **Skills:** numbers unique, from 1 to 254 (the messages carry a skill in a byte); a name as above; at most 32 flags; flags and points lower-case ASCII letters, digits and `_`, at most 32 bytes; formulas that read; ranges 0 to 1,000 m.
 - **Packs:** numbers unique, from 1; the leader and every member a monster of kind `monster`; a member's `count` at least 1; at most 64 monsters in a pack, its leader included (and so at most 64 members).
 - **Groups:** a `monster` or a `pack`, not both; the map exists; the monster exists and is not an npc (NPCs go under `[[npc]]`), or the pack exists; `count` 1 to 1,000; a `radius` or a `size`, not both: `radius` 0 to 500 m, `size` 0 to 8,192 m each way, and for a group of one monster half the rectangle's diagonal at most 500 m (packs may live in larger areas); the whole circle or rectangle inside the map; `respawn` 0 to a day; `rotation` from 0 to below 360.

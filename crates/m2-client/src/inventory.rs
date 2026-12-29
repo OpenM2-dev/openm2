@@ -12,8 +12,9 @@
 //!   our gold how much (`amount.rs`): that many follow the pointer, and go
 //!   where they are put.
 //! - An item of the bag put onto another (an upgrade scroll onto what it
-//!   upgrades) asks the server what that does (`upgrade.rs`); let go over
-//!   an NPC, the NPC is asked about upgrading it (`play.rs`).
+//!   upgrades, a spirit stone onto what it goes into) asks the server what
+//!   that does (`upgrade.rs`, `sockets.rs`); let go over an NPC, the NPC is
+//!   asked about upgrading it (`play.rs`).
 //! - Right click uses an item (wears it, takes it off, uses it up).
 //! - A quickslot picked up and put on another swaps them; let go over the
 //!   world, it is emptied.
@@ -31,6 +32,7 @@ use std::collections::BTreeMap;
 use m2_assets::actor::ROD;
 use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
+use m2_content::wear_position;
 use m2_core::{
     BAG_SLOTS, Command, GOLD_POINT, GOLD_VNUM, Item, QUICK_PAGE_SLOTS, QUICK_PAGES, QuickSlot,
     QuickSlotKind, WORN_FROM, Window, World,
@@ -40,6 +42,7 @@ use m2_ui::{Colour, Cooldown, PointerButton, SlotItem, Ui, UiEvent};
 use crate::interface::{ids, text};
 use crate::item_sounds;
 use crate::item_values::value_lines;
+use crate::sockets::socket_lines;
 
 /// Cells of one page of the bag (5 × 9); the bag has two.
 pub(crate) const PAGE_CELLS: u16 = 45;
@@ -615,6 +618,16 @@ impl Inventory {
                     _ => self.move_item(from, to, count),
                 }
             }
+            // Onto a worn item, one that isn't worn itself: the server says
+            // to take that off first, for a scroll or a stone.
+            (Held::Item(from, _), Place::Slot(to))
+                if from < BAG_SLOTS && self.item_at(to).is_some() && !self.is_worn(from) =>
+            {
+                Some(Command::UseItemOnItem {
+                    slot: from,
+                    onto: to,
+                })
+            }
             (Held::Item(from, count), Place::Slot(to)) if from != to => {
                 self.move_item(from, to, count)
             }
@@ -640,6 +653,15 @@ impl Inventory {
             // quickslot or our gold in the bag: nothing.
             _ => None,
         }
+    }
+
+    /// Whether the item in `slot` is one that is worn; true for one the
+    /// item table doesn't have, whose use the server knows.
+    fn is_worn(&self, slot: u16) -> bool {
+        let info = self
+            .item_at(slot)
+            .and_then(|item| self.items.get(item.vnum));
+        info.is_none_or(|info| wear_position(info.record.kind, info.record.wear_flags).is_some())
     }
 
     /// `count` of the item in slot `from`, all of it without one, moved to
@@ -911,6 +933,7 @@ impl Inventory {
             lines.push((format!("From level {}", level.value), DETAIL_COLOUR));
         }
         lines.extend(value_lines(&self.items, item.vnum));
+        lines.extend(socket_lines(&self.items, item.vnum, item.sockets));
         // A fishing pole: its points, the bait on it, and when it is full,
         // who betters it.
         if let Some(info) = info.filter(|info| info.record.kind == ROD) {
@@ -987,6 +1010,7 @@ mod tests {
             locale_name: RawStr::from_field("Sword+0 é".as_bytes()),
             size: 2,
             kind: 1,
+            wear_flags: 16,
             limits: [TypeValue { kind: 1, value: 5 }, TypeValue::default()],
             values: [0, 0, 0, 13, 15, 0],
             ..ItemRecord::default()
@@ -1379,6 +1403,34 @@ mod tests {
         inventory.on_event(&press(ids::INVENTORY_BAG, 7, main));
         assert_eq!(inventory.take_sounds(), [Sound::PickUp]);
         assert!(inventory.take_sounds().is_empty());
+    }
+
+    #[test]
+    fn a_stone_put_onto_an_item_asks_the_server() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let mut world = world();
+        // Not worn itself: a stone, by its kind.
+        world.items.insert((Window::Inventory, 12), item(27001, 1));
+        inventory.update(&mut ui, &world);
+        let main = PointerButton::Main;
+        for (id, onto) in [(ids::INVENTORY_BAG, 0), (ids::WORN_WEAPON, 94)] {
+            inventory.on_event(&press(ids::INVENTORY_BAG, 12, main));
+            assert_eq!(
+                inventory.on_event(&press(id, 0, main)),
+                Some(Command::UseItemOnItem { slot: 12, onto })
+            );
+        }
+        // An item that is worn takes the worn one's place, as ever.
+        inventory.on_event(&press(ids::INVENTORY_BAG, 0, main));
+        assert_eq!(
+            inventory.on_event(&press(ids::WORN_WEAPON, 0, main)),
+            Some(Command::MoveItem {
+                from: (Window::Inventory, 0),
+                to: (Window::Inventory, 94),
+                count: 1,
+            })
+        );
+        assert!(!inventory.holding());
     }
 
     #[test]

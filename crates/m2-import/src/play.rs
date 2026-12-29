@@ -66,6 +66,7 @@ fn client_sound(sound: InterfaceSound) -> &'static [u8] {
         InterfaceSound::Gold => b"sound/ui/money.wav",
         InterfaceSound::Upgraded => b"sound/ui/make_soket.wav",
         InterfaceSound::UpgradeFailed => b"sound/ui/jaeryun_fail.wav",
+        InterfaceSound::Stone => b"sound/ui/metinstone_insert.wav",
         InterfaceSound::SignedIn => b"sound/ui/loginok.wav",
         InterfaceSound::SignInFailed => b"sound/ui/loginfail.wav",
     }

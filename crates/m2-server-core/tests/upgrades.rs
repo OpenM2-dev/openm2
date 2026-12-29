@@ -196,6 +196,12 @@ fn content() -> Content {
     sources.insert("monsters.toml", MONSTERS).unwrap();
     sources.insert("items.toml", ITEMS).unwrap();
     sources.insert("upgrades.toml", UPGRADES).unwrap();
+    sources
+        .insert(
+            "shops.toml",
+            "format = 1\n\n[[good]]\nnpc = 1302\nitem = 2311\nprice = 10\n",
+        )
+        .unwrap();
     sources.insert("spawns/village.toml", SPAWNS).unwrap();
     parse(&sources).unwrap()
 }
@@ -307,6 +313,19 @@ fn upgrading_at_the_smith() {
     h.note("the bag is saved with the character");
     h.close(game);
     insta::assert_snapshot!(h.log);
+}
+
+#[test]
+fn a_shop_stays_open_when_the_smith_is_talked_to() {
+    let mut h = harness();
+    let game = player(&mut h, "alice", |c| c.gold = 100);
+    h.talk(game, KEEPER);
+    h.talk(game, SMITH);
+    // Its window is still there: what it sells can be bought.
+    h.sent.clear();
+    h.buy(game, 0);
+    let grit = slot_of(&h, game, GRIT);
+    assert_eq!(item_at(&h, game, grit), Some(GRIT));
 }
 
 #[test]

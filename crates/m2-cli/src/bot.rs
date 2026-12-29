@@ -753,7 +753,13 @@ impl Controller for Bot {
             } if matches!(self.fight, Fight::Waiting) && self.entered.is_some() => {
                 self.engage(now, *vid, *at)
             }
-            Event::Arrived(_) => self.walk_ended(now),
+            // Where we are now, before the world is looked at again: from
+            // where we were, a fight would walk up to where we stand already,
+            // and no walk would end.
+            Event::Arrived(at) => {
+                self.here = Some(*at);
+                self.walk_ended(now)
+            }
             // The server put us back: the walk is over where it has us.
             Event::MoveRefused(at) => {
                 self.position = Some(*at);

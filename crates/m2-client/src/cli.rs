@@ -318,6 +318,10 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::StableClosed => line!("{at} the stable closed"),
         Event::UpgradeOffered { slot } => line!("{at} an upgrade of slot {slot} offered"),
         Event::UpgradeClosed => line!("{at} the upgrade offer closed"),
+        Event::SocketsOffered { slot } => {
+            line!("{at} a change of the sockets of slot {slot} offered");
+        }
+        Event::SocketsClosed => line!("{at} the offer to change sockets closed"),
         Event::UpgradeDone { slot, worked } => {
             let how = if *worked { "worked" } else { "failed" };
             line!("{at} the upgrade of slot {slot} {how}")

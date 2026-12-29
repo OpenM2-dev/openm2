@@ -124,6 +124,7 @@ World {
     skill_choice: None,
     stable: None,
     upgrade: None,
+    sockets: None,
     mount: None,
     affects: [],
     item_boosts: [],

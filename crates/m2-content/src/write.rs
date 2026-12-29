@@ -8,7 +8,7 @@ use crate::fishing::Fishing;
 use crate::model::{Blow, Falls};
 use crate::model::{
     Content, Drop, GoldDrop, Group, Item, ItemBonus, Level, Map, Monster, Mounts, Npc, OnFail,
-    Pack, Race, ShopGood, Skill, StartItem, Upgrades,
+    Pack, Race, ShopGood, Skill, SocketRules, StartItem, Upgrades,
 };
 use crate::sources::SPAWNS_DIR;
 use crate::walk::WalkError;
@@ -625,6 +625,10 @@ fn write_mounts(text: &mut String, mounts: &Mounts) {
 }
 
 fn write_upgrades(text: &mut String, upgrades: &Upgrades) {
+    if upgrades.sockets != SocketRules::default() {
+        let _ = writeln!(text, "\n[sockets]");
+        let _ = writeln!(text, "chance = {}", upgrades.sockets.chance);
+    }
     for smith in upgrades.smiths.values() {
         let _ = writeln!(text, "\n[[smith]]");
         let _ = writeln!(text, "npc = {}", smith.npc);

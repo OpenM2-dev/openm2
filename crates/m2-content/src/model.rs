@@ -544,7 +544,8 @@ pub struct Item {
     /// Percent chance of a magic bonus.
     #[serde(default)]
     pub magic_percent: u8,
-    /// Percent chance of a socket.
+    /// How many sockets it has for spirit stones, 0 to 3 (the client's
+    /// name for it says a chance; [`Item::stone_sockets`]).
     #[serde(default)]
     pub socket_percent: u8,
     /// How it shines.
@@ -583,9 +584,21 @@ const HIDING: u8 = 13;
 /// next death would take (the client's numbering).
 const EFFECT: u8 = 8;
 const KEEPS_EXPERIENCE: i32 = 511;
-/// The kind of soul stones, which go into other items (the client's
-/// numbering).
-const SOUL_STONE: u8 = 10;
+/// The kind of spirit stones, which go into the sockets of other items
+/// (the client's numbering).
+const SPIRIT_STONE: u8 = 10;
+/// The subtypes, among the items to use, of what takes the stones out of
+/// an item and of what clears the broken ones out of its sockets.
+const TAKES_STONES_OUT: u8 = 14;
+const CLEARS_SOCKETS: u8 = 17;
+/// The wear flags a stone goes by: those of body armour and of weapons.
+const BODY_FLAG: u32 = 1;
+const WEAPON_FLAG: u32 = 16;
+/// The most sockets an item has.
+pub const MAX_SOCKETS: u8 = 3;
+/// What ItemSet says of a socket a stone may go into (the client's
+/// numbering); 0 is no socket, and a larger number the item in it.
+pub const FREE_SOCKET: u32 = 1;
 /// The kind of fishing poles (the client's numbering).
 const ROD: u8 = 13;
 /// How long a hiding item hides its user, in seconds (the original's five
@@ -660,13 +673,43 @@ pub fn stacks(kind: u8, flags: u32) -> bool {
 /// The position an item of `kind` with `wear_flags` is worn at
 /// ([`Item::wear_position`]).
 pub fn wear_position(kind: u8, wear_flags: u32) -> Option<u8> {
-    if kind == SOUL_STONE {
+    if kind == SPIRIT_STONE {
         return None;
     }
     WEAR_FLAGS
         .iter()
         .find(|(flag, _)| wear_flags & flag != 0)
         .map(|(_, position)| *position)
+}
+
+/// What spirit stones go into, by an item's wear flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoneFits {
+    /// Weapons.
+    pub weapons: bool,
+    /// Body armour.
+    pub armour: bool,
+}
+
+/// What an item of `kind` with `wear_flags` goes into as a spirit stone:
+/// `None` for one that is no stone, or goes into nothing (a broken one).
+pub fn stone_fits(kind: u8, wear_flags: u32) -> Option<StoneFits> {
+    let fits = StoneFits {
+        weapons: wear_flags & WEAPON_FLAG != 0,
+        armour: wear_flags & BODY_FLAG != 0,
+    };
+    (kind == SPIRIT_STONE && (fits.weapons || fits.armour)).then_some(fits)
+}
+
+/// Whether the sockets of an item of this kind hold spirit stones: a
+/// weapon's, but not arrows', and body armour's. Those of others hold
+/// something else (a fishing pole's points and bait) or nothing.
+pub fn takes_stones(kind: u8, subtype: u8, wear_flags: u32) -> bool {
+    match kind {
+        WEAPON => subtype != ARROW,
+        ARMOUR => wear_position(kind, wear_flags) == Some(wear::BODY),
+        _ => false,
+    }
 }
 
 /// What a weapon hits for: a roll from `least` to `most`, and a bonus.
@@ -696,7 +739,7 @@ impl Item {
     }
 
     /// The position it is worn at: the first of its wear flags in
-    /// [`WEAR_FLAGS`]' order; `None` for an item that is not worn. A soul
+    /// [`WEAR_FLAGS`]' order; `None` for an item that is not worn. A spirit
     /// stone's wear flags say what it goes into, not where it is worn.
     pub fn wear_position(&self) -> Option<u8> {
         wear_position(self.kind, self.wear_flags)
@@ -709,6 +752,65 @@ impl Item {
             Some(wear::UNIQUE) => position == wear::UNIQUE || position == wear::UNIQUE_2,
             Some(own) => own == position,
             None => false,
+        }
+    }
+
+    /// Whether its sockets hold spirit stones ([`takes_stones`]).
+    pub fn takes_stones(&self) -> bool {
+        takes_stones(self.kind, self.subtype, self.wear_flags)
+    }
+
+    /// How many sockets it has for spirit stones, at most [`MAX_SOCKETS`];
+    /// 0 for an item that takes none, and for one that stacks: a stone
+    /// would be in one of them only.
+    pub fn stone_sockets(&self) -> u8 {
+        if self.takes_stones() && !self.stackable() {
+            self.socket_percent.min(MAX_SOCKETS)
+        } else {
+            0
+        }
+    }
+
+    /// Whether it is a spirit stone, a broken one too.
+    pub fn is_spirit_stone(&self) -> bool {
+        self.kind == SPIRIT_STONE
+    }
+
+    /// Whether it is a spirit stone that goes nowhere (no wear flags):
+    /// what a failure leaves in a socket.
+    pub fn is_broken_stone(&self) -> bool {
+        self.is_spirit_stone() && self.wear_flags == 0
+    }
+
+    /// Whether, as a spirit stone, it goes into `gear`: a weapon's stone
+    /// into weapons, armour's into body armour.
+    pub fn goes_into(&self, gear: &Item) -> bool {
+        gear.takes_stones()
+            && stone_fits(self.kind, self.wear_flags).is_some_and(|fits| {
+                if gear.kind == WEAPON {
+                    fits.weapons
+                } else {
+                    fits.armour
+                }
+            })
+    }
+
+    /// The sort of a spirit stone (value 5), the same for each of its
+    /// grades: an item holds one of a sort. 0 is none.
+    pub fn stone_sort(&self) -> i32 {
+        if self.is_spirit_stone() {
+            self.values[5]
+        } else {
+            0
+        }
+    }
+
+    /// What it does put onto an item with sockets, by its own fields.
+    pub fn socket_work(&self) -> Option<SocketWork> {
+        match (self.kind, self.subtype) {
+            (USE, TAKES_STONES_OUT) => Some(SocketWork::TakeOut),
+            (USE, CLEARS_SOCKETS) => Some(SocketWork::Clear),
+            _ => stone_fits(self.kind, self.wear_flags).map(|_| SocketWork::PutIn),
         }
     }
 
@@ -1659,10 +1761,57 @@ pub struct UpgradeCost {
     pub count: u8,
 }
 
+/// What an item put onto one with sockets does to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketWork {
+    /// A spirit stone goes into a free socket, or breaks there.
+    PutIn,
+    /// The stones come out, each leaving a broken one behind.
+    TakeOut,
+    /// The broken stones go, and their sockets are free again.
+    Clear,
+}
+
+impl SocketWork {
+    /// Its number on the wire (SocketOffer's `work`): 0, 1 or 2.
+    pub fn number(self) -> u8 {
+        match self {
+            SocketWork::PutIn => 0,
+            SocketWork::TakeOut => 1,
+            SocketWork::Clear => 2,
+        }
+    }
+}
+
+/// How spirit stones go into items (`[sockets]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SocketRules {
+    /// The percent chance a stone goes in whole, 1 to 100; else it breaks
+    /// and its piece takes the socket.
+    #[serde(default = "whole_chance")]
+    pub chance: u8,
+}
+
+/// The chance players know.
+fn whole_chance() -> u8 {
+    30
+}
+
+impl Default for SocketRules {
+    fn default() -> Self {
+        Self {
+            chance: whole_chance(),
+        }
+    }
+}
+
 /// What `upgrades.toml` holds, before it is checked: empty without the
 /// file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UpgradeParts {
+    /// How spirit stones go in.
+    pub sockets: Option<SocketRules>,
     /// The smiths.
     pub smiths: Vec<Smith>,
     /// The scrolls.
@@ -1675,15 +1824,25 @@ pub struct UpgradeParts {
 /// `upgrades.toml`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Upgrades {
+    pub(crate) sockets: SocketRules,
     pub(crate) smiths: BTreeMap<u32, Smith>,
     pub(crate) scrolls: BTreeMap<u32, UpgradeScroll>,
     pub(crate) sets: BTreeMap<u16, UpgradeSet>,
 }
 
 impl Upgrades {
-    /// Whether there is nothing: no smith, scroll or set.
+    /// Whether there is nothing: no smith, scroll or set, and stones go in
+    /// as they do without the file.
     pub fn is_empty(&self) -> bool {
-        self.smiths.is_empty() && self.scrolls.is_empty() && self.sets.is_empty()
+        self.smiths.is_empty()
+            && self.scrolls.is_empty()
+            && self.sets.is_empty()
+            && self.sockets == SocketRules::default()
+    }
+
+    /// How spirit stones go into items.
+    pub fn sockets(&self) -> SocketRules {
+        self.sockets
     }
 
     /// The smith NPCs numbered `npc` are, if they are one.
@@ -1766,6 +1925,8 @@ pub enum ItemUse {
     Hide,
     /// It takes the price of its user's next death.
     Guard,
+    /// It is put onto an item with sockets, and does this to them.
+    Sockets(SocketWork),
 }
 
 /// A point an item to use raises for a while ([`Item::boost`]).
@@ -1817,6 +1978,9 @@ impl ItemUse {
             ItemUse::Cure => "a cure",
             ItemUse::Hide => "an item that hides",
             ItemUse::Guard => "an item that takes a death's price",
+            ItemUse::Sockets(SocketWork::PutIn) => "a spirit stone",
+            ItemUse::Sockets(SocketWork::TakeOut) => "an item that takes stones out",
+            ItemUse::Sockets(SocketWork::Clear) => "an item that clears sockets",
         }
     }
 }
@@ -2108,6 +2272,9 @@ pub struct Content {
     /// The item each item is upgraded from, the lowest number when several
     /// are: `items.toml`'s `upgrade`, read backwards.
     pub(crate) upgraded_from: BTreeMap<u32, u32>,
+    /// The spirit stone that goes into nothing, the lowest number of them:
+    /// what a stone that breaks leaves in its socket.
+    pub(crate) broken_stone: Option<u32>,
     pub(crate) skills: BTreeMap<u32, Skill>,
     pub(crate) packs: BTreeMap<u32, Pack>,
     pub(crate) spawns: BTreeMap<String, SpawnFile>,
@@ -2306,6 +2473,28 @@ impl Content {
         self.upgraded_from.get(&vnum).copied()
     }
 
+    /// What a spirit stone that breaks leaves in its socket: the item of
+    /// the stones' kind that goes into nothing; `None` when the content
+    /// has none.
+    pub fn broken_stone(&self) -> Option<u32> {
+        self.broken_stone
+    }
+
+    /// The spirit stones in `sockets` of `gear` that add to its wearer:
+    /// those the content has, broken ones left out.
+    pub fn stones_in<'a>(
+        &'a self,
+        gear: &Item,
+        sockets: [u32; 3],
+    ) -> impl Iterator<Item = &'a Item> {
+        let holds = gear.takes_stones();
+        sockets
+            .into_iter()
+            .filter(move |_| holds)
+            .filter_map(|vnum| self.item(vnum))
+            .filter(|item| item.is_spirit_stone())
+    }
+
     /// How many upgrades lead to item `vnum`: 0 for one nothing upgrades
     /// to (a +0), 3 for a +3; at most [`MAX_UPGRADE_LEVEL`].
     pub fn upgrade_level(&self, vnum: u32) -> u8 {
@@ -2364,7 +2553,9 @@ impl Content {
     /// What using item `vnum` from the bag does, its one use: worn, a
     /// potion, a skill book, a book that forgets, a soul stone, an item
     /// that helps training, the mount's call or its food, an upgrade
-    /// scroll; `None` for an item with no use (or none at all).
+    /// scroll, a spirit stone; `None` for an item with no use (or none at
+    /// all). What the operator's files make of an item goes before what its
+    /// own fields say.
     pub fn item_use(&self, vnum: u32) -> Option<ItemUse> {
         if self.upgrades.scroll(vnum).is_some() {
             return Some(ItemUse::UpgradeScroll);
@@ -2509,7 +2700,10 @@ pub(crate) fn item_own_use(item: &Item) -> Option<ItemUse> {
     if item.guards() {
         return Some(ItemUse::Guard);
     }
-    item.forgets_skills().then_some(ItemUse::Forget)
+    if item.forgets_skills() {
+        return Some(ItemUse::Forget);
+    }
+    item.socket_work().map(ItemUse::Sockets)
 }
 
 /// Metres a second to centimetres a second; checked speeds are small.
