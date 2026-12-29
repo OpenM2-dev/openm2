@@ -3458,6 +3458,9 @@ fn a_cast_turns_us_and_the_fishing_steps_keep_the_line() {
             }
         ]
     );
+    // They are the character's: another may come after the list.
+    s.phase(280, GAME, 1);
+    assert!(s.session.world().item_boosts.is_empty());
 }
 
 #[test]

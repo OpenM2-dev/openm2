@@ -85,7 +85,7 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        player.walk = None;
+        player.stop_walking(now);
         player.character.x = to.0;
         player.character.y = to.1;
         player.moved_at = now;

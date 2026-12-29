@@ -122,8 +122,11 @@ pub(super) fn raised(stat: u8, by: i64) -> u8 {
 /// average: for a character from before they were kept.
 pub(super) fn average_growth(config: &Config, class: u8, level: u8) -> Grown {
     let base = config.class(class);
-    let gained = u32::from(level.saturating_sub(1));
-    let average = |[least, most]: [u32; 2]| gained * (least.saturating_add(most) / 2);
+    let gained = u64::from(level.saturating_sub(1));
+    let average = |[least, most]: [u32; 2]| {
+        let average = (u64::from(least) + u64::from(most)) / 2;
+        u32::try_from(gained * average).unwrap_or(u32::MAX)
+    };
     Grown {
         hp: average(base.hp_per_level),
         sp: average(base.sp_per_level),
@@ -154,12 +157,18 @@ pub(super) fn maxima(config: &Config, character: &Character, worn: &Bonuses) -> 
     };
     (
         with(
-            grown.hp.saturating_add(base.start_hp + 40 * u32::from(ht)),
+            grown
+                .hp
+                .saturating_add(base.start_hp)
+                .saturating_add(40 * u32::from(ht)),
             bonus::MAX_HEALTH_PERCENT,
             bonus::MAX_HEALTH,
         ),
         with(
-            grown.sp.saturating_add(base.start_sp + 20 * u32::from(iq)),
+            grown
+                .sp
+                .saturating_add(base.start_sp)
+                .saturating_add(20 * u32::from(iq)),
             bonus::MAX_MANA_PERCENT,
             bonus::MAX_MANA,
         ),
@@ -176,10 +185,10 @@ pub(super) fn defence(character: &Character) -> u32 {
 /// skills add. A rider's stats count at least twice its strength, and its
 /// mount's level raises both by a part of them each.
 pub(super) fn attack_grade(config: &Config, character: &Character, gear: &Gear) -> u32 {
-    let [st, dx, iq] = config.class(character.class).attack;
-    let strength = u32::from(character.st);
-    let thirds = st * strength + dx * u32::from(character.dx) + iq * u32::from(character.iq);
-    let level = 2 * u32::from(character.level);
+    let [st, dx, iq] = config.class(character.class).attack.map(u64::from);
+    let strength = u64::from(character.st);
+    let thirds = st * strength + dx * u64::from(character.dx) + iq * u64::from(character.iq);
+    let level = 2 * u64::from(character.level);
     let own = match gear.mount {
         None => level + thirds / 3,
         Some(mount) => {
@@ -187,11 +196,12 @@ pub(super) fn attack_grade(config: &Config, character: &Character, gear: &Gear) 
             // A sura's blade weighs less from the saddle.
             let halved = job_of(character.class) == SURA && character.skill_group == 1;
             let part = if halved { 2 * MOUNT_PART } else { MOUNT_PART };
-            let more = u64::from(own) * u64::from(mount) / part;
-            own.saturating_add(u32::try_from(more).unwrap_or(u32::MAX))
+            own + own * u64::from(mount) / part
         }
     };
-    own.saturating_add(gear.attack_grade)
+    u32::try_from(own)
+        .unwrap_or(u32::MAX)
+        .saturating_add(gear.attack_grade)
 }
 
 /// What going from `level` to the next needs, by openm2's own curve: 300 a
@@ -432,6 +442,7 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
+        let percent = player.health_percent();
         player.max_hp = max_hp;
         player.max_sp = max_sp;
         // A quarter and a level heal, but raise nobody from the dead.
@@ -440,7 +451,12 @@ impl Server {
             character.sp = max_sp;
         }
         player.character = character;
+        let (vid, healed) = (player.vid, player.health_percent());
         self.send_points(conn);
+        if healed != percent {
+            let watchers = self.watchers_of(conn);
+            self.tell_targeters(vid, watchers, healed);
+        }
         if levelled {
             self.event(Event::LevelledUp {
                 conn,
@@ -601,6 +617,14 @@ impl Player {
         self.fought = Some(now);
     }
 
+    /// Its walk ends at `now`, wherever it was: it moved until then.
+    pub(super) fn stop_walking(&mut self, now: Millis) {
+        if let Some(walk) = self.walk.take() {
+            let end = walk.started.plus(u64::from(walk.duration)).min(now);
+            self.stirred = self.stirred.max(end);
+        }
+    }
+
     /// What it did in the last `rest_after` milliseconds.
     fn pace(&self, now: Millis, rest_after: u64) -> Pace {
         let lately = |when: Millis| now.since(when) < rest_after;
@@ -651,6 +675,18 @@ mod tests {
             );
         }
         assert_eq!(own_level_needs(u8::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn average_levels_stop_at_the_most_a_number_holds() {
+        let mut config = Config::default();
+        let usual = Grown { hp: 400, sp: 200 };
+        assert_eq!(average_growth(&config, 0, 11), usual);
+        assert_eq!(average_growth(&config, 0, 1), Grown::default());
+        config.classes[0].hp_per_level = [u32::MAX, u32::MAX];
+        config.classes[0].sp_per_level = [50_000_000, 50_000_000];
+        assert_eq!(average_growth(&config, 0, 2).hp, u32::MAX);
+        assert_eq!(average_growth(&config, 0, 99).sp, u32::MAX);
     }
 
     #[test]

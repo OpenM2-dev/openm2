@@ -28,14 +28,14 @@ expression: h.log
    -> send conn#4 EntityMove kind=2 vid=1 (475031, 966216) angle=195 duration=0
 @4000 conn#4 sends Pong
 @4000 tick
-   -> send conn#4 PointsChanged 5=805 7=339
+   -> send conn#4 PointsChanged 5=769 7=339
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 Damage vid=1 flags=128 amount=200
    -> send conn#4 Damage vid=4 flags=1 amount=56
-   -> send conn#4 PointsChanged 5=749
+   -> send conn#4 PointsChanged 5=713
    -> send conn#4 EntityMove kind=2 vid=2 (474966, 966177) angle=155 duration=0
    -> send conn#4 Damage vid=4 flags=1 amount=59
-   -> send conn#4 PointsChanged 5=690
+   -> send conn#4 PointsChanged 5=654
    -> send conn#4 EntityMove kind=2 vid=3 (474980, 966176) angle=165 duration=0
 -- the stun cut stuns, slows, pushes it 3 m and pierces its defence (flag 16)
 @4000 conn#4 sends UseSkill 2 target=Some(2)
@@ -50,7 +50,7 @@ expression: h.log
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 Damage vid=1 flags=128 amount=200
    -> send conn#4 Damage vid=4 flags=1 amount=56
-   -> send conn#4 PointsChanged 5=634
+   -> send conn#4 PointsChanged 5=598
    -> send conn#4 EntityMove kind=2 vid=1 (475031, 966216) angle=195 duration=0
 @6000 conn#4 sends Pong
 @6000 tick
@@ -59,43 +59,43 @@ expression: h.log
    -> send conn#4 Damage vid=1 flags=128 amount=200
    -> send conn#4 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=70/100 slowed
    -> send conn#4 Damage vid=4 flags=1 amount=59
-   -> send conn#4 PointsChanged 5=575
+   -> send conn#4 PointsChanged 5=539
    -> send conn#4 EntityMove kind=2 vid=3 (474980, 966176) angle=165 duration=0
    -> send conn#4 EntityMove kind=1 vid=2 (474952, 966210) angle=155 duration=470
 @7000 conn#4 sends Pong
 @7000 tick
-   -> send conn#4 PointsChanged 5=635 7=339
+   -> send conn#4 PointsChanged 5=563 7=339
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 Damage vid=1 flags=128 amount=200
    -> send conn#4 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=100/100 poisoned
    -> send conn#4 Damage vid=4 flags=1 amount=58
-   -> send conn#4 PointsChanged 5=577
+   -> send conn#4 PointsChanged 5=505
    -> send conn#4 EntityMove kind=2 vid=1 (475031, 966216) angle=195 duration=0
    -> send conn#4 Damage vid=4 flags=1 amount=51
-   -> send conn#4 PointsChanged 5=526
+   -> send conn#4 PointsChanged 5=454
    -> send conn#4 EntityMove kind=2 vid=2 (474952, 966210) angle=155 duration=0
 @8000 conn#4 sends Pong
 @8000 tick
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 Damage vid=4 flags=1 amount=51
-   -> send conn#4 PointsChanged 5=475
+   -> send conn#4 PointsChanged 5=403
    -> send conn#4 EntityMove kind=2 vid=3 (474980, 966176) angle=165 duration=0
 @9000 conn#4 sends Pong
 @9000 tick
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 Damage vid=4 flags=1 amount=52
-   -> send conn#4 PointsChanged 5=423
+   -> send conn#4 PointsChanged 5=351
    -> send conn#4 EntityMove kind=2 vid=1 (475031, 966216) angle=195 duration=0
    -> send conn#4 Damage vid=4 flags=1 amount=50
-   -> send conn#4 PointsChanged 5=373
+   -> send conn#4 PointsChanged 5=301
    -> send conn#4 EntityMove kind=2 vid=2 (474952, 966210) angle=155 duration=0
 @10000 conn#4 sends Pong
 @10000 tick
-   -> send conn#4 PointsChanged 5=433
+   -> send conn#4 PointsChanged 5=325
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=100/100
    -> send conn#4 Damage vid=4 flags=1 amount=50
-   -> send conn#4 PointsChanged 5=383
+   -> send conn#4 PointsChanged 5=275
    -> send conn#4 EntityMove kind=2 vid=3 (474980, 966176) angle=165 duration=0
 @11000 conn#4 sends Pong
 @11000 tick
@@ -103,22 +103,22 @@ expression: h.log
    -> send conn#4 Damage vid=1 flags=2 amount=100
    -> send conn#4 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=100/100
    -> send conn#4 Damage vid=4 flags=1 amount=52
-   -> send conn#4 PointsChanged 5=331
+   -> send conn#4 PointsChanged 5=223
    -> send conn#4 EntityMove kind=2 vid=1 (475031, 966216) angle=195 duration=0
    -> send conn#4 Damage vid=4 flags=1 amount=51
-   -> send conn#4 PointsChanged 5=280
+   -> send conn#4 PointsChanged 5=172
    -> send conn#4 EntityMove kind=2 vid=2 (474952, 966210) angle=155 duration=0
 @12000 conn#4 sends Pong
 @12000 tick
    -> send conn#4 Damage vid=4 flags=1 amount=47
-   -> send conn#4 PointsChanged 5=233
+   -> send conn#4 PointsChanged 5=125
    -> send conn#4 EntityMove kind=2 vid=3 (474980, 966176) angle=165 duration=0
 @13000 conn#4 sends Pong
 @13000 tick
-   -> send conn#4 PointsChanged 5=293
+   -> send conn#4 PointsChanged 5=149
    -> send conn#4 Damage vid=4 flags=1 amount=56
-   -> send conn#4 PointsChanged 5=237
+   -> send conn#4 PointsChanged 5=93
    -> send conn#4 EntityMove kind=2 vid=1 (475031, 966216) angle=195 duration=0
    -> send conn#4 Damage vid=4 flags=1 amount=54
-   -> send conn#4 PointsChanged 5=183
+   -> send conn#4 PointsChanged 5=39
    -> send conn#4 EntityMove kind=2 vid=2 (474952, 966210) angle=155 duration=0

@@ -218,7 +218,7 @@ A stone with `calls` ([`content.md`](content.md), "Monster") calls packs as it l
 - A character that leaves the game dead is saved dead and enters dead, with the restart window (openm2: QCX fills its health at login).
 
 ## Regeneration
-Every **3 s** (`Config::regen_every`, from entering or restarting) a living player regains health and mana, up to the maxima, and gets PointsChanged when anything changed (QCX). How much depends on what it did in the last 3 s (`Config::rest_after`; the rule players know): **at rest** it stood still and didn't attack, **moving** it walked, **fighting** it swung, shot or used an attack skill.
+Every **3 s** (`Config::regen_every`, from entering or restarting) a living player regains health and mana, up to the maxima, and gets PointsChanged when anything changed (QCX). How much depends on what it did in the last 3 s (`Config::rest_after`; the rule players know): **at rest** it stood still and didn't attack, **moving** it walked or a monster's bite hurt it, **fighting** it swung, shot or used an attack skill, or one that stays on hit something for it.
 
 | | At rest | Moving | Fighting |
 |---|---|---|---|
@@ -277,7 +277,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
   - gold: the operator's `[[gold]]` for it by its chance, a random amount from its least to its most ([`content.md`](content.md), "Gold"); without one, from its own `gold` range whenever the most is above 0;
   - each of its drops in `drops.toml` by its chance, with its count ([`content.md`](content.md), "Drops"); where a builder said what the monster leaves (Build mode, [`session.md`](session.md)), that gold and those items instead of the content's;
   - each where it died, up to 50 cm off each way so they do not lie on one point (openm2: QCX puts them on the point), owned by a player by its name (QCX).
-- **Whose they are** (the rule players know): the gold is the player's who did the most damage; the items go in turn to that player and to each other one who did a tenth of the damage or more, the most first. Only players who get some of the experience count; when none of them is near, all of it is the killer's.
+- **Whose they are** (the rule players know): the gold is the player's who did the most damage; the items go in turn to that player and to each other one who did a tenth of the damage or more, the most first. Only players near enough to share the experience count, one at the highest level too, who gathers none; when none of them is near, all of it is the killer's.
 
 ## Shops
 - **Goods** come from `shops.toml` ([`content.md`](content.md), "Shops"), or from a builder (Build mode, [`session.md`](session.md)): one shop per NPC number, every NPC of that number has it (QCX). Its places are 5 wide and 8 high; each good takes the first free place, row by row from the top left, with room for its height (the item's size), and covers the places under it (QCX). A good's price is for the whole stack: written in `shops.toml`, else the item's buy price × the count (openm2: QCX takes the buy price once, whatever the count).

@@ -102,12 +102,14 @@ impl Server {
         let here = mob.position(now);
         let mut killers: Killers = mob
             .hurt_by()
-            .filter(|(conn, _)| {
+            .filter(|(conn, who, _)| {
                 self.stage(*conn) == Some(Stage::Game)
                     && self.player(*conn).is_some_and(|player| {
-                        within(here, player.position(now), self.config.kill_reach)
+                        player.character.id == *who
+                            && within(here, player.position(now), self.config.kill_reach)
                     })
             })
+            .map(|(conn, _, damage)| (conn, damage))
             .collect();
         killers.sort_by_key(|(conn, damage)| (Reverse(*damage), *conn != last, *conn));
         killers

@@ -742,7 +742,7 @@ impl Server {
         let raised = player
             .buffs
             .iter()
-            .filter(|buff| buff.item != 0)
+            .filter(|buff| buff.item != 0 && buff.until.is_none_or(|until| until > now))
             .map(|buff| WireBoost {
                 item: buff.item,
                 point: buff.boost.wire(),

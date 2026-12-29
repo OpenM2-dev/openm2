@@ -10,8 +10,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use m2_content::{Content, Sources, parse};
-use m2_protocol::profile::openm2::{ItemBoost, ServerMessage};
-use m2_server_core::{Character, Config, ConnId, Event, Grown, StoredItem};
+use m2_protocol::profile::openm2::{ClientMessage, ItemBoost, LeaveGame, ServerMessage};
+use m2_server_core::{Character, Config, ConnId, Event, Grown, StoredItem, StoredSkill};
 use support::{Harness, account_of};
 
 /// Shinsoo's start.
@@ -21,6 +21,8 @@ const HOPPER: u32 = 1;
 const STONE: u32 = 2;
 const ROCK_JAW: u32 = 3;
 const ROCK_JAW_AT: (i32, i32) = (475_000, 970_600);
+/// Where the nipper stands, 30 m west, which hardly hurts.
+const NIPPER_AT: (i32, i32) = (472_000, 966_100);
 /// Points.
 const LEVEL: u8 = 1;
 const EXP: u8 = 3;
@@ -31,8 +33,13 @@ const MAX_SP: u8 = 8;
 const ATTACK: u8 = 18;
 const STAT_POINTS: u8 = 26;
 const SKILL_POINTS: u8 = 28;
-/// The medal that takes a death's price.
+/// The medal that takes a death's price, and two broths that raise a
+/// point for 10 and 600 s.
 const MEDAL: u32 = 2001;
+const SHORT_BROTH: u32 = 2004;
+const LONG_BROTH: u32 = 2005;
+/// A skill that stays on and hits by itself.
+const GHOSTS: u8 = 78;
 /// What levels 1 and 20 need, by the server's own curve.
 const NEEDS_1: u32 = 302;
 const NEEDS_20: u32 = 406_000;
@@ -65,6 +72,31 @@ attack_range = 2
 aggressive = true
 aggressive_sight = 8
 moves = false
+
+[[monster]]
+vnum = 1004
+name = "Nipper"
+kind = "monster"
+hp = 100000
+damage = [1, 1]
+attack_range = 2
+aggressive = true
+aggressive_sight = 3
+moves = false
+"#;
+
+const SKILLS: &str = r#"format = 1
+
+[[skill]]
+vnum = 78
+name = "Fire Ghosts"
+job = "sura"
+kind = "magic"
+flags = ["attack", "compute_magic_damage", "toggle"]
+point = "hp"
+amount = "-10"
+max_hit = 1
+target_range = 8
 "#;
 
 const ITEMS: &str = r#"format = 1
@@ -86,6 +118,22 @@ kind = 5
 vnum = 2003
 name = "Claw"
 kind = 5
+
+[[item]]
+vnum = 2004
+name = "Short Broth"
+kind = 3
+subtype = 7
+flags = 4
+values = [5, 10, 3, 0, 0, 0]
+
+[[item]]
+vnum = 2005
+name = "Long Broth"
+kind = 3
+subtype = 7
+flags = 4
+values = [6, 600, 3, 0, 0, 0]
 "#;
 
 const SPAWNS: &str = r#"format = 1
@@ -105,6 +153,11 @@ monster = 1002
 map = "test_map"
 at = [150, 106]
 monster = 1003
+
+[[group]]
+map = "test_map"
+at = [120, 61]
+monster = 1004
 "#;
 
 /// Two items a hopper always leaves.
@@ -120,6 +173,7 @@ fn content() -> Content {
         ),
         ("monsters.toml", MONSTERS),
         ("items.toml", ITEMS),
+        ("skills.toml", SKILLS),
         ("drops.toml", DROPS),
         (
             "packs.toml",
@@ -343,6 +397,23 @@ fn each_quarter_of_a_level_gives_a_status_point_and_heals() {
 }
 
 #[test]
+fn who_looks_at_a_player_sees_a_quarter_heal_it() {
+    let mut h = harness(|_| {});
+    let alice = player(&mut h, "alice", 0, |c| (c.exp, c.hp) = (60, 100));
+    let bob = player(&mut h, "bob", 0, |_| {});
+    let vid = h.client(alice).vid.unwrap();
+    h.set_target(bob, vid);
+    kill(&mut h, alice, HOPPER);
+    let seen = h.sent.iter().rev().find_map(|(to, message)| match message {
+        ServerMessage::TargetHealth(health) if *to == bob && health.vid == vid => {
+            Some(health.percent)
+        }
+        _ => None,
+    });
+    assert_eq!(seen, Some(100));
+}
+
+#[test]
 fn the_last_levels_quarters_give_no_status_points() {
     for (level, points) in [(90, 1), (91, 0)] {
         let mut h = harness(|_| {});
@@ -420,6 +491,30 @@ fn a_kill_is_shared_by_the_damage_done() {
 }
 
 #[test]
+fn what_one_character_did_is_not_anothers_on_the_same_connection() {
+    // Alice hurts it and leaves for the character list; Bob keeps the fight
+    // up and kills it when her second character, or she again, is there.
+    for (slot, shares) in [(1, false), (0, true)] {
+        let mut h = harness(|_| {});
+        let alice = h.join("alice");
+        h.empire(alice, 1);
+        h.create(alice, 0, "alice", 0);
+        h.create(alice, 1, "ally", 0);
+        h.select(alice, 0);
+        h.enter(alice);
+        let bob = player(&mut h, "bob", 0, |_| {});
+        h.attack(alice, HOPPER);
+        h.attack(bob, HOPPER);
+        h.send(alice, ClientMessage::LeaveGame(LeaveGame));
+        h.select(alice, slot);
+        h.enter(alice);
+        kill(&mut h, bob, HOPPER);
+        assert_eq!(h.point(alice, EXP) > 0, shares, "the character in {slot}");
+        assert!(h.point(bob, EXP) > 0);
+    }
+}
+
+#[test]
 fn what_a_stone_calls_leaves_it_half_its_experience() {
     let mut h = harness(|_| {});
     let conn = player(&mut h, "alice", 0, |c| c.level = 9);
@@ -434,7 +529,8 @@ fn what_a_stone_calls_leaves_it_half_its_experience() {
                 ServerMessage::EntitySpawn(spawn) if *to == conn => Some(spawn.vid),
                 _ => None,
             })
-            .find(|vid| ![HOPPER, STONE, ROCK_JAW, h.client(conn).vid.unwrap()].contains(vid));
+            // Not a monster of the spawns nor the player.
+            .find(|vid| *vid > h.client(conn).vid.unwrap());
     }
     let called = called.unwrap();
     let at = h.server.mob_at(called).unwrap();
@@ -568,6 +664,33 @@ fn a_medal_takes_the_price_of_one_death() {
 }
 
 #[test]
+fn an_item_that_has_ended_is_not_told_beside_a_new_one() {
+    let mut h = harness(|_| {});
+    let conn = player(&mut h, "alice", 0, |c| {
+        c.items = [SHORT_BROTH, LONG_BROTH]
+            .into_iter()
+            .zip(0..)
+            .map(|(vnum, slot)| StoredItem {
+                slot,
+                vnum,
+                count: 1,
+                sockets: [0; 3],
+            })
+            .collect();
+    });
+    h.use_item(conn, 0);
+    // Its time is up; no tick has taken it off yet.
+    h.wait(10_000);
+    h.use_item(conn, 1);
+    let told: Vec<(u32, u32)> = boosts(&h, conn)
+        .unwrap()
+        .iter()
+        .map(|boost| (boost.item, boost.seconds))
+        .collect();
+    assert_eq!(told, [(LONG_BROTH, 600)]);
+}
+
+#[test]
 fn a_share_never_raises_the_dead() {
     let mut h = harness(|_| {});
     let alice = player(&mut h, "alice", 0, |c| {
@@ -642,6 +765,87 @@ fn who_stands_still_and_fights_nobody_rests() {
             "class {class}, group {group}, fighting"
         );
     }
+}
+
+/// A shaman, or a sura of black magic with a skill that hits by itself,
+/// with a maximum of 1000 mana, hurt: 40 mana comes back at rest, 23 to one
+/// who moved and 12 to one who fought.
+fn caster(h: &mut Harness, class: u8) -> ConnId {
+    player(h, "alice", class, |c| {
+        (c.ht, c.iq, c.skill_group) = (0, 0, 2);
+        (c.hp, c.sp) = (100, 100);
+        c.skills = vec![StoredSkill {
+            skill: GHOSTS,
+            level: 1,
+            next_read: 0,
+        }];
+    })
+}
+
+fn wide(config: &mut Config) {
+    for base in &mut config.classes {
+        (base.start_hp, base.start_sp) = (1_000, 1_000);
+    }
+}
+
+/// The mana `conn` got back at the next regeneration.
+fn next_mana(h: &mut Harness, conn: ConnId) -> u32 {
+    let before = h.point(conn, SP);
+    for _ in 0..40 {
+        h.wait(100);
+        h.tick();
+        if h.point(conn, SP) != before {
+            return h.point(conn, SP) - before;
+        }
+    }
+    0
+}
+
+#[test]
+fn who_is_bitten_does_not_rest() {
+    let mut h = harness(wide);
+    let conn = caster(&mut h, 3);
+    run_for(&mut h, 3_000);
+    assert_eq!(next_mana(&mut h, conn), 40);
+    h.walk(conn, 1, NIPPER_AT.0 + 150, NIPPER_AT.1);
+    // There since long, bitten every 2 s.
+    run_for(&mut h, 15_000);
+    assert!(h.point(conn, HP) > 0);
+    assert_eq!(next_mana(&mut h, conn), 23);
+}
+
+#[test]
+fn a_skill_that_hits_by_itself_keeps_its_user_from_resting() {
+    let mut h = harness(wide);
+    let conn = caster(&mut h, 2);
+    h.set_target(conn, HOPPER);
+    h.use_skill(conn, GHOSTS, Some(HOPPER));
+    run_for(&mut h, 12_000);
+    assert!(done(&h, conn, HOPPER) > 0);
+    assert_eq!(next_mana(&mut h, conn), 12);
+    // Off, it rests again.
+    h.use_skill(conn, GHOSTS, None);
+    run_for(&mut h, 6_000);
+    assert_eq!(next_mana(&mut h, conn), 40);
+}
+
+#[test]
+fn a_walk_cut_short_counts_until_it_ended() {
+    let mut h = harness(wide);
+    let conn = caster(&mut h, 3);
+    run_for(&mut h, 3_000);
+    // East for more than 5 s; after 5 s a stop far off is refused.
+    h.walk(conn, 1, START.0 + 6_000, START.1);
+    run_for(&mut h, 5_000);
+    h.walk(conn, 0, START.0, START.1 + 4_000);
+    assert!(
+        h.sent
+            .iter()
+            .any(|(_, message)| matches!(message, ServerMessage::MoveRefused(_)))
+    );
+    assert_eq!(next_mana(&mut h, conn), 23, "it moved a moment ago");
+    run_for(&mut h, 3_000);
+    assert_eq!(next_mana(&mut h, conn), 40);
 }
 
 #[test]

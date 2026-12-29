@@ -82,7 +82,7 @@ The client turns it into a `Flight` event (`FlightKind::Experience`) when it see
   1. brings the character back with 50 health and mana, at most its maxima;
   2. sends us our own EntityRemove, EntitySpawn (`state` 0) and EntityInfo;
   3. sends what comes into and goes out of our view: the players that still see us get our EntityRemove, EntitySpawn and EntityInfo, those near our new place our EntitySpawn and EntityInfo;
-  4. sends PointsChanged. Where we fell it may cost experience, never at our empire's start: from level 10 an info line before it says which ([`server/world.md`](../../server/world.md), "Dying").
+  4. sends PointsChanged. Where we fell it may cost experience, never at our empire's start: from level 10 and below the highest level an info line before it says which ([`server/world.md`](../../server/world.md), "Dying").
 - The client keeps our character through the EntityRemove (it never removes its own). The spawn with `state` 0 says it lives, and `openm2 play` closes the restart window.
 - A character that leaves the game dead enters dead, with the restart window ([`server/world.md`](../../server/world.md), "Dying").
 

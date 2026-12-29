@@ -669,7 +669,8 @@ struct Player {
     hunted_by: BTreeSet<u32>,
     /// When its health and mana come back next.
     next_regen: Millis,
-    /// When it last moved or attacked; a walk moves it until its end.
+    /// When it last moved, attacked or was bitten; a walk moves it until
+    /// its end.
     stirred: Millis,
     /// When it last attacked.
     fought: Option<Millis>,

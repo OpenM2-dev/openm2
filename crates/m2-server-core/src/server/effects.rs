@@ -882,6 +882,9 @@ impl Server {
             blow: self.skill_blow(data, 0),
             afar: false,
         };
+        if let Some(player) = self.player_mut(conn) {
+            player.attacks(now);
+        }
         self.strike(now, conn, vid, strike);
     }
 
@@ -1031,6 +1034,10 @@ impl Server {
                 player.character.sp -= u32::try_from(cost).unwrap_or(0);
                 damage -= u32::try_from(paid).unwrap_or(0);
             }
+        }
+        // Who is bitten gets no rest.
+        if let Some(player) = self.player_mut(conn) {
+            player.stirred = now;
         }
         let died = self.hurt_player(conn, damage, NORMAL_HIT);
         let poison = i64::from(monster.poison) - worn.of(bonus::RESIST_POISON);

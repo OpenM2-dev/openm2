@@ -3477,6 +3477,7 @@ impl Session {
             self.world.upgrade = None;
             self.world.mount = None;
             self.world.affects.clear();
+            self.world.item_boosts.clear();
             self.world.items.clear();
             self.world.quickslots.clear();
             self.world.skills.clear();

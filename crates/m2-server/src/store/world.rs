@@ -571,7 +571,7 @@ impl WorldFile {
                     incognito: c.incognito,
                     grown: c
                         .grown
-                        .filter(|grown| *grown != Grown::default())
+                        .filter(|grown| c.level > 1 || *grown != Grown::default())
                         .map(|grown| [grown.hp, grown.sp]),
                     quarters: c.quarters,
                     guard: c.guard,
@@ -883,6 +883,16 @@ mod tests {
                 Err(ParseError::Damaged(_))
             ));
         }
+        // Past level 1 nothing given is said too, not taken for unknown.
+        let none = grown(r#""incognito": false, "grown": [0, 0]"#, 3).replacen(
+            "\"level\": 1,",
+            "\"level\": 2,",
+            1,
+        );
+        let data = parse(none.as_bytes()).unwrap();
+        let written = serde_json::to_vec(&WorldFile::of(&data)).unwrap();
+        assert_eq!(parse(&written).unwrap(), data);
+        assert_eq!(hero(&data).grown, Some(Grown::default()));
         let past = r#""incognito": false, "quarters": 4"#;
         assert!(matches!(
             parse(grown(past, 3).as_bytes()),

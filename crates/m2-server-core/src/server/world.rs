@@ -285,7 +285,7 @@ impl Server {
             return;
         };
         let here = player.position(now);
-        player.walk = None;
+        player.stop_walking(now);
         player.character.x = here.0;
         player.character.y = here.1;
         player.moved_at = now;

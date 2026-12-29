@@ -603,7 +603,7 @@ fn migrations_run_once_and_refuse_a_newer_database() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
         );
         assert!(store.migrate().await.unwrap().is_empty());
         // A server that knows fewer migrations than the database has.
@@ -820,7 +820,7 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
         }
 
         let store = PgStore::connect_with(schema.options()).await.unwrap();
-        assert_eq!(store.migrate().await.unwrap(), [6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(store.migrate().await.unwrap(), [6, 7, 8, 9, 10, 11, 12, 13]);
         let accounts: Vec<String> = sqlx::query_scalar("SELECT name FROM accounts")
             .fetch_all(&mut conn)
             .await
@@ -848,6 +848,17 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
             .map(|row| row.get::<String, _>("column_name"))
             .collect();
         assert!(!columns.iter().any(|c| c == "password_hash"), "{columns:?}");
+        // What came with a later migration, a character from before it has
+        // none of: its levels count as average ones.
+        let store = Store::Postgres(store);
+        let account = AccountId(u64::try_from(provider).unwrap());
+        match store.handle(StoreRequest::LoadCharacters { account }).await {
+            StoreAnswer::Characters(Ok(characters)) => {
+                let hero = &characters[0];
+                assert_eq!((hero.grown, hero.quarters, hero.guard), (None, 0, 0));
+            }
+            other => panic!("{other:?}"),
+        }
         store.close().await;
     });
     schema.drop(&harness);

@@ -77,6 +77,9 @@ enum Doing {
 /// One player's hits on a monster in a fight.
 #[derive(Debug, Clone, Copy)]
 struct Hits {
+    /// The character that hit it: another may play on the same connection
+    /// later.
+    who: u32,
     /// The damage done in all: its part of what the monster leaves.
     total: u64,
     /// The damage it is after the player for: none once it gave it up.
@@ -175,9 +178,12 @@ impl Mob {
         }
     }
 
-    /// The players that hurt it in this fight, with the damage each did.
-    pub(super) fn hurt_by(&self) -> impl Iterator<Item = (ConnId, u64)> {
-        self.hits.iter().map(|(conn, hits)| (*conn, hits.total))
+    /// The players that hurt it in this fight: the connection, the
+    /// character and the damage each did.
+    pub(super) fn hurt_by(&self) -> impl Iterator<Item = (ConnId, u32, u64)> {
+        self.hits
+            .iter()
+            .map(|(conn, hits)| (*conn, hits.who, hits.total))
     }
 
     fn alive(&self) -> bool {
@@ -1262,16 +1268,22 @@ impl Server {
         now: Millis,
     ) {
         self.settle_regen(vid, now);
+        let who = self.player(conn).map_or(0, |player| player.character.id);
         let Some(mob) = self.mobs.get_mut(&vid) else {
             return;
         };
         let here = mob.position(now);
         mob.hp = mob.hp.saturating_sub(damage);
-        let hits = mob.hits.entry(conn).or_insert(Hits {
+        let none = Hits {
+            who,
             total: 0,
             anger: 0,
             last: now,
-        });
+        };
+        let hits = mob.hits.entry(conn).or_insert(none);
+        if hits.who != who {
+            *hits = none;
+        }
         hits.total = hits.total.saturating_add(u64::from(damage));
         hits.anger = hits.anger.saturating_add(u64::from(damage));
         hits.last = now;
