@@ -47,11 +47,12 @@ An item is 1 to 3 cells tall: its size in the item table ([`formats/proto.md`](.
 - Outside the game the server closes the connection; while our character is dead it ignores the message.
 
 ## Moving an item
-- **MoveItem** `from_window`, `from_slot`, `to_window`, `to_slot`, `count`. The client sends the item's whole count.
-- The server moves the whole stack ([`server/world.md`](../../server/world.md), "Items"):
-  - into the bag, where all the cells it would cover are free, its own not counting;
+- **MoveItem** `from_window`, `from_slot`, `to_window`, `to_slot`, `count`. The client sends the stack's count, or fewer to split it.
+- The server moves that many, and the rest stays; the whole stack for a `count` of 0 or more than there are ([`server/world.md`](../../server/world.md), "Items"):
+  - into the bag, where all the cells it would cover are free, its own not counting when all of it goes;
   - onto the body, to an empty position that suits it, if the character may wear it;
-  - a stackable item onto a stack of the same item tops that stack up, and the rest stays.
+  - a stackable item onto a stack of the same item, in the bag or worn, tops that stack up, and the rest stays;
+  - a stack whose sockets hold something moves as a whole only.
 - **The answer:** EntityUpdate and PointsChanged when what we wear changed, then an ItemSet for the old slot and one for the new.
 - Otherwise nothing changes and nothing is sent, but the info line for an item the character may not wear.
 
@@ -69,4 +70,4 @@ An item is 1 to 3 cells tall: its size in the item table ([`formats/proto.md`](.
 - `Command::UseItem`, `MoveItem`, `SetQuickSlot`, `ClearQuickSlot` and `SwapQuickSlots` send their messages in the game only (an `Ignored` event otherwise, and for a quickslot index of 32 or more). The world changes when the server answers.
 
 ## Not covered yet
-- Splitting a stack, costumes and the hairstyle slot.
+- Costumes and the hairstyle slot.

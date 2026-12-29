@@ -80,7 +80,8 @@ enum Action {
     Target(usize, u32),
     Attack(usize, u32, u8),
     Use(usize, u16),
-    MoveItem(usize, u16, u16),
+    /// From a place to another, how many (0 for all).
+    MoveItem(usize, u16, u16, u8),
     Drop(usize, u16, u8),
     DropGold(usize, u32),
     PickUp(usize, u32),
@@ -275,7 +276,13 @@ fn action() -> impl Strategy<Value = Action> {
         (0..6usize).prop_map(Action::Leave),
         (0..6usize, 0..12u32, Just(0u8)).prop_map(|(c, v, s)| Action::Attack(c, v, s)),
         (0..6usize, slot()).prop_map(|(c, s)| Action::Use(c, s)),
-        (0..6usize, slot(), slot()).prop_map(|(c, f, t)| Action::MoveItem(c, f, t)),
+        (
+            0..6usize,
+            slot(),
+            slot(),
+            prop_oneof![Just(0u8), 1..4u8, any::<u8>()]
+        )
+            .prop_map(|(c, f, t, count)| Action::MoveItem(c, f, t, count)),
         (0..6usize, slot(), 0..12u8).prop_map(|(c, s, n)| Action::Drop(c, s, n)),
         (0..6usize, 0..400u32).prop_map(|(c, g)| Action::DropGold(c, g)),
         (0..6usize, 0..16u32).prop_map(|(c, v)| Action::PickUp(c, v)),
@@ -1278,7 +1285,7 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         Action::Target(_, vid) => h.set_target(conn, vid),
         Action::Attack(_, vid, skill) => h.skill_hit(conn, skill, vid),
         Action::Use(_, slot) => h.use_item(conn, slot),
-        Action::MoveItem(_, from, to) => h.move_item(conn, from, to),
+        Action::MoveItem(_, from, to, count) => h.move_some(conn, from, to, count),
         Action::Drop(_, slot, count) => h.drop_item(conn, slot, count),
         Action::DropGold(_, gold) => h.drop_gold(conn, gold),
         Action::PickUp(_, vid) => h.pick_up(conn, vid),

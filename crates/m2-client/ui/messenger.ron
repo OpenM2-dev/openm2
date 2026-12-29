@@ -11,6 +11,7 @@
             pos: (192, 0),
             size: (230, 410),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
@@ -62,6 +63,7 @@
             pos: (0, -140),
             size: (300, 88),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (id: "friend_question.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "", align: Center)),

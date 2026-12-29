@@ -46,6 +46,20 @@ impl Rect {
         Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
     }
 
+    /// The same rectangle moved as little as it takes to lie inside `outer`;
+    /// along an axis it is too large for, to cover it, so that each of its
+    /// ends can be brought inside.
+    pub fn kept_inside(&self, outer: &Rect) -> Rect {
+        let keep = |at: f32, from: f32, room: f32| {
+            at.max(from.min(from + room)).min(from.max(from + room))
+        };
+        Rect {
+            x: keep(self.x, outer.x, outer.w - self.w),
+            y: keep(self.y, outer.y, outer.h - self.h),
+            ..*self
+        }
+    }
+
     /// True if it has no area.
     pub fn is_empty(&self) -> bool {
         self.w <= 0.0 || self.h <= 0.0

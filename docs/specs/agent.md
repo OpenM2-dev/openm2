@@ -69,6 +69,7 @@ Each step is done before the next begins. The first that fails ends the list, an
 | Step | What | Done when |
 |---|---|---|
 | `click ID [CELL]`, `rclick …` | a click on a widget, or on a cell of its slots | clicked |
+| `click … shift`, `rclick … shift` | the same with Shift held: `click inventory.bag 3 shift` asks how many of a stack ([`ui.md`](ui.md), "How many") | clicked |
 | `click X,Y` | a click on a pixel of the view, as `picture` shows it | clicked |
 | `click ground EAST,SOUTH` | a click on the ground, in metres from our character (Build mode's placing) | clicked |
 | `point …` | moves the pointer there; the reply tells the tooltip | there |

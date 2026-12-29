@@ -1417,3 +1417,13 @@ fields = [
   { name = "fall", type = "u8", doc = "0 it stays up, 1 it falls on its back, 2 on its face." },
   { name = "lies", type = "u32", doc = "Milliseconds until it may get up; 0 when it stays up." },
 ]
+
+[[message]]
+name = "UpgradeResult"
+dir = "s2c"
+id = 68
+doc = "How the upgrade we asked for went, after what it changed."
+fields = [
+  { name = "slot", type = "u16", doc = "The item's place in the bag." },
+  { name = "worked", type = "bool", doc = "True when the item is the next one now." },
+]

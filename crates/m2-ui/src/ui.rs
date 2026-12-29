@@ -27,6 +27,8 @@ pub const PICTURE_PREFIX: &str = "@";
 const EDIT_PADDING: f32 = 3.0;
 /// Colour of an edit field's caret.
 const CARET: Colour = [255, 255, 255, 230];
+/// Behind a field's text while all of it is chosen.
+const CHOSEN_TEXT: Colour = [60, 90, 170, 200];
 /// Laid over the slot under the pointer.
 const SLOT_HOVER: Colour = [255, 255, 255, 40];
 /// Laid under the icon of a grid's chosen cell, and its frame.
@@ -151,6 +153,10 @@ struct Edit {
     caret: usize,
     max_chars: usize,
     secret: bool,
+    /// Takes digits only.
+    digits: bool,
+    /// The whole text is chosen: what is typed next takes its place.
+    chosen: bool,
 }
 
 /// Leaves a secret field's text out (passwords).
@@ -167,6 +173,8 @@ impl std::fmt::Debug for Edit {
             .field("caret", &self.caret)
             .field("max_chars", &self.max_chars)
             .field("secret", &self.secret)
+            .field("digits", &self.digits)
+            .field("chosen", &self.chosen)
             .finish()
     }
 }
@@ -183,19 +191,29 @@ impl Edit {
         }
     }
 
-    fn insert(&mut self, text: &str) {
-        for c in text.chars().filter(|c| !c.is_control()) {
+    /// Inserts `text` at the caret. True if that changed the text.
+    fn insert(&mut self, text: &str) -> bool {
+        let digits = self.digits;
+        let takes = |c: &char| !c.is_control() && (!digits || c.is_ascii_digit());
+        let mut changed = false;
+        if self.chosen && text.chars().any(|c| takes(&c)) {
+            self.clear();
+            changed = true;
+        }
+        for c in text.chars().filter(takes) {
             if self.text.chars().count() >= self.max_chars {
                 break;
             }
             self.text.insert(self.caret, c);
             self.caret += c.len_utf8();
+            changed = true;
         }
+        changed
     }
 
     /// Pasted text, on one line: line breaks and tabs as spaces, the line
     /// breaks at its ends left out.
-    fn paste(&mut self, text: &str) {
+    fn paste(&mut self, text: &str) -> bool {
         let line: String = text
             .trim_matches(['\r', '\n'])
             .replace("\r\n", "\n")
@@ -208,7 +226,13 @@ impl Edit {
                 }
             })
             .collect();
-        self.insert(&line);
+        self.insert(&line)
+    }
+
+    fn clear(&mut self) {
+        self.text.clear();
+        self.caret = 0;
+        self.chosen = false;
     }
 
     fn previous(&self) -> usize {
@@ -225,7 +249,15 @@ impl Edit {
             .map_or(self.caret, |c| self.caret + c.len_utf8())
     }
 
-    fn key(&mut self, key: Key) {
+    /// An editing key. True if it changed the text.
+    fn key(&mut self, key: Key) -> bool {
+        // With all of it chosen, either deletes it; a move only lets go.
+        if self.chosen && matches!(key, Key::Backspace | Key::Delete) {
+            self.clear();
+            return true;
+        }
+        self.chosen = false;
+        let length = self.text.len();
         match key {
             Key::Backspace => {
                 let from = self.previous();
@@ -242,6 +274,7 @@ impl Edit {
             Key::End => self.caret = self.text.len(),
             Key::Enter | Key::Escape | Key::Tab => {}
         }
+        self.text.len() != length
     }
 }
 
@@ -317,12 +350,15 @@ impl Widget {
                 skin,
                 max_chars,
                 secret,
+                digits,
             } => Widget::Edit(Edit {
                 skin,
                 text: String::new(),
                 caret: 0,
                 max_chars,
                 secret,
+                digits,
+                chosen: false,
             }),
             Kind::Gauge { skin, value, from } => Widget::Gauge {
                 skin,
@@ -372,9 +408,31 @@ struct NodeState {
     size: (Length, Length),
     hidden: bool,
     click_through: bool,
+    movable: bool,
+    /// How far a movable window was dragged from where its layout puts it,
+    /// in layout pixels.
+    moved: (f32, f32),
     widget: Widget,
     children: Vec<usize>,
     rect: Rect,
+}
+
+impl NodeState {
+    /// Where the layout puts it in `parent`, at `scale`.
+    fn home(&self, parent: &Rect, scale: f32) -> Rect {
+        let pos = (self.pos.0 * scale, self.pos.1 * scale);
+        let size = (self.size.0.scaled(scale), self.size.1.scaled(scale));
+        place(parent, self.anchor, pos, size)
+    }
+}
+
+/// A window the pointer drags.
+#[derive(Debug, Clone, Copy)]
+struct Drag {
+    window: usize,
+    /// From the window's top left corner to where it was taken, in screen
+    /// pixels.
+    grip: (f32, f32),
 }
 
 /// The interface: windows, their state, input and drawing.
@@ -393,7 +451,10 @@ pub struct Ui {
     cursor: Option<(f32, f32)>,
     hover: Option<usize>,
     pressed: Option<usize>,
+    dragged: Option<Drag>,
     focus: Option<usize>,
+    /// A key or the clipboard changed a field's text.
+    typed: bool,
     events: Vec<UiEvent>,
     /// The item the pointer carries.
     held: Option<SlotItem>,
@@ -419,7 +480,9 @@ impl Ui {
             cursor: None,
             hover: None,
             pressed: None,
+            dragged: None,
             focus: None,
+            typed: false,
             events: Vec::new(),
             held: None,
             tooltip: Vec::new(),
@@ -520,6 +583,8 @@ impl Ui {
             size: node.size,
             hidden: node.hidden,
             click_through: node.click_through,
+            movable: node.movable,
+            moved: (0.0, 0.0),
             widget: Widget::from(&node.kind),
             children,
             rect: Rect::default(),
@@ -622,8 +687,7 @@ impl Ui {
                 true
             }
             Some(Widget::Edit(edit)) => {
-                edit.text.clear();
-                edit.caret = 0;
+                edit.clear();
                 edit.insert(value);
                 true
             }
@@ -647,6 +711,7 @@ impl Ui {
         match self.node_mut(id).map(|n| &mut n.widget) {
             Some(Widget::Edit(edit)) => {
                 edit.caret = 0;
+                edit.chosen = false;
                 Some(std::mem::take(&mut edit.text))
             }
             _ => None,
@@ -877,6 +942,18 @@ impl Ui {
         }
     }
 
+    /// Puts a movable window back where its layout has it. False if there is
+    /// no such window.
+    pub fn put_home(&mut self, id: &str) -> bool {
+        match self.node_mut(id) {
+            Some(node) if node.movable => {
+                node.moved = (0.0, 0.0);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Draws a panel or a gauge with another look of the skin file, of its
     /// kind (the frames of an animation the application plays). False if
     /// the node is neither, or the look is missing or of another kind.
@@ -921,6 +998,9 @@ impl Ui {
         if !visible && self.hover.is_some_and(|h| self.is_inside(h, index)) {
             self.hover = None;
         }
+        if !visible && self.dragged.is_some_and(|drag| drag.window == index) {
+            self.dragged = None;
+        }
         true
     }
 
@@ -960,6 +1040,27 @@ impl Ui {
         }
     }
 
+    /// Chooses the whole text of a field, the one with the keyboard or not:
+    /// what is typed or pasted next takes its place, Backspace and Delete
+    /// empty it, and any other key lets go. False if it is not a field.
+    pub fn choose_text(&mut self, id: &str) -> bool {
+        match self.node_mut(id).map(|n| &mut n.widget) {
+            Some(Widget::Edit(edit)) => {
+                edit.caret = edit.text.len();
+                edit.chosen = !edit.text.is_empty();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// True while the whole text of a field is chosen
+    /// ([`Ui::choose_text`]).
+    pub fn is_text_chosen(&self, id: &str) -> bool {
+        let node = self.ids.get(id).and_then(|index| self.nodes.get(*index));
+        matches!(node.map(|n| &n.widget), Some(Widget::Edit(edit)) if edit.chosen)
+    }
+
     /// Takes the keyboard from any field.
     pub fn blur(&mut self) {
         self.focus = None;
@@ -972,6 +1073,12 @@ impl Ui {
             .and_then(|n| n.id.as_deref())
     }
 
+    /// Whether a key or the clipboard changed a field's text since the last
+    /// call (what it is stays in the field: it may be secret).
+    pub fn take_typed(&mut self) -> bool {
+        std::mem::take(&mut self.typed)
+    }
+
     /// What happened since the last call.
     pub fn take_events(&mut self) -> Vec<UiEvent> {
         std::mem::take(&mut self.events)
@@ -980,11 +1087,37 @@ impl Ui {
     /// The pointer moved to (`x`, `y`) pixels.
     pub fn pointer_moved(&mut self, x: f32, y: f32) {
         self.cursor = Some((x, y));
+        if let Some(drag) = self.dragged {
+            self.drag(drag, x, y);
+        }
         self.hover = self.hit(x, y).and_then(|(_, node)| node);
         // A slider follows the pointer while it is held, off it too.
         if let Some(slider) = self.pressed {
             self.slide(slider, x);
         }
+    }
+
+    /// Moves the window dragged so that the pointer at (`x`, `y`) stays on
+    /// the point it was taken by, as far as the screen lets it.
+    fn drag(&mut self, drag: Drag, x: f32, y: f32) {
+        let (screen, scale) = (self.screen, self.scale);
+        let Some(node) = self.nodes.get_mut(drag.window) else {
+            return;
+        };
+        let home = node.home(&screen, scale);
+        let wanted = Rect {
+            x: (x - drag.grip.0).round(),
+            y: (y - drag.grip.1).round(),
+            ..home
+        };
+        let there = wanted.kept_inside(&screen);
+        node.moved = ((there.x - home.x) / scale, (there.y - home.y) / scale);
+        self.place(drag.window, &screen);
+    }
+
+    /// Where the pointer is, in the target's pixels.
+    pub fn pointer(&self) -> Option<(f32, f32)> {
+        self.cursor
     }
 
     /// The pointer left the window.
@@ -1015,6 +1148,7 @@ impl Ui {
             Some(Widget::Button { .. }) => self.pressed = node,
             Some(Widget::Edit(edit)) => {
                 edit.caret = edit.text.len();
+                edit.chosen = false;
                 self.focus = node;
             }
             Some(Widget::Slider { .. }) => {
@@ -1029,6 +1163,15 @@ impl Ui {
             // Raise the window.
             self.windows.retain(|w| *w != window);
             self.windows.push(window);
+            // Its bare parts drag it.
+            self.dragged = self
+                .nodes
+                .get(window)
+                .filter(|w| w.movable && node.is_none())
+                .map(|w| Drag {
+                    window,
+                    grip: (x - w.rect.x, y - w.rect.y),
+                });
         }
         self.takes_click(hit)
     }
@@ -1087,10 +1230,18 @@ impl Ui {
         self.takes_click(hit)
     }
 
+    /// The buttons came up elsewhere (the application lost the keyboard and
+    /// the pointer): nothing is pressed or dragged any more, or clicked.
+    pub fn let_go(&mut self) {
+        self.pressed = None;
+        self.dragged = None;
+    }
+
     /// The main button came up. True if the pointer is over a window or a
     /// button was pressed.
     pub fn release(&mut self) -> bool {
         let pressed = self.pressed.take();
+        let dragged = self.dragged.take().is_some();
         let over = self.cursor.and_then(|(x, y)| self.hit(x, y));
         if let Some(button) = pressed
             && over.and_then(|(_, node)| node) == Some(button)
@@ -1107,7 +1258,7 @@ impl Ui {
         {
             self.events.push(UiEvent::SlotReleased { id, cell });
         }
-        self.takes_click(over) || pressed.is_some()
+        self.takes_click(over) || pressed.is_some() || dragged
     }
 
     /// The wheel turned `lines` (positive away from the user). Scrolls the
@@ -1140,6 +1291,11 @@ impl Ui {
             .get(focus)
             .and_then(|n| n.id.clone())
             .unwrap_or_default();
+        if matches!(key, Key::Enter | Key::Escape | Key::Tab)
+            && let Some(Widget::Edit(edit)) = self.nodes.get_mut(focus).map(|n| &mut n.widget)
+        {
+            edit.chosen = false;
+        }
         match key {
             Key::Enter => {
                 let text = match self.nodes.get(focus).map(|n| &n.widget) {
@@ -1155,7 +1311,7 @@ impl Ui {
             Key::Tab => self.focus_next(focus),
             _ => {
                 if let Some(Widget::Edit(edit)) = self.nodes.get_mut(focus).map(|n| &mut n.widget) {
-                    edit.key(key);
+                    self.typed |= edit.key(key);
                 }
             }
         }
@@ -1170,7 +1326,7 @@ impl Ui {
             .map(|n| &mut n.widget)
         {
             Some(Widget::Edit(edit)) => {
-                edit.insert(text);
+                self.typed |= edit.insert(text);
                 true
             }
             _ => false,
@@ -1187,7 +1343,7 @@ impl Ui {
             .map(|n| &mut n.widget)
         {
             Some(Widget::Edit(edit)) => {
-                edit.paste(text);
+                self.typed |= edit.paste(text);
                 true
             }
             _ => false,
@@ -1363,9 +1519,14 @@ impl Ui {
         let Some(node) = self.nodes.get_mut(index) else {
             return;
         };
-        let pos = (node.pos.0 * scale, node.pos.1 * scale);
-        let size = (node.size.0.scaled(scale), node.size.1.scaled(scale));
-        node.rect = place(parent, node.anchor, pos, size);
+        node.rect = node.home(parent, scale);
+        if node.movable {
+            // On a screen smaller than when it was dragged, still inside; on
+            // a larger one again, back where it was dragged to.
+            node.rect.x = (node.rect.x + node.moved.0 * scale).round();
+            node.rect.y = (node.rect.y + node.moved.1 * scale).round();
+            node.rect = node.rect.kept_inside(parent);
+        }
         let (rect, children) = (node.rect, node.children.clone());
         for child in children {
             self.place(child, &rect);
@@ -1873,6 +2034,11 @@ impl Painter<'_> {
         let x = rect.x + padding - scroll;
         let y = rect.y + (rect.h - line_height(size)) / 2.0;
         let clip = Some(rect);
+        if edit.chosen {
+            let end = self.fonts.caret_x(&shown, size, shown.len());
+            let behind = Rect::new(x.round(), y.round(), end.round(), line_height(size));
+            self.list.fill(behind, CHOSEN_TEXT, clip);
+        }
         if !shown.is_empty() {
             self.fonts
                 .draw_text(self.list, &shown, size, None, (x, y), colour, clip);

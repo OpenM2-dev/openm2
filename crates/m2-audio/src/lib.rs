@@ -34,7 +34,7 @@ pub use decode::{MusicStream, Pcm, SoundKind, decode, kind};
 /// kira's backends: the system's audio device, and a mock for tests.
 pub use kira::backend::{Backend, DefaultBackend, mock::MockBackend};
 pub use output::{Audio, LoopId, Volumes};
-pub use spatial::{Falloff, Listener};
+pub use spatial::{Falloff, Heard, Listener};
 pub use spots::{SoundSpot, SoundSpots};
 
 use thiserror::Error;

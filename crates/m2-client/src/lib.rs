@@ -31,6 +31,7 @@ mod say;
 mod actors;
 mod affects;
 pub mod agent;
+mod amount;
 mod build;
 mod build_button;
 mod build_items;
@@ -45,6 +46,7 @@ mod glows;
 mod ground;
 pub mod interface;
 mod inventory;
+mod item_sounds;
 mod item_values;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod key;

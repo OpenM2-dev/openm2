@@ -341,6 +341,80 @@ fn moving_items() {
 }
 
 #[test]
+fn splitting_a_stack() {
+    let mut h = harness();
+    let game = edited(&mut h, "alice", "Alice", |c| {
+        c.items = items(&[(0, RED_DROP, 150), (1, RED_DROP, 180), (2, IRON_BLADE, 1)]);
+    });
+    enter(&mut h, game);
+    h.log.clear();
+    h.note("50 of the 150 onto a free place, the rest stays");
+    h.move_some(game, 0, 10, 50);
+    h.note("30 onto the 180: the stack takes 20 of them");
+    h.move_some(game, 0, 1, 30);
+    h.note("10 of the 80 back onto the 50");
+    h.move_some(game, 0, 10, 10);
+    h.note("more than there are: all of them");
+    h.move_some(game, 0, 11, 200);
+    h.note("refused: onto a blade's lower half, onto the body, onto themselves");
+    h.move_some(game, 10, 7, 5);
+    h.move_some(game, 10, 94, 5);
+    h.move_some(game, 10, 10, 5);
+    h.note("a blade is one: it moves");
+    h.move_some(game, 2, 4, 1);
+    insta::assert_snapshot!(h.log);
+}
+
+/// However often stacks are split and put together, as many are there as
+/// were.
+#[test]
+fn splitting_and_stacking_makes_and_loses_nothing() {
+    let mut h = harness();
+    let game = edited(&mut h, "alice", "Alice", |c| {
+        c.items = items(&[(0, RED_DROP, 200), (1, RED_DROP, 137), (2, BLUE_DROP, 90)]);
+    });
+    enter(&mut h, game);
+    let mut seen = std::collections::BTreeMap::from([
+        (0, (RED_DROP, 200)),
+        (1, (RED_DROP, 137)),
+        (2, (BLUE_DROP, 90)),
+    ]);
+    let mut seed = 1u32;
+    let mut below = |most: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) % most
+    };
+    let mut changed = 0;
+    for _ in 0..3_000 {
+        let (from, to) = (below(12) as u16, below(12) as u16);
+        let count = below(256) as u8;
+        let before = h.sent.len();
+        h.move_some(game, from, to, count);
+        for (conn, message) in &h.sent[before..] {
+            if let m2_protocol::profile::openm2::ServerMessage::ItemSet(set) = message
+                && *conn == game
+            {
+                changed += 1;
+                if set.vnum == 0 {
+                    seen.remove(&set.slot);
+                } else {
+                    seen.insert(set.slot, (set.vnum, set.count));
+                }
+            }
+        }
+        let total = |vnum| -> u32 {
+            seen.values()
+                .filter(|(of, _)| *of == vnum)
+                .map(|(_, count)| u32::from(*count))
+                .sum()
+        };
+        assert_eq!((total(RED_DROP), total(BLUE_DROP)), (337, 90), "{seen:?}");
+        assert!(seen.values().all(|(_, count)| (1..=200).contains(count)));
+    }
+    assert!(changed > 1_000, "{changed}");
+}
+
+#[test]
 fn potions_heal_and_are_used_up() {
     let mut h = harness();
     let game = edited(&mut h, "alice", "Alice", |c| {

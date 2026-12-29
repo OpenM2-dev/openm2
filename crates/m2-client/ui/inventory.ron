@@ -71,6 +71,7 @@
             pos: (8, 0),
             size: (176, 576),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
@@ -100,6 +101,8 @@
                 (id: "inventory.bag", anchor: Top, pos: (0, 256), size: (160, 288), kind: Slots(skin: "slot", columns: 5, rows: 9)),
                 (pos: (14, 550), size: (16, 16), kind: Panel(skin: "money")),
                 (id: "inventory.gold", pos: (34, 549), size: (Fill(14), 18), kind: Text(text: "0", align: Right)),
+                // over both, unseen: a click asks how much to pick up
+                (id: "inventory.gold_pick", pos: (14, 549), size: (Fill(14), 18), kind: Button(skin: "picture_button", text: "")),
             ],
         ),
     ],

@@ -1,0 +1,221 @@
+//! The window that asks how many (`docs/specs/ui.md`, "How many"): how many
+//! of a stack to take onto the pointer, how much of our gold, or how many
+//! times to buy a good of the shop. It asks over the pointer, starts at one,
+//! and never answers more than there is.
+
+use m2_core::ShopGood;
+use m2_ui::Ui;
+
+use crate::interface::ids;
+use crate::inventory::grouped;
+
+/// Space between the pointer and the window over it, in layout pixels.
+const OVER_POINTER: f32 = 20.0;
+
+/// What is counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Counted {
+    /// Pieces of the item in a slot of the inventory window, to take onto
+    /// the pointer.
+    Stack {
+        /// Its slot, in the bag or worn.
+        slot: u16,
+        /// What lay there when asked.
+        vnum: u32,
+    },
+    /// Our gold, to take onto the pointer.
+    Gold,
+    /// How many times to buy a good of the open shop.
+    Buy {
+        /// Its place.
+        position: u8,
+        /// What lay there when asked.
+        good: ShopGood,
+    },
+}
+
+/// The window's state between frames.
+#[derive(Debug, Default)]
+pub(crate) struct AmountWindow {
+    asked: Option<(Counted, u32)>,
+}
+
+impl AmountWindow {
+    /// Asks how many of `what`, one to `most`, over the pointer. Nothing is
+    /// asked when there is none.
+    pub fn ask(&mut self, ui: &mut Ui, what: Counted, most: u32) {
+        if most == 0 {
+            return;
+        }
+        self.asked = Some((what, most));
+        let title = match what {
+            Counted::Gold => "How much gold?".to_owned(),
+            Counted::Buy { good, .. } if good.count > 1 => {
+                format!("How many times {}?", good.count)
+            }
+            Counted::Stack { .. } | Counted::Buy { .. } => "How many?".to_owned(),
+        };
+        ui.set_text(ids::AMOUNT_TITLE, &title);
+        ui.set_text(ids::AMOUNT_VALUE, "1");
+        show_most(ui, most);
+        if let (Some((x, y)), Some(size)) = (ui.pointer(), ui.rect(ids::AMOUNT)) {
+            let scale = ui.scale();
+            let at = (
+                (x - size.w / 2.0) / scale,
+                (y - size.h) / scale - OVER_POINTER,
+            );
+            ui.set_pos(ids::AMOUNT, at);
+        }
+        ui.put_home(ids::AMOUNT);
+        ui.set_visible(ids::AMOUNT, true);
+        ui.raise(ids::AMOUNT);
+        ui.focus(ids::AMOUNT_VALUE);
+        ui.choose_text(ids::AMOUNT_VALUE);
+    }
+
+    /// What it asks about, while it does.
+    pub fn asked(&self) -> Option<Counted> {
+        self.asked.map(|(what, _)| what)
+    }
+
+    /// The most there may be now: the window says so, and goes when there is
+    /// none any more.
+    pub fn follow(&mut self, ui: &mut Ui, most: u32) {
+        let Some((_, before)) = &mut self.asked else {
+            return;
+        };
+        if most == 0 {
+            self.close(ui);
+        } else if *before != most {
+            *before = most;
+            show_most(ui, most);
+        }
+    }
+
+    /// OK: what was counted and how many, at most what there is. `None` for
+    /// nothing asked or typed, and for zero.
+    pub fn answer(&mut self, ui: &mut Ui) -> Option<(Counted, u32)> {
+        let typed = ui.text(ids::AMOUNT_VALUE).unwrap_or_default();
+        // Digits only: a number too large to read is more than there is.
+        let typed = match typed {
+            "" => 0,
+            digits => digits.parse().unwrap_or(u32::MAX),
+        };
+        let (what, most) = self.asked?;
+        self.close(ui);
+        (typed > 0).then(|| (what, typed.min(most)))
+    }
+
+    /// Closes it without an answer. False if it asked nothing.
+    pub fn close(&mut self, ui: &mut Ui) -> bool {
+        ui.set_visible(ids::AMOUNT, false);
+        self.asked.take().is_some()
+    }
+}
+
+/// Writes the most there may be beside the field.
+fn show_most(ui: &mut Ui, most: u32) {
+    ui.set_text(ids::AMOUNT_MOST, &format!("/ {}", grouped(most)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interface::{AMOUNT, SKIN};
+    use m2_ui::{Fonts, Layout, Rect, Skins};
+
+    const STACK: Counted = Counted::Stack {
+        slot: 7,
+        vnum: 27_001,
+    };
+
+    fn ui() -> Ui {
+        let mut ui = Ui::new(Skins::parse(SKIN).unwrap(), Fonts::empty());
+        ui.add(&Layout::parse(AMOUNT).unwrap()).unwrap();
+        ui.layout(1280.0, 800.0);
+        ui
+    }
+
+    #[test]
+    fn it_asks_over_the_pointer_and_answers_at_most_what_there_is() {
+        let (mut ui, mut window) = (ui(), AmountWindow::default());
+        ui.pointer_moved(600.0, 500.0);
+        window.ask(&mut ui, STACK, 150);
+        ui.layout(1280.0, 800.0);
+        assert!(ui.is_visible(ids::AMOUNT));
+        assert_eq!(
+            ui.rect(ids::AMOUNT),
+            Some(Rect::new(505.0, 376.0, 190.0, 104.0))
+        );
+        assert_eq!(ui.focused(), Some(ids::AMOUNT_VALUE));
+        assert_eq!(ui.text(ids::AMOUNT_VALUE), Some("1"));
+        assert_eq!(ui.text(ids::AMOUNT_MOST), Some("/ 150"));
+        // What is typed takes the one's place.
+        ui.text_input("40");
+        assert_eq!(window.answer(&mut ui), Some((STACK, 40)));
+        assert!(!ui.is_visible(ids::AMOUNT));
+        assert_eq!(window.answer(&mut ui), None, "answered once");
+        for (typed, answer) in [
+            ("999", Some((STACK, 150))),
+            ("9999999999", Some((STACK, 150))),
+            ("0", None),
+            ("000", None),
+        ] {
+            window.ask(&mut ui, STACK, 150);
+            ui.text_input(typed);
+            assert_eq!(window.answer(&mut ui), answer, "{typed}");
+            assert_eq!(window.asked(), None);
+        }
+        window.ask(&mut ui, STACK, 150);
+        ui.key(m2_ui::Key::Backspace);
+        assert_eq!(window.answer(&mut ui), None, "nothing typed");
+    }
+
+    #[test]
+    fn it_follows_what_there_is_and_goes_with_it() {
+        let (mut ui, mut window) = (ui(), AmountWindow::default());
+        window.ask(&mut ui, Counted::Gold, 0);
+        assert!(!ui.is_visible(ids::AMOUNT), "no gold, no question");
+        window.ask(&mut ui, Counted::Gold, 2_000_000);
+        assert_eq!(ui.text(ids::AMOUNT_TITLE), Some("How much gold?"));
+        assert_eq!(ui.text(ids::AMOUNT_MOST), Some("/ 2,000,000"));
+        window.follow(&mut ui, 30);
+        assert_eq!(ui.text(ids::AMOUNT_MOST), Some("/ 30"));
+        ui.text_input("50");
+        assert_eq!(window.answer(&mut ui), Some((Counted::Gold, 30)));
+        window.ask(&mut ui, Counted::Gold, 30);
+        window.follow(&mut ui, 0);
+        assert!(!ui.is_visible(ids::AMOUNT));
+        assert!(!window.close(&mut ui));
+        // Closed: nothing is answered.
+        window.ask(&mut ui, Counted::Gold, 30);
+        assert!(window.close(&mut ui));
+        assert_eq!(window.answer(&mut ui), None);
+    }
+
+    #[test]
+    fn at_the_screens_edge_and_scaled_it_stays_on_the_screen() {
+        let (mut ui, mut window) = (ui(), AmountWindow::default());
+        ui.set_scale(1.5);
+        ui.layout(1280.0, 800.0);
+        ui.pointer_moved(1270.0, 40.0);
+        window.ask(&mut ui, STACK, 5);
+        ui.layout(1280.0, 800.0);
+        assert_eq!(
+            ui.rect(ids::AMOUNT),
+            Some(Rect::new(995.0, 0.0, 285.0, 156.0))
+        );
+        // Dragged away, it asks over the pointer again the next time.
+        ui.pointer_moved(1000.0, 5.0);
+        assert!(ui.press());
+        ui.pointer_moved(300.0, 405.0);
+        ui.release();
+        ui.pointer_moved(640.0, 600.0);
+        window.ask(&mut ui, STACK, 5);
+        ui.layout(1280.0, 800.0);
+        assert_eq!(
+            ui.rect(ids::AMOUNT),
+            Some(Rect::new(498.0, 414.0, 285.0, 156.0))
+        );
+    }
+}

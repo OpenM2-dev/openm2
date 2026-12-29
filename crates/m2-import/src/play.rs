@@ -2,16 +2,17 @@
 //! an asset folder (`docs/specs/assets.md`, "What `play` needs"): the
 //! interface's skin with its art, the item table with its icons and
 //! models, the skills with their icons, the monsters' names and levels,
-//! the music of the screens, the sounds of a hit and the effects `play`
-//! shows of itself: its states, the skills on characters and the damage
+//! the music of the screens, the sounds of a hit and of the interface, and
+//! the effects `play` shows of itself: its states, the skills on characters and the damage
 //! numbers among them.
 
 use std::collections::BTreeMap;
 
 use anyhow::Context as _;
 use m2_assets::folder::{
-    FOLDER_FILE, FliesFile, FolderFile, GameEffect, GameEffectsFile, MonsterEntry, Music,
-    MusicFile, NumbersFile, ShineFile, UpgradeGlowFile, reference,
+    FOLDER_FILE, FliesFile, FolderFile, GameEffect, GameEffectsFile, InterfaceSound,
+    InterfaceSoundsFile, MonsterEntry, Music, MusicFile, NumbersFile, ShineFile, UpgradeGlowFile,
+    reference,
 };
 use m2_assets::items::{LocaleSetting, decode, read_items, read_monsters};
 use m2_assets::items_file::{ItemFile, ItemsFile};
@@ -45,6 +46,30 @@ const CLIENT_HIT_SOUNDS: [&[u8]; 3] = [
 /// The client's sound of a potion drunk, as its scripts set it
 /// (`playersettingmodule.py`).
 const CLIENT_POTION_SOUND: &[u8] = b"sound/ui/eat_potion.wav";
+
+/// The client's file of a sound of the interface, as its scripts play it on
+/// a click, on what is typed, on an item taken, on gold and after an upgrade
+/// or a sign-in, and as they set it for the kinds of items put down and used
+/// (`playersettingmodule.py`).
+fn client_sound(sound: InterfaceSound) -> &'static [u8] {
+    match sound {
+        InterfaceSound::Click => b"sound/ui/click.wav",
+        InterfaceSound::Type => b"sound/ui/type.wav",
+        InterfaceSound::PickUp => b"sound/ui/pick.wav",
+        InterfaceSound::Put => b"sound/ui/drop.wav",
+        InterfaceSound::Weapon => b"sound/ui/equip_metal_weapon.wav",
+        InterfaceSound::Bow => b"sound/ui/equip_bow.wav",
+        InterfaceSound::Armour => b"sound/ui/equip_metal_armor.wav",
+        InterfaceSound::Jewel => b"sound/ui/equip_ring_amulet.wav",
+        InterfaceSound::Drink => CLIENT_POTION_SOUND,
+        InterfaceSound::Scroll => b"sound/ui/potal_scroll.wav",
+        InterfaceSound::Gold => b"sound/ui/money.wav",
+        InterfaceSound::Upgraded => b"sound/ui/make_soket.wav",
+        InterfaceSound::UpgradeFailed => b"sound/ui/jaeryun_fail.wav",
+        InterfaceSound::SignedIn => b"sound/ui/loginok.wav",
+        InterfaceSound::SignInFailed => b"sound/ui/loginfail.wav",
+    }
+}
 
 /// The client's file of a screen's music (openm2's choice, by the files'
 /// names).
@@ -258,6 +283,8 @@ pub(super) struct PendingPlay {
     hit_sounds: Vec<String>,
     /// The sound of a potion drunk.
     potion_sound: String,
+    /// The interface's sounds.
+    sounds: Vec<(InterfaceSound, String)>,
     /// The client's effects `play` shows of itself, by what for.
     effects: Vec<(GameEffect, String)>,
     /// The client's glows of upgraded items.
@@ -284,6 +311,8 @@ pub(super) struct PlayTally {
     pub hit_sounds: usize,
     /// The sound of a potion drunk: 1 or 0.
     pub potion_sound: usize,
+    /// The interface's sounds.
+    pub sounds: usize,
     /// The effects `play` shows of itself.
     pub effects: usize,
     /// The damage numbers' effects and pictures.
@@ -417,6 +446,10 @@ impl Import<'_> {
             .map(|sound| self.refer(FOLDER_FILE, sound))
             .collect();
         let potion_sound = self.refer(FOLDER_FILE, CLIENT_POTION_SOUND);
+        let sounds = InterfaceSound::ALL
+            .iter()
+            .map(|sound| (*sound, self.refer(FOLDER_FILE, client_sound(*sound))))
+            .collect();
         let effects = GameEffect::ALL
             .iter()
             .map(|effect| (*effect, self.refer(FOLDER_FILE, client_effect(*effect))))
@@ -459,6 +492,7 @@ impl Import<'_> {
             music,
             hit_sounds,
             potion_sound,
+            sounds,
             effects,
             glows,
             shine,
@@ -932,6 +966,16 @@ impl Import<'_> {
         tally.potion_sound = usize::from(there);
         tally.left_out += usize::from(!there);
         folder.potion_sound = there.then_some(pending.potion_sound);
+        let mut sounds = InterfaceSoundsFile::default();
+        for (sound, file) in pending.sounds {
+            if self.there(FOLDER_FILE, &file) {
+                tally.sounds += 1;
+                *sounds.get_mut(sound) = Some(file);
+            } else {
+                tally.left_out += 1;
+            }
+        }
+        folder.sounds = (tally.sounds > 0).then_some(sounds);
         let mut effects = GameEffectsFile::default();
         for (effect, file) in pending.effects {
             if !self.there(FOLDER_FILE, &file) {

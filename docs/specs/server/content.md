@@ -143,7 +143,7 @@ specular = 0
 | Field | What the server reads |
 |---|---|
 | `size` | the places it covers in the bag, 1 to 3 (the client draws none taller) |
-| `flags` | 4: it stacks, up to 200 in one place |
+| `flags` | 4: it stacks, up to 200 in one place (a fishing pole never does) |
 | `wear_flags` | where it is worn: head 2, shoes 4, bracelet 8, weapon 16, necklace 32, earrings 64, body 1, shield 256, unique 128, arrows 512, tried in that order |
 | `anti_flags` | who may not use it: female 1, male 2, warrior 4, ninja 8, sura 16, shaman 32 |
 | `limits` | kind 1: the lowest level that may use it |

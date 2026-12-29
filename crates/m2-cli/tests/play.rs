@@ -1800,19 +1800,9 @@ fn client_for_assets(dir: &Dir) -> String {
             "d:/ymir work/effect/etc/levelup_1/level_up.mse".to_owned(),
             twinkle().write().unwrap(),
         ),
-        (
-            "sound/ui/eat_potion.wav".to_owned(),
-            m2_formats::wav::write(&m2_formats::wav::Wave {
-                channels: 1,
-                sample_rate: 22_050,
-                bits: 16,
-                data: [0i16, 8_000, 0, -8_000]
-                    .iter()
-                    .flat_map(|s| s.to_le_bytes())
-                    .collect(),
-            })
-            .unwrap(),
-        ),
+        ("sound/ui/eat_potion.wav".to_owned(), beep()),
+        ("sound/ui/click.wav".to_owned(), beep()),
+        ("sound/ui/equip_metal_weapon.wav".to_owned(), beep()),
         // A skill's look (its two-handed one missing), the burning state's
         // loop, and the damage numbers of a hit on the target, with their
         // digits, and of a miss on us.
@@ -1877,6 +1867,20 @@ fn client_for_assets(dir: &Dir) -> String {
     std::fs::write(dir.0.join("client/pack/art.eix"), eix).unwrap();
     std::fs::write(dir.0.join("client/pack/art.epk"), epk).unwrap();
     client
+}
+
+/// A short sound.
+fn beep() -> Vec<u8> {
+    m2_formats::wav::write(&m2_formats::wav::Wave {
+        channels: 1,
+        sample_rate: 22_050,
+        bits: 16,
+        data: [0i16, 8_000, 0, -8_000]
+            .iter()
+            .flat_map(|s| s.to_le_bytes())
+            .collect(),
+    })
+    .unwrap()
 }
 
 /// The twinkle over items on the ground (the client's program names it): a
@@ -2032,6 +2036,9 @@ fn play_draws_an_imported_client() {
          mana_potion = \"ymir work/effect/etc/recuperation/drugup_blue.effect.toml\"\n\
          level_up = \"ymir work/effect/etc/levelup_1/level_up.effect.toml\"\n",
         "potion_sound = \"sound/ui/eat_potion.wav\"\n",
+        // The interface's sounds this client has, the potion's among them.
+        "[sounds]\nclick = \"sound/ui/click.wav\"\nweapon = \"sound/ui/equip_metal_weapon.wav\"\n\
+         drink = \"sound/ui/eat_potion.wav\"\n",
         // The burning state's loop, and the numbers.
         "burning = \"ymir work/effect/hit/blow_flame/flame_loop.effect.toml\"\n",
         "[numbers]\ntarget = \"ymir work/effect/affect/damagevalue/target.effect.toml\"\n\

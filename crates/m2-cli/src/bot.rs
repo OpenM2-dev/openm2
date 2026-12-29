@@ -662,7 +662,7 @@ impl Bot {
         }
         for slot in self.sells.drain(..) {
             println!("{} selling slot {slot}", stamp(now));
-            commands.push(Command::Sell { slot });
+            commands.push(Command::Sell { slot, count: None });
         }
         println!("{} closing the shop", stamp(now));
         commands.push(Command::CloseShop);

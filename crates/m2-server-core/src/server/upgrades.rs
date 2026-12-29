@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use m2_content::{OnFail, UpgradeSet};
 use m2_protocol::profile::openm2::{
-    GiveItem, ServerMessage, Upgrade, UpgradeCost, UpgradeOffer, UseItemOnItem,
+    GiveItem, ServerMessage, Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItemOnItem,
 };
 
 use super::grid::within;
@@ -337,7 +337,7 @@ impl Server {
     }
 
     /// Takes the plan's costs and one scroll, rolls its chance and changes
-    /// the item; points, ItemSets, an event and a line.
+    /// the item; points, ItemSets, UpgradeResult, an event and a line.
     fn carry_out(&mut self, conn: ConnId, by: By, slot: u16, plan: Plan) {
         let content = Arc::clone(&self.content);
         let name = |vnum: u32| {
@@ -426,6 +426,8 @@ impl Server {
         for (place, held) in changes {
             self.send(conn, item_set(place, held));
         }
+        let result = UpgradeResult { slot, worked };
+        self.send(conn, ServerMessage::UpgradeResult(result));
         let was = name(plan.held.vnum);
         if let By::Fisher(_) = by {
             let line = match after {

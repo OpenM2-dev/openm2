@@ -105,7 +105,7 @@ pub mod work;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other bytes, another layout), so launchers import their
 /// players' clients again (`assets current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 13;
+pub const IMPORT: u32 = 14;
 
 /// Client files converted together: read on the threads, given their
 /// places in order, then written on the threads.
@@ -2401,7 +2401,7 @@ impl Summary {
         );
         if let Some(play) = play {
             say!(
-                "  interface: {} looks, {} images; items: {} ({} icons, {} models); skills: {}; monsters named: {}; music: {}; hit sounds: {}; potion sound: {}; effects of its own: {}; damage numbers: {}",
+                "  interface: {} looks, {} images; items: {} ({} icons, {} models); skills: {}; monsters named: {}; music: {}; hit sounds: {}; potion sound: {}; interface sounds: {}; effects of its own: {}; damage numbers: {}",
                 play.looks,
                 play.images,
                 play.items,
@@ -2412,6 +2412,7 @@ impl Summary {
                 play.music,
                 play.hit_sounds,
                 play.potion_sound,
+                play.sounds,
                 play.effects,
                 play.numbers
             );

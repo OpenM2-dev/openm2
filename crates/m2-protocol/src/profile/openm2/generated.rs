@@ -589,6 +589,11 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
         id: 67,
         secrets: &[],
     },
+    MessageSpec {
+        name: "UpgradeResult",
+        id: 68,
+        secrets: &[],
+    },
 ];
 
 /// A character of the account, as the character list shows it.
@@ -5060,6 +5065,37 @@ impl Message for EntityPushed {
     const NAME: &'static str = "EntityPushed";
 }
 
+/// How the upgrade we asked for went, after what it changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpgradeResult {
+    /// The item's place in the bag.
+    pub slot: u16,
+    /// True when the item is the next one now.
+    pub worked: bool,
+}
+
+impl Decode for UpgradeResult {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            slot: Decode::decode(r)?,
+            worked: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for UpgradeResult {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.slot.encode(w)?;
+        self.worked.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for UpgradeResult {
+    const ID: u16 = 68;
+    const NAME: &'static str = "UpgradeResult";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -5588,6 +5624,8 @@ pub enum ServerMessage {
     Wearables(Wearables),
     /// A hit pushed an entity or threw it down; our own character too.
     EntityPushed(EntityPushed),
+    /// How the upgrade we asked for went, after what it changed.
+    UpgradeResult(UpgradeResult),
 }
 
 impl ServerMessage {
@@ -5661,6 +5699,7 @@ impl ServerMessage {
             65 => CharacterStart::from_bytes(bytes).map(Self::CharacterStart),
             66 => Wearables::from_bytes(bytes).map(Self::Wearables),
             67 => EntityPushed::from_bytes(bytes).map(Self::EntityPushed),
+            68 => UpgradeResult::from_bytes(bytes).map(Self::UpgradeResult),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -5734,6 +5773,7 @@ impl ServerMessage {
             Self::CharacterStart(m) => m.to_bytes(),
             Self::Wearables(m) => m.to_bytes(),
             Self::EntityPushed(m) => m.to_bytes(),
+            Self::UpgradeResult(m) => m.to_bytes(),
         }
     }
 
@@ -5806,6 +5846,7 @@ impl ServerMessage {
             Self::CharacterStart(_) => CharacterStart::ID,
             Self::Wearables(_) => Wearables::ID,
             Self::EntityPushed(_) => EntityPushed::ID,
+            Self::UpgradeResult(_) => UpgradeResult::ID,
         }
     }
 
@@ -5878,6 +5919,7 @@ impl ServerMessage {
             Self::CharacterStart(_) => CharacterStart::NAME,
             Self::Wearables(_) => Wearables::NAME,
             Self::EntityPushed(_) => EntityPushed::NAME,
+            Self::UpgradeResult(_) => UpgradeResult::NAME,
         }
     }
 
@@ -5950,6 +5992,7 @@ impl ServerMessage {
             Self::CharacterStart(m) => Self::CharacterStart(m.clone()),
             Self::Wearables(m) => Self::Wearables(m.clone()),
             Self::EntityPushed(m) => Self::EntityPushed(m.clone()),
+            Self::UpgradeResult(m) => Self::UpgradeResult(m.clone()),
         }
     }
 }

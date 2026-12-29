@@ -30,6 +30,8 @@ const FISHER: u32 = 1;
 /// The items.
 const POLE: u32 = 2401;
 const POLE_2: u32 = 2402;
+/// A pole flagged as stacking.
+const CANE: u32 = 2405;
 const DOUGH: u32 = 2411;
 const WORM: u32 = 2412;
 const CARP: u32 = 2421;
@@ -86,6 +88,15 @@ kind = 13
 size = 3
 wear_flags = 16
 values = [30, 1, 6, 50, 2402, 0]
+
+[[item]]
+vnum = 2405
+name = "Cane"
+kind = 13
+size = 3
+flags = 4
+wear_flags = 16
+values = [10, 0, 0, 0, 2405, 0]
 
 [[item]]
 vnum = 2411
@@ -447,6 +458,38 @@ fn a_bite_let_go_is_lost_and_newcomers_see_a_line_out() {
         Some(0)
     );
     assert_eq!(fished(&h), [None]);
+}
+
+/// A pole keeps points and bait of its own: none stacks, whatever its flags
+/// say, and the line of one ends without another losing its bait.
+#[test]
+fn poles_do_not_stack() {
+    let mut h = harness();
+    let alice = player(&mut h, "alice", |_| {});
+    let dough = give(&mut h, alice, DOUGH, 5);
+    h.sent.clear();
+    h.say(alice, 0, &format!("/item {CANE} 2"));
+    assert_eq!(lines(&h, alice), ["Cane comes 1 to 1 at a time."]);
+    let first = give(&mut h, alice, CANE, 1);
+    let second = give(&mut h, alice, CANE, 1);
+    assert_ne!(first, second);
+    h.sent.clear();
+    h.move_some(alice, second, first, 0);
+    assert_eq!(item_at(&h, alice, first), None, "nothing changed");
+    // Both with dough: only the one that cast loses it.
+    h.use_item(alice, first);
+    h.use_item(alice, dough);
+    h.use_item(alice, WORN_WEAPON);
+    let first = slot_of(&h, alice, CANE);
+    h.use_item(alice, second);
+    h.use_item(alice, dough);
+    h.cast(alice, NORTH);
+    h.wait(10_000);
+    h.tick();
+    h.wait(6_000);
+    h.tick();
+    assert_eq!(item_at(&h, alice, first), Some((CANE, 1, [0, 0, DOUGH])));
+    assert_eq!(item_at(&h, alice, WORN_WEAPON), Some((CANE, 1, [0; 3])));
 }
 
 #[test]

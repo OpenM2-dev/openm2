@@ -1,6 +1,6 @@
 //! What `openm2 play` plays (`docs/specs/audio.md`): the sound scripts of
 //! the actors' motions and of the effects that start, a sound for each hit,
-//! the map's sound spots, and music for each screen. Without an audio
+//! the interface's own, the map's sound spots, and music for each screen. Without an audio
 //! device (or with `--mute`, or for `--screenshot`) it is silent and reads
 //! nothing.
 
@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use m2_audio::{
-    Audio, Backend, DefaultBackend, Falloff, Listener, MusicStream, Pcm, SoundSpot, SoundSpots,
+    Audio, Backend, DefaultBackend, Falloff, Heard, Listener, MusicStream, Pcm, SoundSpot,
+    SoundSpots,
 };
 use m2_scene::MapSound;
 
@@ -110,6 +111,32 @@ impl<B: Backend> WorldSounds<B> {
         if let Some(audio) = &mut self.audio {
             audio.play(&sound, heard);
         }
+    }
+
+    /// Plays the sound at `path` once, as it is: the interface's, from
+    /// nowhere in the world. False when it did not start.
+    pub fn play(&mut self, files: &dyn Files, path: &[u8]) -> bool {
+        if self.audio.is_none() {
+            return false;
+        }
+        let heard = Heard {
+            gain: 1.0,
+            pan: 0.0,
+        };
+        let Some(sound) = self.sound(files, path) else {
+            return false;
+        };
+        self.audio
+            .as_mut()
+            .is_some_and(|audio| audio.play(&sound, heard))
+    }
+
+    /// Reads the sound at `path` before it plays, as
+    /// [`WorldSounds::read_ahead`] does a motion's. False while it comes
+    /// late: to be asked for again.
+    pub fn read(&mut self, files: &dyn Files, path: &[u8]) -> bool {
+        self.sound(files, path);
+        self.sounds.contains_key(path)
     }
 
     /// Reads `motion`'s sounds before it plays: from a page's store they
@@ -404,6 +431,24 @@ mod tests {
         assert!(!sounds.sounds.contains_key(HIT_SOUNDS[0]), "on its way");
         sounds.read_ahead(&files, &motion);
         assert!(sounds.sounds.contains_key(HIT_SOUNDS[0]));
+    }
+
+    #[test]
+    fn the_interfaces_sounds_play_from_anywhere_once_they_are_read() {
+        let (_folder, assets) = assets("interface");
+        let late = LateOnce::new(assets);
+        let files = Assets(&late);
+        let mut silent = WorldSounds::<MockBackend>::new(None, Vec::new());
+        assert!(!silent.read(&files, HIT_SOUNDS[0]), "on its way");
+        assert!(silent.read(&files, HIT_SOUNDS[0]));
+        assert!(!silent.play(&files, HIT_SOUNDS[0]), "no audio");
+        let mut sounds = sounds();
+        sounds.listen(Vec3::new(1e6, 1e6, 0.0), Vec3::X);
+        assert!(sounds.play(&files, HIT_SOUNDS[0]));
+        // One the folder lacks is said once and never asked for again.
+        let none = b"sound/ui/none.wav";
+        assert!((0..3).any(|_| sounds.read(&files, none)));
+        assert!(!sounds.play(&files, none));
     }
 
     #[test]

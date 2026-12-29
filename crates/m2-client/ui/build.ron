@@ -15,6 +15,7 @@
             pos: (48, 24),
             size: (300, 496),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
@@ -122,6 +123,7 @@
             pos: (352, 24),
             size: (240, 424),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [

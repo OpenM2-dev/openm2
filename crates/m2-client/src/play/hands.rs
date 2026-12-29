@@ -461,12 +461,14 @@ impl Client<'_> {
     /// The modifier keys held changed.
     pub(super) fn modifiers(&mut self, held: ModifiersState) {
         self.hands.held = held;
-        self.interface.set_alt(held.alt_key());
+        self.interface
+            .set_modifiers(held.alt_key(), held.shift_key());
     }
 
     /// Every key and button is let go of: they come up elsewhere.
     pub(super) fn let_go(&mut self) {
         self.modifiers(ModifiersState::empty());
+        self.interface.ui.let_go();
         self.hands.pressed_at = None;
         self.hands.turning = false;
         self.game.fighter.key_up();

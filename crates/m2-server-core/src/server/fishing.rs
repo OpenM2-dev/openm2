@@ -392,11 +392,14 @@ impl Server {
             let Some(player) = self.player_mut(conn) else {
                 return;
             };
+            // The worn one first: another in the bag may be just like it.
+            let worn = BAG + u16::from(wear::WEAPON);
             let at = player
                 .bag
                 .items()
-                .find(|(_, held)| *held == line.pole)
-                .map(|(slot, _)| slot);
+                .filter(|(_, held)| *held == line.pole)
+                .map(|(slot, _)| slot)
+                .max_by_key(|slot| *slot == worn);
             if let Some(slot) = at {
                 let mut sockets = line.pole.sockets;
                 sockets[2] = 0;

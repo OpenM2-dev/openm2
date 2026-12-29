@@ -1,0 +1,31 @@
+// How many, asked over the pointer in `openm2 play`: of a stack, of our
+// gold, or times a good of the shop. Skins are in skin.ron; the format is in
+// docs/specs/ui.md ("How many"). The ids are what `play` fills in
+// (crates/m2-client/src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            id: "amount",
+            // where the pointer is, once it is asked (amount.rs)
+            pos: (300, 200),
+            size: (190, 104),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    (id: "amount.title", size: (Fill(0), 21), kind: Text(text: "How many?", align: Center)),
+                    // over the X drawn in the bar's right end
+                    (id: "amount.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                (pos: (16, 42), size: (78, 22), kind: Panel(skin: "field"), children: [
+                    (id: "amount.value", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 10, digits: true)),
+                ]),
+                // The most there may be.
+                (id: "amount.most", pos: (98, 44), size: (Fill(8), 18), kind: Text(text: "")),
+                (id: "amount.ok", anchor: Bottom, pos: (-34, 14), size: (61, 21), kind: Button(skin: "button", text: "OK")),
+                (id: "amount.cancel", anchor: Bottom, pos: (34, 14), size: (61, 21), kind: Button(skin: "button", text: "Cancel")),
+            ],
+        ),
+    ],
+)

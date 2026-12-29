@@ -67,7 +67,7 @@ pub use model::{
     MountLevel, MountParts, MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts,
     Race, Regen, Resists, Rod, STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile,
     Spawned, Stable, Start, StartItem, Stats, Stones, Swings, Teacher, Training, UpgradeCost,
-    UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop, wear,
+    UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop, stacks, wear,
     wear_position,
 };
 pub use sources::{

@@ -131,6 +131,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 65 | CharacterStart | What new characters start with: the answer to AskEconomy and SetStart, and to every builder when it changes (Build mode). |
 | 66 | Wearables | What the items that are worn need of their wearer, to a builder after Placeables (Build mode): as many of these as the content needs, by number. |
 | 67 | EntityPushed | A hit pushed an entity or threw it down; our own character too. |
+| 68 | UpgradeResult | How the upgrade we asked for went, after what it changed. |
 
 ## Message layouts
 
@@ -1202,6 +1203,15 @@ A hit pushed an entity or threw it down; our own character too.
 | `slide` | `u32` | Milliseconds it takes to slide there, from now; 0 when it isn't moved. |
 | `fall` | `u8` | 0 it stays up, 1 it falls on its back, 2 on its face. |
 | `lies` | `u32` | Milliseconds until it may get up; 0 when it stays up. |
+
+### UpgradeResult (id 68, server → client)
+
+How the upgrade we asked for went, after what it changed.
+
+| Field | Type | Description |
+|---|---|---|
+| `slot` | `u16` | The item's place in the bag. |
+| `worked` | `bool` | True when the item is the next one now. |
 
 ## Structs
 

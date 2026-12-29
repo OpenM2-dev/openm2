@@ -93,6 +93,7 @@
             pos: (0, -40),
             size: (280, 308),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
@@ -124,6 +125,7 @@
             pos: (0, -140),
             size: (300, 88),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (id: "drop.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "", align: Center)),
@@ -139,6 +141,7 @@
             pos: (0, -140),
             size: (300, 88),
             hidden: true,
+            movable: true,
             kind: Panel(skin: "board"),
             children: [
                 (id: "forget.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "Forget every skill and choose again?", align: Center)),

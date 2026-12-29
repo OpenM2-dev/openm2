@@ -35,6 +35,12 @@ pub const BUILD: &str = concat!("openm2 ", env!("CARGO_PKG_VERSION"));
 /// Longest provider id SignInOptions carries, in bytes.
 const PROVIDER_MAX: usize = 16;
 
+/// The most purchases sent within [`BUYS_SPAN_MS`]; the rest wait their
+/// turn. The server closes a connection that sends over 100 messages a
+/// second, and one held up on its way may reach it together with later ones.
+const BUYS_AT_ONCE: usize = 50;
+const BUYS_SPAN_MS: u64 = 2_000;
+
 /// Longest character name we create, in bytes.
 const CHARACTER_NAME_MAX: usize = 24;
 
@@ -810,6 +816,14 @@ pub enum Event {
     /// the scroll's slot changed, the smith left, or a shop, teacher or
     /// stable opened.
     UpgradeClosed,
+    /// The upgrade we asked for is over (`upgrades.md`); what it changed is
+    /// in the world already.
+    UpgradeDone {
+        /// The item's slot in the bag.
+        slot: u16,
+        /// It is the next item now; else it failed.
+        worked: bool,
+    },
     /// A player got on or off its mount (`mounts.md`): [`Entity::mount`].
     MountChanged {
         /// The player.
@@ -1053,7 +1067,7 @@ pub enum Command {
         from: (Window, u16),
         /// Window and slot it goes to.
         to: (Window, u16),
-        /// How many.
+        /// How many: the stack's count, or fewer to split it.
         count: u8,
     },
     /// Put an item or a skill on quickslot `index`, 0 to 31 (in game only).
@@ -1136,10 +1150,12 @@ pub enum Command {
         /// The place, below [`SHOP_PLACES`].
         position: u8,
     },
-    /// Sell the item in a slot of the bag to the open shop: the whole stack.
+    /// Sell some of the item in a slot of the bag to the open shop.
     Sell {
         /// Its slot, below [`crate::BAG_SLOTS`].
         slot: u16,
+        /// How many, 1 to the stack's count; `None` for all of it.
+        count: Option<u8>,
     },
     /// Close the open shop.
     CloseShop,
@@ -1405,6 +1421,13 @@ pub struct Session {
     walk: Option<(Point, u16)>,
     /// The character we asked the server to create.
     creating: Option<NewCharacter>,
+    /// How many shops have opened: which one a purchase is for.
+    shops: u64,
+    /// Purchases waiting their turn: the shop ([`Session::shops`] when they
+    /// were asked for) and the good's place.
+    buys: VecDeque<(u64, u8)>,
+    /// When each purchase of the last [`BUYS_SPAN_MS`] was sent.
+    bought: VecDeque<Millis>,
     error: Option<SessionError>,
     world: World,
 }
@@ -1421,6 +1444,9 @@ impl Session {
             account: None,
             walk: None,
             creating: None,
+            shops: 0,
+            buys: VecDeque::new(),
+            bought: VecDeque::new(),
             error: None,
             world: World::default(),
         }
@@ -1571,6 +1597,7 @@ impl Session {
             return;
         }
         self.check_arrival(now, out);
+        self.send_buys(now, out);
     }
 
     /// Ends our walk once the track says we are at the path's end: we tell
@@ -2042,8 +2069,8 @@ impl Session {
             Command::Drop { slot, count } => self.drop_item(slot, count, out),
             Command::DropGold { amount } => self.drop_gold(amount, out),
             Command::Talk { vid } => self.talk(vid, out),
-            Command::Buy { position } => self.buy(position, out),
-            Command::Sell { slot } => self.sell(slot, out),
+            Command::Buy { position } => self.buy(now, position, out),
+            Command::Sell { slot, count } => self.sell(slot, count, out),
             Command::CloseShop => {
                 if self.world.shop.is_none() {
                     out.push(ignored("CloseShop", "no shop is open"));
@@ -2385,8 +2412,8 @@ impl Session {
     }
 
     /// Buys from the open shop (`shops.md`): only what lies there and we
-    /// can pay for.
-    fn buy(&mut self, position: u8, out: &mut Vec<Effect>) {
+    /// can pay for. Many at once are sent over a few seconds.
+    fn buy(&mut self, now: Millis, position: u8, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Buy", why));
             return;
@@ -2401,12 +2428,40 @@ impl Session {
             Some(good) if good.price > gold => {
                 out.push(ignored("Buy", "it costs more than our gold"));
             }
-            Some(_) => self.send(ClientMessage::ShopBuy(msg::ShopBuy { position }), out),
+            Some(_) => {
+                self.buys.push_back((self.shops, position));
+                self.send_buys(now, out);
+            }
         }
     }
 
-    /// Sells an item of the bag to the open shop (`shops.md`).
-    fn sell(&mut self, slot: u16, out: &mut Vec<Effect>) {
+    /// Sends the purchases whose turn has come ([`BUYS_AT_ONCE`]). Those of
+    /// a shop closed since, or of a game we are leaving, are not made.
+    fn send_buys(&mut self, now: Millis, out: &mut Vec<Effect>) {
+        let open = self.stage == Stage::InGame && self.world.shop.is_some();
+        let waiting = self.buys.len();
+        self.buys.retain(|&(shop, _)| open && shop == self.shops);
+        if self.buys.len() < waiting {
+            out.push(ignored("Buy", "the shop closed before its turn came"));
+        }
+        while self
+            .bought
+            .front()
+            .is_some_and(|&at| now.since(at) >= BUYS_SPAN_MS)
+        {
+            self.bought.pop_front();
+        }
+        while self.bought.len() < BUYS_AT_ONCE
+            && let Some((_, position)) = self.buys.pop_front()
+        {
+            self.bought.push_back(now);
+            self.send(ClientMessage::ShopBuy(msg::ShopBuy { position }), out);
+        }
+    }
+
+    /// Sells `count` of the item in a slot of the bag to the open shop, all
+    /// of it without one (`shops.md`).
+    fn sell(&mut self, slot: u16, count: Option<u8>, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Sell", why));
             return;
@@ -2421,11 +2476,12 @@ impl Session {
         }
         match self.world.items.get(&(Window::Inventory, slot)) {
             None => out.push(ignored("Sell", "no item in that slot")),
+            Some(item) if count.is_some_and(|count| count == 0 || count > item.count) => {
+                out.push(ignored("Sell", "more than the stack, or none"));
+            }
             Some(item) => {
-                let message = msg::ShopSell {
-                    slot,
-                    count: item.count,
-                };
+                let count = count.unwrap_or(item.count);
+                let message = msg::ShopSell { slot, count };
                 self.send(ClientMessage::ShopSell(message), out);
             }
         }
@@ -2740,6 +2796,7 @@ impl Session {
             .collect();
         let vid = opened.vid;
         self.world.shop = Some(Shop { vid, goods });
+        self.shops += 1;
         out.push(Effect::Event(Event::ShopOpened { vid }));
     }
 
@@ -3317,6 +3374,12 @@ impl Session {
             ServerMessage::TeacherOpened(opened) => self.on_teacher_opened(&opened, out),
             ServerMessage::ChooseSkill(choose) => self.on_choose_skill(&choose, out),
             ServerMessage::UpgradeOffer(offer) => self.on_upgrade_offer(&offer, out),
+            ServerMessage::UpgradeResult(result) => {
+                out.push(Effect::Event(Event::UpgradeDone {
+                    slot: result.slot,
+                    worked: result.worked,
+                }));
+            }
             ServerMessage::Whisper(whisper) => self.on_whisper(now, whisper, out),
             ServerMessage::WhisperRefused(refused) => self.on_whisper_refused(now, refused, out),
             ServerMessage::Friends(friends) => self.on_friends(friends, out),

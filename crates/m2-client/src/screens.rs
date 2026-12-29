@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use m2_assets::folder::InterfaceSound;
 use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_content::Formula;
@@ -22,14 +23,15 @@ use m2_render::{Gpu, UiFilter};
 use m2_ui::{Cooldown, ImageId, Label, Length, PointerButton, Rect, Skins, Sprite, Ui, UiEvent};
 
 use crate::affects::AffectsBar;
+use crate::amount::{AmountWindow, Counted};
 use crate::build::{self, BuildAim, BuildList, BuildWindow};
 use crate::build_button;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
-    AGENT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud, INTRO,
-    INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE, WHISPER,
-    chat_colour, ids, new_ui, printable, ui_key,
+    AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud,
+    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE,
+    WHISPER, chat_colour, ids, new_ui, printable, ui_key,
 };
 use crate::inventory::Inventory;
 use crate::menu::GameMenu;
@@ -152,7 +154,8 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         Screen::Loading,
         Screen::Game,
     ];
-    // The inventory and the atlas open on request, the target and restart
+    // The inventory and the atlas open on request, the question how many
+    // from the inventory and the shop, the target and restart
     // windows when there is a target or we died, the drop question when an
     // item is let go of over the world, the minimap's open button when it
     // was closed, the shop and its question when an NPC's shop opens, the
@@ -163,6 +166,7 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::SERVER_EDIT,
         ids::SERVER_QUESTION,
         ids::INVENTORY,
+        ids::AMOUNT,
         ids::TARGET,
         ids::RESTART,
         ids::DROP,
@@ -200,6 +204,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             SELECT,
             GAME,
             INVENTORY,
+            AMOUNT,
             SHOP,
             TEACHER,
             CHOOSE_SKILL,
@@ -418,6 +423,7 @@ pub(crate) struct PlayInterface {
     gpu: Option<GpuInterface>,
     hud: Hud,
     inventory: Inventory,
+    amount: AmountWindow,
     shop: ShopWindow,
     teacher: TeacherWindow,
     skill_choice: SkillChoiceWindow,
@@ -472,6 +478,10 @@ pub(crate) struct PlayInterface {
     logo: Option<RgbaImage>,
     /// The size in pixels Build mode's button was drawn at; 0 before.
     build_button: u32,
+    /// Shift is held: a click on a stack or a good asks how many.
+    shift: bool,
+    /// What the interface sounded like, not taken yet.
+    sounds: Vec<InterfaceSound>,
     actions: Vec<Action>,
 }
 
@@ -489,6 +499,7 @@ impl PlayInterface {
             gpu: None,
             hud: Hud::default(),
             inventory: Inventory::new(),
+            amount: AmountWindow::default(),
             shop: ShopWindow::new(),
             teacher: TeacherWindow::new(),
             skill_choice: SkillChoiceWindow::new(),
@@ -522,6 +533,8 @@ impl PlayInterface {
             minimap_zoom: START_ZOOM,
             logo: None,
             build_button: 0,
+            shift: false,
+            sounds: Vec::new(),
             actions: Vec::new(),
         };
         interface.go(Screen::Login);
@@ -753,6 +766,9 @@ impl PlayInterface {
     pub fn fail(&mut self, message: &str) {
         self.busy = false;
         self.ui.set_text(ids::LOGIN_STATUS, message);
+        if self.screen == Screen::Login && !message.is_empty() {
+            self.sounds.push(InterfaceSound::SignInFailed);
+        }
     }
 
     fn go(&mut self, screen: Screen) {
@@ -769,6 +785,7 @@ impl PlayInterface {
         }
         if from == Screen::Game {
             self.inventory.reset(&mut self.ui);
+            self.amount.close(&mut self.ui);
             self.shop.reset(&mut self.ui);
             self.teacher.reset(&mut self.ui);
             self.skill_choice.reset(&mut self.ui);
@@ -845,6 +862,9 @@ impl PlayInterface {
                     self.leaving = false;
                     self.ui.set_text(ids::SELECT_STATUS, "");
                 }
+                if self.screen == Screen::Login {
+                    self.sounds.push(InterfaceSound::SignedIn);
+                }
                 if !matches!(self.screen, Screen::Select | Screen::Create) {
                     // A new account starts by making a character.
                     self.go(if self.characters.is_empty() {
@@ -906,6 +926,8 @@ impl PlayInterface {
                     if self.shop.update(&mut self.ui, world, title) {
                         self.open_inventory();
                     }
+                    // After the bag and the shop, which it counts from.
+                    self.update_amount();
                     let title = world
                         .teacher
                         .and_then(|teacher| world.entities.get(&teacher.vid))
@@ -945,6 +967,55 @@ impl PlayInterface {
         }
     }
 
+    /// The question how many follows what there is: it goes with the
+    /// stack, our gold or the good it asks about, and with the window that
+    /// was open for it.
+    fn update_amount(&mut self) {
+        let Some(what) = self.amount.asked() else {
+            return;
+        };
+        let bag = self.ui.is_visible(ids::INVENTORY);
+        let most = match what {
+            Counted::Stack { slot, vnum } if bag && self.inventory.may_split(slot) => {
+                u32::from(self.inventory.count_at(slot, vnum))
+            }
+            Counted::Gold if bag => self.inventory.gold(),
+            Counted::Stack { .. } | Counted::Gold => 0,
+            Counted::Buy { position, good } => self.shop.most_times(position, good),
+        };
+        self.amount.follow(&mut self.ui, most);
+    }
+
+    /// OK on the question how many: that many of a stack, or that much of
+    /// our gold, on the pointer; or the shop's question for so many.
+    fn answer_amount(&mut self) {
+        match self.amount.answer(&mut self.ui) {
+            Some((Counted::Stack { slot, vnum }, count)) => {
+                if self.inventory.count_at(slot, vnum) > 0 {
+                    self.inventory.hold_some(slot, count);
+                }
+            }
+            Some((Counted::Gold, amount)) => self.inventory.hold_gold(amount),
+            Some((Counted::Buy { position, good }, times)) => {
+                self.shop.ask_buy_times(&mut self.ui, position, good, times);
+            }
+            None => {}
+        }
+        self.ui.blur();
+    }
+
+    /// What the interface sounded like since the last call.
+    pub fn take_sounds(&mut self) -> Vec<InterfaceSound> {
+        let mut sounds = Vec::new();
+        if self.ui.take_typed() {
+            sounds.push(InterfaceSound::Type);
+        }
+        sounds.append(&mut self.sounds);
+        sounds.extend(self.inventory.take_sounds());
+        sounds.extend(self.shop.take_sounds());
+        sounds
+    }
+
     /// Reacts to the session's events about making characters, the
     /// shop's refusals and a group learned at a teacher (the Skills tab
     /// opens to show it).
@@ -978,6 +1049,11 @@ impl PlayInterface {
             {
                 self.character.open(&mut self.ui, Tab::Skills);
             }
+            Event::UpgradeDone { worked, .. } => self.sounds.push(if *worked {
+                InterfaceSound::Upgraded
+            } else {
+                InterfaceSound::UpgradeFailed
+            }),
             Event::Created(character) => {
                 self.show_slot = Some(character.slot);
                 self.made = Some(printable(&character.name));
@@ -1291,7 +1367,7 @@ impl PlayInterface {
             return None;
         }
         let slot = self.inventory.held_bag_item()?;
-        self.inventory.put_back();
+        let _ = self.inventory.put_back();
         Some(slot)
     }
 
@@ -1322,7 +1398,8 @@ impl PlayInterface {
     /// character window's Character tab, K its Skills tab, M the atlas, R
     /// gets on or off our mount, B opens Build mode while we may build, 1 to 4 and F1 to F4 use the quickslots of
     /// the page the bar shows. Escape closes the menu (and the
-    /// Settings window), else the shop's question, else puts back what the
+    /// Settings window), else the question how many, else the shop's
+    /// question, else puts back what the
     /// pointer carries or closes the drop question or the one before
     /// forgetting, else closes the shop, else the teacher, else the skill
     /// choice, else the inventory, else the character window, else the
@@ -1368,7 +1445,10 @@ impl PlayInterface {
             Key::Named(NamedKey::F3) => 6,
             Key::Named(NamedKey::F4) => 7,
             Key::Named(NamedKey::Escape) => {
-                if self.menu.cancel(&mut self.ui) || self.shop.cancel_question(&mut self.ui) {
+                if self.menu.cancel(&mut self.ui)
+                    || self.amount.close(&mut self.ui)
+                    || self.shop.cancel_question(&mut self.ui)
+                {
                     return true;
                 }
                 if self.build.cancel(&mut self.ui) {
@@ -1437,10 +1517,16 @@ impl PlayInterface {
         true
     }
 
-    /// Alt held or let go: the quickslot bar shows the next page while it
-    /// is held.
-    pub fn set_alt(&mut self, alt: bool) {
+    /// Alt or Shift held or let go: the quickslot bar shows the next page
+    /// while Alt is held, and with Shift a click on a stack or a good asks
+    /// how many.
+    pub fn set_modifiers(&mut self, alt: bool, shift: bool) {
+        // A click made before Shift changed is one of before.
+        if shift != self.shift {
+            self.actions = self.take_actions();
+        }
         self.inventory.set_alt(alt);
+        self.shift = shift;
     }
 
     /// A key went down. True if the interface took it: any key while a
@@ -1502,6 +1588,9 @@ impl PlayInterface {
     /// What the player asked for since the last call.
     pub fn take_actions(&mut self) -> Vec<Action> {
         for event in self.ui.take_events() {
+            if matches!(event, UiEvent::Clicked(_) | UiEvent::Submitted { .. }) {
+                self.sounds.push(InterfaceSound::Click);
+            }
             match event {
                 UiEvent::Clicked(id) if id == ids::AGENT_GIVE => {
                     self.actions.push(Action::GiveBack);
@@ -1572,19 +1661,53 @@ impl PlayInterface {
                 }
                 UiEvent::SlotPressed { ref id, cell, .. } if id == ids::SHOP_GOODS => {
                     // What the pointer carries goes onto the shop: sold
-                    // after a question. Else a click on a place buys it.
+                    // after a question. Else a click on a place buys it,
+                    // with Shift as often as the player says.
                     if self.inventory.holding() {
-                        if let Some(slot) = self.inventory.put_back() {
-                            self.shop.ask_sell(&mut self.ui, slot);
+                        if let Some((slot, count)) = self.inventory.put_back() {
+                            self.shop.ask_sell(&mut self.ui, slot, count);
                         }
                     } else {
-                        self.shop.ask_buy(&mut self.ui, cell);
+                        let times = self
+                            .shop
+                            .good_at(cell)
+                            .filter(|_| self.shift)
+                            .map(|(position, good)| {
+                                let most = self.shop.most_times(position, good);
+                                (Counted::Buy { position, good }, most)
+                            })
+                            .filter(|(_, most)| *most > 1);
+                        match times {
+                            Some((what, most)) => self.amount.ask(&mut self.ui, what, most),
+                            None => self.shop.ask_buy(&mut self.ui, cell),
+                        }
                     }
                 }
                 UiEvent::SlotReleased { ref id, .. } if id == ids::SHOP_GOODS => {
                     // An item dragged from the bag let go over the shop.
-                    if let Some(slot) = self.inventory.put_back() {
-                        self.shop.ask_sell(&mut self.ui, slot);
+                    if let Some((slot, count)) = self.inventory.put_back() {
+                        self.shop.ask_sell(&mut self.ui, slot, count);
+                    }
+                }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button: PointerButton::Main,
+                } if self.shift
+                    && self.screen == Screen::Game
+                    && !self.inventory.holding()
+                    && self.inventory.stack_at(id, cell).is_some() =>
+                {
+                    // One alone is not split, nor what sockets hold together.
+                    if let Some((slot, vnum, count)) = self.inventory.stack_at(id, cell)
+                        && count > 1
+                    {
+                        if !self.inventory.may_split(slot) {
+                            self.notice("A stack with something in its sockets cannot be split.");
+                            continue;
+                        }
+                        let what = Counted::Stack { slot, vnum };
+                        self.amount.ask(&mut self.ui, what, u32::from(count));
                     }
                 }
                 UiEvent::SlotPressed { .. } | UiEvent::SlotReleased { .. } => {
@@ -1603,6 +1726,8 @@ impl PlayInterface {
                 UiEvent::Cancelled(id) => {
                     if id == ids::CHAT_INPUT {
                         self.close_chat();
+                    } else if id == ids::AMOUNT_VALUE {
+                        self.amount.close(&mut self.ui);
                     } else if id == ids::CREATE_NAME {
                         self.cancel_create();
                     } else if id == ids::WHISPER_INPUT {
@@ -1679,6 +1804,19 @@ impl PlayInterface {
                     self.actions.push(Action::Command(command));
                 }
             }
+            ids::INVENTORY_GOLD_PICK => {
+                // What the pointer carries is put back first.
+                if self.inventory.holding() {
+                    let _ = self.inventory.put_back();
+                } else {
+                    let gold = self.inventory.gold();
+                    self.amount.ask(&mut self.ui, Counted::Gold, gold);
+                }
+            }
+            ids::AMOUNT_OK => self.answer_amount(),
+            ids::AMOUNT_CANCEL | ids::AMOUNT_CLOSE => {
+                self.amount.close(&mut self.ui);
+            }
             ids::CHOOSE_SKILL_CLOSE => {
                 self.actions
                     .push(Action::Command(Command::CloseSkillChoice));
@@ -1710,9 +1848,9 @@ impl PlayInterface {
                 }
             }
             ids::TRADE_YES | ids::TRADE_NO => {
-                if let Some(command) = self.shop.answer(&mut self.ui, id == ids::TRADE_YES) {
-                    self.actions.push(Action::Command(command));
-                }
+                let commands = self.shop.answer(&mut self.ui, id == ids::TRADE_YES);
+                self.actions
+                    .extend(commands.into_iter().map(Action::Command));
             }
             ids::MINIMAP_ZOOM_IN => {
                 self.minimap_zoom = (self.minimap_zoom + 1).min(ZOOMS.len() - 1);
@@ -1738,6 +1876,7 @@ impl PlayInterface {
                 self.server_actions(actions);
             }
             ids::CREATE_NAME => self.create(),
+            ids::AMOUNT_VALUE => self.answer_amount(),
             ids::CHAT_INPUT => {
                 self.close_chat();
                 self.ui.set_text(ids::CHAT_INPUT, "");
@@ -2054,6 +2193,7 @@ mod tests {
             SELECT,
             GAME,
             INVENTORY,
+            AMOUNT,
             SHOP,
             TEACHER,
             CHOOSE_SKILL,
@@ -2826,6 +2966,418 @@ mod tests {
         interface.ui.press();
         interface.ui.release();
         interface.take_actions()
+    }
+
+    /// Presses the middle of cell `cell` of the 5 wide grid `id`, with Shift
+    /// or without, and lets go there.
+    fn click_cell(interface: &mut PlayInterface, id: &str, cell: u16, shift: bool) -> Vec<Action> {
+        interface.ui.layout(1280.0, 800.0);
+        let rect = interface.ui.rect(id).unwrap();
+        interface.ui.pointer_moved(
+            rect.x + 16.0 + 32.0 * f32::from(cell % 5),
+            rect.y + 16.0 + 32.0 * f32::from(cell / 5),
+        );
+        interface.set_modifiers(false, shift);
+        interface.ui.press();
+        interface.ui.release();
+        // Let go before the frame that sees the click.
+        interface.set_modifiers(false, false);
+        interface.take_actions()
+    }
+
+    fn commands(actions: Vec<Action>) -> Vec<Command> {
+        actions
+            .into_iter()
+            .map(|action| match action {
+                Action::Command(command) => command,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// Alice in the game with 1,000 gold, 40 potions in slot 6 and one in
+    /// slot 7, and a shopkeeper's shop that sells two for 30.
+    fn trading() -> World {
+        let item = |count| m2_core::Item {
+            vnum: 27_001,
+            count,
+            flags: 0,
+            anti_flags: 0,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        let mut world = World::default();
+        world.points.insert(m2_core::GOLD_POINT, 1_000);
+        for (slot, count) in [(6, 40), (7, 1)] {
+            world
+                .items
+                .insert((m2_core::Window::Inventory, slot), item(count));
+        }
+        world
+    }
+
+    #[test]
+    fn a_stack_is_split_and_gold_dropped_through_the_question_how_many() {
+        let mut interface = interface();
+        let world = trading();
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.follow(Progress::Playing, &world);
+        interface.take_sounds();
+
+        // Shift and a click on the 40: how many? Twelve, by Enter.
+        assert!(click_cell(&mut interface, ids::INVENTORY_BAG, 6, true).is_empty());
+        assert!(interface.ui.is_visible(ids::AMOUNT));
+        assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 40"));
+        type_text(&mut interface, "12");
+        assert!(press(&mut interface, NamedKey::Enter));
+        assert!(interface.take_actions().is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        assert_eq!(interface.ui.focused(), None);
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(12));
+        let left = interface.ui.slot(ids::INVENTORY_BAG, 6).unwrap();
+        assert_eq!((left.count, left.dimmed), (28, false), "what stays");
+        // Put on a free place: twelve move.
+        let moved = click_cell(&mut interface, ids::INVENTORY_BAG, 20, false);
+        let from = (m2_core::Window::Inventory, 6);
+        let to = (m2_core::Window::Inventory, 20);
+        assert_eq!(
+            commands(moved),
+            [Command::MoveItem {
+                from,
+                to,
+                count: 12
+            }]
+        );
+        // What was typed, Enter, and what was put down.
+        use InterfaceSound as Sound;
+        assert_eq!(
+            interface.take_sounds(),
+            [Sound::Type, Sound::Click, Sound::Put]
+        );
+
+        // The single potion isn't split, nor picked up by it.
+        assert!(click_cell(&mut interface, ids::INVENTORY_BAG, 7, true).is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.held().is_none());
+
+        // Three of them dropped on the ground, after the question.
+        click_cell(&mut interface, ids::INVENTORY_BAG, 6, true);
+        type_text(&mut interface, "3");
+        assert!(click(&mut interface, ids::AMOUNT_OK).is_empty());
+        assert!(interface.world_press());
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(
+            interface.ui.text(ids::DROP_TEXT),
+            Some("Drop 3 Item 27001?")
+        );
+        assert_eq!(
+            commands(click(&mut interface, ids::DROP_YES)),
+            [Command::Drop { slot: 6, count: 3 }]
+        );
+
+        // Our gold: a click on it, 250 of it, on the ground.
+        assert!(click(&mut interface, ids::INVENTORY_GOLD_PICK).is_empty());
+        assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 1,000"));
+        type_text(&mut interface, "250");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(250));
+        // It goes into no slot of the bag.
+        assert!(click_cell(&mut interface, ids::INVENTORY_BAG, 30, false).is_empty());
+        assert!(!interface.world_press(), "put back");
+        click(&mut interface, ids::INVENTORY_GOLD_PICK);
+        type_text(&mut interface, "250");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        assert!(interface.world_press());
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.text(ids::DROP_TEXT), Some("Drop 250 gold?"));
+        interface.take_sounds();
+        assert_eq!(
+            commands(click(&mut interface, ids::DROP_YES)),
+            [Command::DropGold { amount: 250 }]
+        );
+        assert_eq!(interface.take_sounds(), [Sound::Click, Sound::Gold]);
+        // Gone meanwhile: the question goes, and nothing is dropped.
+        click(&mut interface, ids::INVENTORY_GOLD_PICK);
+        type_text(&mut interface, "999");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        interface.world_press();
+        let mut poor = trading();
+        poor.points.insert(m2_core::GOLD_POINT, 5);
+        interface.follow(Progress::Playing, &poor);
+        assert!(!interface.ui.is_visible(ids::DROP));
+    }
+
+    /// The server moves and drops such a stack only as a whole.
+    #[test]
+    fn a_stack_with_something_in_its_sockets_is_not_split() {
+        let mut interface = interface();
+        let mut world = trading();
+        let slot = (m2_core::Window::Inventory, 6);
+        world.items.get_mut(&slot).unwrap().sockets = [0, 0, 1];
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.follow(Progress::Playing, &world);
+        assert!(click_cell(&mut interface, ids::INVENTORY_BAG, 6, true).is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        assert_eq!(
+            interface.ui.lines(ids::CHAT_LOG).last().copied(),
+            Some("A stack with something in its sockets cannot be split.")
+        );
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.held().is_none());
+        // All of it is carried as any item.
+        click_cell(&mut interface, ids::INVENTORY_BAG, 6, false);
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(40));
+        press(&mut interface, NamedKey::Escape);
+        // The question goes when something comes into them.
+        interface.follow(Progress::Playing, &trading());
+        click_cell(&mut interface, ids::INVENTORY_BAG, 6, true);
+        assert!(interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+    }
+
+    #[test]
+    fn the_question_how_many_closes_by_escape_and_with_what_it_asks_about() {
+        let mut interface = interface();
+        let world = trading();
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.follow(Progress::Playing, &world);
+        let ask = |interface: &mut PlayInterface| {
+            interface.follow(Progress::Playing, &world);
+            click_cell(interface, ids::INVENTORY_BAG, 6, true);
+            assert!(interface.ui.is_visible(ids::AMOUNT));
+        };
+        // Escape in its field, and out of it.
+        ask(&mut interface);
+        press(&mut interface, NamedKey::Escape);
+        interface.take_actions();
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        assert!(interface.ui.is_visible(ids::INVENTORY));
+        ask(&mut interface);
+        interface.ui.blur();
+        press(&mut interface, NamedKey::Escape);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        assert!(interface.ui.is_visible(ids::INVENTORY));
+        // Its X and Cancel.
+        for id in [ids::AMOUNT_CLOSE, ids::AMOUNT_CANCEL] {
+            ask(&mut interface);
+            assert!(click(&mut interface, id).is_empty());
+            assert!(!interface.ui.is_visible(ids::AMOUNT), "{id}");
+            interface.follow(Progress::Playing, &world);
+            assert!(interface.ui.held().is_none());
+        }
+        // The stack is used up, the bag closes, the game is left.
+        ask(&mut interface);
+        let mut used = trading();
+        used.items.remove(&(m2_core::Window::Inventory, 6));
+        interface.follow(Progress::Playing, &used);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        ask(&mut interface);
+        click(&mut interface, ids::INVENTORY_CLOSE);
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        type_text(&mut interface, "i");
+        ask(&mut interface);
+        interface.follow(Progress::Offline, &World::default());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+    }
+
+    #[test]
+    fn a_shop_sells_several_times_and_takes_part_of_a_stack() {
+        let mut interface = interface();
+        let mut world = trading();
+        let good = m2_core::ShopGood {
+            vnum: 27_001,
+            price: 30,
+            count: 2,
+        };
+        world.shop = Some(m2_core::Shop {
+            vid: 9,
+            goods: [(11, good)].into(),
+        });
+        interface.follow(Progress::Playing, &world);
+        interface.follow(Progress::Playing, &world);
+        // Without Shift, once.
+        click_cell(&mut interface, ids::SHOP_GOODS, 11, false);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(
+            commands(click(&mut interface, ids::TRADE_YES)),
+            [Command::Buy { position: 11 }]
+        );
+        // With it, how many times: 33 for 1,000 gold.
+        click_cell(&mut interface, ids::SHOP_GOODS, 11, true);
+        assert_eq!(
+            interface.ui.text(ids::AMOUNT_TITLE),
+            Some("How many times 2?")
+        );
+        assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 33"));
+        // It goes by the gold and the shop of the same frame.
+        let mut now = world.clone();
+        now.points.insert(m2_core::GOLD_POINT, 300);
+        interface.follow(Progress::Playing, &now);
+        assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 10"));
+        now.shop = None;
+        interface.follow(Progress::Playing, &now);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        click_cell(&mut interface, ids::SHOP_GOODS, 11, true);
+        type_text(&mut interface, "4");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(
+            interface.ui.text(ids::TRADE_TEXT),
+            Some("Buy 4 × 2 Item 27001 for 120 gold?")
+        );
+        assert_eq!(
+            commands(click(&mut interface, ids::TRADE_YES)),
+            vec![Command::Buy { position: 11 }; 4]
+        );
+        // Ten of the 40 sold.
+        click_cell(&mut interface, ids::INVENTORY_BAG, 6, true);
+        type_text(&mut interface, "10");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        interface.follow(Progress::Playing, &world);
+        interface.take_sounds();
+        click_cell(&mut interface, ids::SHOP_GOODS, 3, false);
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(
+            commands(click(&mut interface, ids::TRADE_YES)),
+            [Command::Sell {
+                slot: 6,
+                count: Some(10)
+            }]
+        );
+        assert_eq!(
+            interface.take_sounds(),
+            [InterfaceSound::Click, InterfaceSound::Gold]
+        );
+        // The shop closes: so does its question how many.
+        click_cell(&mut interface, ids::SHOP_GOODS, 11, true);
+        world.shop = None;
+        interface.follow(Progress::Playing, &world);
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+    }
+
+    #[test]
+    fn windows_move_and_stay_where_they_were_put() {
+        let mut interface = interface();
+        let world = World::default();
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.ui.layout(1280.0, 800.0);
+        let home = interface.ui.rect(ids::INVENTORY).unwrap();
+        // By its title bar.
+        interface.ui.pointer_moved(home.x + 40.0, home.y + 15.0);
+        assert!(interface.ui.press());
+        interface.ui.pointer_moved(340.0, 65.0);
+        interface.ui.release();
+        assert!(interface.take_actions().is_empty());
+        let moved = Rect {
+            x: 300.0,
+            y: 50.0,
+            ..home
+        };
+        // Closed and opened again, and in the next game: still there.
+        type_text(&mut interface, "i");
+        type_text(&mut interface, "i");
+        interface.ui.layout(1280.0, 800.0);
+        assert_eq!(interface.ui.rect(ids::INVENTORY), Some(moved));
+        interface.follow(Progress::Offline, &world);
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.ui.layout(1280.0, 800.0);
+        assert_eq!(interface.ui.rect(ids::INVENTORY), Some(moved));
+        // The taskbar and the minimap don't move.
+        for id in [ids::TASKBAR, ids::MINIMAP] {
+            let there = interface.ui.rect(id).unwrap();
+            interface
+                .ui
+                .pointer_moved(there.x + 1.0, there.bottom() - 2.0);
+            interface.ui.press();
+            interface.ui.pointer_moved(500.0, 300.0);
+            interface.ui.release();
+            interface.ui.layout(1280.0, 800.0);
+            assert_eq!(interface.ui.rect(id), Some(there), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_click_is_a_shift_click_by_when_it_was_made() {
+        let mut interface = interface();
+        let world = trading();
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.follow(Progress::Playing, &world);
+        // Shift goes down after the click, before the frame that sees it:
+        // the stack is picked up.
+        interface.ui.layout(1280.0, 800.0);
+        let bag = interface.ui.rect(ids::INVENTORY_BAG).unwrap();
+        interface.ui.pointer_moved(bag.x + 48.0, bag.y + 48.0);
+        interface.ui.press();
+        interface.ui.release();
+        interface.set_modifiers(false, true);
+        assert!(interface.take_actions().is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(40));
+        // What such a click asked for is not lost.
+        interface.set_modifiers(false, false);
+        interface.ui.pointer_moved(bag.x + 16.0, bag.y + 144.0);
+        interface.ui.press();
+        interface.set_modifiers(false, true);
+        assert_eq!(commands(interface.take_actions()).len(), 1);
+    }
+
+    #[test]
+    fn upgrades_are_heard_as_the_server_says_they_went() {
+        let mut interface = interface();
+        interface.follow(Progress::Playing, &World::default());
+        interface.take_sounds();
+        for (worked, sound) in [
+            (true, InterfaceSound::Upgraded),
+            (false, InterfaceSound::UpgradeFailed),
+        ] {
+            interface.on_event(&Event::UpgradeDone { slot: 4, worked });
+            assert_eq!(interface.take_sounds(), [sound]);
+        }
+    }
+
+    #[test]
+    fn signing_in_and_failing_to_are_heard() {
+        use InterfaceSound as Sound;
+        let mut interface = interface();
+        interface.follow(Progress::Connecting, &World::default());
+        interface.fail("The server refused.");
+        assert_eq!(interface.take_sounds(), [Sound::SignInFailed]);
+        interface.fail("");
+        assert!(interface.take_sounds().is_empty(), "nothing failed");
+        let world = World {
+            characters: vec![character(0, "Alice", 0)],
+            ..World::default()
+        };
+        interface.follow(Progress::Choosing, &world);
+        interface.follow(Progress::Choosing, &world);
+        assert_eq!(interface.take_sounds(), [Sound::SignedIn]);
+        // Out of the game back to the list, and a failure in it: neither.
+        interface.follow(Progress::Playing, &world);
+        interface.fail("The connection was lost.");
+        interface.follow(Progress::Leaving, &world);
+        interface.follow(Progress::Choosing, &world);
+        assert!(interface.take_sounds().is_empty());
     }
 
     #[test]

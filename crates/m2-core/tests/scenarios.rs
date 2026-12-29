@@ -2092,6 +2092,66 @@ fn good(position: u8, vnum: u32, price: u32, count: u8) -> msg::ShopGood {
     }
 }
 
+/// More purchases than the server takes at once wait their turn, in order,
+/// and go no further than the shop they were asked of.
+#[test]
+fn many_purchases_go_out_over_a_few_seconds() {
+    const SHOPKEEPER: u32 = 30_001;
+    const OTHER: u32 = 30_003;
+    let mut s = in_game();
+    s.message(131, GAME, gold(100_000));
+    s.message(140, GAME, spawn(MY_VID, 6, 3, START, 150));
+    let open = |s: &mut Script, at, vid| {
+        let goods = vec![good(0, 27_001, 50, 5), good(1, 27_002, 50, 1)];
+        s.message(
+            at,
+            GAME,
+            ServerMessage::ShopOpened(ShopOpened { vid, goods }),
+        );
+    };
+    open(&mut s, 200, SHOPKEEPER);
+    let buy = |s: &mut Script, at, position, times: usize| -> usize {
+        (0..times)
+            .map(|_| sent(&command(s, at, Command::Buy { position })).len())
+            .sum()
+    };
+    let places = |effects: &[Effect]| -> Vec<u8> {
+        sent(effects)
+            .into_iter()
+            .map(|message| match message {
+                ClientMessage::ShopBuy(ShopBuy { position }) => position,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    // Fifty go at once; of the next fifty-one, none yet.
+    assert_eq!(buy(&mut s, 1_000, 0, 50), 50);
+    assert_eq!(buy(&mut s, 1_100, 0, 50), 0);
+    assert_eq!(buy(&mut s, 1_100, 1, 1), 0);
+    assert!(places(&s.input(2_999, Input::Tick)).is_empty());
+    assert_eq!(places(&s.input(3_000, Input::Tick)), [0; 50]);
+    assert!(places(&s.input(4_900, Input::Tick)).is_empty());
+    assert_eq!(places(&s.input(5_000, Input::Tick)), [1]);
+    // Another shop opens meanwhile: what waited is not bought there.
+    assert_eq!(buy(&mut s, 5_100, 0, 60), 49);
+    open(&mut s, 5_200, OTHER);
+    assert_eq!(
+        s.input(5_300, Input::Tick),
+        ignored("Buy", "the shop closed before its turn came")
+    );
+    assert!(s.input(7_200, Input::Tick).is_empty());
+    let dropped = ignored("Buy", "the shop closed before its turn came");
+    // Closed and opened again before a tick: nor there.
+    assert_eq!(buy(&mut s, 7_300, 1, 51), 50);
+    command(&mut s, 7_310, Command::CloseShop);
+    open(&mut s, 7_320, OTHER);
+    assert_eq!(s.input(9_300, Input::Tick), dropped);
+    // Nor once we leave the game, where the server takes no purchase.
+    assert_eq!(buy(&mut s, 9_400, 1, 51), 50);
+    command(&mut s, 11_390, Command::ChangeCharacter);
+    assert_eq!(s.input(11_400, Input::Tick), dropped);
+}
+
 #[test]
 fn buying_and_selling_in_a_shop() {
     const SHOPKEEPER: u32 = 30_001;
@@ -2190,8 +2250,38 @@ fn buying_and_selling_in_a_shop() {
         assert_eq!(effects, vec![Effect::Event(Event::ShopRefused(why))]);
     }
 
-    // Selling: the whole stack in a bag slot.
-    let effects = command(&mut s, 400, Command::Sell { slot: 3 });
+    // Selling: some or all of the stack in a bag slot.
+    let effects = command(
+        &mut s,
+        400,
+        Command::Sell {
+            slot: 3,
+            count: Some(2),
+        },
+    );
+    let sell = ShopSell { slot: 3, count: 2 };
+    assert_eq!(sent(&effects), vec![ClientMessage::ShopSell(sell)]);
+    for count in [0, 6] {
+        assert_eq!(
+            command(
+                &mut s,
+                400,
+                Command::Sell {
+                    slot: 3,
+                    count: Some(count)
+                }
+            ),
+            ignored("Sell", "more than the stack, or none")
+        );
+    }
+    let effects = command(
+        &mut s,
+        400,
+        Command::Sell {
+            slot: 3,
+            count: None,
+        },
+    );
     let sell = ShopSell { slot: 3, count: 5 };
     assert_eq!(sent(&effects), vec![ClientMessage::ShopSell(sell)]);
     for (slot, why) in [
@@ -2200,7 +2290,7 @@ fn buying_and_selling_in_a_shop() {
         (7, "no item in that slot"),
     ] {
         assert_eq!(
-            command(&mut s, 401, Command::Sell { slot }),
+            command(&mut s, 401, Command::Sell { slot, count: None }),
             ignored("Sell", why)
         );
     }
@@ -2215,7 +2305,14 @@ fn buying_and_selling_in_a_shop() {
         ignored("CloseShop", "no shop is open")
     );
     assert_eq!(
-        command(&mut s, 501, Command::Sell { slot: 4 }),
+        command(
+            &mut s,
+            501,
+            Command::Sell {
+                slot: 4,
+                count: None
+            }
+        ),
         ignored("Sell", "no shop is open")
     );
 
@@ -2471,6 +2568,14 @@ fn an_upgrade_offer_opens_and_sends_the_upgrade() {
     );
     assert!(effects.contains(&Effect::Event(Event::UpgradeClosed)));
     assert_eq!(s.session.world().upgrade, None);
+    // The server says how it went.
+    for worked in [true, false] {
+        let result = msg::UpgradeResult { slot: 4, worked };
+        assert_eq!(
+            s.message(310, GAME, ServerMessage::UpgradeResult(result)),
+            vec![Effect::Event(Event::UpgradeDone { slot: 4, worked })]
+        );
+    }
 
     // A scroll's offer closes when the scroll's place changes, and when we
     // close it.
