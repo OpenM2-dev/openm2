@@ -110,7 +110,7 @@ A hit may push a monster away and throw it down (`server/blows.rs`). The rules a
 - **Never:** a monster that doesn't move or is `firm` (one whose model can't fall), stones and NPCs.
 - **A killing blow** pushes and throws too: the corpse lies where the push ends. What it drops is where it was hit.
 
-**Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds × 100 / the monster's attack speed. If the monster still fights the player then, and has it in reach with no wall between:
+**Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds × 100 / the monster's attack speed (as they are at speed 0, as its motion plays then). If the monster still fights the player then, and has it in reach with no wall between:
 - the player stops where it is and falls, for its race's `falls` times. It isn't pushed;
 - until it may get up its swings, hits and skills are ignored, and an attack skill that stays on rests. A walk that is accepted gets it up at once; after one that is refused it lies on, and EntityPushed tells it and those that see it so again; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
 - a rider, a player using an attack skill, one that lies or gets up, and one kept on its feet by a skill with the flag `keeps_feet` at grand master or above don't fall.
@@ -171,7 +171,7 @@ What the content says of a monster besides its bite ([`content.md`](content.md),
 
 **What its bites do more**, each with its percent chance:
 - `critical`: double (Damage flags 33);
-- `pierce`: what the player's defence took off as well (flags 17; both, 49). Never more than its whole attack (openm2);
+- `pierce`: what the player's defence took off as well (flags 17), so its whole attack and no more (openm2). One that is critical too does double what the defence left, and what it took (49);
 - magic shots do both less often: half of a chance below 10 %, else 5 % and a quarter of what is above 10;
 - `deadly`: four times all of it, after the player's mana shield. Nothing tells it from another bite but its number. What the player reflects doesn't count it;
 - `poison`, `slow`, `stun`: "States on players".

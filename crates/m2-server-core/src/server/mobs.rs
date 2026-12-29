@@ -1636,7 +1636,8 @@ impl Server {
         let here = mob.at;
         mob.rotation = rotation;
         // Its attack speed quickens its motion as well as the next bite.
-        let speed = u64::from(mob.attack_speed().max(1));
+        let attack_speed = mob.attack_speed();
+        let speed = u64::from(attack_speed.max(1));
         mob.next_bite = now.plus(every * 100 / speed);
         let watchers = mob.watchers.clone();
         let target_vid = self.player(target).map(|p| p.vid);
@@ -1651,6 +1652,8 @@ impl Server {
             && !bitten.died
             && !shoots(monster)
         {
+            // At speed 0 its motion plays at its own, as clients play it.
+            let speed = if attack_speed == 0 { 100 } else { speed };
             let lands = now.plus(attack.lands_ms() * 100 / speed);
             self.landing.insert((lands, vid, target));
         }
@@ -1905,6 +1908,8 @@ impl Server {
         mob.hastened = false;
         let (vnum, watchers) = (mob.vnum, mob.watchers.clone());
         self.afflicted.remove(&vid);
+        // What it was about to land never does, even if it stands up again.
+        self.landing.retain(|(_, whose, _)| *whose != vid);
         self.grid.move_mob(vid, before, rests);
         if let Some(old) = old
             && let Some(player) = self.player_mut(old)

@@ -182,6 +182,11 @@ kind = 5
         ),
         ("skills.toml", SKILLS.to_owned()),
         (
+            "races.toml",
+            "format = 1\n\n[[race]]\nrace = 0\nrun_speed = 4.5\nfalls = { front = [1.0, 1.0], back = [1.0, 1.0] }\n"
+                .to_owned(),
+        ),
+        (
             "start.toml",
             "format = 1\n\n[[item]]\nitem = 2001\nwear = true\n\n[[item]]\nitem = 2002\ncount = 100\nwear = true\n\n[[item]]\nitem = 2003\ncount = 2\n"
                 .to_owned(),
@@ -881,6 +886,36 @@ fn nobody_comes_back_without_who_brings_it_back() {
     h.attack(conn, FOE);
     run_for(&mut h, 4_000);
     assert_eq!(h.server.mob_hp(FOE, h.now), None);
+}
+
+#[test]
+fn an_attack_under_way_ends_with_who_made_it() {
+    // Its blow lands 4 s after it began; killed meanwhile, it stands again
+    // after 3 s and fights on.
+    let member = "hp = 10\nmoves = false\naggressive = true\naggressive_sight = 12\nattack_range = 8\nattack_speed = 50\nattacks = [{ lands = 2.0, throws = true }]\n";
+    let healer = "hp = 10\nmoves = false\nrevives = 100\n";
+    let packs = "\n[[pack]]\nnumber = 1\nleader = 1001\nmembers = [{ monster = 1002 }]\n";
+    let (mut h, conn) = enter(content(&[member, healer], Some(packs), 0), 0, |_| {});
+    let thrown = |h: &Harness| {
+        let pushed = |(to, m): &&(ConnId, ServerMessage)| {
+            *to == conn && matches!(m, ServerMessage::EntityPushed(push) if push.fall > 0)
+        };
+        h.sent.iter().filter(pushed).count()
+    };
+    while damage(&h, 0, conn).is_empty() {
+        run_for(&mut h, 100);
+    }
+    h.attack(conn, FOE);
+    assert_eq!(deaths(&h, conn, FOE), 1);
+    let from = h.sent.len();
+    run_for(&mut h, 5_000);
+    assert!(
+        damage(&h, from, conn).iter().any(|hit| hit.vid != FOE),
+        "it stands and bites again"
+    );
+    assert_eq!(thrown(&h), 0, "the blow it died in never lands");
+    run_for(&mut h, 3_000);
+    assert_eq!(thrown(&h), 1, "the next one does");
 }
 
 #[test]
