@@ -914,7 +914,6 @@ impl PlayInterface {
                 if self.game_windows {
                     self.inventory.set_skills(self.skills.shown(world));
                     self.inventory.update(&mut self.ui, world);
-                    self.update_amount();
                     self.character.update(&mut self.ui, world);
                     self.skills.set_clock(unix_now());
                     self.skills.update(&mut self.ui, world);
@@ -927,6 +926,8 @@ impl PlayInterface {
                     if self.shop.update(&mut self.ui, world, title) {
                         self.open_inventory();
                     }
+                    // After the bag and the shop, which it counts from.
+                    self.update_amount();
                     let title = world
                         .teacher
                         .and_then(|teacher| world.entities.get(&teacher.vid))
@@ -975,7 +976,9 @@ impl PlayInterface {
         };
         let bag = self.ui.is_visible(ids::INVENTORY);
         let most = match what {
-            Counted::Stack { slot, vnum } if bag => u32::from(self.inventory.count_at(slot, vnum)),
+            Counted::Stack { slot, vnum } if bag && self.inventory.may_split(slot) => {
+                u32::from(self.inventory.count_at(slot, vnum))
+            }
             Counted::Gold if bag => self.inventory.gold(),
             Counted::Stack { .. } | Counted::Gold => 0,
             Counted::Buy { position, good } => self.shop.most_times(position, good),
@@ -1695,10 +1698,14 @@ impl PlayInterface {
                     && !self.inventory.holding()
                     && self.inventory.stack_at(id, cell).is_some() =>
                 {
-                    // One alone is not split.
+                    // One alone is not split, nor what sockets hold together.
                     if let Some((slot, vnum, count)) = self.inventory.stack_at(id, cell)
                         && count > 1
                     {
+                        if !self.inventory.may_split(slot) {
+                            self.notice("A stack with something in its sockets cannot be split.");
+                            continue;
+                        }
                         let what = Counted::Stack { slot, vnum };
                         self.amount.ask(&mut self.ui, what, u32::from(count));
                     }
@@ -3107,6 +3114,37 @@ mod tests {
         assert!(!interface.ui.is_visible(ids::DROP));
     }
 
+    /// The server moves and drops such a stack only as a whole.
+    #[test]
+    fn a_stack_with_something_in_its_sockets_is_not_split() {
+        let mut interface = interface();
+        let mut world = trading();
+        let slot = (m2_core::Window::Inventory, 6);
+        world.items.get_mut(&slot).unwrap().sockets = [0, 0, 1];
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.follow(Progress::Playing, &world);
+        assert!(click_cell(&mut interface, ids::INVENTORY_BAG, 6, true).is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        assert_eq!(
+            interface.ui.lines(ids::CHAT_LOG).last().copied(),
+            Some("A stack with something in its sockets cannot be split.")
+        );
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.held().is_none());
+        // All of it is carried as any item.
+        click_cell(&mut interface, ids::INVENTORY_BAG, 6, false);
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(40));
+        press(&mut interface, NamedKey::Escape);
+        // The question goes when something comes into them.
+        interface.follow(Progress::Playing, &trading());
+        click_cell(&mut interface, ids::INVENTORY_BAG, 6, true);
+        assert!(interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+    }
+
     #[test]
     fn the_question_how_many_closes_by_escape_and_with_what_it_asks_about() {
         let mut interface = interface();
@@ -3184,6 +3222,16 @@ mod tests {
             Some("How many times 2?")
         );
         assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 33"));
+        // It goes by the gold and the shop of the same frame.
+        let mut now = world.clone();
+        now.points.insert(m2_core::GOLD_POINT, 300);
+        interface.follow(Progress::Playing, &now);
+        assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 10"));
+        now.shop = None;
+        interface.follow(Progress::Playing, &now);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        click_cell(&mut interface, ids::SHOP_GOODS, 11, true);
         type_text(&mut interface, "4");
         press(&mut interface, NamedKey::Enter);
         interface.take_actions();

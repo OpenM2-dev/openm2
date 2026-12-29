@@ -381,8 +381,8 @@ impl Server {
     }
 
     /// The line of the player on `conn` ends with `step` for everyone who
-    /// sees it; `bitten` takes the bait off the pole that cast it (where it
-    /// is now, worn or in the bag).
+    /// sees it; `bitten` takes the bait off the pole that cast it: the worn
+    /// one, else where it is in the bag, whatever was stacked with it since.
     fn end_line(&mut self, conn: ConnId, step: u8, bitten: bool) {
         self.fishers.remove(&conn);
         let Some(line) = self.player_mut(conn).and_then(|player| player.line.take()) else {
@@ -395,15 +395,12 @@ impl Server {
             let at = player
                 .bag
                 .items()
-                .find(|(_, held)| *held == line.pole)
-                .map(|(slot, _)| slot);
-            if let Some(slot) = at {
-                let mut sockets = line.pole.sockets;
+                .filter(|(_, held)| held.stacks_with(&line.pole))
+                .max_by_key(|(slot, _)| *slot == BAG + u16::from(wear::WEAPON));
+            if let Some((slot, held)) = at {
+                let mut sockets = held.sockets;
                 sockets[2] = 0;
-                let pole = Held {
-                    sockets,
-                    ..line.pole
-                };
+                let pole = Held { sockets, ..held };
                 player.bag.set(slot, Some(pole));
                 self.send(conn, item_set(slot, Some(pole)));
             }
@@ -430,7 +427,8 @@ impl Server {
         let Some(line) = player.line else {
             return;
         };
-        if player.bag.worn(wear::WEAPON) != Some(line.pole) {
+        let worn = player.bag.worn(wear::WEAPON);
+        if !worn.is_some_and(|held| held.stacks_with(&line.pole)) {
             self.stop_fishing(conn);
         }
     }

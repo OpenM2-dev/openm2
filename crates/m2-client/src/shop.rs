@@ -40,7 +40,7 @@ pub(crate) const TALK_REACH: f64 = 250.0;
 pub(crate) const SHOP_REACH: f64 = 1_000.0;
 
 /// The most purchases one question makes: each is a message of its own, and
-/// the server takes 100 a second (openm2's choice).
+/// the session sends that many at once (openm2's choice).
 const MOST_TIMES: u32 = 50;
 
 /// Columns of a page of the bag; a tall item takes the cells below its slot.

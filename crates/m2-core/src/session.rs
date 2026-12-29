@@ -35,6 +35,12 @@ pub const BUILD: &str = concat!("openm2 ", env!("CARGO_PKG_VERSION"));
 /// Longest provider id SignInOptions carries, in bytes.
 const PROVIDER_MAX: usize = 16;
 
+/// The most purchases sent within [`BUYS_SPAN_MS`]; the rest wait their
+/// turn. The server closes a connection that sends over 100 messages a
+/// second, and one held up on its way may reach it together with later ones.
+const BUYS_AT_ONCE: usize = 50;
+const BUYS_SPAN_MS: u64 = 2_000;
+
 /// Longest character name we create, in bytes.
 const CHARACTER_NAME_MAX: usize = 24;
 
@@ -1415,6 +1421,10 @@ pub struct Session {
     walk: Option<(Point, u16)>,
     /// The character we asked the server to create.
     creating: Option<NewCharacter>,
+    /// Purchases waiting their turn: the shop's NPC and the good's place.
+    buys: VecDeque<(u32, u8)>,
+    /// When each purchase of the last [`BUYS_SPAN_MS`] was sent.
+    bought: VecDeque<Millis>,
     error: Option<SessionError>,
     world: World,
 }
@@ -1431,6 +1441,8 @@ impl Session {
             account: None,
             walk: None,
             creating: None,
+            buys: VecDeque::new(),
+            bought: VecDeque::new(),
             error: None,
             world: World::default(),
         }
@@ -1581,6 +1593,7 @@ impl Session {
             return;
         }
         self.check_arrival(now, out);
+        self.send_buys(now, out);
     }
 
     /// Ends our walk once the track says we are at the path's end: we tell
@@ -2052,7 +2065,7 @@ impl Session {
             Command::Drop { slot, count } => self.drop_item(slot, count, out),
             Command::DropGold { amount } => self.drop_gold(amount, out),
             Command::Talk { vid } => self.talk(vid, out),
-            Command::Buy { position } => self.buy(position, out),
+            Command::Buy { position } => self.buy(now, position, out),
             Command::Sell { slot, count } => self.sell(slot, count, out),
             Command::CloseShop => {
                 if self.world.shop.is_none() {
@@ -2395,8 +2408,8 @@ impl Session {
     }
 
     /// Buys from the open shop (`shops.md`): only what lies there and we
-    /// can pay for.
-    fn buy(&mut self, position: u8, out: &mut Vec<Effect>) {
+    /// can pay for. Many at once are sent over a few seconds.
+    fn buy(&mut self, now: Millis, position: u8, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Buy", why));
             return;
@@ -2411,7 +2424,34 @@ impl Session {
             Some(good) if good.price > gold => {
                 out.push(ignored("Buy", "it costs more than our gold"));
             }
-            Some(_) => self.send(ClientMessage::ShopBuy(msg::ShopBuy { position }), out),
+            Some(_) => {
+                self.buys.push_back((shop.vid, position));
+                self.send_buys(now, out);
+            }
+        }
+    }
+
+    /// Sends the purchases whose turn has come ([`BUYS_AT_ONCE`]). Those of
+    /// a shop no longer open are not made.
+    fn send_buys(&mut self, now: Millis, out: &mut Vec<Effect>) {
+        let open = self.world.shop.as_ref().map(|shop| shop.vid);
+        let waiting = self.buys.len();
+        self.buys.retain(|&(vid, _)| Some(vid) == open);
+        if self.buys.len() < waiting {
+            out.push(ignored("Buy", "the shop closed before its turn came"));
+        }
+        while self
+            .bought
+            .front()
+            .is_some_and(|&at| now.since(at) >= BUYS_SPAN_MS)
+        {
+            self.bought.pop_front();
+        }
+        while self.bought.len() < BUYS_AT_ONCE
+            && let Some((_, position)) = self.buys.pop_front()
+        {
+            self.bought.push_back(now);
+            self.send(ClientMessage::ShopBuy(msg::ShopBuy { position }), out);
         }
     }
 

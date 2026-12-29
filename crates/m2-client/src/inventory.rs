@@ -188,6 +188,13 @@ impl Inventory {
         }
     }
 
+    /// Whether part of the stack in `slot` may be taken: its sockets are
+    /// empty. The server moves and drops any other stack only as a whole.
+    pub fn may_split(&self, slot: u16) -> bool {
+        self.item_at(slot)
+            .is_some_and(|item| item.sockets == [0; 3])
+    }
+
     /// How many of item `vnum` lie in `slot`: none when it is gone or
     /// another item lies there.
     pub fn count_at(&self, slot: u16, vnum: u32) -> u8 {

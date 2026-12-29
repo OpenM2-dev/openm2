@@ -2092,6 +2092,57 @@ fn good(position: u8, vnum: u32, price: u32, count: u8) -> msg::ShopGood {
     }
 }
 
+/// More purchases than the server takes at once wait their turn, in order,
+/// and go no further than the shop they were asked of.
+#[test]
+fn many_purchases_go_out_over_a_few_seconds() {
+    const SHOPKEEPER: u32 = 30_001;
+    const OTHER: u32 = 30_003;
+    let mut s = in_game();
+    s.message(131, GAME, gold(100_000));
+    s.message(140, GAME, spawn(MY_VID, 6, 3, START, 150));
+    let open = |s: &mut Script, at, vid| {
+        let goods = vec![good(0, 27_001, 50, 5), good(1, 27_002, 50, 1)];
+        s.message(
+            at,
+            GAME,
+            ServerMessage::ShopOpened(ShopOpened { vid, goods }),
+        );
+    };
+    open(&mut s, 200, SHOPKEEPER);
+    let buy = |s: &mut Script, at, position, times: usize| -> usize {
+        (0..times)
+            .map(|_| sent(&command(s, at, Command::Buy { position })).len())
+            .sum()
+    };
+    let places = |effects: &[Effect]| -> Vec<u8> {
+        sent(effects)
+            .into_iter()
+            .map(|message| match message {
+                ClientMessage::ShopBuy(ShopBuy { position }) => position,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    // Fifty go at once; of the next fifty-one, none yet.
+    assert_eq!(buy(&mut s, 1_000, 0, 50), 50);
+    assert_eq!(buy(&mut s, 1_100, 0, 50), 0);
+    assert_eq!(buy(&mut s, 1_100, 1, 1), 0);
+    assert!(places(&s.input(2_999, Input::Tick)).is_empty());
+    assert_eq!(places(&s.input(3_000, Input::Tick)), [0; 50]);
+    assert!(places(&s.input(4_900, Input::Tick)).is_empty());
+    assert_eq!(places(&s.input(5_000, Input::Tick)), [1]);
+    // Another shop opens meanwhile: what waited is not bought there.
+    assert_eq!(buy(&mut s, 5_100, 0, 60), 49);
+    open(&mut s, 5_200, OTHER);
+    assert_eq!(
+        s.input(5_300, Input::Tick),
+        ignored("Buy", "the shop closed before its turn came")
+    );
+    assert!(s.input(7_200, Input::Tick).is_empty());
+    assert_eq!(buy(&mut s, 7_300, 1, 1), 1);
+}
+
 #[test]
 fn buying_and_selling_in_a_shop() {
     const SHOPKEEPER: u32 = 30_001;
