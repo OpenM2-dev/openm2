@@ -693,6 +693,9 @@ impl Server {
             return;
         };
         let gear = self.gear(conn);
+        if let Some(player) = self.player_mut(conn) {
+            player.repace = true;
+        }
         let update = ServerMessage::EntityUpdate(EntityUpdate {
             vid,
             parts: gear.parts(),

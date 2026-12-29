@@ -2590,7 +2590,10 @@ impl Game {
         skill: u8,
         foe: Option<u32>,
     ) -> Result<Option<Command>, String> {
-        let Some(me) = world.my_entity().filter(|me| !me.dead) else {
+        // Dead, on the ground or stunned we use none, and none cools down.
+        let able =
+            |me: &&Entity| !me.dead && me.lying(now).is_none() && !me.shows(EntityState::Stunned);
+        let Some(me) = world.my_entity().filter(able) else {
             return Ok(None);
         };
         let (grade, level) = match world.skills.get(&skill) {

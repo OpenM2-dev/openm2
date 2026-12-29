@@ -646,6 +646,10 @@ struct Player {
     character: Character,
     /// The walk under way, if any.
     walk: Option<Walk>,
+    /// The run and movement speeds that walk is timed by.
+    pace: (u32, u8),
+    /// Its speeds were told again since: they may have changed.
+    repace: bool,
     /// Where it was when it last looked around: what it sees is measured
     /// from here, and the grid keeps it here (`world.md`, "View").
     seen_from: (i32, i32),
@@ -1222,6 +1226,7 @@ impl Server {
         self.mount_tick(now);
         self.end_buffs(now);
         self.effects_tick(now);
+        self.keep_pace(now);
         self.follow_walkers(now);
         self.warp_tick(now);
         self.fishing_tick(now);

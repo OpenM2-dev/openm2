@@ -97,6 +97,26 @@ point = "hp"
 amount = "-200"
 
 [[skill]]
+vnum = 16
+name = "Thirst"
+job = "warrior"
+flags = ["selfonly"]
+point = "hit_hp_recover"
+amount = "50"
+duration = "600"
+
+[[skill]]
+vnum = 17
+name = "Burst"
+job = "warrior"
+kind = "melee"
+flags = ["attack", "selfonly", "splash"]
+point = "hp"
+amount = "-200"
+splash_range = 5
+lands = 1.0
+
+[[skill]]
 vnum = 109
 name = "Relief"
 job = "shaman"
@@ -210,8 +230,8 @@ fn enter(content: Content, class: u8, change: impl FnOnce(&mut Character)) -> (H
     // Healthy enough for minutes of bites.
     character.ht = 200;
     character.skill_group = 1;
-    character.skills = (1..=6)
-        .chain([109])
+    character.skills = [1, 2, 3, 4, 5, 6, 16, 17, 109]
+        .into_iter()
         .map(|skill| StoredSkill {
             skill,
             level: 40,
@@ -449,10 +469,8 @@ fn bites_land_critically_and_pierce() {
     // A bite weaker than the defence pierces for its own attack, no more.
     let weak = BITER.replace("[250, 250]", "[10, 10]");
     let (weak, _) = bites(&format!("{weak}pierce = 100\n"), 5_000);
-    assert!(
-        weak.iter().all(|(_, by)| *by < defence),
-        "{weak:?} against {defence}"
-    );
+    assert!(weak[0].1 < defence, "{weak:?} against {defence}");
+    assert!(weak.iter().all(|bite| *bite == weak[0]), "{weak:?}");
 }
 
 #[test]
@@ -612,10 +630,111 @@ fn a_stunned_player_stands_still_and_does_nothing() {
     let from = h.sent.len();
     h.attack(conn, FOE);
     assert!(damage(&h, from, conn).iter().any(|hit| hit.vid == FOE));
-    // A cure ends the next one.
+    // Bitten where it stands, it is told where that is too; a cure ends it.
+    let from = h.sent.len();
     until_stunned(&mut h);
+    assert_eq!(refused(&h, from), stopped);
     h.use_item(conn, 0);
     assert_eq!(affects(&h, conn), 0);
+    // Its time over, it acts before the tick that says so.
+    until_stunned(&mut h);
+    h.wait(2_000);
+    let from = h.sent.len();
+    h.attack(conn, FOE);
+    assert!(damage(&h, from, conn).iter().any(|hit| hit.vid == FOE));
+}
+
+#[test]
+fn a_burst_due_while_its_user_is_stunned_does_nothing() {
+    // It bites, and stuns for 2 s, every 4 s.
+    let foe = format!("{BITER}attack_speed = 50\nstun = 100\n");
+    let (mut h, conn) = enter(content(&[&foe], None, 0), 0, |c| c.skill_group = 2);
+    let burst = |h: &mut Harness| {
+        let from = h.sent.len();
+        h.use_skill(conn, 17, None);
+        run_for(h, 1_300);
+        let hits = damage(h, from, conn);
+        hits.iter().filter(|hit| hit.vid == FOE).count()
+    };
+    let until_stunned = |h: &mut Harness| {
+        while affects(h, conn) & STUNNED == 0 {
+            run_for(h, 100);
+        }
+    };
+    until_stunned(&mut h);
+    run_for(&mut h, 2_300);
+    assert_eq!(burst(&mut h), 1, "a second later, between two bites");
+    until_stunned(&mut h);
+    run_for(&mut h, 3_300);
+    assert_eq!(burst(&mut h), 0, "bitten before it burst");
+    assert_eq!(affects(&h, conn), STUNNED);
+}
+
+#[test]
+fn a_walk_under_way_slows_and_quickens_again() {
+    let (mut h, conn) = beside(&format!("{BITER}slow = 100\n"));
+    let watcher = h.play("bob", "Watcher", 1);
+    // It is after who hits it.
+    h.attack(conn, FOE);
+    let from = h.sent.len();
+    let start = h.now;
+    let end = (START.0 + 3_500, START.1);
+    h.walk(conn, WALK, end.0, end.1);
+    let mut told = Vec::new();
+    for _ in 0..100 {
+        let before = h.sent.len();
+        h.wait(100);
+        h.tick();
+        let now = h.now.since(start);
+        told.extend(
+            h.sent
+                .iter()
+                .skip(before.max(from))
+                .filter_map(|(to, m)| match m {
+                    ServerMessage::EntityMove(m) if *to == watcher && m.kind == WALK => {
+                        Some((now, (m.x, m.y), m.duration))
+                    }
+                    _ => None,
+                }),
+        );
+    }
+    // 35 m take 5.132 s; slowed by three tenths, 95 % of the motion's time
+    // for 66 %.
+    let whole = 5_132;
+    let [(slowed, to, left), (over, again, rest)] = told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((to, again), (end, end));
+    let slower = (whole - slowed) * 95 / 66;
+    assert!(u64::from(left).abs_diff(slower) < 20, "{left} for {slower}");
+    let quicker = (u64::from(left) - (over - slowed)) * 66 / 95;
+    assert!(
+        u64::from(rest).abs_diff(quicker) < 20,
+        "{rest} for {quicker}"
+    );
+}
+
+#[test]
+fn a_hardened_monster_gives_back_by_what_it_took() {
+    let second_hit = |foe: &str| {
+        let (mut h, conn) = enter(content(&[foe], None, 0), 0, |c| {
+            c.skill_group = 2;
+            c.hp = 100;
+        });
+        h.use_skill(conn, 16, None);
+        h.wait(1_000);
+        h.attack(conn, FOE);
+        h.wait(1_000);
+        let (from, before) = (h.sent.len(), h.point(conn, HP));
+        h.attack(conn, FOE);
+        let took = damage(&h, from, conn)[0].amount;
+        (took, h.point(conn, HP) - before)
+    };
+    let (whole, back) = second_hit(DUMMY);
+    assert_eq!(back, whole as u32 / 2, "a half");
+    let (less, back) = second_hit(&format!("{DUMMY}hardens = 100\n"));
+    assert_eq!(less, (whole + 1) / 2);
+    assert_eq!(back, less as u32 / 2);
 }
 
 #[test]

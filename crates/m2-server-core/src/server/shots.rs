@@ -206,8 +206,8 @@ impl Server {
     }
 
     /// The bursts of the skills in use that land by `now`, around where
-    /// their users then are. One whose user died, left or rides meanwhile
-    /// does nothing.
+    /// their users then are. One whose user died, left, rides or is stunned
+    /// by then does nothing.
     pub(super) fn land_bursts(&mut self, now: Millis) {
         let content = Arc::clone(&self.content);
         while let Some(&(at, conn, skill)) = self.bursts.first() {
@@ -215,7 +215,8 @@ impl Server {
                 break;
             }
             self.bursts.pop_first();
-            if self.stage(conn) != Some(Stage::Game) || self.riding(conn) {
+            if self.stage(conn) != Some(Stage::Game) || self.riding(conn) || self.stunned(conn, now)
+            {
                 continue;
             }
             let Some(player) = self.player(conn).filter(|player| player.alive()) else {

@@ -308,6 +308,8 @@ impl Server {
                 seen_from: (character.x, character.y),
                 character,
                 walk: None,
+                pace: (0, 0),
+                repace: false,
                 angle: 0,
                 entered: now,
                 moved_at: now,

@@ -54,6 +54,7 @@ Each rule says where it comes from, as in `session.md`: **QCX** (Quantum Core X 
 
 ## Players' walks
 - A player's walk is timed with its race's `run_speed` from `races.toml` (the import takes it from `general/run.msa`), else 4.5 m/s ([`session.md`](session.md), "Moving").
+- When its speed changes on the way (an item, a skill, a bite that slows, a mount), it walks on at the new one from where it is: the players that see it get EntityMove with the rest of the walk, and its own client does the same by itself (the rule players know).
 
 ## Points
 A player's points ([`entities.md`](../protocol/openm2/entities.md), "Points"): all of those that are not 0 in Points while it loads, then only those that changed in PointsChanged (openm2: QCX sent all 255 every time):
@@ -129,7 +130,7 @@ A player's hits from afar (`server/shots.rs`): a bow's arrows, skills that land 
 - One with `use_arrow_damage` needs a bow and arrows when it is used, else `This skill needs a bow and arrows.` and nothing is spent. Each of its hits uses an arrow, and its `atk` is an arrow's from where the target is.
 - One with `splash` hits around its target too: the monsters within `splash_range` that it hasn't hit yet, the nearest first, until it has hit `max_hit` (16 for one without). They take `splash_damage` of what they would as its target, however soon after the player's last hit on them: `Config::hit_gap` limits what clients tell, and these hits, like a burst's, are the server's own.
 
-**Skills that burst around their user** (`attack` and `selfonly` with `point = "hp"`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left or rides by then bursts nothing.
+**Skills that burst around their user** (`attack` and `selfonly` with `point = "hp"`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left, rides or is stunned by then bursts nothing.
 
 **Who sees it:** the players that see the shooter get **Projectile** {the shooter, the target, where it is} for each shot that leaves; the shooter's own client shows its shots itself.
 
@@ -177,7 +178,7 @@ What the content says of a monster besides its bite ([`content.md`](content.md),
 
 **As its health falls** below a percent of its maximum:
 - `rages`: its attack is doubled, before the defence;
-- `hardens`: whatever it takes is halved, rounded up, poison and fire too;
+- `hardens`: whatever it takes is halved, rounded up, poison and fire too, and with it what the hit gives the player back;
 - `hastens`: from its next bite on its attack speed is 250 (`HASTE`), a bite in 0.8 s, until it gives the fight up; the players that see it get its EntityUpdate then, and again when it calms down.
 
 **It calls helpers** (`helper`): before a bite, one time in 4, a monster of that number comes within 3 m of it, at an open point no wall parts from it, and fights the same player. At most 3 of a kind stand by a pack at a time.
@@ -194,7 +195,7 @@ What the content says of a monster besides its bite ([`content.md`](content.md),
 A bite that hurts, and doesn't kill, may give the player one of three states, by the monster's `poison`, `slow` and `stun`, unless the player has it already. How long they last and what they do are the config's, as on monsters ("Skill effects").
 - **Poisoned,** with that chance less the player's resistance (41): 1 % of the maximum health a second for 10 s (Damage flags 2), but never the last health (openm2), and meanwhile health doesn't come back with time; mana does.
 - **Slowed:** 30 % less movement speed for 6 s, riding too.
-- **Stunned:** for 2 s it does nothing. It stops where it is, and is told so by MoveRefused if it walked. Its walks are refused, its swings, hits and skills ignored, and an attack skill that stays on rests; it may still use items.
+- **Stunned:** for 2 s it does nothing. It stops where it is, and MoveRefused tells its client where, even if it stood: a swing may be carrying it forward there. Its walks are refused, its swings, hits and skills ignored, a burst of its skill that is due does nothing, and an attack skill that stays on rests; it may still use items.
 - The player and those that see it get EntityUpdate (`affects` bits 0, 2 and 3, and the movement speed) when one comes and ends. They end with their time, all of them with a **cure** (an item of kind 3, subtype 12), a skill that cures ("Skill effects"), or death. A cure with nothing to cure is kept: `There is nothing to cure.`
 
 ## Monsters fighting back

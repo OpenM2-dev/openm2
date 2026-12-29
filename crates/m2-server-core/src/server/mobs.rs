@@ -1309,6 +1309,7 @@ impl Server {
     }
 
     /// [`Self::mob_hit`] with Damage's `flags`: poison, a critical hit, ...
+    /// Returns the damage it did: a hardened monster takes less.
     pub(super) fn mob_hit_flags(
         &mut self,
         vid: u32,
@@ -1316,11 +1317,11 @@ impl Server {
         damage: u32,
         flags: u8,
         now: Millis,
-    ) {
+    ) -> u32 {
         self.settle_regen(vid, now);
         let who = self.player(conn).map_or(0, |player| player.character.id);
         let Some(mob) = self.mobs.get_mut(&vid) else {
-            return;
+            return 0;
         };
         let hardens = self.content.monster(mob.vnum).map_or(0, |m| m.hardens);
         let damage = if mob.weaker_than(hardens) {
@@ -1360,10 +1361,11 @@ impl Server {
         self.tell_targeters(vid, watchers, health);
         if dead {
             self.mob_died(vid, conn, now);
-            return;
+            return damage;
         }
         self.stone_calls(vid, conn, now);
         self.provoke(vid, conn, now);
+        damage
     }
 
     /// A stone with packs to call, hit by the player on `conn`: when its

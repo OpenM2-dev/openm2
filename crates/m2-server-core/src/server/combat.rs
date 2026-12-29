@@ -192,9 +192,11 @@ impl Server {
             let magic = gear.bonuses.of(bonus::MAGIC_DEFENCE).max(0);
             defence = defence.saturating_add(u32::try_from(magic).unwrap_or(u32::MAX));
         }
+        let damage = self.after_defence(attack, defence);
+        let whole = u32::try_from(attack.max(0)).unwrap_or(u32::MAX);
         Bite {
-            damage: self.after_defence(attack, defence),
-            held: defence.min(u32::try_from(attack.max(0)).unwrap_or(u32::MAX)),
+            damage,
+            held: whole.saturating_sub(damage),
         }
     }
 

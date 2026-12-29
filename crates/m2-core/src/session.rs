@@ -2685,12 +2685,13 @@ impl Session {
 
     /// Our character's run speed changed (`mounts.md`): the walk under way
     /// keeps its timing, the rest of a path takes the new speed.
-    fn on_run_speed(&mut self, speed: msg::RunSpeed, _now: Millis, out: &mut Vec<Effect>) {
+    fn on_run_speed(&mut self, speed: msg::RunSpeed, now: Millis, out: &mut Vec<Effect>) {
         let run_speed = speed.run_speed;
         self.world.run_speed = run_speed;
         if let Some(path) = &mut self.world.path {
             path.speed = run_speed;
         }
+        self.keep_pace(now);
         out.push(Effect::Event(Event::RunSpeedChanged { run_speed }));
     }
 
@@ -3212,7 +3213,7 @@ impl Session {
                 amount: damage.amount,
                 flags: damage.flags,
             })),
-            ServerMessage::EntityUpdate(update) => self.on_entity_update(&update, out),
+            ServerMessage::EntityUpdate(update) => self.on_entity_update(now, &update, out),
             ServerMessage::EntityInfo(info) => self.on_entity_info(&info, out),
             ServerMessage::Points(points) => {
                 self.world.points = points
@@ -3998,11 +3999,12 @@ impl Session {
         out.push(Effect::Event(Event::MoveRefused(at)));
     }
 
-    fn on_entity_update(&mut self, update: &msg::EntityUpdate, out: &mut Vec<Effect>) {
+    fn on_entity_update(&mut self, now: Millis, update: &msg::EntityUpdate, out: &mut Vec<Effect>) {
         let Some(entity) = self.world.entities.get_mut(&update.vid) else {
             out.push(ignored("EntityUpdate", "no such entity"));
             return;
         };
+        let quicker = entity.move_speed != update.move_speed;
         entity.parts = update.parts;
         entity.move_speed = update.move_speed;
         entity.attack_speed = update.attack_speed;
@@ -4010,6 +4012,29 @@ impl Session {
         entity.affects = update.affects;
         if let Some(info) = &mut entity.info {
             info.guild = update.guild;
+        }
+        if quicker
+            && self
+                .world
+                .me
+                .as_ref()
+                .is_some_and(|me| me.vid == update.vid)
+        {
+            self.keep_pace(now);
+        }
+    }
+
+    /// Our speed changed: a walk of ours under way goes on at the new one
+    /// from where we are (`movement.md`, "Speed"), as the server has it.
+    fn keep_pace(&mut self, now: Millis) {
+        let run_speed = self.world.run_speed;
+        let vid = self.world.me.as_ref().map(|me| me.vid);
+        let me = vid.and_then(|vid| self.world.entities.get_mut(&vid));
+        if let Some(me) = me.filter(|me| me.track.is_walking(now)) {
+            let from = me.track.point(now);
+            me.track.duration = walk_duration(from.distance(me.track.to), run_speed, me.move_speed);
+            me.track.from = from;
+            me.track.start = now;
         }
     }
 

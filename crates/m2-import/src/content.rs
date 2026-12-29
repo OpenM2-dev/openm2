@@ -54,7 +54,7 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 3;
+pub const IMPORT: u32 = 4;
 
 /// The AI flags of a monster's abilities, and openm2's own numbers for a
 /// table that marks an ability and gives no number: clients' tables don't.

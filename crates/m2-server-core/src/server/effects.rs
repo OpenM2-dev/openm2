@@ -19,7 +19,6 @@ use super::mobs::{ARROW_SHOTS, MAGIC_SHOTS, below, shoots};
 use super::points::raised;
 use super::shots::ARROWS;
 use super::skills::Boost;
-use super::walk::remaining;
 use super::{Server, Stage};
 use crate::config::StateRule;
 use crate::time::{ConnId, Millis};
@@ -211,13 +210,15 @@ impl Server {
     /// Whether the player on `conn` can do nothing: it lies on the ground,
     /// or is stunned.
     pub(super) fn helpless(&self, conn: ConnId, now: Millis) -> bool {
-        self.stunned(conn) || self.lies(conn, now)
+        self.stunned(conn, now) || self.lies(conn, now)
     }
 
-    /// Whether the player on `conn` is stunned.
-    pub(super) fn stunned(&self, conn: ConnId) -> bool {
+    /// Whether the player on `conn` is stunned at `now`: not once its time
+    /// is over, whether or not the tick that ends it has come.
+    pub(super) fn stunned(&self, conn: ConnId, now: Millis) -> bool {
         self.player(conn)
-            .is_some_and(|player| player.stunned.is_some())
+            .and_then(|player| player.stunned)
+            .is_some_and(|until| now < until)
     }
 
     /// A random roll of `percent` in 100.
@@ -466,7 +467,7 @@ impl Server {
         }
         // Before it may die of it: it dies the way the blow throws it.
         self.blow_lands(now, conn, vid, blow, afar);
-        self.mob_hit_flags(vid, conn, damage, flags, now);
+        let damage = self.mob_hit_flags(vid, conn, damage, flags, now);
         let back = share(damage, self.boosted(conn, Boost::HealthFromHits));
         if back > 0 && self.gain_health(conn, back) > 0 {
             self.send_points(conn);
@@ -963,7 +964,9 @@ impl Server {
     }
 
     /// A monster's bite stuns the player on `conn`, unless it is stunned
-    /// already: it stops where it is, and does nothing until that ends.
+    /// already: it stops where it is, and does nothing until that ends. Its
+    /// client is told where that is even if it stood: a swing may be
+    /// carrying it forward there.
     pub(super) fn stun_player(&mut self, now: Millis, conn: ConnId) {
         let until = now.plus(self.config.stun.lasts);
         let Some(player) = self
@@ -974,12 +977,9 @@ impl Server {
         };
         player.stunned = Some(until);
         player.swing = None;
-        let walks = remaining(player.walk, now) > 0;
         self.stop_fishing(conn);
         self.send_update(conn);
-        if walks {
-            self.stand_still(now, conn);
-        }
+        self.stand_still(now, conn);
     }
 
     /// The states on players, a tick: poison takes its part of their most

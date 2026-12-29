@@ -1005,6 +1005,49 @@ fn walk_speed_and_direction_rules() {
 }
 
 #[test]
+fn a_walk_goes_on_at_a_speed_that_changes() {
+    let mut s = in_game();
+    let me = |s: &Script| s.session.world().my_entity().unwrap().clone();
+    let (from, before) = (me(&s).track.point(Millis(10_000)), me(&s).move_speed);
+    let to = Point::new(from.x + 4_500, from.y);
+    let walk = Command::MoveTo { path: vec![to] };
+    s.input(10_000, Input::Command(walk));
+    let whole = me(&s).track.duration;
+    let at = 10_000 + whole / 2;
+    let half = me(&s).track.point(Millis(at));
+    let mut told = |now: u64, vid: u32, move_speed: u8| {
+        let update = ServerMessage::EntityUpdate(EntityUpdate {
+            vid,
+            parts: [0; 4],
+            move_speed,
+            attack_speed: 100,
+            state: 0,
+            affects: 0,
+            guild: 0,
+        });
+        let effects = s.message(now, GAME, update);
+        assert_eq!(sent(&effects), [], "the server works it out too");
+        me(&s).track
+    };
+    // Slower from where we are.
+    let slowed = told(at, MY_VID, before / 2);
+    assert_eq!((slowed.from, slowed.to), (half, to));
+    assert_eq!(slowed.start, Millis(at));
+    let run_speed = 450;
+    assert_eq!(
+        slowed.duration,
+        walk_duration(half.distance(to), run_speed, before / 2)
+    );
+    assert!(slowed.duration > whole / 2);
+    // The same speed again changes nothing.
+    assert_eq!(told(at + 100, MY_VID, before / 2), slowed);
+    // Nor does one told once we are there.
+    let there = at + slowed.duration + 10;
+    assert_eq!(told(there, MY_VID, before).to, to);
+    assert_eq!(told(there, MY_VID, before).start, slowed.start);
+}
+
+#[test]
 fn a_swing_carries_us_forward() {
     let mut s = in_game();
     let swing = |s: &mut Script, at: u64, combo: u8, to: Option<Point>| {
