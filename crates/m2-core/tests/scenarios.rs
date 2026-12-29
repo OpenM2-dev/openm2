@@ -787,6 +787,43 @@ fn fighting_a_monster() {
     assert_eq!(sent(&s.input(2_810, Input::Command(walk))).len(), 1);
     assert!(s.session.world().my_entity().unwrap().fall.is_none());
     s.input(2_820, Input::Command(Command::Stop));
+    // Stunned we do none of it, nor walk, until it ends.
+    let affected = |affects: u64| {
+        ServerMessage::EntityUpdate(EntityUpdate {
+            vid: MY_VID,
+            parts: [0; 4],
+            move_speed: 100,
+            attack_speed: 100,
+            state: 0,
+            affects,
+            guild: 0,
+        })
+    };
+    s.message(2_830, GAME, affected(1 << 3));
+    let walk = Command::MoveTo {
+        path: vec![Point::new(95_200, 0)],
+    };
+    for command in [
+        Command::Attack { angle: 0, combo: 1 },
+        Command::Hit {
+            vid: WOLF,
+            skill: 0,
+        },
+        Command::UseSkill {
+            skill: 1,
+            angle: 0,
+            target: None,
+            motion: None,
+            to: None,
+        },
+        walk.clone(),
+    ] {
+        let effects = s.input(2_840, Input::Command(command));
+        assert_eq!(sent(&effects), [], "stunned");
+    }
+    s.message(2_850, GAME, affected(0));
+    assert_eq!(sent(&s.input(2_860, Input::Command(walk))).len(), 1);
+    s.input(2_870, Input::Command(Command::Stop));
 
     // It dies, and leaves 5 s later; the target goes with it.
     let died = ServerMessage::EntityDied(EntityDied { vid: WOLF });

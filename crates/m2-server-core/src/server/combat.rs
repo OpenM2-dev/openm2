@@ -7,6 +7,7 @@ use m2_protocol::profile::openm2::{
     Damage, EntityDied, Hit, ServerMessage, SetTarget, TargetHealth,
 };
 
+use super::abilities::resisted;
 use super::effects::Strike;
 use super::grid::within;
 use super::items::Gear;
@@ -67,6 +68,14 @@ pub(super) fn monster_defence(monster: &Monster) -> u32 {
     u32::from(monster.level)
         .saturating_add(u32::from(monster.stats.ht))
         .saturating_add(monster.defence)
+}
+
+/// What a monster's bite does to a player.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Bite {
+    pub damage: u32,
+    /// What the player's defence took off it: a piercing bite does that too.
+    pub held: u32,
 }
 
 impl Server {
@@ -138,7 +147,8 @@ impl Server {
     }
 
     /// The damage a player's hit does to a monster: its attack, with what
-    /// its items add against it, less the monster's defence (QCX).
+    /// its items add against it, less the monster's defence (QCX), and less
+    /// what the monster resists of its weapon.
     pub(super) fn player_damage(
         &mut self,
         character: &Character,
@@ -147,13 +157,14 @@ impl Server {
     ) -> u32 {
         let victim = hit_rating(monster.stats.dx, monster.level);
         let (attack, _) = self.player_attack(character, gear, victim);
-        self.after_defence(against(gear, monster, attack), monster_defence(monster))
+        let damage = self.after_defence(against(gear, monster, attack), monster_defence(monster));
+        resisted(damage, gear.weapon_resist(&monster.resists))
     }
 
     /// The damage a monster's bite does to a player: its grade is twice its
     /// level and twice its strength, its roll its damage range counted
-    /// twice, the result times its damage multiplier, less the player's
-    /// defence and its armour's (QCX). A resistance to the monster's
+    /// twice, the result times its damage multiplier and `times`, less the
+    /// player's defence and its armour's (QCX). A resistance to the monster's
     /// element takes its percent off [`ELEMENT_SHARE`] of the attack, and
     /// magic defence counts against magic shots.
     pub(super) fn monster_damage(
@@ -161,7 +172,8 @@ impl Server {
         monster: &Monster,
         character: &Character,
         gear: &Gear,
-    ) -> u32 {
+        times: i64,
+    ) -> Bite {
         let [least, most] = monster.damage;
         let roll = self.roll(least, most).saturating_mul(2);
         let grade = 2 * u32::from(monster.level) + 2 * u32::from(monster.stats.st);
@@ -171,6 +183,7 @@ impl Server {
         );
         let attack = attack_value(grade, roll, monster.level, landed)
             .saturating_mul(i64::from(monster.damage_percent()))
+            .saturating_mul(times)
             / 100;
         let resisted = gear.bonuses.resists(monster).clamp(0, 100) * ELEMENT_SHARE;
         let attack = attack - attack.saturating_mul(resisted) / 10_000;
@@ -179,7 +192,10 @@ impl Server {
             let magic = gear.bonuses.of(bonus::MAGIC_DEFENCE).max(0);
             defence = defence.saturating_add(u32::try_from(magic).unwrap_or(u32::MAX));
         }
-        self.after_defence(attack, defence)
+        Bite {
+            damage: self.after_defence(attack, defence),
+            held: defence.min(u32::try_from(attack.max(0)).unwrap_or(u32::MAX)),
+        }
     }
 
     /// SetTarget: the player looks at a player or monster it sees and gets
@@ -276,7 +292,7 @@ impl Server {
         let Some(player) = self.player(conn) else {
             return;
         };
-        if !player.alive() || !player.seen.contains(&vid) || self.lies(conn, now) {
+        if !player.alive() || !player.seen.contains(&vid) || self.helpless(conn, now) {
             return;
         }
         let from = player.position(now);

@@ -80,6 +80,20 @@ expression: s.log
     -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 270, x: 95300, y: 0, time: 12679 }) }
 @2820ms Command(Stop)
     -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 270, x: 95393, y: 0, time: 12689 }) }
+@2830ms Message(ConnId(2), EntityUpdate(EntityUpdate { vid: 4660, parts: [0, 0, 0, 0], move_speed: 100, attack_speed: 100, state: 0, affects: 8, guild: 0 }))
+@2840ms Command(Attack { angle: 0, combo: 1 })
+    -> Event(Ignored { what: "Attack", why: "our character is stunned" })
+@2840ms Command(Hit { vid: 9001, skill: 0 })
+    -> Event(Ignored { what: "Hit", why: "our character is stunned" })
+@2840ms Command(UseSkill { skill: 1, angle: 0, target: None, motion: None, to: None })
+    -> Event(Ignored { what: "UseSkill", why: "our character is stunned" })
+@2840ms Command(MoveTo { path: [Point { x: 95200, y: 0 }] })
+    -> Event(Ignored { what: "MoveTo", why: "our character is stunned" })
+@2850ms Message(ConnId(2), EntityUpdate(EntityUpdate { vid: 4660, parts: [0, 0, 0, 0], move_speed: 100, attack_speed: 100, state: 0, affects: 0, guild: 0 }))
+@2860ms Command(MoveTo { path: [Point { x: 95200, y: 0 }] })
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 270, x: 95200, y: 0, time: 12729 }) }
+@2870ms Command(Stop)
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 270, x: 95388, y: 0, time: 12739 }) }
 @3000ms Message(ConnId(2), EntityDied(EntityDied { vid: 9001 }))
     -> Event(Died { vid: 9001 })
 @3010ms Message(ConnId(2), Flight(Flight { kind: 0, from: 9001, to: 4660 }))

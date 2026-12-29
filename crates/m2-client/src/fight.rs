@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
-use m2_core::{Command, Entity, EntityKind, Millis, MoveKind, Pace, Point, World, skill_of_motion};
+use m2_core::{
+    Command, Entity, EntityKind, EntityState, Millis, MoveKind, Pace, Point, World, skill_of_motion,
+};
 use m2_formats::script::motion::{EventKind, Hit, MotionData, Sphere};
 
 use crate::actors::{FightMotions, Once};
@@ -544,8 +546,9 @@ impl Fighter {
             };
             return out;
         }
-        // On the ground we swing at nothing until we may get up.
-        if me.lying(now).is_some() {
+        // On the ground we swing at nothing until we may get up, nor
+        // stunned until that ends.
+        if me.lying(now).is_some() || me.shows(EntityState::Stunned) {
             self.swing = None;
             self.asked = None;
             self.approach = None;
@@ -1638,6 +1641,23 @@ mod tests {
             .iter()
             .find(|(_, c)| matches!(c, Command::Attack { .. } | Command::MoveTo { .. }));
         assert_eq!(first.map(|(at, _)| *at), Some(1_000), "{said:?}");
+    }
+
+    #[test]
+    fn stunned_we_swing_at_nothing_until_it_ends() {
+        let fight = sword();
+        let mut world = world(150);
+        world.entities.get_mut(&ME).unwrap().affects = EntityState::Stunned.bit();
+        let mut fighter = Fighter::default();
+        fighter.press_on(WOLF);
+        assert_eq!(play(&mut fighter, &mut world, &fight, 0, 1_500), []);
+        world.entities.get_mut(&ME).unwrap().affects = 0;
+        let said = play(&mut fighter, &mut world, &fight, 1_500, 2_000);
+        assert!(
+            said.iter()
+                .any(|(_, c)| matches!(c, Command::Attack { .. })),
+            "{said:?}"
+        );
     }
 
     #[test]

@@ -65,9 +65,10 @@ pub use model::{
     GroupSpawn, HIDING_SECONDS, Help, Item, ItemBonus, ItemBoost, ItemUse, Level, MAX_STACK,
     MAX_UPGRADE_LEVEL, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed, MountGrade,
     MountLevel, MountParts, MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts,
-    Race, Regen, Rod, STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile, Spawned,
-    Stable, Start, StartItem, Stats, Stones, Swings, Teacher, Training, UpgradeCost, UpgradeParts,
-    UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop, wear, wear_position,
+    Race, Regen, Resists, Rod, STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SpawnFile,
+    Spawned, Stable, Start, StartItem, Stats, Stones, Swings, Teacher, Training, UpgradeCost,
+    UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop, wear,
+    wear_position,
 };
 pub use sources::{
     IMPORTED_FILES, IMPORTED_SPAWNS, MAX_FILE_BYTES, MAX_SPAWN_FILES, MAX_TOTAL_BYTES,

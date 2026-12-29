@@ -172,6 +172,13 @@ impl Server {
         if self.player(conn).is_some_and(|player| !player.alive()) {
             return;
         }
+        // Who is stunned stays where it is, and its client hears where.
+        if self.stunned(conn) {
+            if m.kind != WAIT {
+                self.refuse_move(now, conn, "stunned");
+            }
+            return;
+        }
         // Who lies on the ground gets up to walk, and does nothing else.
         // (Its client stops it when it hears of the fall, for a walk that
         // was on its way here.)
@@ -277,10 +284,16 @@ impl Server {
         self.look_from(conn, here, now);
     }
 
-    /// A move refused: the player stops where the server has it now, the
-    /// players that see it see it stop there, and it gets MoveRefused. One
-    /// that lies still does: they all are told again.
+    /// A move refused: the player stands still.
     fn refuse_move(&mut self, now: Millis, conn: ConnId, why: &'static str) {
+        self.stand_still(now, conn);
+        self.event(Event::MoveRefused { conn, why });
+    }
+
+    /// The player on `conn` stops where the server has it now: the players
+    /// that see it see it stop there, and it gets MoveRefused. One that lies
+    /// still does: they all are told again.
+    pub(super) fn stand_still(&mut self, now: Millis, conn: ConnId) {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
@@ -307,7 +320,6 @@ impl Server {
         for to in watchers.into_iter().chain([conn]) {
             self.show_fall(conn, to, now);
         }
-        self.event(Event::MoveRefused { conn, why });
         self.look_from(conn, here, now);
     }
 

@@ -109,7 +109,7 @@ A hit may push a monster away and throw it down (`server/blows.rs`). The rules a
 - **Never:** a monster that doesn't move or is `firm` (one whose model can't fall), stones and NPCs.
 - **A killing blow** pushes and throws too: the corpse lies where the push ends. What it drops is where it was hit.
 
-**Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds. If the monster still fights the player then, and has it in reach with no wall between:
+**Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds × 100 / the monster's attack speed. If the monster still fights the player then, and has it in reach with no wall between:
 - the player stops where it is and falls, for its race's `falls` times. It isn't pushed;
 - until it may get up its swings, hits and skills are ignored, and an attack skill that stays on rests. A walk that is accepted gets it up at once; after one that is refused it lies on, and EntityPushed tells it and those that see it so again; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
 - a rider, a player using an attack skill, one that lies or gets up, and one kept on its feet by a skill with the flag `keeps_feet` at grand master or above don't fall.
@@ -143,7 +143,7 @@ QCX's rule, in whole thousandths (openm2) so every platform gets the same number
 4. **Defence** is taken off: a monster's is its level + vitality + `defence`, a player's its defence point (with its armour's). Below 0 is 0.
 5. Damage under 3 becomes a random 1 to 5.
 
-What the player wears adds to both sides ("Bonuses").
+What the player wears adds to both sides ("Bonuses"), and what the monster resists comes off the player's hits ("What monsters can do").
 
 ### Bonuses
 What a player's worn items add ([`content.md`](content.md), "Bonuses", has the numbers), summed over all it wears. The rules are the original server's as known from its source, unless openm2 says otherwise; percents are of whole numbers, rounded down.
@@ -156,14 +156,46 @@ What a player's worn items add ([`content.md`](content.md), "Bonuses", has the n
 - **States** from hits that are not a skill's: 12 poisons, 14 slows and 13 stuns, each by its percent, as the skills' states do ("Skill effects"). A monster's `immune_flags` keep them off it, a skill's too.
 - **Health and mana back:** one hit in 10 gives back 23's percent of the health it took as health, and one in 10 24's as mana, skills' hits too; one kill in 10 gives 47's percent of the maximum health and 42's of the maximum mana.
 - **A bite's attack:** 30 % of a monster's attack is its element's when it has one, and the resistance to it (the best that fits) takes its percent off that part. 56 adds to the defence against magic shots.
-- **A bite's damage,** each on what the one before left, at least 1 when it took any: the resistance to arrows (34) or magic (37) off a shot of battle type 1 or 2, at most 90 (openm2's cap); 74, at most 99; then what skills raise. 39 adds to what they reflect; 27 and 28 to "Misses".
+- **A bite's damage,** each on what the one before left, at least 1 when it took any: the resistance to arrows (34) or magic (37) off a shot of battle type 1 or 2, at most 90 (openm2's cap); what skills raise; what lands critically or pierces ("What monsters can do"); then 74, at most 99. 39 adds to what they reflect; 27 and 28 to "Misses".
 - **Kills:** for each player who gets some of it ("Experience and levels"), 66 raises the experience, and 43 is a chance of 30 % more; 44 a chance that the gold is doubled, 45 that everything the monster drops is (openm2: one roll for the lot), as the player who did the most damage wears them. What a kill gives back in health and mana is that player's too.
 - **Potions** give 46's percent more; health and mana come back with time by 10's and 11's percent more.
 
-### Poison on players
-A monster with `poison` poisons the player its bite hurts with that percent chance less the player's resistance (41), unless it is poisoned already (the original server's source; the numbers are `Config::poison`'s, as on monsters).
-- It takes 1 % of the maximum health a second for 10 s (Damage flags 2), but never the last health (openm2), and meanwhile health doesn't come back with time; mana does.
-- The player and those that see it get EntityUpdate, `affects` bit 0, when it comes and ends. It ends with its time, a **cure** (an item of kind 3, subtype 12), or death. A cure with nothing to cure is kept: `There is nothing to cure.`
+### What monsters can do
+What the content says of a monster besides its bite ([`content.md`](content.md), "Monster"; `server/abilities.rs`). The rules are those players know, unless openm2 says otherwise; the numbers are the content's.
+
+**What it resists** (`resists`): that percent less damage, or more below 0, rounded down; a hit that hurts always takes at least 1 (openm2).
+- A hit loses by its weapon's kind: sword, two-handed, dagger, bell, fan, bow; a bare-handed one nothing. After the defence.
+- A skill loses by its kind: a melee one by its weapon's, before the defence; a ranged one by `bow`, a magic one by `magic`, others nothing. Then by each element it hits with, whose flag it has: `fire`, `elec` (`lightning`), `wind`.
+- Poison takes `poison` percent less of its health, and never comes on one that resists all of it (openm2: the percent is off what the poison takes, not a chance).
+
+**What its bites do more**, each with its percent chance:
+- `critical`: double (Damage flags 33);
+- `pierce`: what the player's defence took off as well (flags 17; both, 49). Never more than its whole attack (openm2);
+- magic shots do both less often: half of a chance below 10 %, else 5 % and a quarter of what is above 10;
+- `deadly`: four times all of it, after the player's mana shield. Nothing tells it from another bite but its number. What the player reflects doesn't count it;
+- `poison`, `slow`, `stun`: "States on players".
+
+**As its health falls** below a percent of its maximum:
+- `rages`: its attack is doubled, before the defence;
+- `hardens`: whatever it takes is halved, rounded up, poison and fire too;
+- `hastens`: from its next bite on its attack speed is 250 (`HASTE`), a bite in 0.8 s, until it gives the fight up; the players that see it get its EntityUpdate then, and again when it calms down.
+
+**It calls helpers** (`helper`): before a bite, one time in 4, a monster of that number comes within 3 m of it, at an open point no wall parts from it, and fights the same player. At most 3 of a kind stand by a pack at a time.
+- They are a group of their own, as a stone's packs ("Stones"): they never come back, and leave the world once removed. They help each other and the pack as one group. Who they call themselves counts as the pack's too, so there are never more (openm2).
+- They fight on when the one that called them dies, and stay when it gives up. They give what any monster gives. Those of a stone's pack go once the pack is removed, as the pack does (openm2).
+
+**It brings the fallen back** (`revives`): when a monster of its pack dies, or a helper, each that stands and has it takes its chance. The fallen lies **3 s** (`Config::rise_after`), then stands where it lay with all its health: the players that see it get EntityRemove, then its EntitySpawn. It looks for players from then on, as an aggressive one does.
+- Only once in its life. Its first death leaves everything a death does; the second only its experience.
+- With nobody left standing who could bring it back, it stays dead (openm2: kill that one first).
+
+**It drains** (`drains`): each hit of a player on it, a skill's too, costs that player so much mana, down to nothing.
+
+### States on players
+A bite that hurts, and doesn't kill, may give the player one of three states, by the monster's `poison`, `slow` and `stun`, unless the player has it already. How long they last and what they do are the config's, as on monsters ("Skill effects").
+- **Poisoned,** with that chance less the player's resistance (41): 1 % of the maximum health a second for 10 s (Damage flags 2), but never the last health (openm2), and meanwhile health doesn't come back with time; mana does.
+- **Slowed:** 30 % less movement speed for 6 s, riding too.
+- **Stunned:** for 2 s it does nothing. It stops where it is, and is told so by MoveRefused if it walked. Its walks are refused, its swings, hits and skills ignored, and an attack skill that stays on rests; it may still use items.
+- The player and those that see it get EntityUpdate (`affects` bits 0, 2 and 3, and the movement speed) when one comes and ends. They end with their time, all of them with a **cure** (an item of kind 3, subtype 12), a skill that cures ("Skill effects"), or death. A cure with nothing to cure is kept: `There is nothing to cure.`
 
 ## Monsters fighting back
 - **Who they fight:** a monster that is hit fights the player who hit it if it fights no one, or if that player has now done it more damage than its target has (QCX). The idle monsters of its group join in against the same player (QCX).
@@ -171,7 +203,7 @@ A monster with `poison` poisons the player its bite hurts with that percent chan
 - A fight begins at the next tick and goes in steps every **300 ms** (`Config::chase_every`):
   - **chasing:** out of its reach (its `attack_range`, at least 1 m), it walks to 0.8 × its reach short of where its target is, again whenever its target is out of reach of where its walk ends (QCX's rule, in steps), around walls ("Walls"). Monsters with `moves = false` do not chase;
   - **biting:** within its reach (and 0.5 m more, for the target's last steps), it bites every **2 s** × 100 / its attack speed (QCX: every 2 s). Within reach on its way, it stops where it is first (openm2: QCX's monsters bite only standing, and pass a player coming towards them between two steps).
-- **A bite:** after what the player's skills raise ("Skill effects": dodging, resistance, a mana shield), Damage {the player's vid, 1, amount} and PointsChanged to the player, TargetHealth to those looking at the player, then **EntityMove** {vid, kind 2, argument its attack's number (picked by the content's weights; 0 when it tells none apart), its angle towards the player, where it stands, 0} to the players that see the monster (QCX's order). A stop without a bite is EntityMove kind 0 where it stands (openm2).
+- **A bite:** after what the player's skills raise ("Skill effects": dodging, resistance, a mana shield), Damage {the player's vid, 1 (and 16 when it pierces, 32 when it lands critically), amount} and PointsChanged to the player, TargetHealth to those looking at the player, then **EntityMove** {vid, kind 2, argument its attack's number (picked by the content's weights; 0 when it tells none apart), its angle towards the player, where it stands, 0} to the players that see the monster (QCX's order). A stop without a bite is EntityMove kind 0 where it stands (openm2).
 - **Shooting:** a monster of `battle` 1 (range, QCX) or 2 (magic: openm2, QCX doesn't handle it yet) bites from its reach as any, and after each bite's EntityMove the players that see it get **Projectile** {its vid, the player's vid, where the player is} (QCX sends it before the damage): their client flies its attack motion's flying effect there. The damage doesn't wait for the shot to arrive (QCX).
 - **Giving up** (QCX): its target died, left the game, or is going to a point 40 m or more away (where its walk ends: openm2), or no path leads to it (openm2); or 15 s have passed since it was last hit (or its fight began) and its target is out of its reach or the monster is 50 m from where it was last hit. It then fights the player who did it the most damage that is in game, alive and within 40 m, else walks back to where its fight began (QCX: to where it appeared).
 - **States:** a stunned monster, or one that lies ("Hits that push and throw down"), takes no step of its fight, nor strolls, until it ends; a slowed one walks slower ("Skill effects").
@@ -179,7 +211,7 @@ A monster with `poison` poisons the player its bite hurts with that percent chan
 
 ## A monster's death
 - When a hit takes its last health: Damage, TargetHealth 0 and **EntityDied** {vid} to the players that see it, then, for each player who gets some of its experience ("Experience and levels"), its PointsChanged (QCX's order, as in its fight capture) and **Flight** {kind 0, from the monster, to the player} to the players that see the monster, however much experience it gave, none included. It stops where it was.
-- It lies there 5 s (`Config::corpse_time`), then the players that see it get **EntityRemove** (QCX).
+- It lies there 5 s (`Config::corpse_time`), then the players that see it get **EntityRemove** (QCX), unless one of its pack brings it back ("What monsters can do").
 - When the last monster of its group is removed, the whole group comes back after the group's `respawn` time, each monster at a random point of its area with all its health, shown to the players near (QCX). Stones come back the same way.
 - **A pack** comes back at a new random point of its group's area, its leader there and the others within 5 m of it, as when the server started (openm2: QCX draws every monster's point again). Each pack of a group comes back on its own.
 - What it leaves on the ground follows its death (A monster's drops).
@@ -317,7 +349,7 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
 ## Skill effects
 What skills do besides their damage and the speeds and grades they raise (openm2's reading of the skill table's words, and openm2's own numbers, `Config`'s, where neither QCX nor the client says).
 - **Affects** {skill, point, amount, seconds} lists what skills raise on the player for now, the user's own and others' on it: the whole list whenever it changes (a use, an end, a toggle), empty when the last ends ([`skills.md`](../protocol/openm2/skills.md), "What skills raise"). The points: 1 attack speed, 2 movement speed, 3 attack grade, 4 defence, 5 resistance, 6 reflection, 7 critical hits, 8 dodging, 9 health from hits, 10 mana shield, 11 casting speed, 12 hidden; 0 for a skill that is on and raises nothing. `seconds` is what is left, rounded up, 0 while a skill that stays on is on. Raised points are not saved: a logout ends them.
-- **Skills used on others:** a skill that neither attacks nor is `selfonly` goes on UseSkill's `target` when that names a living player in game the user sees, within the skill's `target_range` (else `Config::attack_reach`) and a metre more for what moved meanwhile; on the user without a target or with its own vid. A monster or an NPC gets `This skill is used on players.`, a player too far `Too far away.`, and neither costs anything; anyone else is ignored. What it raises goes on the target, worked out with the user's points; the target gets its EntityUpdate, points and Affects. A positive `hp` heals the target up to its maximum: Damage {target, flags 64, the health given} to the target and the user, its points, its health to the players looking at it. `remove_bad_affect` does nothing yet: it would end the target's states, of which a player has only poison ("Poison on players").
+- **Skills used on others:** a skill that neither attacks nor is `selfonly` goes on UseSkill's `target` when that names a living player in game the user sees, within the skill's `target_range` (else `Config::attack_reach`) and a metre more for what moved meanwhile; on the user without a target or with its own vid. A monster or an NPC gets `This skill is used on players.`, a player too far `Too far away.`, and neither costs anything; anyone else is ignored. What it raises goes on the target, worked out with the user's points; the target gets its EntityUpdate, points and Affects. A positive `hp` heals the target up to its maximum: Damage {target, flags 64, the health given} to the target and the user, its points, its health to the players looking at it. `remove_bad_affect` ends all the target's states ("States on players") with its second amount's percent chance.
 - **More points** skills raise, from any of the user's skills and others' on it:
   - `resist_normal`: a monster's bite takes that percent less, at most 90 (at least 1 when it took any);
   - `manashield`: after resistance, half of a bite (`Config::manashield_share`, 50) is taken from mana instead of health, at the point's value in percent of mana per health point spared (rounded up), as far as the mana pays;
@@ -393,11 +425,11 @@ As the original's, checked by the server where the original trusts its client ([
 - **The Fisherman:** a `[[fisher]]` NPC (a shop of its own opens as any shop; without one, Talk answers `Drag a fishing pole full of points from your bag onto the Fisherman to better it.`). GiveItem of a pole of the bag answers UpgradeOffer {the fisher, the place, the pole, its next, gold 0, no items, its value 3, `down` (`kept` when its value 4 is itself or none)}: refused with a line for anything but a pole (`The Fisherman betters only fishing poles.`), a pole without a next one (`This fishing pole cannot be bettered any further.`), one not full (`This fishing pole has N of its M points: catch more fish with it first.`) or no room. Upgrade checks it again ("Upgrades") and rolls: the next pole, else the pole of its value 4 (itself when it names none), with no points or bait either way: `The Fisherman made your pole a NAME.`, `The Fisherman failed: your pole is now a NAME.` or `The Fisherman failed: your NAME starts again with no points.`
 - **Opening:** UseItem of an `[[open]]` item: refused, the item kept, when the bag wouldn't have room for one of what it may give (`There is no room in your bag for what may be inside.`); else one is used up, `below(1000000) / 10000` picks a gift by its chances or nothing, and `Inside the NAME: a NAME.` (`N × NAME`) or `There was nothing inside the NAME.`
 - **The fire:** UseItem of the fire's item lights its NPC 1 m before the player, the way it faces, facing it: refused on a mount (`Get off your mount to light a fire.`), and where the square is blocked, water or not reached straight (`You cannot light a fire here.`), the item kept. One is used up; the player's last fire goes out; `You lit a fire: drop fish onto it to grill them.` The fire is an NPC entity for `seconds`, then EntityRemove. GiveItem of an item of the bag onto a fire within talk reach: a `[[grill]]` item becomes its `into`, the whole stack, in its place (`You grilled N × NAME: NAME.`, or `You grilled the NAME: NAME.`); anything else `Only fish go on the fire.`
-- **Boosts** (type 3): an ability item (subtype 7) whose value 0 is strength (5), dexterity (6), attack speed (7), movement speed (8), resistance to magic (37), attack (53) or defence (54) raises it by value 2 for value 1 seconds; a hiding item (subtype 13) hides the player for 300 s, as Stealth does (monsters leave it be; others don't see it); using the same item again starts its time again. One is used up; EntityUpdate, PointsChanged, Affects (the skills' alone) and **ItemBoosts** (the items'). Strength and dexterity count in hits, bites and the points shown. Death ends them with the skills'. A cure (subtype 12) is refused, the item kept, while the player is not poisoned (the only bad state players get yet): `There is nothing to cure.`
+- **Boosts** (type 3): an ability item (subtype 7) whose value 0 is strength (5), dexterity (6), attack speed (7), movement speed (8), resistance to magic (37), attack (53) or defence (54) raises it by value 2 for value 1 seconds; a hiding item (subtype 13) hides the player for 300 s, as Stealth does (monsters leave it be; others don't see it); using the same item again starts its time again. One is used up; EntityUpdate, PointsChanged, Affects (the skills' alone) and **ItemBoosts** (the items'). Strength and dexterity count in hits, bites and the points shown. Death ends them with the skills'. A cure (subtype 12) is refused, the item kept, while the player has no state to end ("States on players"): `There is nothing to cure.`
 - **Not yet:** fish lengths, the fishing marble and a premium's better catches, the fishing skill on a quickslot.
 
 ## Not yet
-- Passive, horse and guild skills, prerequisites, raised points kept over a logout, states on players (monsters use no skills), the skill table's splash damage and second amounts where the second point is `NONE`, and what the original shows while a skill cools down.
+- Passive, horse and guild skills, prerequisites, raised points kept over a logout, monsters' own skills, the skill table's splash damage and second amounts where the second point is `NONE`, and what the original shows while a skill cools down.
 - Players' own shops, items that may not be sold, quests at NPCs.
 - Costumes, sockets, bonuses of one copy of an item; upgrades that keep an item's sockets and bonuses (items have none yet). The worn bonuses that only fights between players or stamina would use do nothing ([`content.md`](content.md), "Bonuses").
 - No fights between players.

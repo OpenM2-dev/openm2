@@ -26,6 +26,9 @@ pub(super) const GRAND_MASTER: u8 = 30;
 pub(super) const PERFECT: u8 = 40;
 /// Skills in a group.
 const GROUP_SKILLS: u8 = 6;
+/// The flag of a skill that may end the states on who it goes on, its
+/// second amount the chance.
+const CURES: &str = "remove_bad_affect";
 
 /// One use of an attack skill, while its motion plays: the hits that may
 /// follow it.
@@ -524,7 +527,7 @@ impl Server {
         let level = level_of(c, skill);
         let horse = self.is_horse_skill(skill);
         if !player.alive()
-            || self.lies(conn, now)
+            || self.helpless(conn, now)
             || level == 0
             || !(horse || group_skills(c.class, c.skill_group).any(|s| s == skill))
         {
@@ -661,6 +664,12 @@ impl Server {
                 && amount > 0
             {
                 self.heal(conn, on, amount);
+            }
+        }
+        if on_others(data) && data.has_flag(CURES) {
+            let chance = self.work_out(data.amount2.as_ref(), conn, level, fight, 0);
+            if self.chance(chance) {
+                self.end_states(on, None);
             }
         }
         if !changed.contains(&conn) {
@@ -847,7 +856,7 @@ impl Server {
             || !player.seen.contains(&vid)
             || hits >= most
             || (chain.is_none() && !room)
-            || self.lies(conn, now)
+            || self.helpless(conn, now)
         {
             return;
         }

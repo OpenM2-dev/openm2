@@ -92,8 +92,8 @@ Limit and apply values are read as signed. QCX reads them unsigned; the bytes ar
 | 107 | 1 | aggressive percent | |
 | 108 | 2 | aggressive sight | |
 | 110 | 2 | attack range | |
-| 112 | 6 | enchantments | 6 × u8, percent chances of its hits; the third is poison (the original server's source) |
-| 118 | 11 | resists | 11 × u8 |
+| 112 | 6 | enchantments | 6 × i8, percent chances of its hits: curse, slowness, poison, stun, critical, piercing (the original server's source) |
+| 118 | 11 | resists | 11 × i8, percent less damage, or more below 0: sword, two-handed, dagger, bell, fan, bow, fire, lightning, magic, wind, poison (the original server's source) |
 | 129 | 4 | resurrection vnum | |
 | 133 | 4 | drop item vnum | |
 | 137 | 1 | mount capacity | |
@@ -101,16 +101,16 @@ Limit and apply values are read as signed. QCX reads them unsigned; the bytes ar
 | 139 | 1 | empire | |
 | 140 | 65 | folder | Model folder, NUL-terminated |
 | 205 | 4 | damage multiplier | f32 |
-| 209 | 4 | summon vnum | |
-| 213 | 4 | drain SP | |
+| 209 | 4 | summon vnum | the monster it calls to its side in a fight |
+| 213 | 4 | drain SP | the mana a player's hit on it costs |
 | 217 | 4 | colour | |
 | 221 | 4 | polymorph item vnum | |
 | 225 | 25 | skills | 5 × (vnum u32, level u8) |
-| 250 | 5 | berserk, stone skin, god speed, death blow, revive points | 1 byte each |
+| 250 | 5 | berserk, stone skin, god speed, death blow, revive points | 1 byte each: percents of its health for the first three, chances for the others; 0 in the clients we have, whatever the AI flags say |
 
 What some fields mean, from how Quantum Core X `007c7a6` uses them (`openm2 content import` reads them so, `docs/specs/server/content.md`):
 - **type:** the entity kind EntitySpawn carries (`docs/specs/protocol/openm2/entities.md`, "Kinds and races"): 0 monster, 1 NPC, 2 metin stone, 3 warp, 4 door, 5 building, 6 player, 7 transformed player, 8 horse, 9 goto.
-- **AI flags:** bit 0 aggressive (attacks players on sight), bit 1 never moves. Quantum Core X names ten more (coward, one "does not attack" bit per empire, attacks monsters, berserk, stone skin, god speed, death blow, revive) and uses none of them.
+- **AI flags:** bit 0 aggressive (attacks players on sight), bit 1 never moves. Quantum Core X names ten more (2 coward, 3 to 5 "does not attack" an empire, 6 attacks monsters, 7 berserk, 8 stone skin, 9 god speed, 10 death blow, 11 revive) and uses none of them; openm2 reads the last five.
 - **attack range** and **aggressive sight:** centimetres.
 - **move speed** and **attack speed:** 100 is the speed of the monster's own motions; EntitySpawn carries them as one byte each.
 

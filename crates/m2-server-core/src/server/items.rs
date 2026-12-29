@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use m2_content::{Bonuses, Content, Item, ItemUse, WeaponDamage, bonus, wear};
+use m2_content::{Bonuses, Content, Item, ItemUse, Resists, WeaponDamage, bonus, wear};
 use m2_protocol::profile::openm2::{
     ClearQuickSlot, EntityUpdate, ItemSet, MoveItem, QuickSlotCleared, QuickSlotSet,
     QuickSlotsSwapped, ServerMessage, SetQuickSlot, SwapQuickSlots, UseItem,
 };
 
+use super::mobs::slower;
 use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION, defence};
 use super::skills::{Boost, Buff};
 use super::{Player, Server, Stage};
@@ -447,6 +448,8 @@ pub(super) struct Gear {
     pub damage: Option<WeaponDamage>,
     /// The worn weapon is a bow.
     pub bow: bool,
+    /// The subtype of the worn weapon; `None` bare-handed.
+    pub weapon_kind: Option<u8>,
     /// What the worn arrows add to its attack; `None` without a bow or
     /// without arrows.
     pub arrow: Option<u32>,
@@ -473,6 +476,11 @@ impl Gear {
         let defence = defence(character).saturating_add(self.defence);
         more_by(defence, self.bonuses.of(bonus::DEFENCE_PERCENT))
     }
+
+    /// What of its weapon's hits `resists` takes, in percent.
+    pub fn weapon_resist(&self, resists: &Resists) -> i8 {
+        self.weapon_kind.map_or(0, |kind| resists.weapon(kind))
+    }
 }
 
 /// What the worn items of `bag` give, with what skills raise (`buffs`).
@@ -489,6 +497,7 @@ pub(super) fn gear_of(content: &Content, config: &Config, bag: &Bag, buffs: &[Bu
             gear.weapon = held.vnum;
             gear.damage = item.weapon_damage();
             gear.bow = item.is_bow();
+            gear.weapon_kind = gear.damage.map(|_| item.subtype);
         }
         if position == wear::ARROW {
             gear.arrow = item.arrow_attack();
@@ -595,6 +604,12 @@ impl Server {
             .player(conn)
             .filter(|player| player.mount.riding)
             .map(|player| player.character.mount_level);
+        if self
+            .player(conn)
+            .is_some_and(|player| player.slowed.is_some())
+        {
+            gear.move_speed = slower(gear.move_speed, self.config.slowness.amount);
+        }
         // Past 255, the most EntityUpdate carries, the run speed takes the
         // rest (`Server::run_speed`).
         if let Some(speed) = self.player(conn).and_then(|player| player.speed) {

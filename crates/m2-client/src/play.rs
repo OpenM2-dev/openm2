@@ -223,17 +223,29 @@ pub(crate) const BLOCKED: u8 = 8;
 const CRITICAL: u8 = 32;
 pub(crate) const HEAL: u8 = 64;
 const BURNING_HIT: u8 = 128;
-/// The states drawn on entities with a game effect, and
-/// the bone each plays on, turning with it, as the client's scripts attach
-/// them: from the feet without one.
-const STATE_EFFECTS: [(EntityState, GameEffect, Option<&str>); 4] = [
-    (EntityState::Poisoned, GameEffect::Poisoned, Some("Bip01")),
-    (EntityState::Burning, GameEffect::Burning, Some("Bip01")),
-    (EntityState::Slowed, GameEffect::Slowed, None),
+/// The states drawn on entities with a game effect, the bone each plays on,
+/// as the client's scripts attach them (from the feet without one), and
+/// whether it turns with it. The stars of a stun don't (openm2): they are
+/// made to circle flat over a head, whose bone's axes lie on their side.
+const STATE_EFFECTS: [(EntityState, GameEffect, Option<&str>, bool); 4] = [
+    (
+        EntityState::Poisoned,
+        GameEffect::Poisoned,
+        Some("Bip01"),
+        true,
+    ),
+    (
+        EntityState::Burning,
+        GameEffect::Burning,
+        Some("Bip01"),
+        true,
+    ),
+    (EntityState::Slowed, GameEffect::Slowed, None, false),
     (
         EntityState::Stunned,
         GameEffect::Stunned,
         Some("Bip01 Head"),
+        false,
     ),
 ];
 
@@ -1889,7 +1901,8 @@ impl Game {
                         (fall.behind, since)
                     }),
                     skill,
-                    since: now.0.saturating_sub(entity.began().0) as f32 / 1000.0,
+                    since: now.0.saturating_sub(entity.began().0) as f32 / 1000.0
+                        * attack_rate(entity.kind, entity.attack_speed),
                     hit: hit.contains(vid),
                     attack_seed: seed,
                     flinch_seed: seed ^ now.0,
@@ -1949,7 +1962,11 @@ impl Game {
                 Some((once, motion, time)) => {
                     // Played out: back to standing (who lies stays down),
                     // or to the motion waiting for its end.
-                    let time = time + seconds;
+                    let rate = match once {
+                        Once::Attack(_) => attack_rate(entity.kind, entity.attack_speed),
+                        _ => 1.0,
+                    };
+                    let time = time + seconds * rate;
                     let length = motion.animation.duration;
                     let stays = matches!(once, Once::Dead | Once::Thrown(_));
                     view.once = (stays || time < length).then_some((once, time));
@@ -2060,13 +2077,13 @@ impl Game {
                 // upgraded items a player wears.
                 let mut loops: Vec<Loop> = STATE_EFFECTS
                     .iter()
-                    .filter(|(state, _, _)| entity.shows(*state))
-                    .filter_map(|(_, effect, bone)| {
+                    .filter(|(state, ..)| entity.shows(*state))
+                    .filter_map(|(_, effect, bone, turns)| {
                         let path = self.game_effects.get(*effect as usize).cloned()??;
                         Some(Loop {
                             path,
                             bone: bone.map(RawStr::from),
-                            turns: bone.is_some(),
+                            turns: *turns,
                         })
                     })
                     .collect();
@@ -3046,6 +3063,15 @@ fn projected(view_proj: Mat4, point: Vec3, (w, h): (f32, f32)) -> Option<(f32, f
     Some(((ndc.x + 1.0) * 0.5 * w, (1.0 - ndc.y) * 0.5 * h))
 }
 
+/// How fast an entity's single attacks play: a monster's at its attack
+/// speed, which the server times its bites by.
+fn attack_rate(kind: EntityKind, speed: u8) -> f32 {
+    match (kind, speed) {
+        (EntityKind::Monster, speed) if speed > 0 => f32::from(speed) / 100.0,
+        _ => 1.0,
+    }
+}
+
 /// What starts or ends an entity's one-shot motion this frame.
 #[derive(Debug, Clone, Copy)]
 struct OnceInput {
@@ -3064,8 +3090,8 @@ struct OnceInput {
     fall: Option<(bool, f32)>,
     /// For a skill move: its skill motion number and the grade to play.
     skill: Option<(u8, u8)>,
-    /// Seconds since the attack move started: its motion starts that far
-    /// in (an attack made long before we saw it is over at once).
+    /// Seconds into its motion since the attack move started: it starts
+    /// that far in (an attack made long before we saw it is over at once).
     since: f32,
     /// It took damage.
     hit: bool,
@@ -5358,6 +5384,19 @@ mod tests {
         let none = FightMotions::default();
         assert_eq!(next_once(None, &none, dead), None);
         assert_eq!(next_once(None, &none, combo), None);
+    }
+
+    #[test]
+    fn monsters_attack_at_their_attack_speed() {
+        for (kind, speed, rate) in [
+            (EntityKind::Monster, 100, 1.0),
+            (EntityKind::Monster, 250, 2.5),
+            (EntityKind::Monster, 60, 0.6),
+            (EntityKind::Monster, 0, 1.0),
+            (EntityKind::Player, 250, 1.0),
+        ] {
+            assert_eq!(attack_rate(kind, speed), rate, "{kind:?} at {speed}");
+        }
     }
 
     #[test]

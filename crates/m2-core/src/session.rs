@@ -17,12 +17,12 @@ use thiserror::Error;
 use crate::time::{ConnId, Millis};
 use crate::world::{
     Affect, BAG_SLOTS, CharacterClass, CharacterSummary, ChatKind, ChatLine, Empire, Entity,
-    EntityEffectKind, EntityInfo, EntityKind, FRIEND_REQUESTS, Fall, FishingLine, FishingStep,
-    FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item, ItemBoost, Me, Mount,
-    MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS, QuickSlot, QuickSlotKind,
-    SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, Stable, Teacher, Track,
-    UpgradeCost, UpgradeFailure, UpgradeOffer, WhisperKind, WhisperLine, WhisperRefusal, Window,
-    World, skill_motion,
+    EntityEffectKind, EntityInfo, EntityKind, EntityState, FRIEND_REQUESTS, Fall, FishingLine,
+    FishingStep, FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item, ItemBoost, Me,
+    Mount, MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS, QuickSlot,
+    QuickSlotKind, SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, Stable, Teacher,
+    Track, UpgradeCost, UpgradeFailure, UpgradeOffer, WhisperKind, WhisperLine, WhisperRefusal,
+    Window, World, skill_motion,
 };
 
 /// A connection that sends nothing for this long is given up.
@@ -40,6 +40,9 @@ const CHARACTER_NAME_MAX: usize = 24;
 
 /// Longest chat line the chat message carries, in bytes.
 const CHAT_MAX: usize = 512;
+
+/// Why our character does nothing while a state keeps it from it.
+const STUNNED: &str = "our character is stunned";
 
 /// Slots of the character list.
 const SLOTS: u8 = 4;
@@ -1660,6 +1663,10 @@ impl Session {
             out.push(ignored("MoveTo", "our character is dead"));
             return;
         }
+        if me.shows(EntityState::Stunned) {
+            out.push(ignored("MoveTo", STUNNED));
+            return;
+        }
         let from = me.track.point(now);
         let mut ahead: VecDeque<Point> = path.into_iter().skip_while(|&p| p == from).collect();
         let Some(to) = ahead.pop_front() else {
@@ -1766,6 +1773,10 @@ impl Session {
                 out.push(ignored("Attack", "our character lies on the ground"));
                 return;
             }
+            Some(me) if me.shows(EntityState::Stunned) => {
+                out.push(ignored("Attack", STUNNED));
+                return;
+            }
             Some(_) => {}
         }
         let kind = if combo == 0 {
@@ -1828,6 +1839,10 @@ impl Session {
             .is_some_and(|me| me.lying(now).is_some())
         {
             out.push(ignored("UseSkill", "our character lies on the ground"));
+            return;
+        }
+        if self.stunned() {
+            out.push(ignored("UseSkill", STUNNED));
             return;
         }
         // A job's skill on foot; a horseback skill (told its motion) riding
@@ -2006,6 +2021,10 @@ impl Session {
                     .is_some_and(|me| me.lying(now).is_some())
                 {
                     out.push(ignored("Hit", "our character lies on the ground"));
+                    return;
+                }
+                if self.stunned() {
+                    out.push(ignored("Hit", STUNNED));
                     return;
                 }
                 let fights = self.world.mount.is_some_and(|mount| mount.fights);
@@ -2276,6 +2295,13 @@ impl Session {
                 out.push(Effect::Event(Event::LoggedOut));
             }
         }
+    }
+
+    /// Whether our character is stunned.
+    fn stunned(&self) -> bool {
+        self.world
+            .my_entity()
+            .is_some_and(|me| me.shows(EntityState::Stunned))
     }
 
     /// Why our character cannot act on the world now: not in the game, not

@@ -242,6 +242,10 @@ fn client(folder: &Folder) {
                 regen_percent: 3,
                 damage_multiplier: 1.5,
                 st: 7,
+                enchantments: [9, 1, 2, 3, 4, 5],
+                resists: [1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11],
+                summon_vnum: 1004,
+                drain_sp: 12,
                 ..mob(1001, b"Grey Hopper", 0)
             },
             MobRecord {
@@ -254,6 +258,14 @@ fn client(folder: &Folder) {
                 move_speed: -5,
                 attack_speed: 300,
                 damage_multiplier: f32::NAN,
+                // It rages, hardens, bites faster, strikes deadly blows and
+                // brings others back; the table says how much for two.
+                ai_flags: 0b1111 << 7 | 1 << 11,
+                berserk_point: 55,
+                revive_point: 200,
+                // It has a chance no table should, and calls who isn't there.
+                enchantments: [0, 0, 0, -3, 120, 0],
+                summon_vnum: 1002,
                 ..mob(1004, b"", 0)
             },
             mob(1001, b"Twin", 0),
@@ -813,6 +825,20 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     let falls = hopper.falls.unwrap();
     assert_eq!((falls.front, falls.back), ([1.17, 1.33], [0.9, 0.0]));
     assert!(!hopper.firm);
+    // What it can do besides: the first of its chances is nothing's.
+    let chances = [
+        hopper.slow,
+        hopper.poison,
+        hopper.stun,
+        hopper.critical,
+        hopper.pierce,
+    ];
+    assert_eq!(chances, [1, 2, 3, 4, 5]);
+    let resists = hopper.resists.named().map(|(_, percent)| percent);
+    assert_eq!(resists, [1, -2, 3, -4, 5, -6, 7, -8, 9, -10, 11]);
+    assert_eq!((hopper.helper, hopper.drains), (Some(1004), 12));
+    let abilities = |m: &m2_content::Monster| [m.rages, m.hardens, m.hastens, m.deadly, m.revives];
+    assert_eq!(abilities(hopper), [0; 5]);
 
     let keeper = content.monster(1002).unwrap();
     assert_eq!(keeper.name, "Keeper Café");
@@ -830,6 +856,15 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     assert_eq!(unnamed.name, "monster 1004");
     assert_eq!((unnamed.attack_speed, unnamed.move_speed), (255, 0));
     assert_eq!(unnamed.damage_multiplier, 1.0);
+    assert_eq!(
+        abilities(unnamed),
+        [55, 40, 20, 5, 100],
+        "openm2's own where the table has none"
+    );
+    assert_eq!(
+        (unnamed.stun, unnamed.critical, unnamed.helper),
+        (0, 100, None)
+    );
     assert!(content.monster(70_000).is_none() && content.monster(1003).is_none());
 
     let stick = content.item(2001).unwrap();

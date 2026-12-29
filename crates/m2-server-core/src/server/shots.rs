@@ -8,6 +8,7 @@ use std::sync::Arc;
 use m2_content::{Skill, bonus};
 use m2_protocol::profile::openm2::{Projectile, ServerMessage};
 
+use super::abilities::resisted;
 use super::combat::{NORMAL_HIT, against, hit_rating, monster_defence};
 use super::effects::Strike;
 use super::grid::within;
@@ -118,6 +119,7 @@ impl Server {
         let victim = hit_rating(monster.stats.dx, monster.level);
         let (attack, _) = self.player_attack(&character, &gear, victim);
         let whole = self.after_defence(against(&gear, monster, attack), monster_defence(monster));
+        let whole = resisted(whole, monster.resists.bow);
         let damage = i64::from(whole).saturating_mul(share) / 100;
         let strike = Strike {
             damage: u32::try_from(damage.max(1)).unwrap_or(u32::MAX),

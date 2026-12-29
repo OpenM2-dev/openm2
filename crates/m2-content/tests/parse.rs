@@ -1091,6 +1091,7 @@ vnum = 1005
 name = "Calling Hopper"
 kind = "monster"
 calls = [5]
+helper = 1002
 
 [[monster]]
 vnum = 1006
@@ -1098,6 +1099,9 @@ name = "Lost Stone"
 kind = "stone"
 calls = [5, 99]
 poison = 101
+rages = 101
+resists = { bow = -101, magic = 100 }
+helper = 1005
 attacks = [{ lands = -1 }]
 falls = { front = [61, 0], back = [0, 0] }
 "#,

@@ -37,7 +37,8 @@ use m2_content::{
     MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE, MAX_MONSTER_VNUM,
     MAX_NAME, MAX_PUSH, MAX_RADIUS, MAX_REACH, MAX_RESPAWN, MAX_RUN_SPEED, MAX_SKILL_VNUM,
     MAX_SPLASH_DAMAGE, MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc, Pack, Parts, Race,
-    Regen, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats, Swings, WALK_DIR, WalkMap,
+    Regen, Resists, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats, Swings, WALK_DIR,
+    WalkMap,
 };
 use m2_formats::map::AREA_CELLS;
 use m2_formats::proto::TypeValue;
@@ -55,8 +56,18 @@ use crate::Client;
 /// players' clients again (`content current`, `docs/specs/update.md`).
 pub const IMPORT: u32 = 3;
 
-/// Which of a monster's enchantments is its chance to poison.
-const POISON_ENCHANTMENT: usize = 2;
+/// The AI flags of a monster's abilities, and openm2's own numbers for a
+/// table that marks an ability and gives no number: clients' tables don't.
+/// The first three are percents of its health, the others chances.
+const RAGES: (u32, u8) = (1 << 7, 30);
+/// See [`RAGES`].
+const HARDENS: (u32, u8) = (1 << 8, 40);
+/// See [`RAGES`].
+const HASTENS: (u32, u8) = (1 << 9, 20);
+/// See [`RAGES`].
+const DEADLY: (u32, u8) = (1 << 10, 5);
+/// See [`RAGES`].
+const REVIVES: (u32, u8) = (1 << 11, 30);
 
 /// How far from a warp or a goto of the spawn lists the import looks for
 /// the portal its map draws for it, in metres. The client's maps draw theirs
@@ -193,6 +204,21 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
             spawn_tally.calling += 1;
         }
     }
+    let fighters: BTreeSet<u32> = monsters
+        .values()
+        .filter(|monster| monster.kind == MonsterKind::Monster)
+        .map(|monster| monster.vnum)
+        .collect();
+    for monster in monsters.values_mut() {
+        let calls = fighters.contains(&monster.vnum);
+        if monster
+            .helper
+            .is_some_and(|vnum| !calls || !fighters.contains(&vnum))
+        {
+            monster.helper = None;
+            tally.unknown_helpers += 1;
+        }
+    }
     let spawns = spawns(vfs, &maps, &monsters, &packs, &mut spawn_tally);
     let with_speed = monsters.values().filter(|m| m.run_speed.is_some()).count();
     let parts = Parts {
@@ -292,6 +318,14 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
             tally.unread_warps,
             "warps and gotos whose names give no place to go: they take nobody anywhere",
         ),
+        (
+            tally.own_abilities,
+            "monsters whose table marks abilities without their numbers: openm2's own",
+        ),
+        (
+            tally.unknown_helpers,
+            "monsters calling one the table doesn't have: they call none",
+        ),
     ];
     for (count, what) in counts {
         if count > 0 {
@@ -351,6 +385,8 @@ struct Tally {
     without_attributes: usize,
     long_calls: usize,
     unread_warps: usize,
+    own_abilities: usize,
+    unknown_helpers: usize,
     /// What the client lacked, said on the way.
     warnings: Vec<String>,
 }
@@ -1026,6 +1062,13 @@ const KEEPS_FEET: [&[u8]; 2] = [b"CHEONGEUN", b"16"];
 /// openm2's flag for a skill that gives it.
 const KEEPS_FEET_FLAG: &str = "keeps_feet";
 
+/// The skills that hit with fire and with lightning, by what clients name
+/// them and draw. Their tables don't say, but where they do it is with
+/// these words.
+const FIRE_SKILLS: [u32; 5] = [48, 77, 78, 92, 93];
+/// See [`FIRE_SKILLS`].
+const LIGHTNING_SKILLS: [u32; 3] = [106, 107, 108];
+
 /// The skills of the client's skill table (`skilltable.txt`), named by its
 /// skill descriptions where they have the skill; none without the table.
 fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skill> {
@@ -1081,6 +1124,11 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
         let states = [&line.affect, &line.affect2];
         if states.iter().any(|s| KEEPS_FEET.contains(&s.as_bytes())) {
             skill.flags.push(KEEPS_FEET_FLAG.to_owned());
+        }
+        for (skills, element) in [(&FIRE_SKILLS[..], "fire"), (&LIGHTNING_SKILLS[..], "elec")] {
+            if skills.contains(&line.vnum) && skill.has_flag("attack") && !skill.has_flag(element) {
+                skill.flags.push(element.to_owned());
+            }
         }
         skill.blows = fight.blows;
         // One that strikes nothing itself lands on its target, or around
@@ -1280,6 +1328,28 @@ fn monster(
         (100, 100)
     };
     let name = name(record.locale_name.as_bytes(), codepage, fallback, tally);
+    let mut own = false;
+    let mut ability = |(flag, ours): (u32, u8), given: u8| {
+        if record.ai_flags & flag == 0 {
+            return 0;
+        }
+        own |= given == 0;
+        if given == 0 { ours } else { given.min(100) }
+    };
+    let (rages, hardens, hastens) = (
+        ability(RAGES, record.berserk_point),
+        ability(HARDENS, record.stone_skin_point),
+        ability(HASTENS, record.god_speed_point),
+    );
+    let (deadly, revives) = (
+        ability(DEADLY, record.death_blow_point),
+        ability(REVIVES, record.revive_point),
+    );
+    tally.own_abilities += usize::from(own);
+    // The first is a curse, which openm2 doesn't have.
+    let [_, slow, poison, stun, critical, pierce] = record
+        .enchantments
+        .map(|chance| chance.clamp(0, 100).unsigned_abs());
     let to = if matches!(kind, MonsterKind::Warp | MonsterKind::Goto) {
         let to = destination(&name);
         if to.is_none() {
@@ -1328,14 +1398,53 @@ fn monster(
         calls,
         race_flags: record.race_flags,
         immune_flags: record.immune_flags,
-        poison: record
-            .enchantments
-            .get(POISON_ENCHANTMENT)
-            .map_or(0, |chance| (*chance).min(100)),
+        poison,
+        slow,
+        stun,
+        critical,
+        pierce,
+        resists: resists(record.resists),
+        rages,
+        hardens,
+        hastens,
+        deadly,
+        revives,
+        helper: (record.summon_vnum != 0).then_some(record.summon_vnum),
+        drains: record.drain_sp,
         attacks: Vec::new(),
         falls: None,
         firm: false,
     })
+}
+
+/// A record's resistances by their names.
+fn resists(values: [i8; 11]) -> Resists {
+    let [
+        sword,
+        two_handed,
+        dagger,
+        bell,
+        fan,
+        bow,
+        fire,
+        lightning,
+        magic,
+        wind,
+        poison,
+    ] = values.map(|percent| percent.clamp(-100, 100));
+    Resists {
+        sword,
+        two_handed,
+        dagger,
+        bell,
+        fan,
+        bow,
+        fire,
+        lightning,
+        magic,
+        wind,
+        poison,
+    }
 }
 
 fn bonuses(values: &[TypeValue]) -> Vec<ItemBonus> {

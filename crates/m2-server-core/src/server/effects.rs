@@ -11,13 +11,15 @@ use m2_protocol::profile::openm2::{
     Affect, Affects, Damage, EntitySkills, EntityUpdate, ServerMessage,
 };
 
-use super::combat::{NORMAL_HIT, against, hit_rating, monster_defence, raised_by};
+use super::abilities::{DEADLY, magic_chance, resisted, skill_resists};
+use super::combat::{Bite, NORMAL_HIT, against, hit_rating, monster_defence, raised_by};
 use super::grid::within;
 use super::items::{Held, more_by};
 use super::mobs::{ARROW_SHOTS, MAGIC_SHOTS, below, shoots};
 use super::points::raised;
 use super::shots::ARROWS;
 use super::skills::Boost;
+use super::walk::remaining;
 use super::{Server, Stage};
 use crate::config::StateRule;
 use crate::time::{ConnId, Millis};
@@ -31,6 +33,8 @@ pub(super) struct Bitten {
     pub died: bool,
     /// What the player's reflection sends back.
     pub back: u32,
+    /// It stuns the player.
+    pub stuns: bool,
 }
 
 /// A hit of a player on a monster, checked already.
@@ -191,11 +195,29 @@ impl Server {
 
     /// EntitySpawn's and EntityUpdate's `affects` of the player on `conn`.
     pub(super) fn affects_of(&self, conn: ConnId) -> u64 {
-        let poisoned = self
-            .player(conn)
-            .is_some_and(|player| player.poisoned.is_some());
-        (if self.hidden(conn) { HIDDEN_BIT } else { 0 })
-            | (if poisoned { State::Poisoned.bit() } else { 0 })
+        let hidden = if self.hidden(conn) { HIDDEN_BIT } else { 0 };
+        self.player(conn).map_or(hidden, |player| {
+            [
+                (State::Poisoned, player.poisoned.is_some()),
+                (State::Slowed, player.slowed.is_some()),
+                (State::Stunned, player.stunned.is_some()),
+            ]
+            .into_iter()
+            .filter(|(_, on)| *on)
+            .fold(hidden, |bits, (state, _)| bits | state.bit())
+        })
+    }
+
+    /// Whether the player on `conn` can do nothing: it lies on the ground,
+    /// or is stunned.
+    pub(super) fn helpless(&self, conn: ConnId, now: Millis) -> bool {
+        self.stunned(conn) || self.lies(conn, now)
+    }
+
+    /// Whether the player on `conn` is stunned.
+    pub(super) fn stunned(&self, conn: ConnId) -> bool {
+        self.player(conn)
+            .is_some_and(|player| player.stunned.is_some())
     }
 
     /// A random roll of `percent` in 100.
@@ -406,6 +428,11 @@ impl Server {
             blow,
             afar,
         } = strike;
+        let drains = self
+            .mobs
+            .get(&vid)
+            .and_then(|mob| self.content.monster(mob.vnum()))
+            .map_or(0, |monster| monster.drains);
         let worn = self.gear(conn).bonuses;
         let critical = self
             .boosted(conn, Boost::Critical)
@@ -445,6 +472,7 @@ impl Server {
             self.send_points(conn);
         }
         self.absorb(conn, damage.min(health), &worn);
+        self.drain(conn, drains);
         let alive = self
             .mobs
             .get(&vid)
@@ -583,7 +611,11 @@ impl Server {
         } else {
             raw
         };
-        let raw = against(&gear, monster, raw);
+        let raw = skill_resists(data, &gear, &monster.resists)
+            .into_iter()
+            .fold(against(&gear, monster, raw), |raw, percent| {
+                raised_by(raw, -i64::from(percent))
+            });
         let damage = if meets_defence(data) {
             self.after_defence(raw, defence)
         } else {
@@ -630,10 +662,10 @@ impl Server {
     ) -> bool {
         let tick = self.config.state_tick.max(1);
         let immune = |vnum: u32| {
-            state
-                .immunity()
-                .zip(self.content.monster(vnum))
-                .is_some_and(|(flag, monster)| monster.immune_to(flag))
+            self.content.monster(vnum).is_some_and(|monster| {
+                state.immunity().is_some_and(|flag| monster.immune_to(flag))
+                    || (state == State::Poisoned && monster.resists.poison >= 100)
+            })
         };
         if self.mobs.get(&vid).is_none_or(|mob| immune(mob.vnum())) {
             return false;
@@ -713,6 +745,11 @@ impl Server {
         let tick = self.config.state_tick.max(1);
         let vids: Vec<u32> = self.afflicted.iter().copied().collect();
         for vid in vids {
+            let resists = self
+                .mobs
+                .get(&vid)
+                .and_then(|mob| self.content.monster(mob.vnum()))
+                .map_or(0, |monster| monster.resists.poison);
             for (state, flags) in [(State::Poisoned, POISON_HIT), (State::Burning, BURNING_HIT)] {
                 while let Some((by, damage)) = self.due_tick(vid, state, now, tick) {
                     let sees = self.stage(by) == Some(Stage::Game)
@@ -727,6 +764,10 @@ impl Server {
                         self.send_mob_update(vid);
                         break;
                     }
+                    let damage = match state {
+                        State::Poisoned => resisted(damage, resists),
+                        _ => damage,
+                    };
                     self.mob_hit_flags(vid, by, damage, flags, now);
                 }
             }
@@ -839,7 +880,7 @@ impl Server {
     /// skill's `target_range`; nothing when there is none, nor while the
     /// player rides (a job's skills are used on foot, `mounts.rs`) or lies.
     fn spirit_hit(&mut self, now: Millis, conn: ConnId, data: &Skill, level: u8) {
-        if self.riding(conn) || self.lies(conn, now) {
+        if self.riding(conn) || self.helpless(conn, now) {
             return;
         }
         let reach = self.config.attack_reach.max(data.target_range_cm());
@@ -894,7 +935,7 @@ impl Server {
         self.land_bursts(now);
         self.toggle_tick(now);
         self.state_tick(now);
-        self.poison_tick(now);
+        self.player_states_tick(now);
     }
 
     /// A monster's bite poisons the player on `conn`, unless it is poisoned
@@ -911,20 +952,52 @@ impl Server {
         self.send_update(conn);
     }
 
-    /// The poison on players, a tick: it takes its part of their most
-    /// health, but never the last of it (openm2), and ends.
-    fn poison_tick(&mut self, now: Millis) {
+    /// A monster's bite slows the player on `conn`, unless it is slowed
+    /// already.
+    fn slow_player(&mut self, now: Millis, conn: ConnId) {
+        let until = now.plus(self.config.slowness.lasts);
+        if let Some(player) = self.player_mut(conn).filter(|p| p.slowed.is_none()) {
+            player.slowed = Some(until);
+            self.gear_changed(conn);
+        }
+    }
+
+    /// A monster's bite stuns the player on `conn`, unless it is stunned
+    /// already: it stops where it is, and does nothing until that ends.
+    pub(super) fn stun_player(&mut self, now: Millis, conn: ConnId) {
+        let until = now.plus(self.config.stun.lasts);
+        let Some(player) = self
+            .player_mut(conn)
+            .filter(|p| p.alive() && p.stunned.is_none())
+        else {
+            return;
+        };
+        player.stunned = Some(until);
+        player.swing = None;
+        let walks = remaining(player.walk, now) > 0;
+        self.stop_fishing(conn);
+        self.send_update(conn);
+        if walks {
+            self.stand_still(now, conn);
+        }
+    }
+
+    /// The states on players, a tick: poison takes its part of their most
+    /// health, but never the last of it (openm2), and what is over ends.
+    fn player_states_tick(&mut self, now: Millis) {
         let (rule, tick) = (self.config.poison, self.config.state_tick.max(1));
-        let poisoned: Vec<ConnId> = self
+        let held: Vec<ConnId> = self
             .conns
             .iter()
             .filter(|(_, state)| {
                 state.stage == Stage::Game
-                    && state.player.as_ref().is_some_and(|p| p.poisoned.is_some())
+                    && state.player.as_ref().is_some_and(|p| {
+                        p.poisoned.is_some() || p.slowed.is_some() || p.stunned.is_some()
+                    })
             })
             .map(|(conn, _)| *conn)
             .collect();
-        for conn in poisoned {
+        for conn in held {
             while let Some(player) = self.player_mut(conn)
                 && let Some(poison) = player.poisoned.as_mut()
                 && poison.next_tick <= now.min(poison.until)
@@ -937,48 +1010,54 @@ impl Server {
                     self.hurt_player(conn, damage, POISON_HIT);
                 }
             }
-            let over = |player: &super::Player| player.poisoned.is_some_and(|p| p.until <= now);
-            if self.player(conn).is_some_and(over) {
-                self.end_poison(conn);
-            }
+            self.end_states(conn, Some(now));
         }
     }
 
-    /// The poison on the player on `conn` ends. Returns whether there was
-    /// any.
-    fn end_poison(&mut self, conn: ConnId) -> bool {
-        let ended = self
-            .player_mut(conn)
-            .is_some_and(|player| player.poisoned.take().is_some());
-        if ended {
+    /// The states on the player on `conn` that are over at `now` end, or
+    /// all of them without a time. Returns whether there were any.
+    pub(super) fn end_states(&mut self, conn: ConnId, now: Option<Millis>) -> bool {
+        let over = |until: Millis| now.is_none_or(|now| until <= now);
+        let Some(player) = self.player_mut(conn) else {
+            return false;
+        };
+        let poison = player.poisoned.take_if(|poison| over(poison.until));
+        let slowness = player.slowed.take_if(|until| over(*until));
+        let stun = player.stunned.take_if(|until| over(*until));
+        if slowness.is_some() {
+            self.gear_changed(conn);
+        } else if poison.is_some() || stun.is_some() {
             self.send_update(conn);
+        } else {
+            return false;
         }
-        ended
+        true
     }
 
-    /// The player on `conn` uses the cure at `slot`: it ends its poison;
-    /// one that would cure nothing is kept.
+    /// The player on `conn` uses the cure at `slot`: it ends the states on
+    /// it; one that would cure nothing is kept.
     pub(super) fn use_cure(&mut self, conn: ConnId, slot: u16, held: Held) {
-        if self.end_poison(conn) {
+        if self.end_states(conn, None) {
             self.use_one(conn, slot, held);
         } else {
             self.info(conn, "There is nothing to cure.");
         }
     }
 
-    /// A bite of `damage` from monster `vid`, which is `monster`, on the
-    /// player on `conn`, after what the player's skills and items raise: a shot may
-    /// be dodged (Damage flag 4) and a melee bite blocked (flag 8), with
-    /// nothing taken, resistance takes its percent
-    /// off, a mana shield takes part of it from mana. Returns whether the
-    /// player died and what goes back to the monster (`reflect_melee`, for
-    /// a monster that doesn't shoot), which the caller deals after the bite.
+    /// A bite of `monster` on the player on `conn`, after what the player's
+    /// skills and items raise: a shot may be dodged (Damage flag 4) and a
+    /// melee bite blocked (flag 8), with nothing taken, resistance takes its
+    /// percent off, a mana shield takes part of it from mana. It may land
+    /// critically and pierce, be a deadly one, and give the player its
+    /// states. Returns whether the player died and what goes back to the
+    /// monster (`reflect_melee`, for a monster that doesn't shoot), which
+    /// the caller deals after the bite, as it stuns the player.
     pub(super) fn bitten(
         &mut self,
         now: Millis,
         conn: ConnId,
         monster: &Monster,
-        damage: u32,
+        bite: Bite,
     ) -> Bitten {
         // A shot may be dodged, by the worn items and the skills that
         // raise dodging; a melee bite may be blocked, by the worn items, as
@@ -1012,16 +1091,38 @@ impl Server {
                 .saturating_add(worn.of(bonus::RESIST_MAGIC)),
             _ => 0,
         };
-        let mut damage = damage;
-        for resist in [
-            shots.min(MOST_AVOIDED),
-            worn.of(bonus::RESIST_HITS).min(MOST_RESISTED),
-            self.boosted(conn, Boost::Resistance).min(MOST_AVOIDED),
-        ] {
+        let less = |damage: u32, resist: i64| {
             if damage > 0 && resist > 0 {
-                damage = share(damage, 100 - resist).max(1);
+                share(damage, 100 - resist).max(1)
+            } else {
+                damage
             }
+        };
+        let mut damage = less(bite.damage, shots.min(MOST_AVOIDED));
+        damage = less(
+            damage,
+            self.boosted(conn, Boost::Resistance).min(MOST_AVOIDED),
+        );
+        // What lands critically does double; what pierces, as if there were
+        // no defence.
+        let magic = monster.battle == MAGIC_SHOTS;
+        let odds = |percent: u8| {
+            if magic {
+                magic_chance(percent)
+            } else {
+                i64::from(percent)
+            }
+        };
+        let mut flags = NORMAL_HIT;
+        if self.chance(odds(monster.critical)) {
+            damage = damage.saturating_mul(2);
+            flags |= CRITICAL;
         }
+        if self.chance(odds(monster.pierce)) {
+            damage = damage.saturating_add(bite.held);
+            flags |= PIERCING;
+        }
+        damage = less(damage, worn.of(bonus::RESIST_HITS).min(MOST_RESISTED));
         let shield = self.boosted(conn, Boost::ManaShield).max(0);
         if shield > 0 {
             let part = share(damage, i64::from(self.config.manashield_share));
@@ -1039,23 +1140,32 @@ impl Server {
         if let Some(player) = self.player_mut(conn) {
             player.stirred = now;
         }
-        let died = self.hurt_player(conn, damage, NORMAL_HIT);
+        let whole = damage;
+        if self.chance(i64::from(monster.deadly)) {
+            damage = damage.saturating_mul(DEADLY);
+        }
+        let died = self.hurt_player(conn, damage, flags);
         let poison = i64::from(monster.poison) - worn.of(bonus::RESIST_POISON);
         if monster.poison > 0 && !died && self.chance(poison) {
             self.poison_player(now, conn);
         }
+        if !died && self.chance(i64::from(monster.slow)) {
+            self.slow_player(now, conn);
+        }
+        let stuns = !died && self.chance(i64::from(monster.stun));
         let reflect = self
             .boosted(conn, Boost::Reflection)
             .saturating_add(worn.of(bonus::REFLECT));
         let back = if died || shoots(monster) {
             0
         } else {
-            share(damage, reflect)
+            share(whole, reflect)
         };
         Bitten {
             landed: true,
             died,
             back,
+            stuns,
         }
     }
 
@@ -1068,7 +1178,7 @@ impl Server {
         let had = !player.buffs.is_empty() || !player.toggles.is_empty();
         player.buffs.clear();
         player.toggles.clear();
-        self.end_poison(conn);
+        self.end_states(conn, None);
         if had {
             self.send_affects(now, conn);
         }

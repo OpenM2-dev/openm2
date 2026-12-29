@@ -80,7 +80,20 @@ moves = true              # false: it never moves
 run_speed = 3.0           # optional: metres a second its run motion covers at movement speed 100
 race_flags = 1            # what it is and the element it attacks with, below; 0 when left out
 immune_flags = 0          # what never comes on it: stun 1, slowness 2, poison 16
-poison = 5                # percent chance its bite poisons, 0 to 100; 0 when left out
+poison = 5                # percent chances, 0 to 100, of what its bite does besides: 0 when left out
+slow = 5
+stun = 5
+critical = 10             # it does double
+pierce = 10               # it goes past the defence
+resists = { sword = 15, two_handed = -5, dagger = 0, bell = 0, fan = 0, bow = 20, fire = 0, lightning = 0, magic = 10, wind = 0, poison = 0 }
+                          # percent less it takes, or more below 0, -100 to 100; each 0 when left out
+rages = 30                # below so many percent of its health it bites twice as hard; 0: never, as the two below
+hardens = 40              # … it takes half
+hastens = 20              # … it bites faster
+deadly = 5                # percent chance of a bite four times as hard
+revives = 30              # percent chance it brings a fallen one of its pack back
+helper = 102              # optional, monsters only: the monster it calls to its side
+drains = 10               # the mana a player's hit on it costs
 calls = [104, 105, 106]   # optional, stones only: the packs it calls as it loses health
 attacks = [{ weight = 60, lands = 0.4 }, { weight = 40, lands = 0.55, throws = true }]
                           # optional: its attacks, in the order of its attack motions
@@ -93,6 +106,7 @@ firm = false              # true: hits neither push it nor throw it down
 - `race_flags` keeps the client's numbering: animal 1, undead 2, devil 4, half-human 8, orc 16, mystic 32, and the element it attacks with: lightning 2048, fire 4096, ice 8192, wind 16384, earth 32768, darkness 65536. A monster may have several. The bonuses of worn items count by them ("Bonuses", below); other bits do nothing.
 - Only `monster` and `stone` entries of groups can be fought; only monsters fight back.
 - Without `run_speed` the server times its walks with its own default (4.5 m/s).
+- `resists` to `drains`: [`world.md`](world.md), "What monsters can do". The import takes them from the client's table. Clients' tables mark who rages, hardens, bites faster, strikes deadly blows and brings others back, but give no numbers for it: the import writes openm2's own then, those above.
 - `calls`: a stone's packs (`packs.toml`), one of which comes each time its health falls into a lower tenth ([`world.md`](world.md), "Stones"); a number may be there more than once, to come more often.
 - `attacks`: how often each is picked (`weight`; all alike when they are 0), when it lands in seconds after it began, and whether it throws a player down ([`world.md`](world.md), "Hits that push and throw down"). Without them its attacks are all alike and throw nobody.
 - `falls`: how long it lies and how long it takes to get up, hit from the front and from behind. Without it, it never falls, but is pushed; `firm` keeps it from both.
@@ -395,7 +409,7 @@ lands = 0.7               # for one that bursts around its user: seconds after i
 blows = [{}, { push = 0.39, throws = true }]   # what its first hit on a monster does, its second, …;
                           # the last is every later hit's too
 ```
-Defaults: `level` 0, `kind` normal, no flags, points or formulas, `max_hit` 0 (one monster), ranges 0. Flags and points keep the client's skill table's words in lower case; the server reads the flags `attack`, `selfonly`, `toggle`, `compute_magic_damage`, `attack_poison`, `attack_fire_cont`, `attack_slow`, `attack_stun`, `crush`, `crush_long`, `keeps_feet` (openm2's own word), `splash`, `use_arrow_damage`, `penetrate` and `ignore_target_rating` and the points `hp` (damage, or a heal for a skill that doesn't attack), `att_speed`, `mov_speed`, `att_grade`, `def_grade`, `resist_normal`, `reflect_melee`, `critical`, `dodge`, `hit_hp_recover`, `manashield` and `casting_speed`, and keeps the rest for later ([`world.md`](world.md), "Skills"). `duration_sp_cost` is the import's from the skill table's eleventh value.
+Defaults: `level` 0, `kind` normal, no flags, points or formulas, `max_hit` 0 (one monster), ranges 0. Flags and points keep the client's skill table's words in lower case; the server reads the flags `attack`, `selfonly`, `toggle`, `compute_magic_damage`, `attack_poison`, `attack_fire_cont`, `attack_slow`, `attack_stun`, `crush`, `crush_long`, `keeps_feet` (openm2's own word), `fire`, `elec` and `wind` (what it hits with: the import adds the first two to the skills clients draw so), `remove_bad_affect`, `splash`, `use_arrow_damage`, `penetrate` and `ignore_target_rating` and the points `hp` (damage, or a heal for a skill that doesn't attack), `att_speed`, `mov_speed`, `att_grade`, `def_grade`, `resist_normal`, `reflect_melee`, `critical`, `dodge`, `hit_hp_recover`, `manashield` and `casting_speed`, and keeps the rest for later ([`world.md`](world.md), "Skills"). `duration_sp_cost` is the import's from the skill table's eleventh value.
 
 ### Formulas
 A skill's amounts, durations, mana cost and cooldown are formulas in a string: numbers (at most 3 decimals), `+ - * /`, brackets, and
@@ -452,7 +466,7 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Names** (content, monsters, items): not empty, at most 64 bytes, no control characters.
 - **Maps:** names unique and as above; base from 0, size above 0, the far corner inside the world (21,474,836.47 m); `walk` a walk mask's path (`walk/<name>.png`) that is in the folder, as large as the map (above), and at most 8,192 m on a side.
 - **Walk masks:** a PNG as above, at most 8,192 pixels on a side; every mask in `walk/` named by a map.
-- **Monsters:** numbers unique, from 1 to 65,535 (EntitySpawn's race is 16 bits); `to` only on warps and gotos, each number from 0 to 21,474,836.47 m; `calls` only on stones, at most 64, each a pack of `packs.toml`; `poison` 0 to 100; gold and damage least ≤ most; `damage_multiplier` 0 to 1,000; `attack_range` and `aggressive_sight` 0 to 1,000 m; `run_speed` above 0, at most 100 m/s; `hp_regen` every above 0 and at most an hour, percent at most 100; at most 32 `attacks`, `lands` 0 to 60 s; the times of `falls` 0 to 60 s.
+- **Monsters:** numbers unique, from 1 to 65,535 (EntitySpawn's race is 16 bits); `to` only on warps and gotos, each number from 0 to 21,474,836.47 m; `calls` only on stones, at most 64, each a pack of `packs.toml`; `poison`, `slow`, `stun`, `critical`, `pierce`, `rages`, `hardens`, `hastens`, `deadly` and `revives` 0 to 100; each of `resists` -100 to 100; `helper` only on monsters, a monster; gold and damage least ≤ most; `damage_multiplier` 0 to 1,000; `attack_range` and `aggressive_sight` 0 to 1,000 m; `run_speed` above 0, at most 100 m/s; `hp_regen` every above 0 and at most an hour, percent at most 100; at most 32 `attacks`, `lands` 0 to 60 s; the times of `falls` 0 to 60 s.
 - **Items:** numbers unique, not 0; `size` 1 to 9; at most 8 limits and 8 applies.
 - **Races:** 0 to 7, unique; `run_speed` above 0, at most 100 m/s; `falls` as a monster's; each weapon's `swings` once on foot and once riding, at most 16 `steps`, `push` 0 to 50 m. A skill's `blows` likewise; its `splash_damage` 0 to 10, `lands` 0 to 60 s.
 - **Levels:** 1, 2, 3, … in order with none missing; `experience` above 0; at most 254 (a level is a byte on the wire).

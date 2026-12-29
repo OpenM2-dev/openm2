@@ -331,6 +331,8 @@ impl Server {
                 fall: None,
                 buffs: Vec::new(),
                 poisoned: None,
+                slowed: None,
+                stunned: None,
                 mount: Mount::default(),
                 toggles: BTreeMap::new(),
                 skills_shown: Vec::new(),

@@ -12,6 +12,7 @@
 //! levels), [`items`] (the bag, gear, quickslots) and [`ground`] (items on
 //! the ground, drops).
 
+mod abilities;
 mod auth;
 mod blows;
 mod build;
@@ -698,6 +699,10 @@ struct Player {
     buffs: Vec<Buff>,
     /// The poison of a monster's bite, while it lasts.
     poisoned: Option<effects::Poisoned>,
+    /// Until when a monster's bite slows it.
+    slowed: Option<Millis>,
+    /// Until when a monster's bite stuns it.
+    stunned: Option<Millis>,
     /// Its mount while it is in the game (`mounts.rs`).
     mount: Mount,
     /// Its skills that stay on, by number.

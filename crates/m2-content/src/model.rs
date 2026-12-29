@@ -253,6 +253,42 @@ pub struct Monster {
     /// The chance its bite poisons, in percent.
     #[serde(default)]
     pub poison: u8,
+    /// The chance its bite slows, in percent.
+    #[serde(default)]
+    pub slow: u8,
+    /// The chance its bite stuns, in percent.
+    #[serde(default)]
+    pub stun: u8,
+    /// The chance its bite lands critically, in percent.
+    #[serde(default)]
+    pub critical: u8,
+    /// The chance its bite goes past the defence, in percent.
+    #[serde(default)]
+    pub pierce: u8,
+    /// How much less of what players do to it it takes.
+    #[serde(default)]
+    pub resists: Resists,
+    /// It rages while its health is below this percent: its bites do more.
+    #[serde(default)]
+    pub rages: u8,
+    /// It hardens while its health is below this percent: it takes less.
+    #[serde(default)]
+    pub hardens: u8,
+    /// It bites faster from when its health is below this percent.
+    #[serde(default)]
+    pub hastens: u8,
+    /// The chance of a deadly bite, in percent.
+    #[serde(default)]
+    pub deadly: u8,
+    /// The chance it brings a fallen one of its pack back, in percent.
+    #[serde(default)]
+    pub revives: u8,
+    /// The monster it calls to its side while it fights.
+    #[serde(default)]
+    pub helper: Option<u32>,
+    /// The mana each hit of a player on it costs that player.
+    #[serde(default)]
+    pub drains: u32,
     /// Its attacks, in the order of its attack motions; without any, they
     /// are all alike and throw nobody down.
     #[serde(default)]
@@ -263,6 +299,58 @@ pub struct Monster {
     /// Whether hits neither push it nor throw it down.
     #[serde(default)]
     pub firm: bool,
+}
+
+/// How much less a monster takes, in percent, or more below 0: by the kind
+/// of the weapon that hits it, and by what a skill hits it with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[allow(missing_docs)]
+pub struct Resists {
+    pub sword: i8,
+    pub two_handed: i8,
+    pub dagger: i8,
+    pub bell: i8,
+    pub fan: i8,
+    pub bow: i8,
+    pub fire: i8,
+    pub lightning: i8,
+    pub magic: i8,
+    pub wind: i8,
+    pub poison: i8,
+}
+
+impl Resists {
+    /// Each by its name in `monsters.toml`.
+    pub fn named(&self) -> [(&'static str, i8); 11] {
+        [
+            ("sword", self.sword),
+            ("two_handed", self.two_handed),
+            ("dagger", self.dagger),
+            ("bell", self.bell),
+            ("fan", self.fan),
+            ("bow", self.bow),
+            ("fire", self.fire),
+            ("lightning", self.lightning),
+            ("magic", self.magic),
+            ("wind", self.wind),
+            ("poison", self.poison),
+        ]
+    }
+
+    /// The one to hits with a weapon of `subtype` (the client's numbering,
+    /// [`Item::subtype`]); 0 for one that is no weapon to hit with.
+    pub fn weapon(&self, subtype: u8) -> i8 {
+        match subtype {
+            0 => self.sword,
+            1 => self.dagger,
+            BOW => self.bow,
+            3 => self.two_handed,
+            4 => self.bell,
+            5 => self.fan,
+            _ => 0,
+        }
+    }
 }
 
 /// One of a monster's attacks.
