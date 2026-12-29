@@ -1030,7 +1030,8 @@ impl Server {
 
     /// `moving` of a stackable item (its place and what lies there) moved
     /// onto the same item: as many of them as that `stack` takes move onto
-    /// it, the rest stays.
+    /// it, the rest stays; none where it can't be parted so
+    /// ([`Held::parts`]).
     fn merge(
         &mut self,
         conn: ConnId,
@@ -1043,10 +1044,9 @@ impl Server {
         if moved == 0 {
             return;
         }
-        let left = (held.count > moved).then_some(Held {
-            count: held.count - moved,
-            ..held
-        });
+        let Some((_, left)) = held.parts(moved) else {
+            return;
+        };
         let onto = Held {
             count: there.count + moved,
             ..there

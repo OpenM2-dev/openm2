@@ -651,6 +651,12 @@ const WEAR_FLAGS: [(u32, u8); 10] = [
     (512, wear::ARROW),
 ];
 
+/// Whether an item of `kind` with `flags` stacks: those flagged so, but no
+/// fishing pole, which keeps points and bait of its own.
+pub fn stacks(kind: u8, flags: u32) -> bool {
+    flags & STACKABLE != 0 && kind != ROD
+}
+
 /// The position an item of `kind` with `wear_flags` is worn at
 /// ([`Item::wear_position`]).
 pub fn wear_position(kind: u8, wear_flags: u32) -> Option<u8> {
@@ -678,9 +684,9 @@ pub struct WeaponDamage {
 }
 
 impl Item {
-    /// Whether it stacks.
+    /// Whether it stacks ([`stacks`]).
     pub fn stackable(&self) -> bool {
-        self.flags & STACKABLE != 0
+        stacks(self.kind, self.flags)
     }
 
     /// The most of it one bag place holds: [`MAX_STACK`] if it stacks,

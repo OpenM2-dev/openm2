@@ -30,7 +30,7 @@ const FISHER: u32 = 1;
 /// The items.
 const POLE: u32 = 2401;
 const POLE_2: u32 = 2402;
-/// A pole that stacks.
+/// A pole flagged as stacking.
 const CANE: u32 = 2405;
 const DOUGH: u32 = 2411;
 const WORM: u32 = 2412;
@@ -460,40 +460,36 @@ fn a_bite_let_go_is_lost_and_newcomers_see_a_line_out() {
     assert_eq!(fished(&h), [None]);
 }
 
-/// Poles put onto the worn one while its line is out: the line stays out,
-/// and a bite let go takes the bait off them all.
+/// A pole keeps points and bait of its own: none stacks, whatever its flags
+/// say, and the line of one ends without another losing its bait.
 #[test]
-fn a_pole_stacked_while_its_line_is_out_still_loses_its_bait() {
+fn poles_do_not_stack() {
     let mut h = harness();
     let alice = player(&mut h, "alice", |_| {});
-    let bob = player(&mut h, "bob", |_| {});
     let dough = give(&mut h, alice, DOUGH, 5);
-    // Two poles with dough in the bag, and one worn.
-    let two = give(&mut h, alice, CANE, 2);
-    h.use_item(alice, two);
+    h.sent.clear();
+    h.say(alice, 0, &format!("/item {CANE} 2"));
+    assert_eq!(lines(&h, alice), ["Cane comes 1 to 1 at a time."]);
+    let first = give(&mut h, alice, CANE, 1);
+    let second = give(&mut h, alice, CANE, 1);
+    assert_ne!(first, second);
+    h.sent.clear();
+    h.move_some(alice, second, first, 0);
+    assert_eq!(item_at(&h, alice, first), None, "nothing changed");
+    // Both with dough: only the one that cast loses it.
+    h.use_item(alice, first);
     h.use_item(alice, dough);
     h.use_item(alice, WORN_WEAPON);
-    let two = slot_of(&h, alice, CANE);
-    assert_eq!(item_at(&h, alice, two), Some((CANE, 2, [0, 0, DOUGH])));
-    let one = give(&mut h, alice, CANE, 1);
-    assert_ne!(one, two);
-    h.use_item(alice, one);
+    let first = slot_of(&h, alice, CANE);
+    h.use_item(alice, second);
     h.use_item(alice, dough);
     h.cast(alice, NORTH);
-    h.sent.clear();
-    h.move_some(alice, two, WORN_WEAPON, 0);
-    assert_eq!(item_at(&h, alice, two), None);
-    assert_eq!(
-        item_at(&h, alice, WORN_WEAPON),
-        Some((CANE, 3, [0, 0, DOUGH]))
-    );
-    assert_eq!(steps(&h, bob), []);
     h.wait(10_000);
     h.tick();
     h.wait(6_000);
     h.tick();
-    assert_eq!(lines(&h, alice), ["The fish got away with the bait."]);
-    assert_eq!(item_at(&h, alice, WORN_WEAPON), Some((CANE, 3, [0; 3])));
+    assert_eq!(item_at(&h, alice, first), Some((CANE, 1, [0, 0, DOUGH])));
+    assert_eq!(item_at(&h, alice, WORN_WEAPON), Some((CANE, 1, [0; 3])));
 }
 
 #[test]

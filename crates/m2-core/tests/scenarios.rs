@@ -2140,7 +2140,16 @@ fn many_purchases_go_out_over_a_few_seconds() {
         ignored("Buy", "the shop closed before its turn came")
     );
     assert!(s.input(7_200, Input::Tick).is_empty());
-    assert_eq!(buy(&mut s, 7_300, 1, 1), 1);
+    let dropped = ignored("Buy", "the shop closed before its turn came");
+    // Closed and opened again before a tick: nor there.
+    assert_eq!(buy(&mut s, 7_300, 1, 51), 50);
+    command(&mut s, 7_310, Command::CloseShop);
+    open(&mut s, 7_320, OTHER);
+    assert_eq!(s.input(9_300, Input::Tick), dropped);
+    // Nor once we leave the game, where the server takes no purchase.
+    assert_eq!(buy(&mut s, 9_400, 1, 51), 50);
+    command(&mut s, 11_390, Command::ChangeCharacter);
+    assert_eq!(s.input(11_400, Input::Tick), dropped);
 }
 
 #[test]

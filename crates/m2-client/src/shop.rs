@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
-use m2_content::{MAX_STACK, STACKABLE};
+use m2_content::MAX_STACK;
 use m2_core::{
     BAG_SLOTS, ChatKind, Command, EntityKind, GOLD_POINT, Item, Millis, Point, SHOP_PLACES,
     ShopGood, ShopRefusal, Window, World,
@@ -386,7 +386,7 @@ impl ShopWindow {
         let stacks = self
             .items
             .get(vnum)
-            .is_some_and(|info| info.record.flags & STACKABLE != 0);
+            .is_some_and(|info| m2_content::stacks(info.record.kind, info.record.flags));
         if !stacks {
             return places;
         }
@@ -932,7 +932,7 @@ mod tests {
     fn stacks_make_room_for_what_we_buy() {
         let (mut ui, mut window) = (ui(), window());
         let mut stackable = items().get(27_001).unwrap().record.clone();
-        stackable.flags = STACKABLE;
+        stackable.flags = m2_content::STACKABLE;
         window.set_items(Items::new(vec![stackable], &[]));
         // Every slot full of potions, one stack 7 short of full.
         let mut world = world();

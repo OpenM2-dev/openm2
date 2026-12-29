@@ -17,7 +17,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 - The server never sends a close of its own.
 
 ## Buying
-- **ShopBuy** `position`. The client asks only for a place that holds a good whose price our gold pays. To buy a good several times it is sent as many times: at most 50 within 2 seconds, the rest in order as their turn comes (the server closes a connection over 100 messages a second, [`server/session.md`](../../server/session.md), "Connections"). A purchase whose shop closes before its turn is not made: an `Ignored` event.
+- **ShopBuy** `position`. The client asks only for a place that holds a good whose price our gold pays. To buy a good several times it is sent as many times: at most 50 within 2 seconds, the rest in order as their turn comes (the server closes a connection over 100 messages a second, [`server/session.md`](../../server/session.md), "Connections"). A purchase whose shop closes before its turn, or that we leave the game before, is not made: an `Ignored` event.
 - What the server does ([`server/world.md`](../../server/world.md), "Shops"):
   - less gold than the price: **ShopRefused** `reason` 1;
   - no room in the bag (onto stacks of the item first, then the first free place): ShopRefused `reason` 2;

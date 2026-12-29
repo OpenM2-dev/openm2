@@ -1421,8 +1421,11 @@ pub struct Session {
     walk: Option<(Point, u16)>,
     /// The character we asked the server to create.
     creating: Option<NewCharacter>,
-    /// Purchases waiting their turn: the shop's NPC and the good's place.
-    buys: VecDeque<(u32, u8)>,
+    /// How many shops have opened: which one a purchase is for.
+    shops: u64,
+    /// Purchases waiting their turn: the shop ([`Session::shops`] when they
+    /// were asked for) and the good's place.
+    buys: VecDeque<(u64, u8)>,
     /// When each purchase of the last [`BUYS_SPAN_MS`] was sent.
     bought: VecDeque<Millis>,
     error: Option<SessionError>,
@@ -1441,6 +1444,7 @@ impl Session {
             account: None,
             walk: None,
             creating: None,
+            shops: 0,
             buys: VecDeque::new(),
             bought: VecDeque::new(),
             error: None,
@@ -2425,18 +2429,18 @@ impl Session {
                 out.push(ignored("Buy", "it costs more than our gold"));
             }
             Some(_) => {
-                self.buys.push_back((shop.vid, position));
+                self.buys.push_back((self.shops, position));
                 self.send_buys(now, out);
             }
         }
     }
 
     /// Sends the purchases whose turn has come ([`BUYS_AT_ONCE`]). Those of
-    /// a shop no longer open are not made.
+    /// a shop closed since, or of a game we are leaving, are not made.
     fn send_buys(&mut self, now: Millis, out: &mut Vec<Effect>) {
-        let open = self.world.shop.as_ref().map(|shop| shop.vid);
+        let open = self.stage == Stage::InGame && self.world.shop.is_some();
         let waiting = self.buys.len();
-        self.buys.retain(|&(vid, _)| Some(vid) == open);
+        self.buys.retain(|&(shop, _)| open && shop == self.shops);
         if self.buys.len() < waiting {
             out.push(ignored("Buy", "the shop closed before its turn came"));
         }
@@ -2792,6 +2796,7 @@ impl Session {
             .collect();
         let vid = opened.vid;
         self.world.shop = Some(Shop { vid, goods });
+        self.shops += 1;
         out.push(Effect::Event(Event::ShopOpened { vid }));
     }
 
