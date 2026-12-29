@@ -1291,6 +1291,11 @@ impl Ui {
             .get(focus)
             .and_then(|n| n.id.clone())
             .unwrap_or_default();
+        if matches!(key, Key::Enter | Key::Escape | Key::Tab)
+            && let Some(Widget::Edit(edit)) = self.nodes.get_mut(focus).map(|n| &mut n.widget)
+        {
+            edit.chosen = false;
+        }
         match key {
             Key::Enter => {
                 let text = match self.nodes.get(focus).map(|n| &n.widget) {

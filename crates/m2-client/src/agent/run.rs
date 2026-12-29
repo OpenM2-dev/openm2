@@ -700,8 +700,8 @@ impl Runner {
                 if world.shop.is_none() {
                     return Err("no shop is open: talk first".to_owned());
                 }
-                let count = holds(&world, slot)?;
-                player.send(Command::Sell { slot, count })?;
+                holds(&world, slot)?;
+                player.send(Command::Sell { slot, count: None })?;
                 done
             }
             Step::Restart { town } => {

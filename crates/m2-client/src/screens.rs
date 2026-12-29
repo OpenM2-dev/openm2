@@ -480,8 +480,6 @@ pub(crate) struct PlayInterface {
     build_button: u32,
     /// Shift is held: a click on a stack or a good asks how many.
     shift: bool,
-    /// The server said a line since the last frame.
-    told: bool,
     /// What the interface sounded like, not taken yet.
     sounds: Vec<InterfaceSound>,
     actions: Vec<Action>,
@@ -536,7 +534,6 @@ impl PlayInterface {
             logo: None,
             build_button: 0,
             shift: false,
-            told: false,
             sounds: Vec::new(),
             actions: Vec::new(),
         };
@@ -918,15 +915,6 @@ impl PlayInterface {
                     self.inventory.set_skills(self.skills.shown(world));
                     self.inventory.update(&mut self.ui, world);
                     self.update_amount();
-                    if std::mem::take(&mut self.told)
-                        && let Some(worked) = self.upgrade.answered(world)
-                    {
-                        self.sounds.push(if worked {
-                            InterfaceSound::Upgraded
-                        } else {
-                            InterfaceSound::UpgradeFailed
-                        });
-                    }
                     self.character.update(&mut self.ui, world);
                     self.skills.set_clock(unix_now());
                     self.skills.update(&mut self.ui, world);
@@ -1058,7 +1046,11 @@ impl PlayInterface {
             {
                 self.character.open(&mut self.ui, Tab::Skills);
             }
-            Event::Chat(line) if line.kind == m2_core::ChatKind::Info => self.told = true,
+            Event::UpgradeDone { worked, .. } => self.sounds.push(if *worked {
+                InterfaceSound::Upgraded
+            } else {
+                InterfaceSound::UpgradeFailed
+            }),
             Event::Created(character) => {
                 self.show_slot = Some(character.slot);
                 self.made = Some(printable(&character.name));
@@ -1526,6 +1518,10 @@ impl PlayInterface {
     /// while Alt is held, and with Shift a click on a stack or a good asks
     /// how many.
     pub fn set_modifiers(&mut self, alt: bool, shift: bool) {
+        // A click made before Shift changed is one of before.
+        if shift != self.shift {
+            self.actions = self.take_actions();
+        }
         self.inventory.set_alt(alt);
         self.shift = shift;
     }
@@ -2977,9 +2973,9 @@ mod tests {
         interface.set_modifiers(false, shift);
         interface.ui.press();
         interface.ui.release();
-        let actions = interface.take_actions();
+        // Let go before the frame that sees the click.
         interface.set_modifiers(false, false);
-        actions
+        interface.take_actions()
     }
 
     fn commands(actions: Vec<Action>) -> Vec<Command> {
@@ -3211,7 +3207,10 @@ mod tests {
         interface.follow(Progress::Playing, &world);
         assert_eq!(
             commands(click(&mut interface, ids::TRADE_YES)),
-            [Command::Sell { slot: 6, count: 10 }]
+            [Command::Sell {
+                slot: 6,
+                count: Some(10)
+            }]
         );
         assert_eq!(
             interface.take_sounds(),
@@ -3265,6 +3264,47 @@ mod tests {
             interface.ui.release();
             interface.ui.layout(1280.0, 800.0);
             assert_eq!(interface.ui.rect(id), Some(there), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_click_is_a_shift_click_by_when_it_was_made() {
+        let mut interface = interface();
+        let world = trading();
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "i");
+        interface.follow(Progress::Playing, &world);
+        // Shift goes down after the click, before the frame that sees it:
+        // the stack is picked up.
+        interface.ui.layout(1280.0, 800.0);
+        let bag = interface.ui.rect(ids::INVENTORY_BAG).unwrap();
+        interface.ui.pointer_moved(bag.x + 48.0, bag.y + 48.0);
+        interface.ui.press();
+        interface.ui.release();
+        interface.set_modifiers(false, true);
+        assert!(interface.take_actions().is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(40));
+        // What such a click asked for is not lost.
+        interface.set_modifiers(false, false);
+        interface.ui.pointer_moved(bag.x + 16.0, bag.y + 144.0);
+        interface.ui.press();
+        interface.set_modifiers(false, true);
+        assert_eq!(commands(interface.take_actions()).len(), 1);
+    }
+
+    #[test]
+    fn upgrades_are_heard_as_the_server_says_they_went() {
+        let mut interface = interface();
+        interface.follow(Progress::Playing, &World::default());
+        interface.take_sounds();
+        for (worked, sound) in [
+            (true, InterfaceSound::Upgraded),
+            (false, InterfaceSound::UpgradeFailed),
+        ] {
+            interface.on_event(&Event::UpgradeDone { slot: 4, worked });
+            assert_eq!(interface.take_sounds(), [sound]);
         }
     }
 

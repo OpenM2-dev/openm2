@@ -64,7 +64,7 @@ impl Server {
 
     /// DropItem: some or all of a bag item (never a worn one) goes to the
     /// ground where the player stands, with no owner (QCX). The count must
-    /// be 1 to its stack. Nothing while dead or when [`Server::may_drop`]
+    /// be 1 to its stack, all of it when its sockets hold something. Nothing while dead or when [`Server::may_drop`]
     /// says no. The player is saved at once, so the item leaves storage
     /// before anyone can pick it up and be saved with it.
     pub(super) fn drop_item(&mut self, now: Millis, conn: ConnId, drop: DropItem) {
@@ -77,22 +77,13 @@ impl Server {
         let Some(held) = player.bag.get(drop.slot) else {
             return;
         };
-        if drop.count == 0 || drop.count > held.count {
+        let Some((dropped, after)) = held.parts(drop.count) else {
             return;
-        }
+        };
         let at = player.position(now);
-        let left = held.count - drop.count;
-        let after = (left > 0).then_some(Held {
-            count: left,
-            ..held
-        });
         player.bag.set(drop.slot, after);
         player.drops.push(now);
         self.send(conn, item_set(drop.slot, after));
-        let dropped = Held {
-            count: drop.count,
-            ..held
-        };
         self.lay(dropped, 0, at, None, now);
         self.save(now, conn);
     }

@@ -58,6 +58,23 @@ impl Held {
     pub fn stacks_with(&self, other: &Held) -> bool {
         self.vnum == other.vnum && self.sockets == other.sockets
     }
+
+    /// `count` of it, and what is left. `None` when it can't be parted so:
+    /// none of it, more than there is, or some of a stack whose sockets
+    /// hold something (a pole's bait, which would be there twice).
+    pub fn parts(self, count: u8) -> Option<(Held, Option<Held>)> {
+        if count == self.count {
+            return Some((self, None));
+        }
+        if count == 0 || count > self.count || self.sockets != [0; 3] {
+            return None;
+        }
+        let left = Held {
+            count: self.count - count,
+            ..self
+        };
+        Some((Held { count, ..self }, Some(left)))
+    }
 }
 
 /// A quickslot's content: what it holds and where.
@@ -936,7 +953,7 @@ impl Server {
     /// MoveItem: the whole stack moves when the count is 0 or no less than
     /// the stack's (which an arrow just shot may have made smaller than the
     /// client knew); a smaller count splits it: that many move, the rest
-    /// stays. Into the bag where all its places are free, its own not
+    /// stays ([`Held::parts`]). Into the bag where all its places are free, its own not
     /// counting when nothing stays there (openm2: QCX counts them); onto
     /// the body only at a free position that suits it and that the player's
     /// race and level may wear (QCX); a stackable item onto the same item,
@@ -966,13 +983,8 @@ impl Server {
             count => count.min(held.count),
         };
         // What stays where it was, and what goes.
-        let stays = (moving < held.count).then_some(Held {
-            count: held.count - moving,
-            ..held
-        });
-        let goes = Held {
-            count: moving,
-            ..held
+        let Some((goes, stays)) = held.parts(moving) else {
+            return;
         };
         if let (Some(there), Some(item)) = (player.bag.get(to), item)
             && there.stacks_with(&held)
@@ -1130,6 +1142,24 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stack_is_parted_but_not_what_its_sockets_hold() {
+        let stack = Held::new(5, 10);
+        assert_eq!(stack.parts(10), Some((stack, None)));
+        assert_eq!(
+            stack.parts(4),
+            Some((Held::new(5, 4), Some(Held::new(5, 6))))
+        );
+        assert_eq!((stack.parts(0), stack.parts(11)), (None, None));
+        // Two poles with one bait on them: together only.
+        let baited = Held {
+            sockets: [3, 0, 7],
+            ..Held::new(6, 2)
+        };
+        assert_eq!(baited.parts(2), Some((baited, None)));
+        assert_eq!(baited.parts(1), None);
+    }
     use m2_content::{Parts, STACKABLE};
 
     fn content() -> Content {

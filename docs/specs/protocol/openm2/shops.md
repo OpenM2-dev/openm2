@@ -39,7 +39,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 ## What the client keeps
 - `m2_core::World::shop`: the NPC's vid and what it sells by place (item number, price, count). Set by ShopOpened; cleared by `Command::CloseShop`, by the NPC's EntityRemove, and by Phase 1 or 2.
 - Events: `ShopOpened` (the NPC's vid), `ShopClosed`, `ShopRefused` (`NotEnoughGold` or `BagFull`).
-- `Command::Talk { vid }`, `Buy { position }` and `Sell { slot, count }` work in the game only, with our character in the world and alive; `CloseShop` needs only an open shop. Otherwise, or for anything the rules above refuse, an `Ignored` event. The bag and our gold change when the server answers.
+- `Command::Talk { vid }`, `Buy { position }` and `Sell { slot, count }` (all of the stack without a count) work in the game only, with our character in the world and alive; `CloseShop` needs only an open shop. Otherwise, or for anything the rules above refuse, an `Ignored` event. The bag and our gold change when the server answers.
 
 ## Not covered yet
 - Quests and dialogs at NPCs.

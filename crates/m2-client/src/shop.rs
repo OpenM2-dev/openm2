@@ -344,7 +344,7 @@ impl ShopWindow {
                     .map_or(0, |item| item.count);
                 vec![Command::Sell {
                     slot,
-                    count: count.min(there),
+                    count: Some(count.min(there)),
                 }]
             }
         }
@@ -394,7 +394,11 @@ impl ShopWindow {
             .bag
             .iter()
             .filter(|((window, slot), item)| {
-                *window == Window::Inventory && *slot < BAG_SLOTS && item.vnum == vnum
+                // What we buy has empty sockets, and stacks only onto such.
+                *window == Window::Inventory
+                    && *slot < BAG_SLOTS
+                    && item.vnum == vnum
+                    && item.sockets == [0; 3]
             })
             .map(|(_, item)| u32::from(MAX_STACK.saturating_sub(item.count)))
             .sum();
@@ -945,6 +949,12 @@ mod tests {
         assert_eq!(window.most_times(position, good), 1, "five at a time");
         window.ask_buy(&mut ui, 0);
         assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
+        // Not onto a stack whose sockets hold something.
+        let short = (Window::Inventory, 40);
+        world.items.get_mut(&short).unwrap().sockets = [0, 0, 1];
+        window.update(&mut ui, &world, None);
+        assert_eq!(window.room(27_001), 0);
+        world.items.get_mut(&short).unwrap().sockets = [0; 3];
         // A free slot more takes a stack.
         world.items.remove(&(Window::Inventory, 3));
         window.update(&mut ui, &world, None);
@@ -965,7 +975,10 @@ mod tests {
         assert_eq!(ui.text(ids::TRADE_YES), Some("Sell"));
         assert_eq!(
             window.answer(&mut ui, true),
-            [Command::Sell { slot: 3, count: 5 }]
+            [Command::Sell {
+                slot: 3,
+                count: Some(5)
+            }]
         );
         assert_eq!(window.take_sounds(), [InterfaceSound::Gold]);
         // Part of the stack.
@@ -977,7 +990,10 @@ mod tests {
         );
         assert_eq!(
             window.answer(&mut ui, true),
-            [Command::Sell { slot: 3, count: 1 }]
+            [Command::Sell {
+                slot: 3,
+                count: Some(1)
+            }]
         );
         // A worn item: take it off first.
         window.ask_sell(&mut ui, 94, 1);

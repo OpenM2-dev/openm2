@@ -48,7 +48,7 @@ How openm2 plays an asset folder's sounds and music ([`assets.md`](assets.md), "
 | `weapon`, `bow`, `armour`, `jewel`, `put` | an item put down in another slot, put on or taken off, or landing on the ground, by its kind: a weapon, a bow, a body armour, a necklace or earrings, anything else (arrows, helmets, …) | `equip_metal_weapon.wav`, `equip_bow.wav`, `equip_metal_armor.wav`, `equip_ring_amulet.wav`, `drop.wav` |
 | `scroll`, `drink`, `put` | an item used up: a scroll that takes us elsewhere (type 3, subtype 1), one that raises something for a while (subtype 7), anything else; a potion is heard when it works (above) | `potal_scroll.wav`, `eat_potion.wav`, `drop.wav` |
 | `gold` | gold dropped, something sold | `money.wav` |
-| `upgraded`, `upgrade_failed` | an upgrade worked or failed, once the server's line about it came: the item is the next one, or it isn't and something was used up. A refusal is neither | `make_soket.wav`, `jaeryun_fail.wav` |
+| `upgraded`, `upgrade_failed` | an upgrade worked or failed, as the server says (UpgradeResult); a refusal is neither | `make_soket.wav`, `jaeryun_fail.wav` |
 | `signed_in`, `sign_in_failed` | signed in on a server, or not | `loginok.wav`, `loginfail.wav` |
 
 - A move or a use is heard when it is asked for, as in the client, not when the server answers.

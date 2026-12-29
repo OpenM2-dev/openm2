@@ -810,6 +810,14 @@ pub enum Event {
     /// the scroll's slot changed, the smith left, or a shop, teacher or
     /// stable opened.
     UpgradeClosed,
+    /// The upgrade we asked for is over (`upgrades.md`); what it changed is
+    /// in the world already.
+    UpgradeDone {
+        /// The item's slot in the bag.
+        slot: u16,
+        /// It is the next item now; else it failed.
+        worked: bool,
+    },
     /// A player got on or off its mount (`mounts.md`): [`Entity::mount`].
     MountChanged {
         /// The player.
@@ -1140,8 +1148,8 @@ pub enum Command {
     Sell {
         /// Its slot, below [`crate::BAG_SLOTS`].
         slot: u16,
-        /// How many, 1 to the stack's count.
-        count: u8,
+        /// How many, 1 to the stack's count; `None` for all of it.
+        count: Option<u8>,
     },
     /// Close the open shop.
     CloseShop,
@@ -2407,9 +2415,9 @@ impl Session {
         }
     }
 
-    /// Sells some of the item in a slot of the bag to the open shop
-    /// (`shops.md`).
-    fn sell(&mut self, slot: u16, count: u8, out: &mut Vec<Effect>) {
+    /// Sells `count` of the item in a slot of the bag to the open shop, all
+    /// of it without one (`shops.md`).
+    fn sell(&mut self, slot: u16, count: Option<u8>, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Sell", why));
             return;
@@ -2424,10 +2432,11 @@ impl Session {
         }
         match self.world.items.get(&(Window::Inventory, slot)) {
             None => out.push(ignored("Sell", "no item in that slot")),
-            Some(item) if count == 0 || count > item.count => {
+            Some(item) if count.is_some_and(|count| count == 0 || count > item.count) => {
                 out.push(ignored("Sell", "more than the stack, or none"));
             }
-            Some(_) => {
+            Some(item) => {
+                let count = count.unwrap_or(item.count);
                 let message = msg::ShopSell { slot, count };
                 self.send(ClientMessage::ShopSell(message), out);
             }
@@ -3320,6 +3329,12 @@ impl Session {
             ServerMessage::TeacherOpened(opened) => self.on_teacher_opened(&opened, out),
             ServerMessage::ChooseSkill(choose) => self.on_choose_skill(&choose, out),
             ServerMessage::UpgradeOffer(offer) => self.on_upgrade_offer(&offer, out),
+            ServerMessage::UpgradeResult(result) => {
+                out.push(Effect::Event(Event::UpgradeDone {
+                    slot: result.slot,
+                    worked: result.worked,
+                }));
+            }
             ServerMessage::Whisper(whisper) => self.on_whisper(now, whisper, out),
             ServerMessage::WhisperRefused(refused) => self.on_whisper_refused(now, refused, out),
             ServerMessage::Friends(friends) => self.on_friends(friends, out),

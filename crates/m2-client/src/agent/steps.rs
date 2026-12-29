@@ -201,18 +201,24 @@ impl Step {
                 Some((at, [])) => Self::Point(at),
                 _ => return wrong("point ID [CELL]"),
             },
-            "click" | "rclick" => match target(&words) {
-                Some((at, rest @ ([] | ["shift"]))) => Self::Click {
-                    at,
-                    right: verb == "rclick",
-                    shift: !rest.is_empty(),
-                },
-                _ => {
-                    return wrong(
-                        "click ID [CELL], click X,Y or click ground EAST,SOUTH, `shift` after it with Shift held",
-                    );
+            "click" | "rclick" => {
+                let (words, shift) = match words[..] {
+                    [ref place @ .., "shift"] if !place.is_empty() => (place, true),
+                    ref place => (place, false),
+                };
+                match target(words) {
+                    Some((at, [])) => Self::Click {
+                        at,
+                        right: verb == "rclick",
+                        shift,
+                    },
+                    _ => {
+                        return wrong(
+                            "click ID [CELL], click X,Y or click ground EAST,SOUTH, `shift` after it with Shift held",
+                        );
+                    }
                 }
-            },
+            }
             "drag" => {
                 let mut halves = words.split(|word| *word == "to");
                 let (from, to) = (halves.next(), halves.next());
@@ -575,6 +581,8 @@ mod tests {
             "click 640,400",
             "click ground 3,-1.5",
             "click inventory.bag 3 shift",
+            "rclick shop.close shift",
+            "click 640,300 shift",
             "drag inventory.bag 3 to taskbar.quick 0",
             "drag inventory.bag 3 to ground 1,1",
             "wheel -2",

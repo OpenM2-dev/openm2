@@ -661,13 +661,8 @@ impl Bot {
             commands.push(Command::Buy { position });
         }
         for slot in self.sells.drain(..) {
-            match self.stacks.get(&slot) {
-                Some(&count) => {
-                    println!("{} selling slot {slot}", stamp(now));
-                    commands.push(Command::Sell { slot, count });
-                }
-                None => println!("{} nothing to sell in slot {slot}", stamp(now)),
-            }
+            println!("{} selling slot {slot}", stamp(now));
+            commands.push(Command::Sell { slot, count: None });
         }
         println!("{} closing the shop", stamp(now));
         commands.push(Command::CloseShop);

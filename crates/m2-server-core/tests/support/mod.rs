@@ -1461,6 +1461,9 @@ pub fn show_server_as(message: &ServerMessage, detailed: bool) -> String {
                 n.skill_points
             ),
         },
+        ServerMessage::UpgradeResult(r) => {
+            format!("UpgradeResult 1:{} worked={}", r.slot, r.worked)
+        }
         ServerMessage::UpgradeOffer(o) => format!(
             "UpgradeOffer smith={:?} scroll={:?} {}: {} -> {} gold {} items [{}] chance {} on_fail {}",
             o.smith,

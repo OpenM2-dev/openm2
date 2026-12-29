@@ -2191,16 +2191,37 @@ fn buying_and_selling_in_a_shop() {
     }
 
     // Selling: some or all of the stack in a bag slot.
-    let effects = command(&mut s, 400, Command::Sell { slot: 3, count: 2 });
+    let effects = command(
+        &mut s,
+        400,
+        Command::Sell {
+            slot: 3,
+            count: Some(2),
+        },
+    );
     let sell = ShopSell { slot: 3, count: 2 };
     assert_eq!(sent(&effects), vec![ClientMessage::ShopSell(sell)]);
     for count in [0, 6] {
         assert_eq!(
-            command(&mut s, 400, Command::Sell { slot: 3, count }),
+            command(
+                &mut s,
+                400,
+                Command::Sell {
+                    slot: 3,
+                    count: Some(count)
+                }
+            ),
             ignored("Sell", "more than the stack, or none")
         );
     }
-    let effects = command(&mut s, 400, Command::Sell { slot: 3, count: 5 });
+    let effects = command(
+        &mut s,
+        400,
+        Command::Sell {
+            slot: 3,
+            count: None,
+        },
+    );
     let sell = ShopSell { slot: 3, count: 5 };
     assert_eq!(sent(&effects), vec![ClientMessage::ShopSell(sell)]);
     for (slot, why) in [
@@ -2209,7 +2230,7 @@ fn buying_and_selling_in_a_shop() {
         (7, "no item in that slot"),
     ] {
         assert_eq!(
-            command(&mut s, 401, Command::Sell { slot, count: 1 }),
+            command(&mut s, 401, Command::Sell { slot, count: None }),
             ignored("Sell", why)
         );
     }
@@ -2224,7 +2245,14 @@ fn buying_and_selling_in_a_shop() {
         ignored("CloseShop", "no shop is open")
     );
     assert_eq!(
-        command(&mut s, 501, Command::Sell { slot: 4, count: 1 }),
+        command(
+            &mut s,
+            501,
+            Command::Sell {
+                slot: 4,
+                count: None
+            }
+        ),
         ignored("Sell", "no shop is open")
     );
 
@@ -2480,6 +2508,14 @@ fn an_upgrade_offer_opens_and_sends_the_upgrade() {
     );
     assert!(effects.contains(&Effect::Event(Event::UpgradeClosed)));
     assert_eq!(s.session.world().upgrade, None);
+    // The server says how it went.
+    for worked in [true, false] {
+        let result = msg::UpgradeResult { slot: 4, worked };
+        assert_eq!(
+            s.message(310, GAME, ServerMessage::UpgradeResult(result)),
+            vec![Effect::Event(Event::UpgradeDone { slot: 4, worked })]
+        );
+    }
 
     // A scroll's offer closes when the scroll's place changes, and when we
     // close it.

@@ -1214,9 +1214,18 @@ fn a_dragged_window_stays_on_the_screen() {
     assert_eq!(ui.rect("bag"), Some(Rect::new(300.0, 100.0, 100.0, 200.0)));
     ui.layout(800.0, 600.0);
     assert_eq!(ui.rect("bag"), Some(Rect::new(700.0, 400.0, 100.0, 200.0)));
-    // One smaller than the window shows its top left corner.
+    // One smaller than the window: dragged, each of its ends comes in, and
+    // no further.
     ui.layout(80.0, 150.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(-20.0, 0.0, 100.0, 200.0)));
+    drag(&mut ui, (5.0, 100.0), (-300.0, -300.0));
+    assert_eq!(ui.rect("bag"), Some(Rect::new(-20.0, -50.0, 100.0, 200.0)));
+    drag(&mut ui, (5.0, 100.0), (300.0, 300.0));
     assert_eq!(ui.rect("bag"), Some(Rect::new(0.0, 0.0, 100.0, 200.0)));
+    // Not dragged, it is centred there as its layout has it.
+    ui.put_home("bag");
+    ui.layout(800.0, 150.0);
+    assert_eq!(ui.rect("bag"), Some(Rect::new(692.0, -25.0, 100.0, 200.0)));
 }
 
 #[test]
@@ -1287,6 +1296,15 @@ fn a_number_field_takes_digits_and_a_chosen_text_is_replaced() {
     ui.key(Key::End);
     ui.text_input("0");
     assert_eq!(ui.text("amount"), Some("50"));
+    // So do Tab, to the next field, here the same one, and Escape.
+    ui.choose_text("amount");
+    ui.key(Key::Tab);
+    assert!(!ui.is_text_chosen("amount"));
+    ui.focus("amount");
+    ui.choose_text("amount");
+    ui.key(Key::Escape);
+    assert!(!ui.is_text_chosen("amount"));
+    ui.focus("amount");
     // A click on the field lets go too.
     ui.choose_text("amount");
     click(&mut ui, 50.0, 10.0);

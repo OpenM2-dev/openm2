@@ -732,14 +732,15 @@ fn typed(ui: &mut Ui, text: &str, replace: bool) -> Result<(), String> {
         ui.set_text(&field, "");
     }
     let length = |ui: &Ui| ui.text(&field).map_or(0, |text| text.chars().count());
-    // A chosen text gives way to what is typed.
-    let before = if ui.is_text_chosen(&field) {
-        0
-    } else {
-        length(ui)
-    };
+    // A chosen text gives way to what is typed, once the field takes some.
+    let chosen = ui.is_text_chosen(&field);
+    let before = length(ui);
     ui.text_input(text);
-    let (took, all) = (length(ui).saturating_sub(before), text.chars().count());
+    let there = match (chosen, ui.is_text_chosen(&field)) {
+        (true, false) => 0,
+        _ => before,
+    };
+    let (took, all) = (length(ui).saturating_sub(there), text.chars().count());
     if took < all {
         return Err(format!(
             "`{field}` took only {took} of the {all} characters"
@@ -776,6 +777,8 @@ mod tests {
         ui.set_text(ids::AMOUNT_VALUE, "1");
         ui.focus(ids::AMOUNT_VALUE);
         ui.choose_text(ids::AMOUNT_VALUE);
+        assert!(typed(&mut ui, "a", false).is_err(), "the 1 is still there");
+        assert_eq!(ui.text(ids::AMOUNT_VALUE), Some("1"));
         assert_eq!(typed(&mut ui, "40", false), Ok(()));
         assert_eq!(ui.text(ids::AMOUNT_VALUE), Some("40"));
         assert_eq!(typed(&mut ui, "5", false), Ok(()));

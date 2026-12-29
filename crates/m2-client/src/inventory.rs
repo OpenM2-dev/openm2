@@ -670,11 +670,11 @@ impl Inventory {
     /// carried, else what is left of it.
     fn lying(&self, slot: u16, item: &Item, held: Option<(u16, Option<u8>)>) -> SlotItem {
         match held.filter(|(from, _)| *from == slot) {
-            Some((_, Some(count))) => SlotItem {
-                count: u32::from(item.count.saturating_sub(count)),
+            Some((_, Some(count))) if count < item.count => SlotItem {
+                count: u32::from(item.count - count),
                 ..self.slot_item(item, false)
             },
-            Some((_, None)) => self.slot_item(item, true),
+            Some(_) => self.slot_item(item, true),
             None => self.slot_item(item, false),
         }
     }
@@ -763,7 +763,7 @@ impl Inventory {
             Some(Held::Item(slot, count)) => self.item_at(slot).map(|item| {
                 let shown = self.slot_item(item, false);
                 SlotItem {
-                    count: count.map_or(shown.count, u32::from),
+                    count: count.map_or(shown.count, |count| shown.count.min(count.into())),
                     ..shown
                 }
             }),
@@ -1337,6 +1337,9 @@ mod tests {
         let mut used = world();
         used.items.insert((Window::Inventory, 7), item(27_001, 3));
         inventory.update(&mut ui, &used);
+        assert_eq!(ui.held().map(|held| held.count), Some(3));
+        let there = ui.slot(ids::INVENTORY_BAG, 7).unwrap();
+        assert_eq!((there.count, there.dimmed), (3, true), "all of it is held");
         assert_eq!(
             inventory.on_event(&press(ids::INVENTORY_BAG, 12, main)),
             moved(7, 12, 3)

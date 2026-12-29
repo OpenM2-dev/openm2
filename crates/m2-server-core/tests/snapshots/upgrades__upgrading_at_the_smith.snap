@@ -13,6 +13,7 @@ expression: h.log
    -> event: conn#4: character 1 upgraded item 2301: worked, item 2302 now
    -> send conn#4 PointsChanged 11=900
    -> send conn#4 ItemSet 1:0 2302x1
+   -> send conn#4 UpgradeResult 1:0 worked=true
    -> send conn#4 Chat kind=1 vid=0 "The upgrade worked: Pale Blade+1."
 -- ignored: the offer's item is not there any more
 @1000 conn#4 sends Upgrade smith=Some(1) scroll=None 0 vnum=2301
@@ -25,6 +26,7 @@ expression: h.log
    -> send conn#4 PointsChanged 11=700
    -> send conn#4 ItemSet 1:0 empty
    -> send conn#4 ItemSet 1:2 2311x1
+   -> send conn#4 UpgradeResult 1:0 worked=false
    -> send conn#4 Chat kind=1 vid=0 "The upgrade failed, and the Pale Blade+1 broke."
 -- the keeper upgrades nothing; the far smith is out of reach (ignored)
 @1000 conn#4 sends GiveItem vid=2 1

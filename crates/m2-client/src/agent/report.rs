@@ -967,6 +967,7 @@ impl News {
             | Event::StableClosed
             | Event::UpgradeOffered { .. }
             | Event::UpgradeClosed
+            | Event::UpgradeDone { .. }
             | Event::MountChanged { .. }
             | Event::MountStateChanged
             | Event::RunSpeedChanged { .. }

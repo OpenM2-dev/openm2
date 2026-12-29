@@ -26,8 +26,8 @@ use m2_protocol::profile::openm2::{
     ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions,
     SignedIn, SkillGroup, SkillState, Skills, StableOpened, Start, StartItem, StartSignIn,
     SwapQuickSlots, Talk, TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced,
-    Upgrade, UpgradeCost, UpgradeOffer, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
-    Wearables, Welcome, Whisper, WhisperRefused,
+    Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill,
+    UseSkill, Wearable, Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -1711,6 +1711,21 @@ fn upgrade_offer() {
 }
 
 #[test]
+fn upgrade_result() {
+    let wire = concat(&[
+        &[0x04],       // length = 4
+        &[0x44],       // id = 68
+        &[0x07, 0x00], // slot = 7
+        &[0x01],       // worked
+    ]);
+    let result = UpgradeResult {
+        slot: 7,
+        worked: true,
+    };
+    check_s2c(ServerMessage::UpgradeResult(result), &wire);
+}
+
+#[test]
 fn flight() {
     let wire = [
         0x0A, // frame length = 10
@@ -2280,7 +2295,7 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=67).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=68).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -2791,6 +2806,9 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
                     lies,
                 })
             }),
+        (any::<u16>(), any::<bool>()).prop_map(|(slot, worked)| ServerMessage::UpgradeResult(
+            UpgradeResult { slot, worked }
+        )),
         (any::<u32>(), any::<u8>(), any::<u8>(), any::<u8>()).prop_map(
             |(vid, job, group, level)| ServerMessage::TeacherOpened(TeacherOpened {
                 vid,
