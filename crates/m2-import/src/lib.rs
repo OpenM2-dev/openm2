@@ -49,8 +49,8 @@ use std::sync::{Mutex, PoisonError};
 use anyhow::{Result, bail};
 use m2_assets::actor::{monster_script, motion_list_path, player_script, read_npc_list};
 use m2_assets::actor_file::{
-    ACTOR_SUFFIX, ActorFile, EventFile, MOTION_SUFFIX, MotionEntry, MotionFile, PartFile,
-    References, metres, plain,
+    ACTOR_SUFFIX, ActorFile, EffectEvent, EventFile, MOTION_SUFFIX, MotionEntry, MotionFile,
+    PartFile, References, metres, plain,
 };
 use m2_assets::effect::{
     effect_texture_paths, find_effect_mesh, find_fly_effect, read_effect, read_flying,
@@ -762,11 +762,21 @@ impl<'a> Import<'a> {
             file.sounds.retain(|sound| this.there(&path, &sound.file));
             let before = file.events.len();
             file.events.retain(|event| match event {
-                EventFile::Effect(e) | EventFile::SpotEffect(e) => this.there(&path, &e.file),
-                EventFile::Fly { file: fly, .. } => this.there(&path, fly),
+                EventFile::Effect(e) => this.there(&path, &e.file),
                 _ => true,
             });
-            let lost = before - file.events.len();
+            let mut lost = before - file.events.len();
+            // What says when a shot lands stays, without what it shows.
+            for event in &mut file.events {
+                if let EventFile::SpotEffect(EffectEvent { file, .. }) | EventFile::Fly { file, .. } =
+                    event
+                    && !file.is_empty()
+                    && !this.there(&path, file)
+                {
+                    file.clear();
+                    lost += 1;
+                }
+            }
             let written = this.write_toml(&path, &file);
             Finished {
                 path,

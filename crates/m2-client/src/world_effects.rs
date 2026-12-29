@@ -115,8 +115,8 @@ pub(crate) struct FlyModel {
 /// 40 m/s is 67 cm).
 const MIN_BOMB_RANGE: f32 = 30.0;
 
-/// How long a shot of a player waits for its motion, in seconds: another's
-/// may come late after a hiccup.
+/// How long a shot of a player waits for its motion, and what a motion
+/// shoots for its shot, in seconds: another's may come late after a hiccup.
 const SHOT_WAITS: f32 = 0.5;
 /// The most shots of one player that wait: a skill's fan.
 const MOST_SHOTS: usize = 16;
@@ -176,6 +176,21 @@ fn homing_rate(data: &FlyingData) -> f32 {
     } else {
         (data.homing_max_angle * 2.0 * 60.0).to_radians()
     }
+}
+
+/// What an actor's motion shoots at each target its shots are told at.
+#[derive(Debug, Default)]
+struct Shoots {
+    flights: Vec<MotionFly>,
+    /// The effects that play on the target.
+    spots: Vec<MotionEffect>,
+    /// Seconds a shot may still come.
+    left: f32,
+}
+
+/// The effects of a motion that play on its target.
+fn on_target(effects: &[MotionEffect]) -> impl Iterator<Item = &MotionEffect> {
+    effects.iter().filter(|effect| effect.on_target)
 }
 
 /// How far `point` is from the segment from `a` to `b`.
@@ -360,6 +375,8 @@ pub struct WorldEffects {
     /// What players shot at, by the shooter, and for how many seconds it
     /// waits for a motion that shoots.
     shots: BTreeMap<u32, Vec<(u32, f32)>>,
+    /// What each actor's motion shoots, or its last one did.
+    shoots: BTreeMap<u32, Shoots>,
     /// Effects to play on who a motion was aimed at: the effect, where from
     /// its feet, whom.
     spots: Vec<(Vec<u8>, Vec3, u32)>,
@@ -384,6 +401,7 @@ impl WorldEffects {
         self.started.clear();
         self.aims.clear();
         self.shots.clear();
+        self.shoots.clear();
         self.spots.clear();
         self.flights.clear();
     }
@@ -558,6 +576,10 @@ impl WorldEffects {
                 *waited < SHOT_WAITS
             });
             !shots.is_empty()
+        });
+        self.shoots.retain(|_, shoots| {
+            shoots.left -= seconds;
+            shoots.left > 0.0
         });
         let mut flights = std::mem::take(&mut self.flights);
         let mut ended = Vec::new();
@@ -776,18 +798,30 @@ impl WorldEffects {
                     .push((effect.file.as_bytes().to_vec(), effect.position, target));
             }
         }
-        // A player's shots.
-        if let Some(motion) = motion.filter(|motion| motion.shot.is_some())
-            && let Some(targets) = self.shots.remove(&vid)
+        // A player's shots: what its motion shoots, or the one that just
+        // ended did.
+        if let Some(motion) = motion.filter(|motion| motion.shot.is_some()) {
+            let last = self.shoots.entry(vid).or_default();
+            last.left = SHOT_WAITS;
+            if last.flights != motion.flights {
+                last.flights.clone_from(&motion.flights);
+            }
+            if !last.spots.iter().eq(on_target(&motion.effects)) {
+                last.spots = on_target(&motion.effects).cloned().collect();
+            }
+        }
+        if self.shots.contains_key(&vid)
+            && let Some(last) = self.shoots.remove(&vid)
         {
-            let flights: Vec<&MotionFly> = motion.flights.iter().collect();
-            for (target, _) in targets {
+            let flights: Vec<&MotionFly> = last.flights.iter().collect();
+            for (target, _) in self.shots.remove(&vid).unwrap_or_default() {
                 self.shoot(files, (place, pose), &flights, target);
-                for effect in motion.effects.iter().filter(|e| e.on_target) {
+                for effect in &last.spots {
                     self.spots
                         .push((effect.file.as_bytes().to_vec(), effect.position, target));
                 }
             }
+            self.shoots.insert(vid, last);
         }
         if let Some(motion) = motion {
             // Those on its target play there (above).
@@ -972,6 +1006,7 @@ impl WorldEffects {
             .retain(|vid, p| alive.contains(vid) && p.advance(seconds));
         self.actors.retain(|vid, _| alive.contains(vid));
         self.aims.retain(|vid, _| alive.contains(vid));
+        self.shoots.retain(|vid, _| alive.contains(vid));
         for (_, on) in self.actors.values_mut() {
             on.retain_mut(|e| !e.playing.near(centre, reach) || e.playing.advance(seconds));
         }
@@ -1610,10 +1645,13 @@ mod tests {
         frame(&mut world, Some(&motion), 0.9);
         frame(&mut world, Some(&motion), 0.95);
         assert_eq!(world.flying(), 3);
-        // Its motion comes a moment later: they wait for it, not for long.
+        // Its motion comes a moment later, long after its last one: they
+        // wait for it, not for long.
+        world.fly(&NONE, 0.5, &[]);
         world.shot(7, 4);
-        frame(&mut world, None, 0.0);
         world.flights.clear();
+        frame(&mut world, None, 0.0);
+        assert_eq!(world.flying(), 0);
         world.fly(&NONE, 0.3, &[]);
         frame(&mut world, Some(&motion), 0.1);
         assert_eq!(world.flying(), 1);
@@ -1621,6 +1659,16 @@ mod tests {
         world.fly(&NONE, 0.5, &[]);
         world.flights.clear();
         frame(&mut world, Some(&motion), 0.2);
+        assert_eq!(world.flying(), 0);
+        // Its motion ended just before: it flies all the same, for a while.
+        world.fly(&NONE, 0.3, &[]);
+        world.shot(7, 6);
+        frame(&mut world, Some(&crate::actors::tests::motion(1.0, 1)), 0.1);
+        assert_eq!(world.flying(), 1);
+        world.flights.clear();
+        world.fly(&NONE, 0.3, &[]);
+        world.shot(7, 7);
+        frame(&mut world, None, 0.0);
         assert_eq!(world.flying(), 0);
     }
 

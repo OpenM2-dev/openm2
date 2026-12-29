@@ -108,14 +108,14 @@ A hit may push a monster away and throw it down (`server/blows.rs`). The rules a
 
 **Monsters throw players down** too. When a bite is one of its attacks that `throws`, and is neither dodged nor blocked, it lands after the attack's `lands` seconds. If the monster still fights the player then, and has it in reach with no wall between:
 - the player stops where it is and falls, for its race's `falls` times. It isn't pushed;
-- until it may get up its swings, hits and skills are ignored, and an attack skill that stays on rests. A walk that is accepted gets it up at once; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
+- until it may get up its swings, hits and skills are ignored, and an attack skill that stays on rests. A walk that is accepted gets it up at once; after one that is refused it lies on, and EntityPushed tells it and those that see it so again; the time in which nothing throws it down again goes on all the same (openm2: in the client's rules its next swing ends that, and a monster with only heavy attacks throws it down at every bite);
 - a rider, a player using an attack skill, one that lies or gets up, and one kept on its feet by a skill with the flag `keeps_feet` at grand master or above don't fall.
 
 ### Shots
 A player's hits from afar (`server/shots.rs`): a bow's arrows, skills that land on who they are aimed at, and skills that burst around their user. The client says when a shot leaves and at whom, with a Hit; the server decides whether it does, and works out the rest.
 
 **A bow.** With one in hand (a weapon of subtype 2) every Hit with `skill` 0 is a shot. It leaves when, besides a hit's rules but its reach:
-- the player wears **arrows** (a weapon of subtype 6). One is used up, whether it hurts or not. When the last is gone, the first stack of the same arrows in the bag goes on by itself;
+- the player wears **arrows** (a weapon of subtype 6). One is used up, whether it hurts or not, after its damage: the last one does as much as the others. When the last is gone, the first stack of the same arrows in the bag goes on by itself;
 - the last shot was at least 0.85 s before (`Config::shot_every`; × 100 / the attack speed). The client's motion takes 1 s (openm2: no client shoots quicker);
 - the target is near enough for it to do anything (below);
 - a player whose skill group shoots no arrows pays 5 mana (`Config::shot_cost`); without a skill group it is free. Too little mana says so in the chat, and keeps the arrow.
@@ -124,9 +124,9 @@ A player's hits from afar (`server/shots.rs`): a bow's arrows, skills that land 
 
 **Skills that land from afar** (`aimed` in the content): a shot, or lightning. Each Hit is checked as any skill's, but counts once for each monster in a use.
 - One with `use_arrow_damage` needs a bow and arrows when it is used, else `This skill needs a bow and arrows.` and nothing is spent. Each of its hits uses an arrow, and its `atk` is an arrow's from where the target is.
-- One with `splash` hits around its target too: the monsters within `splash_range` that it hasn't hit yet, the nearest first, until it has hit `max_hit` (16 for one without). They take `splash_damage` of what they would as its target.
+- One with `splash` hits around its target too: the monsters within `splash_range` that it hasn't hit yet, the nearest first, until it has hit `max_hit` (16 for one without). They take `splash_damage` of what they would as its target, however soon after the player's last hit on them: `Config::hit_gap` limits what clients tell, and these hits, like a burst's, are the server's own.
 
-**Skills that burst around their user** (`attack` and `selfonly`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left or rides by then bursts nothing.
+**Skills that burst around their user** (`attack` and `selfonly` with `point = "hp"`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left or rides by then bursts nothing.
 
 **Who sees it:** the players that see the shooter get **Projectile** {the shooter, the target, where it is} for each shot that leaves; the shooter's own client shows its shots itself.
 

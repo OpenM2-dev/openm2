@@ -186,7 +186,8 @@ impl MotionFly {
             .events
             .iter()
             .filter_map(|event| match &event.kind {
-                EventKind::Fly(fly) => Some(Self {
+                // One without a file only says when it shoots.
+                EventKind::Fly(fly) if !fly.file.as_bytes().is_empty() => Some(Self {
                     time: event.time,
                     file: fly.file.clone(),
                     position: Vec3::from(fly.position),
@@ -207,20 +208,21 @@ impl MotionEffect {
             .events
             .iter()
             .filter_map(|event| match &event.kind {
-                EventKind::Effect(effect) | EventKind::SpotEffect(effect) => Some(Self {
-                    time: event.time,
-                    file: effect.file.clone(),
-                    position: Vec3::from(effect.position),
-                    bone: effect.bone.clone(),
-                    following: effect.following,
-                    fishing: effect.fishing.unwrap_or(false),
-                    on_target: matches!(event.kind, EventKind::SpotEffect(_))
-                        && effect.fishing != Some(true),
-                }),
-                EventKind::Shake(_)
-                | EventKind::Attack(_)
-                | EventKind::Fly(_)
-                | EventKind::Other(_) => None,
+                EventKind::Effect(effect) | EventKind::SpotEffect(effect)
+                    if !effect.file.as_bytes().is_empty() =>
+                {
+                    Some(Self {
+                        time: event.time,
+                        file: effect.file.clone(),
+                        position: Vec3::from(effect.position),
+                        bone: effect.bone.clone(),
+                        following: effect.following,
+                        fishing: effect.fishing.unwrap_or(false),
+                        on_target: matches!(event.kind, EventKind::SpotEffect(_))
+                            && effect.fishing != Some(true),
+                    })
+                }
+                _ => None,
             })
             .collect();
         effects.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -878,8 +880,9 @@ impl<'a> Loader<'a> {
                         let Some(mut motion) = self.load(&path, 1) else {
                             continue;
                         };
-                        // Only an attack lands on a target.
-                        if !line.has_flag("ATTACK_SKILL") {
+                        // Only an attack lands on a target, and none that
+                        // bursts around us: its effects are ours.
+                        if !line.has_flag("ATTACK_SKILL") || line.has_flag("STANDING_SKILL") {
                             motion.shot = None;
                         }
                         fight.skills.push(SkillMotion { skill, motion });

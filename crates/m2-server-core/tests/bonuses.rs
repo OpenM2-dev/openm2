@@ -71,6 +71,16 @@ flags = ["attack"]
 point = "hp"
 amount = "-mwep"
 cooldown = "10"
+
+[[skill]]
+vnum = 4
+name = "Throw"
+job = "warrior"
+kind = "range"
+flags = ["attack"]
+point = "hp"
+amount = "-200"
+cooldown = "10"
 "#;
 
 /// The world: `foe`'s fields besides its number, name and kind, and the
@@ -372,7 +382,7 @@ fn skill_with(skill: u8, bonuses: &[(u8, i32)], change: fn(&mut Character)) -> (
     let armoured = format!("{DUMMY}defence = 60\n");
     let (mut h, conn) = warrior(&armoured, bonuses, |c| {
         c.skill_group = 1;
-        c.skills = (1..=3)
+        c.skills = (1..=4)
             .map(|skill| StoredSkill {
                 skill,
                 level: 1,
@@ -411,8 +421,10 @@ fn skills_do_more_by_what_is_worn() {
     // A piercing cut goes past the defence; a spell has none to go past.
     let pierced = by(1, bonus::PIERCING, 100);
     assert_eq!((pierced.0, pierced.1), (NORMAL | PIERCING, 200));
-    let pierced = by(2, bonus::PIERCING, 100);
-    assert_eq!((pierced.0, pierced.1), (NORMAL, 200));
+    for past in [2, 4] {
+        let pierced = by(past, bonus::PIERCING, 100);
+        assert_eq!((pierced.0, pierced.1), (NORMAL, 200), "skill {past}");
+    }
     // Magic attack is for spells.
     assert_eq!(by(2, bonus::MAGIC_ATTACK, 30).1, 230);
     assert_eq!(by(2, bonus::MAGIC_PERCENT, 10).1, 220);

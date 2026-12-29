@@ -731,8 +731,6 @@ struct Game {
     hit: Vec<u32>,
     /// Who shot at whom since the last frame, as the server told.
     shots: Vec<(u32, u32)>,
-    /// Who was thrown down since the last frame.
-    fallen: Vec<u32>,
     /// Damage taken since the last frame (vid, amount, flags): its numbers
     /// show.
     numbers_due: Vec<(u32, i32, u8)>,
@@ -1183,7 +1181,6 @@ impl Game {
             ready_since: None,
             hit: Vec::new(),
             shots: Vec::new(),
-            fallen: Vec::new(),
             numbers_due: Vec::new(),
             numbers,
             ours_turn: 0,
@@ -1238,7 +1235,7 @@ impl Game {
     /// it. A refused move ends the walk under way: what it went for is not
     /// walked to again from where the server put us (`render.md`, "Walking
     /// around walls").
-    fn on_event(&mut self, event: &Event) {
+    fn on_event(&mut self, event: &Event, me: Option<u32>) {
         if let Event::MoveRefused(at) = *event {
             self.walking_to = None;
             self.fighter.refused(at);
@@ -1280,9 +1277,12 @@ impl Game {
         if let Event::Pushed { vid, .. } = *event {
             self.hit.push(vid);
         }
-        // Thrown down, a walk of ours is over.
-        if let Event::Pushed { vid, thrown: true } = *event {
-            self.fallen.push(vid);
+        // Thrown down, a walk of ours is over. At once: a key pressed after
+        // it gets us up.
+        if let Event::Pushed { vid, thrown: true } = *event
+            && me == Some(vid)
+        {
+            self.steering.thrown();
         }
         if let Event::Damaged { vid, amount, flags } = *event {
             // A heal, a miss and what poison and fire take neither make it
@@ -1311,7 +1311,6 @@ impl Game {
         self.ready_since = None;
         self.hit.clear();
         self.shots.clear();
-        self.fallen.clear();
         self.numbers_due.clear();
         self.fighter = Fighter::default();
         self.gatherer = Gatherer::default();
@@ -1705,9 +1704,6 @@ impl Game {
                 }
                 _ => self.effects.aim(shooter, target),
             }
-        }
-        if std::mem::take(&mut self.fallen).contains(&me.vid) {
-            self.steering.thrown();
         }
         self.hovered = self
             .pointer
@@ -3803,9 +3799,10 @@ impl<'a> Client<'a> {
     /// snapshot took.
     fn world_now(&mut self) -> Option<(World, Millis)> {
         let snapshot = self.connection.as_ref()?.snapshot().ok()?;
+        let me = snapshot.world.my_entity().map(|me| me.vid);
         for event in &snapshot.events {
             self.interface.on_event(event);
-            self.game.on_event(event);
+            self.game.on_event(event, me);
         }
         Some((snapshot.world, snapshot.now))
     }
@@ -3893,9 +3890,10 @@ impl<'a> Client<'a> {
             .transpose()?;
         let (mut world, now, stage) = match snapshot {
             Some(snapshot) => {
+                let me = snapshot.world.my_entity().map(|me| me.vid);
                 for event in &snapshot.events {
                     self.interface.on_event(event);
-                    self.game.on_event(event);
+                    self.game.on_event(event, me);
                     if *event == Event::LeftGame {
                         // Changing character: the next one's map comes
                         // as after a login.

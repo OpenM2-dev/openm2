@@ -45,7 +45,7 @@ A hit may push what it hits away and throw it down. The server decides both and 
 - A monster's next EntityMove comes once it may get up. An attack whose point is where the push ends doesn't stop the slide; any other move does.
 - For a blow that kills, EntityPushed comes before Damage and EntityDied: the dead lies as it fell, where the push ends.
 - A player that comes to see an entity while it slides or lies gets the rest of it, after its EntitySpawn.
-- **Our own character** thrown down stops where the message says, and the client sends CharacterMove `kind` 0 there: a walk that was still on its way to the server, which would get it up, ends too. The server minds no such stop from one that lies. Until it may get up it doesn't attack, hit or use skills, on either side. Walking gets it up at once.
+- **Our own character** thrown down stops where the message says, and the client sends CharacterMove `kind` 0 there: a walk that was still on its way to the server, which would get it up, ends too. The server minds no such stop from one that lies. A walk gets it up in its client at once; if the server refuses it, EntityPushed follows MoveRefused with what is left of the fall, for those that see it too. Until it may get up it doesn't attack, hit or use skills, on either side. Walking gets it up at once.
 
 What pushes, how far, and who falls: [`server/world.md`](../../server/world.md), "Hits that push and throw down".
 

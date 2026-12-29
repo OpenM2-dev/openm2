@@ -148,6 +148,12 @@ fn is_magic(data: &Skill) -> bool {
     data.kind == SkillKind::Magic || data.has_flag("compute_magic_damage")
 }
 
+/// Whether the target's defence takes anything off a skill's damage: off a
+/// melee one's, unless it is magic or goes past the defence by itself.
+fn meets_defence(data: &Skill) -> bool {
+    data.kind == SkillKind::Melee && !is_magic(data) && !data.has_flag("penetrate")
+}
+
 /// `percent` of `value`, rounded down.
 fn share(value: u32, percent: i64) -> u32 {
     let part = i64::from(value) * percent.clamp(0, 100) / 100;
@@ -412,7 +418,7 @@ impl Server {
         };
         // A piercing hit does what the monster's defence took off; what
         // works past the defence already has nothing to pierce.
-        let past = flags & PIERCING != 0 || skill.is_some_and(|(data, _)| is_magic(data));
+        let past = skill.is_some_and(|(data, _)| !meets_defence(data));
         if !past && self.chance(worn.of(bonus::PIERCING)) {
             let content = Arc::clone(&self.content);
             let monster = self
@@ -562,9 +568,8 @@ impl Server {
             chain,
         );
         let raw = (-amount).max(0);
-        let magic = is_magic(data);
         let worn = &gear.bonuses;
-        let raw = if magic && raw > 0 {
+        let raw = if is_magic(data) && raw > 0 {
             raised_by(
                 raw + worn.of(bonus::MAGIC_ATTACK).max(0),
                 worn.of(bonus::MAGIC_PERCENT) + worn.of(bonus::ATTACK_AND_MAGIC_PERCENT),
@@ -573,16 +578,13 @@ impl Server {
             raw
         };
         let raw = against(&gear, monster, raw);
-        let whole = || u32::try_from(raw.max(1)).unwrap_or(u32::MAX);
-        Some(if magic {
-            (whole(), NORMAL_HIT)
-        } else if data.has_flag("penetrate") {
-            (whole(), NORMAL_HIT | PIERCING)
-        } else if data.kind == SkillKind::Melee {
-            (self.after_defence(raw, defence), NORMAL_HIT)
+        let damage = if meets_defence(data) {
+            self.after_defence(raw, defence)
         } else {
-            (whole(), NORMAL_HIT)
-        })
+            u32::try_from(raw.max(1)).unwrap_or(u32::MAX)
+        };
+        let pierces = !is_magic(data) && data.has_flag("penetrate");
+        Some((damage, NORMAL_HIT | if pierces { PIERCING } else { 0 }))
     }
 
     /// A skill's hit on monster `vid` landed: each state its flags name

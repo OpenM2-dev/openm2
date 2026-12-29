@@ -866,11 +866,9 @@ impl Server {
             return;
         }
         let there = mob.position(now);
-        if data.has_flag(ARROWS) {
-            if self.gear(conn).arrow.is_none() {
-                return;
-            }
-            self.use_arrow(conn);
+        let shoots = data.has_flag(ARROWS);
+        if shoots && self.gear(conn).arrow.is_none() {
+            return;
         }
         if data.aimed {
             self.show_shot(conn, vid, there);
@@ -878,6 +876,10 @@ impl Server {
         self.skill_lands(now, conn, vid, (data, level), 100);
         if data.aimed && data.has_flag(SPLASH) {
             self.hits_around(now, conn, (data, level), there);
+        }
+        // Once all of it landed: the last arrow counts as the others do.
+        if shoots {
+            self.use_arrow(conn);
         }
     }
 

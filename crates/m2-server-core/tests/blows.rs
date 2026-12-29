@@ -689,6 +689,38 @@ fn a_walk_on_its_way_ends_where_the_player_fell() {
 }
 
 #[test]
+fn a_refused_walk_leaves_the_player_on_the_ground() {
+    // A wall 2 m north of the player, east to west.
+    let walls = |mask: &mut WalkMap| {
+        for x in 130..=170 {
+            mask.set_blocked(x, 57, true);
+        }
+    };
+    let mut h = Harness::with_content(Config::default(), content(THROWER, walls));
+    h.quiet_ticks = true;
+    let hero = warrior(&mut h, "hero", |_| {});
+    let watcher = warrior(&mut h, "watcher", |c| c.x += 1_500);
+    until_thrown(&mut h, hero);
+    let fell = pushes(&h, 0, hero).remove(0);
+    h.wait(200);
+    let before = h.sent.len();
+    h.walk(hero, WALK, START.0, START.1 - 1_000);
+    // Both clients took it for up: they are told that it lies on.
+    let still = EntityPushed {
+        lies: fell.lies - 200,
+        ..fell
+    };
+    let told = pushes(&h, before, hero);
+    assert_eq!(told, [still]);
+    assert_eq!(pushes(&h, before, watcher), told);
+    // One that stands isn't.
+    h.wait(5_000);
+    let before = h.sent.len();
+    h.walk(hero, WALK, START.0, START.1 - 1_000);
+    assert_eq!(pushes(&h, before, hero), []);
+}
+
+#[test]
 fn a_skill_that_stays_on_rests_while_its_user_lies() {
     let (mut h, hero) = world(THROWER);
     h.use_skill(hero, 6, None);

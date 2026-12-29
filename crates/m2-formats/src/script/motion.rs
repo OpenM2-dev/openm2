@@ -89,6 +89,8 @@ pub struct MotionData {
 pub struct Blow {
     /// Seconds into the motion it lands from.
     pub at: f32,
+    /// Seconds into the motion it lands until.
+    pub until: f32,
     /// It throws what it hits down, however far it pushes it.
     pub heavy: bool,
     /// `ExternalForce`: how hard it pushes ([`Blow::push`]).
@@ -105,9 +107,15 @@ const PUSH_STEPS: usize = 100;
 const THROWN_FROM: f32 = 150.0;
 
 impl Blow {
-    fn new(at: f32, hitting_type: u32, force: f32, untouchable: f32) -> Option<Self> {
+    fn new(
+        (at, until): (f32, f32),
+        hitting_type: u32,
+        force: f32,
+        untouchable: f32,
+    ) -> Option<Self> {
         (hitting_type != 0).then_some(Self {
             at,
+            until,
             heavy: hitting_type == 1,
             force,
             untouchable,
@@ -376,7 +384,7 @@ impl MotionData {
         let sweeps = self.attacking.iter().flat_map(|a| {
             a.hits.iter().filter(|hit| hit.strikes()).filter_map(|hit| {
                 Blow::new(
-                    hit.start,
+                    (hit.start, hit.end),
                     a.hitting_type,
                     a.external_force,
                     a.invisible_time,
@@ -385,7 +393,7 @@ impl MotionData {
         });
         let spheres = self.events.iter().filter_map(|event| match &event.kind {
             EventKind::Attack(a) => Blow::new(
-                event.time,
+                (event.time, event.time + a.during),
                 a.hitting_type,
                 a.external_force,
                 a.invisible_time,

@@ -18,7 +18,7 @@ use m2_formats::gr2::model::{
 };
 use m2_formats::gr2::write::write_model;
 use m2_formats::gr2::{Compression, Transform};
-use m2_formats::script::motion::{self, MotionData, MotionListEntry};
+use m2_formats::script::motion::{self, EventKind, Fly, MotionData, MotionEvent, MotionListEntry};
 use m2_formats::script::npc_list::{self, NpcLine};
 use m2_formats::script::race::{PartEntry, PartList, RaceData, Skin};
 use m2_formats::script::sound::{SoundScript, TimedSound};
@@ -500,6 +500,13 @@ fn script_client(dir: &Dir) -> String {
     let motion = MotionData {
         motion_file: RawStr::from("d:/ymir work/pc/test/slide.gr2"),
         duration: Some(1.0),
+        events: vec![MotionEvent {
+            time: 0.5,
+            kind: EventKind::Fly(Fly {
+                file: RawStr::from("d:/ymir work/effect/gone.msf"),
+                ..Fly::default()
+            }),
+        }],
         ..MotionData::default()
     };
     let list = [MotionListEntry {
@@ -757,6 +764,11 @@ fn an_import_draws_the_model_scripts_shape_and_hair_with_their_skins() {
     );
     assert!(
         motion.contains("[[sound]]\ntime = 0.25\nfile = \"/sound/test/step.wav\"\n"),
+        "{motion}"
+    );
+    // What it shoots isn't in the client: when it does stays.
+    assert!(
+        motion.contains("[[event]]\nkind = \"fly\"\ntime = 0.5\nfile = \"\"\n"),
         "{motion}"
     );
     for file in ["ymir work/pc/test/body.glb", "ymir work/pc/test/red.png"] {

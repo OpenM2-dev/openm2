@@ -273,7 +273,8 @@ impl Server {
     }
 
     /// A move refused: the player stops where the server has it now, the
-    /// players that see it see it stop there, and it gets MoveRefused.
+    /// players that see it see it stop there, and it gets MoveRefused. One
+    /// that lies still does: they all are told again.
     fn refuse_move(&mut self, now: Millis, conn: ConnId, why: &'static str) {
         let Some(player) = self.player_mut(conn) else {
             return;
@@ -292,11 +293,15 @@ impl Server {
             y: here.1,
             duration: 0,
         };
-        for watcher in self.watchers_of(conn) {
-            self.send(watcher, ServerMessage::EntityMove(stop.clone()));
+        let watchers = self.watchers_of(conn);
+        for watcher in &watchers {
+            self.send(*watcher, ServerMessage::EntityMove(stop.clone()));
         }
         let (x, y) = here;
         self.send(conn, ServerMessage::MoveRefused(MoveRefused { x, y }));
+        for to in watchers.into_iter().chain([conn]) {
+            self.show_fall(conn, to, now);
+        }
         self.event(Event::MoveRefused { conn, why });
         self.look_from(conn, here, now);
     }

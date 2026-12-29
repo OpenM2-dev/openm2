@@ -970,19 +970,19 @@ struct SkillFight {
     shot: Option<f32>,
 }
 
-/// The blows of a motion that its hits do: those that come while the last
-/// one still keeps what it hit untouchable hit nothing.
-fn felt(blows: Vec<motion::Blow>) -> Vec<motion::Blow> {
-    let mut felt: Vec<motion::Blow> = Vec::new();
-    for blow in blows {
-        if felt
-            .last()
-            .is_none_or(|last| blow.at >= last.at + last.untouchable)
-        {
-            felt.push(blow);
+/// The blows of a motion that its hits do: those that are over while the
+/// last one still keeps what it hit untouchable hit nothing. One that lasts
+/// longer hits as soon as it can.
+fn felt(mut blows: Vec<motion::Blow>) -> Vec<motion::Blow> {
+    let mut free = f32::NEG_INFINITY;
+    blows.retain(|blow| {
+        let lands = blow.at >= free || blow.until > free;
+        if lands {
+            free = blow.at.max(free) + blow.untouchable;
         }
-    }
-    felt
+        lands
+    });
+    blows
 }
 
 /// How the skill with icon name `icon` of `job` hits, by its motion at
@@ -1373,5 +1373,43 @@ fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
         magic_percent: record.magic_item_percent,
         socket_percent: record.socket_percent,
         specular: record.specular,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blow_that_outlasts_the_one_before_it_lands() {
+        let blow = |at: f32, until: f32, untouchable: f32| motion::Blow {
+            at,
+            until,
+            untouchable,
+            ..motion::Blow::default()
+        };
+        let landing = |blows: &[motion::Blow]| -> Vec<f32> {
+            felt(blows.to_vec()).iter().map(|blow| blow.at).collect()
+        };
+        // Over before it can hit again, or not.
+        assert_eq!(landing(&[blow(0.2, 0.3, 0.4), blow(0.5, 0.55, 0.4)]), [0.2]);
+        assert_eq!(
+            landing(&[blow(0.2, 0.3, 0.4), blow(0.5, 0.7, 0.4)]),
+            [0.2, 0.5]
+        );
+        // The second landed late, at 0.6: the third is too soon after it.
+        assert_eq!(
+            landing(&[
+                blow(0.2, 0.3, 0.4),
+                blow(0.5, 0.7, 0.4),
+                blow(0.9, 0.95, 0.4)
+            ]),
+            [0.2, 0.5]
+        );
+        // One without a length, just as it may be hit again.
+        assert_eq!(
+            landing(&[blow(0.0, 0.0, 0.5), blow(0.5, 0.5, 0.5)]),
+            [0.0, 0.5]
+        );
     }
 }

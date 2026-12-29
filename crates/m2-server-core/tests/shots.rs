@@ -396,6 +396,28 @@ fn a_skill_that_shoots_uses_an_arrow_for_each_it_hits() {
 }
 
 #[test]
+fn the_last_arrow_does_as_much_as_the_others() {
+    // Shot by the bow, by a skill, and by one with splash.
+    let hits = |arrows: u8, skill: Option<u8>| {
+        let (mut h, hero) = world(arrows, |_| {});
+        let before = h.sent.len();
+        match skill {
+            Some(number) => {
+                h.use_skill(hero, number, Some(BESIDE));
+                h.skill_hit(hero, number, BESIDE);
+            }
+            None => h.attack(hero, NEAR),
+        }
+        hurt(&h, before, hero)
+    };
+    for (skill, count) in [(None, 1), (Some(46), 1), (Some(47), 3)] {
+        let last = hits(1, skill);
+        assert_eq!(last.len(), count);
+        assert_eq!(last, hits(200, skill));
+    }
+}
+
+#[test]
 fn a_skill_that_shoots_needs_a_bow_and_arrows() {
     let (mut h, hero) = world(0, |c| c.sp = 50);
     h.use_skill(hero, 46, Some(NEAR));
@@ -456,6 +478,19 @@ fn a_burst_lands_after_its_time_around_who_used_it() {
     h.walk(hero, 1, START.0, START.1 + 400);
     run_for(&mut h, 1_100);
     assert_eq!(hurt(&h, 0, hero), [(NEAR, 1_000)]);
+}
+
+#[test]
+fn splash_hits_who_was_just_hit() {
+    // How soon a client may tell of the next hit is no limit to it.
+    let (mut h, hero) = world(200, |_| {});
+    h.attack(hero, MIDDLE);
+    h.wait(50);
+    h.use_skill(hero, 47, Some(BESIDE));
+    let before = h.sent.len();
+    h.skill_hit(hero, 47, BESIDE);
+    let who: Vec<u32> = hurt(&h, before, hero).iter().map(|(vid, _)| *vid).collect();
+    assert_eq!(who, [BESIDE, MIDDLE, BEHIND]);
 }
 
 #[test]

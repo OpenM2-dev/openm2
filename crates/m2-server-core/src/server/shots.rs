@@ -113,7 +113,6 @@ impl Server {
         if cost > 0 {
             self.send_points(conn);
         }
-        self.use_arrow(conn);
         self.show_shot(conn, vid, there);
         let victim = hit_rating(monster.stats.dx, monster.level);
         let (attack, _) = self.player_attack(&character, &gear, victim);
@@ -127,6 +126,8 @@ impl Server {
             afar: true,
         };
         self.strike(now, conn, vid, strike);
+        // Once it landed: the last arrow counts as the others do.
+        self.use_arrow(conn);
     }
 
     /// Whether the player on `conn` shoots for nothing: it chose no skills
@@ -164,7 +165,8 @@ impl Server {
     /// Skill `data` at `level`, in use by the player on `conn`, hits the
     /// monsters within its `splash_range` of `middle` it hasn't hit yet,
     /// the nearest first, as many as its `max_hit` still lets it, each for
-    /// its `splash_damage` of what its target takes.
+    /// its `splash_damage` of what its target takes. However soon after the
+    /// player's last hit: that limit is for what clients tell.
     pub(super) fn hits_around(
         &mut self,
         now: Millis,
