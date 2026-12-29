@@ -487,10 +487,10 @@ impl Server {
         self.send_points(conn);
     }
 
-    /// What a kill worth `experience` brings the player on `conn` by what
-    /// it wears: health and mana, a percent of its maxima, one kill in
-    /// [`GIVES_BACK_ONE_IN`]; and more experience, which it returns.
-    pub(super) fn kill_rewards(&mut self, conn: ConnId, experience: u32) -> u32 {
+    /// What a kill gives back to the player on `conn` by what it wears:
+    /// health and mana, a percent of its maxima, one kill in
+    /// [`GIVES_BACK_ONE_IN`].
+    pub(super) fn kill_gives_back(&mut self, conn: ConnId) {
         let worn = self.gear(conn).bonuses;
         let (health, mana) = (
             worn.of(bonus::HEALTH_FROM_KILLS),
@@ -503,6 +503,12 @@ impl Server {
                 .map_or((0, 0), |player| (player.max_hp, player.max_sp));
             self.give_back(conn, [share(max_hp, health), share(max_sp, mana)]);
         }
+    }
+
+    /// A kill's `experience` for the player on `conn`, more by what it
+    /// wears.
+    pub(super) fn more_experience(&mut self, conn: ConnId, experience: u32) -> u32 {
+        let worn = self.gear(conn).bonuses;
         let experience = more_by(experience, worn.of(bonus::EXPERIENCE_PERCENT));
         if self.chance(worn.of(bonus::MORE_EXPERIENCE)) {
             return more_by(experience, MORE_EXPERIENCE);

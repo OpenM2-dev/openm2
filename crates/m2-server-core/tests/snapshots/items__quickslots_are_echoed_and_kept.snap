@@ -60,7 +60,7 @@ expression: h.log
 @1000 conn#4 sends SelectCharacter 0
    -> send conn#4 Phase 2
    -> send conn#4 MainCharacter vid=3 Alice class=0 (475000, 966100) empire=1 group=0 run=450
-   -> send conn#4 Points 1=1 4=300 5=796 6=796 7=304 8=304 11=500 12=6 13=4 14=3 15=3 16=14 17=110 18=14 19=165 20=14 27=1
+   -> send conn#4 Points 1=1 4=302 5=760 6=760 7=260 8=260 11=500 12=6 13=4 14=3 15=3 16=14 17=110 18=14 19=165 20=14 27=1
    -> send conn#4 QuickSlotSet 0 kind=2 position=3
    -> send conn#4 QuickSlotSet 2 kind=1 position=1
    -> send conn#4 QuickSlotSet 31 kind=2 position=4

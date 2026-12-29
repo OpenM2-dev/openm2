@@ -12,7 +12,7 @@ Items lying on the ground: dropped by a player, left by a monster, picked up.
 
 ## Owners
 - ItemOwnership's `owner` is the name of the character who alone may pick the item up; empty for anyone.
-- A player's drop has no owner. A monster's drop belongs to its killer for 30 s; then the players that see it get ItemOwnership with an empty `owner`.
+- A player's drop has no owner. A monster's drop belongs to one of the players who hurt it for 30 s ([`server/world.md`](../../server/world.md), "A monster's drops"); then the players that see it get ItemOwnership with an empty `owner`.
 - Every item vanishes 5 min after it lands.
 - These times are the server's ([`server/world.md`](../../server/world.md), "The ground").
 

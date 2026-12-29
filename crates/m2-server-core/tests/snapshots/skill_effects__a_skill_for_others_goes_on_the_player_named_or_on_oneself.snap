@@ -4,7 +4,7 @@ expression: h.log
 ---
 -- the ward on bob: his Affects, his update to those who see him
 @1000 conn#4 sends UseSkill 91 target=Some(5)
-   -> send conn#4 PointsChanged 7=539
+   -> send conn#4 PointsChanged 7=398
    -> send conn#8 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=150/100
    -> send conn#4 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=150/100
    -> send conn#12 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=150/100
@@ -17,7 +17,7 @@ expression: h.log
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#8 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#12 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
-   -> send conn#4 PointsChanged 7=538 19=180 21=10
+   -> send conn#4 PointsChanged 7=397 19=180 21=10
    -> send conn#4 Affects 93:2=20 60s, 93:11=10 60s
    -> send conn#4 EntitySkills vid=4 skills=[93]
    -> send conn#8 EntitySkills vid=4 skills=[93]
@@ -26,7 +26,7 @@ expression: h.log
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#8 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#12 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=180/100
-   -> send conn#4 PointsChanged 7=537
+   -> send conn#4 PointsChanged 7=396
    -> send conn#4 Affects 93:2=20 59s, 93:11=10 59s, 91:5=20 60s
    -> send conn#4 EntitySkills vid=4 skills=[91, 93]
    -> send conn#8 EntitySkills vid=4 skills=[91, 93]
@@ -44,12 +44,12 @@ expression: h.log
    -> send conn#8 Damage vid=5 flags=64 amount=300
    -> send conn#4 Damage vid=5 flags=64 amount=300
    -> send conn#8 PointsChanged 5=400
-   -> send conn#4 PointsChanged 7=536
+   -> send conn#4 PointsChanged 7=395
 -- haste on bob: faster, and his next skills cool down sooner
 @22000 conn#4 sends Pong
 @22000 conn#8 sends Pong
 @22000 conn#4 sends UseSkill 93 target=Some(5)
-   -> send conn#4 PointsChanged 7=535
+   -> send conn#4 PointsChanged 7=394
    -> send conn#8 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#4 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=180/100
    -> send conn#12 EntityUpdate vid=5 parts=[0, 0, 0, 0] speed=180/100

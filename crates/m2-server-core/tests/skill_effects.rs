@@ -372,7 +372,7 @@ fn an_attack_skill_raises_its_other_points_on_its_user() {
 #[test]
 fn a_skill_that_stays_on_until_it_is_used_again() {
     let mut h = harness();
-    let alice = player(&mut h, "alice", 2, &[(61, 20), (62, 20)], |c| c.sp = 250);
+    let alice = player(&mut h, "alice", 2, &[(61, 20), (62, 20)], |c| c.sp = 330);
     h.note("the dark blade goes on: no time on it in Affects; 100 mana every 5 s");
     h.use_skill(alice, 61, None);
     idle(&mut h, 5_000, 5_000, &[alice]);

@@ -109,6 +109,7 @@ impl Server {
         }
         self.friends_entered(conn);
         self.build_entered(conn);
+        self.send_item_boosts(now, conn);
         self.event(Event::Entered {
             conn,
             character,
@@ -253,6 +254,10 @@ impl Server {
         player.character.y = m.y;
         player.angle = m.angle % 360;
         player.moved_at = at;
+        player.stirred = now;
+        if m.kind != WALK && m.kind != WAIT {
+            player.attacks(now);
+        }
         if charge.is_some() {
             player.mount.charge = None;
         }

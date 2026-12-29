@@ -32,7 +32,7 @@ expression: h.log
    -> send conn#2 Damage vid=1 flags=1 amount=17
    -> send conn#2 TargetHealth vid=1 0%
    -> send conn#2 EntityDied vid=1
-   -> send conn#2 PointsChanged 3=100
+   -> send conn#2 PointsChanged 3=30
    -> send conn#2 Flight kind=0 from=1 to=7
 -- a corpse takes no hits
 @3600 conn#2 sends Hit vid=1 skill=0

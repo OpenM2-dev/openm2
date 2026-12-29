@@ -24,6 +24,7 @@ mod grid;
 mod ground;
 mod hello;
 mod items;
+mod kills;
 mod masters;
 mod mobs;
 mod mounts;
@@ -668,6 +669,10 @@ struct Player {
     hunted_by: BTreeSet<u32>,
     /// When its health and mana come back next.
     next_regen: Millis,
+    /// When it last moved or attacked; a walk moves it until its end.
+    stirred: Millis,
+    /// When it last attacked.
+    fought: Option<Millis>,
     /// Its bag and what it wears; the character's stored items are moved
     /// here at selection and back at each save.
     bag: Bag,

@@ -114,7 +114,7 @@ impl Server {
         // An arrow adds its own once.
         let arrow = gear.arrow.unwrap_or(0);
         let attack = attack_value(
-            attack_grade(character).saturating_add(gear.attack_grade),
+            attack_grade(&self.config, character, gear),
             roll.saturating_mul(2).saturating_add(arrow),
             character.level,
             landed,
@@ -304,6 +304,9 @@ impl Server {
         let Some(monster) = content.monster(mob.vnum()) else {
             return;
         };
+        if let Some(player) = self.player_mut(conn) {
+            player.attacks(now);
+        }
         let damage = self.player_damage(&character, &gear, monster);
         let strike = Strike {
             damage,
@@ -387,7 +390,8 @@ impl Server {
     /// health and mana (QCX). It gets its own EntityRemove, EntitySpawn,
     /// EntityInfo and points; the players that still see it get its
     /// removal and spawn too. Monsters still fighting it give it up first.
-    /// A living player's restart is ignored.
+    /// Where it fell it may cost it experience ([`Server::pay_for_death`]),
+    /// in town never. A living player's restart is ignored.
     pub(super) fn restart(&mut self, now: Millis, conn: ConnId, town: bool) {
         if self.player(conn).is_none_or(|player| player.alive()) {
             return;
@@ -409,12 +413,14 @@ impl Server {
         player.character.sp = restart.min(player.max_sp);
         player.next_regen = now.plus(regen);
         player.moved_at = now;
+        player.stirred = now;
         if let (true, Some(start)) = (town, start) {
             player.walk = None;
             player.character.x = start.x;
             player.character.y = start.y;
         }
         self.show_again(now, conn, &watched_before);
+        self.pay_for_death(now, conn, town);
         self.send_points(conn);
         self.provoke_near(conn, now);
     }

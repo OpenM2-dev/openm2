@@ -18,7 +18,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - Monsters that fight back, flinch, fall and shoot.
   - Hits that push and throw down, both ways, and swings that step forward.
   - Bows and arrows, skills that shoot, call lightning or burst around their user.
-  - Death and restart, and the experience's flight.
+  - Death and restart, what a death may cost, and the experience's flight.
 - **Items:**
   - The inventory, wearing and using items, dropping and picking up.
   - Quickslots on four pages.
@@ -49,7 +49,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 **The server (`openm2-server`)**
 - **Accounts:** sign-in through OpenID Connect providers, or, where the operator allows it, with the device's own key (no browser, no internet), with no passwords. Accounts and characters live in Postgres, in a save's folder (one file, for a server on the player's own machine), or in memory for tests.
 - **The world:** monsters and NPCs from a content folder. Spawns, packs, and stones that call packs. Walk masks hold for players and monsters, and moves are checked.
-- **Gameplay:** fights, deaths and levels, drops and gold, shops, skills and their effects, teachers, master training, mounts and stables, upgrades, fishing, warps, whispers and friends.
+- **Gameplay:** fights, each class with its own attack, experience and loot shared by damage, levels by quarters, deaths, drops and gold, shops, skills and their effects, teachers, master training, mounts and stables, upgrades, fishing, warps, whispers and friends.
 - **Game masters:** named by the operator (by account, or the owner's device key), with `/level`, `/gold`, `/item`, `/heal`, `/speed`, `/gm on|off`, and their choice of empire. Every player has `/account` and `/where`, which says the map, the point and the way one faces as spawn files write them.
 - **Operations:** OpenTelemetry, a Docker image and a compose file with Postgres that runs a release's image or builds one, and a step-by-step guide for running it (`docs/server.md`). One world per database or save. A ready line and a stop on stdin's close for a program that runs the server.
 
@@ -107,7 +107,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **Clocks drifting apart:** the client sets its estimate of the server's clock once, from GameTime. The server makes up for moves up to 500 ms old. Over a long session, clocks drifting apart by more than that could get paths refused at their corners. A GameTime now and then would fix it.
 - **Monsters that cannot reach a player:** an aggressive monster with no path to a player searches for one again about every tick while the player stays in sight. Remembering whom it could not reach would spare the searches.
 - **Floors in the original:** how the original picks among a building's height planes is unknown. openm2 uses the highest floor over the character or the terrain (`render.md`, "Floors"). Also open: whether the collision shapes' plane sizes are sides or half sides, what a shape of kind 1 is, and what `isattributedata` means (`mdatr.md`).
-- **Combat and item numbers:** openm2 chooses these itself (`world.md`): the fists, experience by level difference, the level table, points per level, hit checks, drop ownership and lifetime, pick-up reach, stack size and drop limits. Monster gold may be generous with imported monsters; `drops.toml` could take a gold chance.
+- **Combat and item numbers:** openm2 chooses these itself (`world.md`): the fists, experience from monsters below the player, the levels' curve, what a death costs by level, hit checks, drops' lifetime, pick-up reach, stack size and drop limits. Monster gold may be generous with imported monsters; `drops.toml` could take a gold chance.
 - **Sky in the original:**
   - How the original lays the gradient's bands on its box.
   - Whether `CloudScale` is the cloud layer's width or half of it, and whether the layer is flat.

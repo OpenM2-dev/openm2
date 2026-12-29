@@ -9,7 +9,7 @@ use m2_protocol::profile::openm2::{
 };
 
 use super::items::{Bag, quickslots_of};
-use super::points::{SKILL_POINTS_PER_LEVEL, STAT_POINTS_PER_LEVEL, maxima};
+use super::points::{SKILL_POINTS_PER_LEVEL, maxima, stat_points_by};
 use super::{Event, Holder, Mount, Player, Server, Stage, phase};
 use crate::store::{Character, CreateRefusal, StoreError, StoreRequest};
 use crate::time::{ConnId, Millis};
@@ -149,6 +149,7 @@ impl Server {
         let start = self.config.start(empire);
         let level = self.start_kit().level.max(1);
         let skipped = u16::from(level - 1);
+        let grown = self.grow(create.class, level);
         let mut character = Character {
             id: 0,
             slot,
@@ -167,9 +168,12 @@ impl Server {
             sp: 0,
             exp: 0,
             gold: self.start_kit().gold.min(self.config.max_gold),
+            quarters: 0,
+            grown: Some(grown),
+            guard: 0,
             // A character starting past level 1 has the points of the
-            // level-ups it skipped.
-            stat_points: skipped * STAT_POINTS_PER_LEVEL,
+            // levels it skipped.
+            stat_points: stat_points_by(level),
             skill_points: skipped * SKILL_POINTS_PER_LEVEL,
             saves: 0,
             items: self.starting_items(create.class),
@@ -278,6 +282,7 @@ impl Server {
             character.skill_group = 0;
         }
         super::mounts::clamp_mount(&self.content, &mut character);
+        character.quarters = character.quarters.min(3);
         for item in lost {
             self.event(Event::ItemLeftOut {
                 character: character.id,
@@ -313,6 +318,8 @@ impl Server {
                 target: None,
                 hunted_by: Default::default(),
                 next_regen: now,
+                stirred: now,
+                fought: None,
                 bag,
                 quickslots,
                 drops: Vec::new(),

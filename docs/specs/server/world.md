@@ -4,7 +4,7 @@ What lives in openm2's own server's world besides the players: the monsters and 
 
 Each rule says where it comes from, as in `session.md`: **QCX** (Quantum Core X `007c7a6` does the same: its source and captures of sessions against it) or **openm2** (our own choice). The messages are openm2's ([`../protocol/openm2/`](../protocol/openm2/README.md)).
 
-**Checked by:** `crates/m2-server-core/tests/world.rs`, `packs.rs`, `stones.rs`, `shooting.rs`, `walls.rs`, `combat.rs`, `items.rs`, `shops.rs` and `skills.rs` (snapshots beside them), the rules in `random_sessions.rs` (a vid is moved, described, hurt, killed or removed only between its spawn and its removal, ground items alike; no bag ever holds two items in one place, as its client sees it or as stored; gold never past its most; fights, items, shops and skills included), real clients in `crates/m2-server/tests/clients.rs`, and the bot in `crates/m2-cli/tests/own_server.rs` (it watches monsters stroll, kills one, dies and restarts, wears, drops and picks up items, shops, uses a skill, and does all of it in one run).
+**Checked by:** `crates/m2-server-core/tests/world.rs`, `packs.rs`, `stones.rs`, `shooting.rs`, `walls.rs`, `combat.rs`, `levelling.rs`, `items.rs`, `shops.rs` and `skills.rs` (snapshots beside them), the rules in `random_sessions.rs` (a vid is moved, described, hurt, killed or removed only between its spawn and its removal, ground items alike; no bag ever holds two items in one place, as its client sees it or as stored; gold never past its most; fights, items, shops and skills included), real clients in `crates/m2-server/tests/clients.rs`, and the bot in `crates/m2-cli/tests/own_server.rs` (it watches monsters stroll, kills one, dies and restarts, wears, drops and picks up items, shops, uses a skill, and does all of it in one run).
 
 ## Entities and vids
 - When the server starts, every group's monsters and every NPC of the content take their place and a vid, before anyone logs in: groups in file order, then NPCs. Players take the next vids when they select a character, items on the ground when they land (QCX: one counter for players, monsters and items); a vid is free again once what held it is gone.
@@ -62,20 +62,23 @@ A player's points ([`entities.md`](../protocol/openm2/entities.md), "Points"): a
 |---|---|---|
 | 1 | level | |
 | 3, 4 | experience, and what the next level needs | 0 and 0 at the highest level |
-| 5, 6 | health, maximum health | start health + 40 × vitality + 36 × level (QCX), then what is worn ("Bonuses") |
-| 7, 8 | mana, maximum mana | start mana + 20 × intelligence + 44 × level (QCX), then what is worn |
+| 5, 6 | health, maximum health | start health + 40 × vitality (QCX) + what its levels gave it, then what is worn ("Bonuses") |
+| 7, 8 | mana, maximum mana | start mana + 20 × intelligence (QCX) + what its levels gave it, then what is worn |
 | 11 | gold | at most 2,000,000,000 (`Config::max_gold`, openm2) |
 | 12 to 15 | strength, vitality, dexterity, intelligence | with what worn and used items raise |
 | 16, 20 | defence | level + vitality × 4 / 5, rounded down, + the worn armour's (Gear) (QCX), + what worn items and skills raise (openm2), then the percent worn |
 | 17, 19 | attack speed, movement speed | 100 and 150 (QCX), changed by the worn items (Gear) and skills (openm2) |
-| 18 | attack grade | 2 × level + 2 × strength (openm2: QCX's rule for monsters; its players have 0), + what worn items and skills raise (openm2) |
+| 18 | attack grade | 2 × level + what its class makes of its stats (below), more for a rider, + what worn items and skills raise (openm2) |
 | 21 | casting speed | percent off cooldowns, by worn items and skills, at most 90 (openm2) |
 | 26, 27, 28 | status points, sub-skill points, skill points | sub-skill points 1 |
 | 31 | play time in minutes | |
 
 - Start health and mana by job (QCX): warrior 600/200, ninja 650/200, sura 650/200, shaman 700/200.
-- **Status points** come with level-ups (Experience and levels). **RaiseStatus** {point} spends one on strength (12), vitality (13), dexterity (14) or intelligence (15): +1 to the stat, up to 90 (`Config::max_stat`, openm2). The maxima, defence and attack grade follow it at once, without healing; the player gets PointsChanged. Refusals get a line in the chat: no status points left, the stat at its highest. Another point number is ignored; outside the game the message closes the connection.
-- The maxima follow the level: they are worked out again at each level-up (openm2: QCX's stay as they were at login).
+- **What a class attacks with** (`ClassBase::attack`, in thirds; the rule players know): warriors and suras 2 × strength; ninjas (4 × strength + 2 × dexterity) / 3; shamans (4 × strength + 2 × intelligence) / 3; rounded down.
+- **A rider's attack** (the rule players know): its stats count at least 2 × its strength, and that with the 2 × level grows by a thirtieth of itself for each level of its mount; a sixtieth for a sura of the first skill group. On foot again it is as before.
+- **What levels give** (the rule players know): each level after the first adds 36 to 44 health and 18 to 22 mana (`ClassBase::hp_per_level`, `sp_per_level`), by chance, kept with the character. A character saved before that was kept counts 40 and 20 for each level it had. `/level` draws them all again.
+- **Status points** come with a level's quarters (Experience and levels). **RaiseStatus** {point} spends one on strength (12), vitality (13), dexterity (14) or intelligence (15): +1 to the stat, up to 90 (`Config::max_stat`, openm2). The maxima, defence and attack grade follow it at once, without healing; the player gets PointsChanged. Refusals get a line in the chat: no status points left, the stat at its highest. Another point number is ignored; outside the game the message closes the connection.
+- The maxima follow the level at once (openm2: QCX's stay as they were at login).
 - Health and mana are kept with the character ([`storage.md`](storage.md)); health 0 is dead.
 
 ## Fighting
@@ -154,7 +157,7 @@ What a player's worn items add ([`content.md`](content.md), "Bonuses", has the n
 - **Health and mana back:** one hit in 10 gives back 23's percent of the health it took as health, and one in 10 24's as mana, skills' hits too; one kill in 10 gives 47's percent of the maximum health and 42's of the maximum mana.
 - **A bite's attack:** 30 % of a monster's attack is its element's when it has one, and the resistance to it (the best that fits) takes its percent off that part. 56 adds to the defence against magic shots.
 - **A bite's damage,** each on what the one before left, at least 1 when it took any: the resistance to arrows (34) or magic (37) off a shot of battle type 1 or 2, at most 90 (openm2's cap); 74, at most 99; then what skills raise. 39 adds to what they reflect; 27 and 28 to "Misses".
-- **Kills:** 66 raises the experience, and 43 is a chance of 30 % more; 44 a chance that the gold is doubled, 45 that everything the monster drops is (openm2: one roll for the lot).
+- **Kills:** for each player who gets some of it ("Experience and levels"), 66 raises the experience, and 43 is a chance of 30 % more; 44 a chance that the gold is doubled, 45 that everything the monster drops is (openm2: one roll for the lot), as the player who did the most damage wears them. What a kill gives back in health and mana is that player's too.
 - **Potions** give 46's percent more; health and mana come back with time by 10's and 11's percent more.
 
 ### Poison on players
@@ -175,7 +178,7 @@ A monster with `poison` poisons the player its bite hurts with that percent chan
 - **Healing:** out of fights it regains its `hp_regen` percent of its health every `hp_regen` seconds (openm2: QCX's monsters never heal).
 
 ## A monster's death
-- When a hit takes its last health: Damage, TargetHealth 0 and **EntityDied** {vid} to the players that see it, then the killer's PointsChanged with its experience (QCX's order, as in its fight capture), then **Flight** {kind 0, from the monster, to the killer} to the players that see the monster, however much experience it gave, none included (as the original server sends it, its source). It stops where it was.
+- When a hit takes its last health: Damage, TargetHealth 0 and **EntityDied** {vid} to the players that see it, then, for each player who gets some of its experience ("Experience and levels"), its PointsChanged (QCX's order, as in its fight capture) and **Flight** {kind 0, from the monster, to the player} to the players that see the monster, however much experience it gave, none included. It stops where it was.
 - It lies there 5 s (`Config::corpse_time`), then the players that see it get **EntityRemove** (QCX).
 - When the last monster of its group is removed, the whole group comes back after the group's `respawn` time, each monster at a random point of its area with all its health, shown to the players near (QCX). Stones come back the same way.
 - **A pack** comes back at a new random point of its group's area, its leader there and the others within 5 m of it, as when the server started (openm2: QCX draws every monster's point again). Each pack of a group comes back on its own.
@@ -188,27 +191,42 @@ A stone with `calls` ([`content.md`](content.md), "Monster") calls packs as it l
 - **A group of its own:** the pack fights and strolls as any pack, but never comes back: once its last monster is removed, its monsters leave the world and their vids are free again (openm2).
 - **A stone taken out of the world** (Build mode moves, changes or deletes it) takes what it called with it (openm2).
 - **The stone's death:** the monsters it called that still live fall with it, EntityDied to the players that see them, giving no experience and dropping nothing (QCX); they lie as any corpse, then go.
+- **Its experience:** a monster it called that dies while the stone stands leaves half of its experience to the stone, which gives it with its own when it dies (the rule players know).
 - A stone comes back with its group (A monster's death) at full health, and calls again.
 
 ## Experience and levels
-- **Who:** the player who landed the killing blow, alone (QCX).
-- **How much:** the monster's `experience` × (100 % + 5 % for each level the monster is above the player, at most 180 %; − 5 % for each level below, at least 1 %), rounded down (openm2: QCX has a table of its own).
-- **The levels:** what each level needs is the content's `levels.toml` ([`content.md`](content.md)), which ends one level below the highest; without it, 200 × level² + 100 × level, up to level 99 (`Config::max_level`) (openm2).
-- **A level-up:** the level goes up by one for each level the experience fills; +3 status points and +1 skill point each (openm2: QCX gives the status points at quarters of a level, without a level-up); the maxima are worked out again and health and mana filled (openm2: QCX does neither). The player gets PointsChanged; it and the players that see it get **EntityEffect** of a level gained (kind 2, as the original server tells them), then its **EntityInfo** with the new level (QCX).
+- **Who** (the rule players know; QCX: the player who landed the killing blow, alone): every player who hurt the monster in this fight and is in game within **50 m** of it (`Config::kill_reach`) when it dies, the dead too. A monster that turns on another player still counts what the first one did; one that walks home forgets the fight.
+- **The shares:** the player who did the most damage gets a fifth of the monster's `experience` first (of equals, the one who killed it); the rest is shared by the damage each did, rounded down. Nobody's damage from farther away counts.
+- **By level:** each share × 100 % when the monster is at the player's level or one below; 5 % more for each level it is above, 180 % from 15; from the second level below 2 % less for each, 90 % at six; from there 10 % less for each, and 1 % from 15 below (openm2's own steps below; QCX has a table of its own). Rounded down, then raised by what the player wears ("Bonuses").
+- **At most a tenth** of what the player's level needs from one kill, at least 1 (the rule players know).
+- **The levels:** what each level needs is the content's `levels.toml` ([`content.md`](content.md)), which ends one level below the highest. Without it, openm2's own curve, up to level 99 (`Config::max_level`): 300 × level + 2.5 × level⁴ up to level 60 (302 at level 1, 28,000 at 10, 2,034,000 at 30), and from there 11 % more than the level before.
+- **A level's quarters** (the rule players know): reaching the first, second and third quarter of what the level needs gives **1 status point** each, up to level 90, and fills health and mana. A character keeps the count of those it had, so one that a death took back below a quarter gets nothing for reaching it again.
+- **A level-up:** at its end the level goes up by one, with 1 skill point, the health and mana levels give (Points) and both filled, and no status point. The player gets PointsChanged; it and the players that see it get **EntityEffect** of a level gained (kind 2), then its **EntityInfo** with the new level (QCX).
+- The dead gather their share, but a quarter or a level fills nothing for them (openm2).
 - At the highest level no experience is gathered (openm2: QCX takes it and loses it).
 
 ## Dying
-- A player whose health reaches 0 stops where it is; it and the players that see it get **EntityDied** {its vid} (QCX). It keeps its experience (QCX). The monsters fighting it give it up at their next step.
+- A player whose health reaches 0 stops where it is; it and the players that see it get **EntityDied** {its vid} (QCX). The monsters fighting it give it up at their next step.
 - The dead do not move or hit: their CharacterMove and Hit are ignored (openm2). The client shows the restart window.
 - **Restarting:** **Restart** {town}, only while dead and at once (QCX's chat commands `/restart_here` and `/restart_town`; openm2 makes it a message):
   - it comes back where it fell, or at its empire's start (openm2: QCX reads the map's town position);
   - with 50 health and mana (QCX), at most its maxima (`Config::restart_points`);
   - the monsters still fighting it give it up;
   - it gets its own **EntityRemove**, **EntitySpawn** (state 0), **EntityInfo**, then what comes into and goes out of its view, then PointsChanged; the players that still see it get its EntityRemove, EntitySpawn and EntityInfo (and EntityMount and EntitySkills, as a warp sends them below), those near its new place its spawn (QCX's order, without the chat line and the second game phase QCX sends first: the client closes its restart window when its character's spawn says it lives).
+- **What it costs** (the rule players know; QCX: nothing): from level 10 (`Config::death_loss_from`), getting up where it fell costs experience one time in 3 (`Config::death_loss_one_in`); at its empire's start it never does. The loss is a part of what the level needs: 4 % from level 10, 1 % less every 18 levels, 1 % from 64 (openm2's own steps); at most 800,000 (`Config::max_death_loss`) and at most what it has, so no level or status point is lost. From level 10 a line always says what it was, below the highest level: `Your death cost you N experience.`, `You were lucky: your death cost no experience.`, `Back in town: your death cost no experience.` or, with none gathered, `You had no experience to lose.`
+- **An item that takes the price** (type 3, subtype 8, value 0 511 in the client's table): used, one is used up, and the next loss that would come is taken by it, once: `The NAME will take the price of one death.`, then `The NAME took your death's price: no experience lost.` It is saved with the character, a lucky death or one with nothing to lose doesn't use it up, and a second one is refused meanwhile, the item kept (`Your next loss is covered already.`). ItemBoosts shows it, on entering too.
 - A character that leaves the game dead is saved dead and enters dead, with the restart window (openm2: QCX fills its health at login).
 
 ## Regeneration
-- Every **3 s** (`Config::regen_every`, from entering or restarting), a living player regains 15 + 5 % of its maximum health and mana standing, 15 + 1 % walking, up to the maxima, and gets PointsChanged when anything changed (QCX); more by what it wears ("Bonuses"), and no health while poisoned.
+Every **3 s** (`Config::regen_every`, from entering or restarting) a living player regains health and mana, up to the maxima, and gets PointsChanged when anything changed (QCX). How much depends on what it did in the last 3 s (`Config::rest_after`; the rule players know): **at rest** it stood still and didn't attack, **moving** it walked, **fighting** it swung, shot or used an attack skill.
+
+| | At rest | Moving | Fighting |
+|---|---|---|---|
+| health | 15 + 5 % of the most | 15 + 1 % | 15 + 1 % |
+| mana, shamans and suras of the second skill group | 10 + 3 % of the most | 3 + 2 % | 2 + 1 % |
+| mana, everyone else | 9 + 1 % with whole health, else 2 + 1 % | 2 + 1 % | 2 + 0.5 % |
+
+More by what it wears ("Bonuses"), and no health while poisoned.
 
 ## Items
 Where items are and what the client is told ([`inventory.md`](../protocol/openm2/inventory.md)); item numbers, sizes, flags and values are the content's, in the client's numbering ([`content.md`](content.md), "Items").
@@ -252,13 +270,14 @@ Where items are and what the client is told ([`inventory.md`](../protocol/openm2
   - an item goes onto the bag's stacks of it first, then to the first free place (openm2: QCX never merges), with an ItemSet for each place changed and "You picked up *name* (*count*)." in the chat (QCX, in our words); all of it or nothing;
   - then it leaves the ground at once: GroundItemRemove to everyone who sees it (openm2: QCX waits for its next map update, and a second pick-up before then gets it twice);
   - someone else's item, a full purse or a full bag leave it there with a line in the chat ("That is not yours yet.", "You cannot carry more gold.", "Your bag is full."); anything else is ignored.
-- **Owners and time** (openm2: QCX keeps both forever): a monster's drop belongs to its killer for 30 s (`Config::owner_time`), then the players that see it get ItemOwnership with no name; every item vanishes 5 min after it lands (`Config::ground_time`). Items stay on the ground when the players who saw them leave.
+- **Owners and time** (openm2: QCX keeps both forever): a monster's drop belongs to one player who hurt it for 30 s (`Config::owner_time`), then the players that see it get ItemOwnership with no name; every item vanishes 5 min after it lands (`Config::ground_time`). Items stay on the ground when the players who saw them leave.
 
 ## A monster's drops
-- When a monster dies, after the killer's experience (openm2: QCX drops no gold and rolls drops from its own tables):
+- When a monster dies, after its experience (openm2: QCX drops no gold and rolls drops from its own tables):
   - gold: the operator's `[[gold]]` for it by its chance, a random amount from its least to its most ([`content.md`](content.md), "Gold"); without one, from its own `gold` range whenever the most is above 0;
   - each of its drops in `drops.toml` by its chance, with its count ([`content.md`](content.md), "Drops"); where a builder said what the monster leaves (Build mode, [`session.md`](session.md)), that gold and those items instead of the content's;
-  - each where it died, up to 50 cm off each way so they do not lie on one point (openm2: QCX puts them on the point), owned by the killer by its name (QCX).
+  - each where it died, up to 50 cm off each way so they do not lie on one point (openm2: QCX puts them on the point), owned by a player by its name (QCX).
+- **Whose they are** (the rule players know): the gold is the player's who did the most damage; the items go in turn to that player and to each other one who did a tenth of the damage or more, the most first. Only players who get some of the experience count; when none of them is near, all of it is the killer's.
 
 ## Shops
 - **Goods** come from `shops.toml` ([`content.md`](content.md), "Shops"), or from a builder (Build mode, [`session.md`](session.md)): one shop per NPC number, every NPC of that number has it (QCX). Its places are 5 wide and 8 high; each good takes the first free place, row by row from the top left, with room for its height (the item's size), and covers the places under it (QCX). A good's price is for the whole stack: written in `shops.toml`, else the item's buy price × the count (openm2: QCX takes the buy price once, whatever the count).

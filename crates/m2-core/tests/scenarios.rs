@@ -3421,12 +3421,20 @@ fn a_cast_turns_us_and_the_fishing_steps_keep_the_line() {
     );
     // What items raise, with when each ends by our clock.
     let boosts = msg::ItemBoosts {
-        boosts: vec![msg::ItemBoost {
-            item: 27_866,
-            point: 2,
-            amount: 20,
-            seconds: 600,
-        }],
+        boosts: vec![
+            msg::ItemBoost {
+                item: 71_004,
+                point: 0,
+                amount: 0,
+                seconds: 0,
+            },
+            msg::ItemBoost {
+                item: 27_866,
+                point: 2,
+                amount: 20,
+                seconds: 600,
+            },
+        ],
     };
     assert_eq!(
         s.message(270, GAME, ServerMessage::ItemBoosts(boosts)),
@@ -3434,12 +3442,21 @@ fn a_cast_turns_us_and_the_fishing_steps_keep_the_line() {
     );
     assert_eq!(
         s.session.world().item_boosts,
-        vec![ItemBoost {
-            item: 27_866,
-            point: 2,
-            amount: 20,
-            until: Millis(270 + 600_000)
-        }]
+        vec![
+            // One with no time of its own.
+            ItemBoost {
+                item: 71_004,
+                point: 0,
+                amount: 0,
+                until: None
+            },
+            ItemBoost {
+                item: 27_866,
+                point: 2,
+                amount: 20,
+                until: Some(Millis(270 + 600_000))
+            }
+        ]
     );
 }
 

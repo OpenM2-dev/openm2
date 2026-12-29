@@ -49,7 +49,7 @@ It is an MCP server on stdin and stdout, for any client that speaks the Model Co
 ## The state
 ```
 screen game
-you: 57 "Ann" lv 30, health 1840/1840, mana 1580/1580, exp 0/183000, gold 0, 87 status points, at 658,710 on village
+you: 57 "Ann" lv 30, health 1918/1918, mana 839/839, exp 0/2034000, gold 0, 87 status points, at 658,710 on village
 target 58
 near (metres east,south of you):
  58 monster Wild Dog lv 1, 0.7,1.5, 40%

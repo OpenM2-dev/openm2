@@ -100,9 +100,9 @@ name = "ItemBoost"
 doc = "A point an item used raises on our character for now."
 fields = [
   { name = "item", type = "u32", doc = "The item that raised it." },
-  { name = "point", type = "u8", doc = "What it raises, as Affect's point." },
+  { name = "point", type = "u8", doc = "What it raises, as Affect's point; 0 for nothing: it takes the price of our next death." },
   { name = "amount", type = "i32", doc = "By how much, as Affect's amount." },
-  { name = "seconds", type = "u32", doc = "Seconds left, rounded up." },
+  { name = "seconds", type = "u32", doc = "Seconds left, rounded up; 0 for one with no time of its own." },
 ]
 
 [[struct]]

@@ -490,6 +490,11 @@ const ABILITY: u8 = 7;
 const POTION_AT_ONCE: u8 = 11;
 const CURE: u8 = 12;
 const HIDING: u8 = 13;
+/// The subtype of an item that puts a lasting effect on its user, among the
+/// items to use, and the effect (its value 0) that keeps the experience its
+/// next death would take (the client's numbering).
+const EFFECT: u8 = 8;
+const KEEPS_EXPERIENCE: i32 = 511;
 /// The kind of soul stones, which go into other items (the client's
 /// numbering).
 const SOUL_STONE: u8 = 10;
@@ -759,6 +764,12 @@ impl Item {
     /// the hiding subtype.
     pub fn hides(&self) -> bool {
         self.kind == USE && self.subtype == HIDING
+    }
+
+    /// Whether it keeps the experience its user's next death would take: an
+    /// item to use of the lasting effects' subtype, with that effect.
+    pub fn guards(&self) -> bool {
+        self.kind == USE && self.subtype == EFFECT && self.values[0] == KEEPS_EXPERIENCE
     }
 
     /// Whether it is a skill book: of kind 17 (the client's numbering).
@@ -1659,6 +1670,8 @@ pub enum ItemUse {
     Cure,
     /// It hides its user for [`HIDING_SECONDS`].
     Hide,
+    /// It takes the price of its user's next death.
+    Guard,
 }
 
 /// A point an item to use raises for a while ([`Item::boost`]).
@@ -1709,6 +1722,7 @@ impl ItemUse {
             ItemUse::Boost(_) => "an item that raises a point for a while",
             ItemUse::Cure => "a cure",
             ItemUse::Hide => "an item that hides",
+            ItemUse::Guard => "an item that takes a death's price",
         }
     }
 }
@@ -2397,6 +2411,9 @@ pub(crate) fn item_own_use(item: &Item) -> Option<ItemUse> {
     }
     if item.hides() {
         return Some(ItemUse::Hide);
+    }
+    if item.guards() {
+        return Some(ItemUse::Guard);
     }
     item.forgets_skills().then_some(ItemUse::Forget)
 }

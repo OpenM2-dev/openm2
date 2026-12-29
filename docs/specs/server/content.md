@@ -13,7 +13,7 @@ What openm2's own server knows about its world, as a folder of TOML files and wa
 | `items.toml` | the import | `[[item]]` entries |
 | `races.toml` | the import | `[[race]]` entries: the player races' walking speeds |
 | `skills.toml` | the import | `[[skill]]` entries: the skills, from a client with a skill table |
-| `levels.toml` | the operator | `[[level]]` entries: the experience each player level takes. Optional: without it the server has a table of its own ([`world.md`](world.md), "Experience and levels") |
+| `levels.toml` | the operator | `[[level]]` entries: the experience each player level takes. Optional: without it the server has a curve of its own ([`world.md`](world.md), "Experience and levels") |
 | `drops.toml` | the operator | `[[drop]]` and `[[gold]]` entries: what monsters leave on the ground when they die. Optional |
 | `start.toml` | the operator | the level, gold and `[[item]]` entries new characters start with. Optional |
 | `shops.toml` | the operator | `[[good]]` entries: what NPCs sell. Optional |
@@ -200,7 +200,7 @@ A race without an entry walks at the server's default (4.5 m/s). Without `falls`
 level = 1                 # from 1, in order, none missing
 experience = 300          # what it takes to go from this level to the next
 ```
-Players reach one level past the last entry, where they gather no more experience.
+Players reach one level past the last entry, where they gather no more experience. One kill gives at most a tenth of a level's `experience` ([`world.md`](world.md), "Experience and levels").
 
 ### Drop
 ```toml
@@ -224,7 +224,7 @@ The operator's gold for a monster: it takes the place of the monster's own `gold
 ### Starting items (`start.toml`)
 ```toml
 format = 1
-level = 5                 # with the status and skill points of the level-ups skipped
+level = 5                 # with the status and skill points of the levels skipped
 gold = 500                # at most 2,000,000,000
 
 [[item]]
@@ -236,7 +236,7 @@ wear = true               # optional: worn from the start, if the race may wear 
 item = 27001
 count = 10
 ```
-Defaults: `level` 1, `gold` 0, `count` 1, every race, not worn. A character starting past level 1 has 3 status points and 1 skill point for each level skipped, as if it had levelled up ([`world.md`](world.md), "Experience and levels"). Items go in order: worn ones at their position when it is free, the rest at the first free place in the bag (onto a stack of the same item first); what does not fit is left out.
+Defaults: `level` 1, `gold` 0, `count` 1, every race, not worn. A character starting past level 1 has what the levels skipped give: 3 status points each up to level 90, 1 skill point each, and health and mana ([`world.md`](world.md), "Experience and levels"). Items go in order: worn ones at their position when it is free, the rest at the first free place in the bag (onto a stack of the same item first); what does not fit is left out.
 
 ### Shops (`shops.toml`)
 ```toml

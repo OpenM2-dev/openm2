@@ -16,8 +16,9 @@ use m2_core::{
 use m2_net::Controller;
 use m2_server::store::{FileStore, OpenError, PgStore, SaveError, Store, WORLD_FILE};
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, Economy, KeptDrop, KeptGood, Loot, PlaceKind,
-    Placement, QuickSlot, StoreAnswer, StoreRequest, StoredFriend, StoredItem, StoredSkill,
+    Account, AccountId, Character, CreateRefusal, Economy, Grown, KeptDrop, KeptGood, Loot,
+    PlaceKind, Placement, QuickSlot, StoreAnswer, StoreRequest, StoredFriend, StoredItem,
+    StoredSkill,
 };
 use sqlx::Row as _;
 use support::{As, Harness, Schema};
@@ -71,6 +72,9 @@ fn character(slot: u8, name: &str) -> Character {
         mount_stamina: 0,
         mount_skill_points: 0,
         incognito: false,
+        quarters: 0,
+        grown: None,
+        guard: 0,
     }
 }
 
@@ -228,6 +232,9 @@ fn check_rules(harness: &Harness, store: &Store) {
         mount_stamina: 65_535,
         mount_skill_points: 255,
         incognito: true,
+        quarters: 3,
+        grown: Some(Grown { hp: 443, sp: 219 }),
+        guard: u32::MAX,
         ..mage.clone()
     };
     let save = |account, character| match run(StoreRequest::SaveCharacter { account, character }) {
@@ -518,7 +525,7 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
     assert!(dir.join(WORLD_FILE).is_file());
 
     let text = std::fs::read_to_string(dir.join(WORLD_FILE)).unwrap();
-    assert!(text.contains("\"format\": 2"), "a world with placements");
+    assert!(text.contains("\"format\": 3"), "what levels gave one");
     let again = FileStore::open(&dir).unwrap();
     assert_eq!(harness.runtime.block_on(again.characters()), characters);
     let placements = harness.runtime.block_on(again.placements());
@@ -558,10 +565,10 @@ fn a_damaged_or_newer_save_is_refused_and_left_as_it_is() {
     assert!(error.to_string().contains(WORLD_FILE), "{error}");
     assert_eq!(std::fs::read_to_string(&world).unwrap(), "not a save");
 
-    std::fs::write(&world, r#"{"format": 3}"#).unwrap();
+    std::fs::write(&world, r#"{"format": 4}"#).unwrap();
     let error = FileStore::open(&dir).unwrap_err();
     assert!(
-        matches!(error, SaveError::Newer { format: 3, .. }),
+        matches!(error, SaveError::Newer { format: 4, .. }),
         "{error}"
     );
 

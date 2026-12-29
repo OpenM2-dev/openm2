@@ -38,7 +38,7 @@ expression: h.log
 @1000 conn#2 sends SelectCharacter 0
    -> send conn#2 Phase 2
    -> send conn#2 MainCharacter vid=4 Alice class=0 (475000, 966100) empire=1 group=0 run=450
-   -> send conn#2 Points 1=1 4=300 5=796 6=796 7=304 8=304 12=6 13=4 14=3 15=3 16=4 17=100 18=14 19=150 20=4 27=1
+   -> send conn#2 Points 1=1 4=302 5=760 6=760 7=260 8=260 12=6 13=4 14=3 15=3 16=4 17=100 18=14 19=150 20=4 27=1
 @1000 conn#2 sends EnterGame
    -> send conn#2 Phase 3
    -> send conn#2 GameTime 1000
@@ -86,7 +86,7 @@ expression: h.log
 @1000 conn#4 sends SelectCharacter 0
    -> send conn#4 Phase 2
    -> send conn#4 MainCharacter vid=5 Bob class=0 (475000, 966100) empire=1 group=0 run=450
-   -> send conn#4 Points 1=1 4=300 5=796 6=796 7=304 8=304 12=6 13=4 14=3 15=3 16=4 17=100 18=14 19=150 20=4 27=1
+   -> send conn#4 Points 1=1 4=302 5=760 6=760 7=260 8=260 12=6 13=4 14=3 15=3 16=4 17=100 18=14 19=150 20=4 27=1
 @1000 conn#4 sends EnterGame
    -> send conn#4 Phase 3
    -> send conn#4 GameTime 1000

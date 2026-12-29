@@ -452,6 +452,8 @@ pub(super) struct Gear {
     pub arrow: Option<u32>,
     /// What items and skills add to the attack grade.
     pub attack_grade: u32,
+    /// The level of the mount it rides; `None` on foot.
+    pub mount: Option<u8>,
     /// What the worn items add, summed.
     pub bonuses: Bonuses,
 }
@@ -589,6 +591,10 @@ impl Server {
         if let Some(speed) = self.riding_move_speed(conn) {
             gear.move_speed = speed;
         }
+        gear.mount = self
+            .player(conn)
+            .filter(|player| player.mount.riding)
+            .map(|player| player.character.mount_level);
         // Past 255, the most EntityUpdate carries, the run speed takes the
         // rest (`Server::run_speed`).
         if let Some(speed) = self.player(conn).and_then(|player| player.speed) {
@@ -757,6 +763,7 @@ impl Server {
             Some(ItemUse::Boost(boost)) => self.use_boost(now, conn, slot, held, boost),
             Some(ItemUse::Hide) => self.use_hiding(now, conn, slot, held),
             Some(ItemUse::Cure) => self.use_cure(conn, slot, held),
+            Some(ItemUse::Guard) => self.use_guard(now, conn, slot, held),
             None => {}
         }
     }

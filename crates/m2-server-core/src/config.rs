@@ -12,8 +12,8 @@ pub struct Start {
     pub y: i32,
 }
 
-/// A job's values for a new character: its stats and the health and mana it
-/// starts from.
+/// A job's values: a new character's stats, the health and mana it starts
+/// from and what a level adds to them, and what its attack comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClassBase {
     /// Strength.
@@ -24,10 +24,17 @@ pub struct ClassBase {
     pub dx: u8,
     /// Intelligence.
     pub iq: u8,
-    /// Health before vitality and level are added.
+    /// Health before vitality and levels are added.
     pub start_hp: u32,
-    /// Mana before intelligence and level are added.
+    /// Mana before intelligence and levels are added.
     pub start_sp: u32,
+    /// The least and the most health a level adds.
+    pub hp_per_level: [u32; 2],
+    /// The least and the most mana a level adds.
+    pub sp_per_level: [u32; 2],
+    /// How many thirds of its strength, dexterity and intelligence its
+    /// attack grade has.
+    pub attack: [u32; 3],
 }
 
 /// A state an attack skill may put on a monster: how likely,
@@ -66,8 +73,8 @@ pub struct Config {
     /// Where each empire's new characters start: Shinsoo (1), Chunjo (2),
     /// Jinno (3).
     pub starts: [Start; 3],
-    /// Each job's values for new characters: warrior, ninja, sura, shaman
-    /// (the class number modulo 4).
+    /// Each job's values: warrior, ninja, sura, shaman (the class number
+    /// modulo 4).
     pub classes: [ClassBase; 4],
     /// How far players see each other, in world units.
     pub view_radius: i32,
@@ -141,6 +148,19 @@ pub struct Config {
     pub corpse_time: u64,
     /// Milliseconds between two regenerations of players' health and mana.
     pub regen_every: u64,
+    /// Milliseconds a player must have stood still, without attacking, to
+    /// rest: more health and mana come back.
+    pub rest_after: u64,
+    /// How near a monster's death those who hurt it must be to get part of
+    /// its experience and loot, in world units.
+    pub kill_reach: i32,
+    /// The lowest level whose death may cost experience.
+    pub death_loss_from: u8,
+    /// One death in this many costs experience, when the player gets up
+    /// where it fell; 0 or 1 for each of them.
+    pub death_loss_one_in: u32,
+    /// The most experience a death costs; 0 for none.
+    pub max_death_loss: u32,
     /// Health and mana after a restart, at most the maximum.
     pub restart_points: u32,
     /// The highest level players reach when the content has no
@@ -267,8 +287,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// The values for new characters of `class` (its job: the class number
-    /// modulo 4).
+    /// The values of `class` (its job: the class number modulo 4).
     pub fn class(&self, class: u8) -> ClassBase {
         let [warrior, ninja, sura, shaman] = self.classes;
         match class % 4 {
@@ -316,6 +335,9 @@ impl Default for Config {
                     iq: 3,
                     start_hp: 600,
                     start_sp: 200,
+                    hp_per_level: [36, 44],
+                    sp_per_level: [18, 22],
+                    attack: [6, 0, 0],
                 },
                 ClassBase {
                     st: 4,
@@ -324,6 +346,9 @@ impl Default for Config {
                     iq: 3,
                     start_hp: 650,
                     start_sp: 200,
+                    hp_per_level: [36, 44],
+                    sp_per_level: [18, 22],
+                    attack: [4, 2, 0],
                 },
                 ClassBase {
                     st: 5,
@@ -332,6 +357,9 @@ impl Default for Config {
                     iq: 5,
                     start_hp: 650,
                     start_sp: 200,
+                    hp_per_level: [36, 44],
+                    sp_per_level: [18, 22],
+                    attack: [6, 0, 0],
                 },
                 ClassBase {
                     st: 3,
@@ -340,6 +368,9 @@ impl Default for Config {
                     iq: 6,
                     start_hp: 700,
                     start_sp: 200,
+                    hp_per_level: [36, 44],
+                    sp_per_level: [18, 22],
+                    attack: [4, 0, 2],
                 },
             ],
             view_radius: 10_000,
@@ -371,6 +402,11 @@ impl Default for Config {
             leash: 5_000,
             corpse_time: 5_000,
             regen_every: 3_000,
+            rest_after: 3_000,
+            kill_reach: 5_000,
+            death_loss_from: 10,
+            death_loss_one_in: 3,
+            max_death_loss: 800_000,
             restart_points: 50,
             max_level: 99,
             pick_up_reach: 500,

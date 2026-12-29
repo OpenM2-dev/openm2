@@ -10,10 +10,11 @@ use m2_protocol::profile::openm2::{
 
 use m2_content::{Bonuses, bonus};
 
-use super::items::more_by;
+use super::items::{Gear, more_by};
+use super::skills::job_of;
 use super::{Event, Player, Server, Stage};
 use crate::config::Config;
-use crate::store::Character;
+use crate::store::{Character, Grown};
 use crate::time::{ConnId, Millis};
 
 /// The points the server fills (`entities.md`, "Points").
@@ -49,29 +50,102 @@ pub(super) const EFFECT_MANA_POTION: u8 = 1;
 /// A level gained.
 pub(super) const EFFECT_LEVEL_UP: u8 = 2;
 
-/// Status points a level-up gives.
-pub(super) const STAT_POINTS_PER_LEVEL: u16 = 3;
+/// The quarters of a level that give a status point: the first three. The
+/// last one is the next level.
+const QUARTERS: u8 = 3;
+/// The last level whose quarters give status points.
+const LAST_STAT_POINTS: u8 = 90;
 /// Skill points a level-up gives.
 pub(super) const SKILL_POINTS_PER_LEVEL: u16 = 1;
-/// Health and mana a regeneration gives besides its percent.
-const REGEN_FLAT: u64 = 15;
-/// Percent of the maximum a regeneration gives standing, and walking.
-const REGEN_STANDING: u64 = 5;
-const REGEN_WALKING: u64 = 1;
+/// Up to this level what a level needs follows one curve; past it each needs
+/// [`LATE_PERCENT`] more than the one before (openm2).
+const EARLY_LEVELS: u8 = 60;
+const LATE_PERCENT: u64 = 11;
+/// A rider's attack grows by one part in this many of itself for each level
+/// of its mount; a sura's that learned to fight with its weapon by half.
+const MOUNT_PART: u64 = 30;
+/// Health a regeneration gives besides its percent of the maximum, and that
+/// percent at rest and otherwise.
+const REGEN_HEALTH: u32 = 15;
+const REST_PERCENT: u32 = 5;
+const STIR_PERCENT: u32 = 1;
+
+/// What a player did in the last [`Config::rest_after`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    /// It attacked.
+    Fighting,
+    /// It moved.
+    Moving,
+    /// It stood still.
+    Resting,
+}
+
+/// The mana a regeneration gives a player whose most is `most`, and whether
+/// its health is `whole`: more for those who live by their magic (`caster`:
+/// shamans, and suras of black magic).
+fn mana_back(most: u32, caster: bool, pace: Pace, whole: bool) -> u32 {
+    let (flat, per_mille) = match (caster, pace) {
+        (true, Pace::Fighting) => (2, 10),
+        (true, Pace::Moving) => (3, 20),
+        (true, Pace::Resting) => (10, 30),
+        (false, Pace::Fighting) => (2, 5),
+        (false, Pace::Resting) if whole => (9, 10),
+        (false, Pace::Moving | Pace::Resting) => (2, 10),
+    };
+    let part = u64::from(most) * per_mille / 1_000;
+    u32::try_from(part).unwrap_or(most).saturating_add(flat)
+}
+
+/// The health a regeneration gives a player whose most is `most`.
+fn health_back(most: u32, pace: Pace) -> u32 {
+    let percent = match pace {
+        Pace::Resting => REST_PERCENT,
+        Pace::Fighting | Pace::Moving => STIR_PERCENT,
+    };
+    let part = u64::from(most) * u64::from(percent) / 100;
+    u32::try_from(part)
+        .unwrap_or(most)
+        .saturating_add(REGEN_HEALTH)
+}
+
+/// The jobs of suras and shamans ([`job_of`]).
+const SURA: u8 = 2;
+const SHAMAN: u8 = 3;
 
 /// `stat` raised by `by`, from 0 to the most a byte holds.
 pub(super) fn raised(stat: u8, by: i64) -> u8 {
     u8::try_from((i64::from(stat) + by).clamp(0, i64::from(u8::MAX))).unwrap_or(stat)
 }
 
-/// A character's maximum health and mana: its class's start values, plus
-/// 40 health per vitality and 36 per level, 20 mana per intelligence and 44
-/// per level (QCX), its vitality and intelligence as what it wears raises
-/// them; then the percent more it wears, and what it wears flat. At least 1
-/// of each.
+/// What the levels of a character of `class` at `level` gave it, each the
+/// average: for a character from before they were kept.
+pub(super) fn average_growth(config: &Config, class: u8, level: u8) -> Grown {
+    let base = config.class(class);
+    let gained = u32::from(level.saturating_sub(1));
+    let average = |[least, most]: [u32; 2]| gained * (least.saturating_add(most) / 2);
+    Grown {
+        hp: average(base.hp_per_level),
+        sp: average(base.sp_per_level),
+    }
+}
+
+/// The status points a character that reached `level` has had, over none at
+/// level 1: one for each quarter that gives one.
+pub(super) fn stat_points_by(level: u8) -> u16 {
+    let levels = level.min(LAST_STAT_POINTS + 1).saturating_sub(1);
+    u16::from(levels) * u16::from(QUARTERS)
+}
+
+/// A character's maximum health and mana: its class's start values and what
+/// its levels gave it, plus 40 health per vitality and 20 mana per
+/// intelligence, both as what it wears raises them; then the percent more
+/// it wears, and what it wears flat. At least 1 of each.
 pub(super) fn maxima(config: &Config, character: &Character, worn: &Bonuses) -> (u32, u32) {
     let base = config.class(character.class);
-    let level = u32::from(character.level);
+    let grown = character
+        .grown
+        .unwrap_or_else(|| average_growth(config, character.class, character.level));
     let ht = raised(character.ht, worn.of(bonus::VITALITY));
     let iq = raised(character.iq, worn.of(bonus::INTELLIGENCE));
     let with = |own: u32, percent: u8, flat: u8| {
@@ -80,12 +154,12 @@ pub(super) fn maxima(config: &Config, character: &Character, worn: &Bonuses) -> 
     };
     (
         with(
-            base.start_hp + 40 * u32::from(ht) + 36 * level,
+            grown.hp.saturating_add(base.start_hp + 40 * u32::from(ht)),
             bonus::MAX_HEALTH_PERCENT,
             bonus::MAX_HEALTH,
         ),
         with(
-            base.start_sp + 20 * u32::from(iq) + 44 * level,
+            grown.sp.saturating_add(base.start_sp + 20 * u32::from(iq)),
             bonus::MAX_MANA_PERCENT,
             bonus::MAX_MANA,
         ),
@@ -97,20 +171,60 @@ pub(super) fn defence(character: &Character) -> u32 {
     u32::from(character.level) + u32::from(character.ht) * 4 / 5
 }
 
-/// A character's attack grade: twice its level and twice its strength
-/// (openm2: QCX's rule for monsters; QCX's players have none).
-pub(super) fn attack_grade(character: &Character) -> u32 {
-    2 * u32::from(character.level) + 2 * u32::from(character.st)
+/// A character's whole attack grade: twice its level, what its class makes
+/// of its stats ([`crate::config::ClassBase::attack`]), and what items and
+/// skills add. A rider's stats count at least twice its strength, and its
+/// mount's level raises both by a part of them each.
+pub(super) fn attack_grade(config: &Config, character: &Character, gear: &Gear) -> u32 {
+    let [st, dx, iq] = config.class(character.class).attack;
+    let strength = u32::from(character.st);
+    let thirds = st * strength + dx * u32::from(character.dx) + iq * u32::from(character.iq);
+    let level = 2 * u32::from(character.level);
+    let own = match gear.mount {
+        None => level + thirds / 3,
+        Some(mount) => {
+            let own = level + (thirds / 3).max(2 * strength);
+            // A sura's blade weighs less from the saddle.
+            let halved = job_of(character.class) == SURA && character.skill_group == 1;
+            let part = if halved { 2 * MOUNT_PART } else { MOUNT_PART };
+            let more = u64::from(own) * u64::from(mount) / part;
+            own.saturating_add(u32::try_from(more).unwrap_or(u32::MAX))
+        }
+    };
+    own.saturating_add(gear.attack_grade)
 }
 
-/// The experience a kill of a monster `monster_level` worth `experience`
-/// gives a player of `level`: 5 % more for each level the monster is above
-/// it (at most 180 %), 5 % less for each level below (at least 1 %).
-pub(super) fn kill_experience(experience: u32, monster_level: u8, level: u8) -> u32 {
-    let difference = i64::from(monster_level) - i64::from(level);
-    let percent = (100 + 5 * difference).clamp(1, 180);
-    let gained = i64::from(experience) * percent / 100;
-    u32::try_from(gained).unwrap_or(u32::MAX)
+/// What going from `level` to the next needs, by openm2's own curve: 300 a
+/// level and 2.5 times its fourth power, up to level 60; from there each
+/// level needs 11 % more than the one before.
+fn own_level_needs(level: u8) -> u32 {
+    let early = u64::from(level.min(EARLY_LEVELS));
+    let mut needs = 300 * early + 5 * early.pow(4) / 2;
+    for _ in EARLY_LEVELS..level {
+        needs = needs.saturating_add(needs.saturating_mul(LATE_PERCENT) / 100);
+    }
+    u32::try_from(needs).unwrap_or(u32::MAX)
+}
+
+/// The quarter of a level that `exp` of the `needed` has reached, 0 to 3.
+fn quarter_of(exp: u32, needed: u32) -> u8 {
+    let quarter = u64::from(exp) * 4 / u64::from(needed.max(1));
+    u8::try_from(quarter).unwrap_or(QUARTERS).min(QUARTERS)
+}
+
+/// `character` has reached `quarter` of its level: a status point for each
+/// one it had not reached before, up to level [`LAST_STAT_POINTS`]. Returns
+/// whether it is new.
+fn reach_quarter(character: &mut Character, quarter: u8) -> bool {
+    let new = quarter.saturating_sub(character.quarters);
+    if new == 0 {
+        return false;
+    }
+    character.quarters = quarter;
+    if character.level <= LAST_STAT_POINTS {
+        character.stat_points = character.stat_points.saturating_add(u16::from(new));
+    }
+    true
 }
 
 impl Server {
@@ -140,16 +254,15 @@ impl Server {
     }
 
     /// The experience it takes to go from `level` to the next: the
-    /// content's `levels.toml`, else 200·level² + 100·level up to
-    /// [`Config::max_level`]. `None` at the highest level.
+    /// content's `levels.toml`, else openm2's own ([`own_level_needs`]) up
+    /// to [`Config::max_level`]. `None` at the highest level.
     pub(super) fn experience_needed(&self, level: u8) -> Option<u32> {
         let levels = self.content.levels();
         if levels.is_empty() {
             if level >= self.config.max_level {
                 return None;
             }
-            let level = u64::from(level);
-            return Some(u32::try_from(200 * level * level + 100 * level).unwrap_or(u32::MAX));
+            return Some(own_level_needs(level));
         }
         let index = usize::from(level).checked_sub(1)?;
         levels.get(index).map(|entry| entry.experience)
@@ -200,7 +313,7 @@ impl Server {
         set(point::ATTACK_SPEED, u32::from(gear.attack_speed));
         set(
             point::ATTACK_GRADE,
-            attack_grade(character).saturating_add(gear.attack_grade),
+            attack_grade(&self.config, character, &gear),
         );
         set(point::MOVE_SPEED, u32::from(gear.move_speed));
         set(point::DEFENCE, defence);
@@ -253,36 +366,65 @@ impl Server {
         }
     }
 
-    /// The player on `conn` gains `amount` experience, levelling up as many
-    /// times as it reaches; it gets the points that changed, and on a
-    /// level-up it and
-    /// the players that see it get its EntityInfo with the new level. At
-    /// the highest level experience is not gathered.
+    /// What the levels from 1 to `level` give a character of `class`, each
+    /// by chance between its class's least and most.
+    pub(super) fn grow(&mut self, class: u8, level: u8) -> Grown {
+        let mut grown = Grown::default();
+        for _ in 1..level {
+            self.grow_once(class, &mut grown);
+        }
+        grown
+    }
+
+    /// One more level's health and mana for a character of `class`.
+    fn grow_once(&mut self, class: u8, grown: &mut Grown) {
+        let base = self.config.class(class);
+        let [least, most] = base.hp_per_level;
+        grown.hp = grown.hp.saturating_add(self.roll(least, most));
+        let [least, most] = base.sp_per_level;
+        grown.sp = grown.sp.saturating_add(self.roll(least, most));
+    }
+
+    /// The player on `conn` gains `amount` experience: a status point at
+    /// each of the first three quarters of a level, and at its end the next
+    /// one, with a skill point and more health and mana. Each of them fills
+    /// its health and mana while it lives. It gets the points that changed,
+    /// and on a level-up it and the players that see it get its EntityInfo
+    /// with the new level. At the highest level experience is not gathered.
     pub(super) fn gain_experience(&mut self, conn: ConnId, amount: u32) {
-        let mut levelled = false;
+        let mut reached = false;
+        let mut left = amount;
         let Some(mut character) = self.player(conn).map(|p| p.character.clone()) else {
             return;
         };
         let before = character.level;
-        if self.experience_needed(character.level).is_none() {
+        if self.experience_needed(before).is_none() {
             return;
         }
-        character.exp = character.exp.saturating_add(amount);
         while let Some(needed) = self.experience_needed(character.level) {
-            if character.exp < needed || character.level == u8::MAX {
+            let missing = needed.saturating_sub(character.exp);
+            if left < missing || character.level == u8::MAX {
+                character.exp = character.exp.saturating_add(left);
+                let quarter = quarter_of(character.exp, needed);
+                reached |= reach_quarter(&mut character, quarter);
                 break;
             }
-            character.exp -= needed;
+            left -= missing;
+            reach_quarter(&mut character, QUARTERS);
+            let mut grown = character
+                .grown
+                .unwrap_or_else(|| average_growth(&self.config, character.class, character.level));
+            self.grow_once(character.class, &mut grown);
+            character.grown = Some(grown);
+            character.exp = 0;
+            character.quarters = 0;
             character.level += 1;
-            character.stat_points = character.stat_points.saturating_add(STAT_POINTS_PER_LEVEL);
             character.skill_points = character
                 .skill_points
                 .saturating_add(SKILL_POINTS_PER_LEVEL);
-            levelled = true;
+            reached = true;
         }
-        if self.experience_needed(character.level).is_none() {
-            character.exp = 0;
-        }
+        let levelled = character.level > before;
         let worn = self.gear(conn).bonuses;
         let (max_hp, max_sp) = maxima(&self.config, &character, &worn);
         let level = character.level;
@@ -290,12 +432,12 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        if levelled {
-            // A level-up heals.
+        player.max_hp = max_hp;
+        player.max_sp = max_sp;
+        // A quarter and a level heal, but raise nobody from the dead.
+        if reached && player.alive() {
             character.hp = max_hp;
             character.sp = max_sp;
-            player.max_hp = max_hp;
-            player.max_sp = max_sp;
         }
         player.character = character;
         self.send_points(conn);
@@ -393,11 +535,13 @@ impl Server {
     }
 
     /// Health and mana come back to the players in game every
-    /// [`Config::regen_every`]: 15 and 5 % of the maximum standing, 1 %
-    /// walking (QCX), more by what the player wears for each. The dead do
-    /// not heal, and the poisoned only their mana.
+    /// [`Config::regen_every`]: more to one at rest, who stood still for
+    /// [`Config::rest_after`] ([`health_back`], [`mana_back`]), and more by
+    /// what the player wears for each. The dead do not heal, and the
+    /// poisoned only their mana.
     pub(super) fn regenerate(&mut self, now: Millis) {
         let every = self.config.regen_every.max(1);
+        let rest_after = self.config.rest_after;
         let playing: Vec<ConnId> = self
             .conns
             .iter()
@@ -416,15 +560,12 @@ impl Server {
             if !player.alive() {
                 continue;
             }
-            let percent = if player.walking(now) {
-                REGEN_WALKING
-            } else {
-                REGEN_STANDING
-            };
-            let heal = |value: u32, max: u32, kind: u8| -> u32 {
-                let gain = REGEN_FLAT + u64::from(max) * percent / 100;
-                let gain = more_by(u32::try_from(gain).unwrap_or(max), worn.of(kind));
-                value.saturating_add(gain).min(max)
+            let pace = player.pace(now, rest_after);
+            let character = &player.character;
+            let caster = match job_of(character.class) {
+                SHAMAN => true,
+                SURA => character.skill_group == 2,
+                _ => false,
             };
             let (hp, sp) = (player.character.hp, player.character.sp);
             let (max_hp, max_sp) = (player.max_hp, player.max_sp);
@@ -432,9 +573,12 @@ impl Server {
                 continue;
             }
             if player.poisoned.is_none() {
-                player.character.hp = heal(hp, max_hp, bonus::HEALTH_REGEN).max(hp);
+                let gain = more_by(health_back(max_hp, pace), worn.of(bonus::HEALTH_REGEN));
+                player.character.hp = hp.saturating_add(gain).min(max_hp).max(hp);
             }
-            player.character.sp = heal(sp, max_sp, bonus::MANA_REGEN).max(sp);
+            let gain = mana_back(max_sp, caster, pace, hp >= max_hp);
+            let gain = more_by(gain, worn.of(bonus::MANA_REGEN));
+            player.character.sp = sp.saturating_add(gain).min(max_sp).max(sp);
             self.send_points(conn);
         }
     }
@@ -449,6 +593,29 @@ impl Player {
     /// Whether it is walking at `now`.
     pub(super) fn walking(&self, now: Millis) -> bool {
         super::walk::remaining(self.walk, now) > 0
+    }
+
+    /// It attacks at `now`: it does not rest for a while.
+    pub(super) fn attacks(&mut self, now: Millis) {
+        self.stirred = now;
+        self.fought = Some(now);
+    }
+
+    /// What it did in the last `rest_after` milliseconds.
+    fn pace(&self, now: Millis, rest_after: u64) -> Pace {
+        let lately = |when: Millis| now.since(when) < rest_after;
+        if self.fought.is_some_and(lately) {
+            return Pace::Fighting;
+        }
+        // A walk that ended moved it until then.
+        let walked = self
+            .walk
+            .is_some_and(|walk| lately(walk.started.plus(u64::from(walk.duration))));
+        if self.walking(now) || walked || lately(self.stirred) {
+            Pace::Moving
+        } else {
+            Pace::Resting
+        }
     }
 
     /// Its health in percent of its maximum, rounded down.
@@ -471,14 +638,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kills_give_more_above_and_less_below() {
-        assert_eq!(kill_experience(100, 5, 5), 100);
-        assert_eq!(kill_experience(100, 7, 5), 110);
-        assert_eq!(kill_experience(100, 40, 5), 180);
-        assert_eq!(kill_experience(100, 1, 5), 80);
-        assert_eq!(kill_experience(100, 1, 90), 1);
-        assert_eq!(kill_experience(10, 1, 90), 0);
-        assert_eq!(kill_experience(u32::MAX, 99, 1), u32::MAX);
+    fn each_level_needs_more_than_the_one_before() {
+        assert_eq!(own_level_needs(1), 302);
+        assert_eq!(own_level_needs(10), 28_000);
+        assert_eq!(own_level_needs(30), 2_034_000);
+        assert_eq!(own_level_needs(60), 32_418_000);
+        assert_eq!(own_level_needs(61), 35_983_980);
+        for level in 1..98 {
+            assert!(
+                own_level_needs(level) < own_level_needs(level + 1),
+                "{level}"
+            );
+        }
+        assert_eq!(own_level_needs(u8::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn a_level_has_four_quarters() {
+        assert_eq!(quarter_of(0, 302), 0);
+        assert_eq!(quarter_of(75, 302), 0);
+        assert_eq!(quarter_of(76, 302), 1);
+        assert_eq!(quarter_of(151, 302), 2);
+        assert_eq!(quarter_of(301, 302), 3);
+        assert_eq!(quarter_of(u32::MAX, 302), 3);
+        assert_eq!(quarter_of(0, 0), 0);
+        assert_eq!(
+            [1, 2, 90, 91, 99].map(stat_points_by),
+            [0, 3, 267, 270, 270]
+        );
+    }
+
+    #[test]
+    fn mana_comes_back_by_class_and_pace() {
+        use Pace::{Fighting, Moving, Resting};
+        let paces = [Fighting, Moving, Resting];
+        assert_eq!(paces.map(|p| mana_back(1_000, true, p, true)), [12, 23, 40]);
+        assert_eq!(paces.map(|p| mana_back(1_000, false, p, true)), [7, 12, 19]);
+        assert_eq!(mana_back(1_000, false, Resting, false), 12);
+        assert_eq!(paces.map(|p| health_back(1_000, p)), [25, 25, 65]);
     }
 
     #[test]

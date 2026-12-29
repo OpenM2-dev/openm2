@@ -6,7 +6,7 @@ expression: h.log
 @1000 conn#4 sends UseSkill 3 target=None
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=166/112
    -> send conn#8 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=166/112
-   -> send conn#4 PointsChanged 7=449 17=112 19=166
+   -> send conn#4 PointsChanged 7=308 17=112 19=166
    -> send conn#4 Affects 3:1=12 60s, 3:2=11 30s
    -> send conn#4 EntitySkills vid=4 skills=[3]
    -> send conn#8 EntitySkills vid=4 skills=[3]
@@ -14,7 +14,7 @@ expression: h.log
 @1000 conn#4 sends UseSkill 4 target=None
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=166/112
    -> send conn#8 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=166/112
-   -> send conn#4 PointsChanged 7=429 16=60 18=42 20=60
+   -> send conn#4 PointsChanged 7=288 16=60 18=42 20=60
    -> send conn#4 Affects 3:1=12 60s, 3:2=11 30s, 4:4=52 20s, 4:3=20 20s
    -> send conn#4 EntitySkills vid=4 skills=[3, 4]
    -> send conn#8 EntitySkills vid=4 skills=[3, 4]
@@ -24,33 +24,33 @@ expression: h.log
 @6000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
-   -> send conn#4 PointsChanged 7=468
+   -> send conn#4 PointsChanged 7=300
 @11000 conn#4 sends Pong
 @11000 conn#8 sends Pong
 @11000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
-   -> send conn#4 PointsChanged 7=480
+   -> send conn#4 PointsChanged 7=312
 @16000 conn#4 sends Pong
 @16000 conn#8 sends Pong
 @16000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
-   -> send conn#4 EntityMove kind=1 vid=3 (475001, 966299) angle=10 duration=277
-   -> send conn#8 EntityMove kind=1 vid=3 (475001, 966299) angle=10 duration=277
+   -> send conn#4 PointsChanged 7=324
 @21000 conn#4 sends Pong
 @21000 conn#8 sends Pong
 @21000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
+   -> send conn#4 PointsChanged 7=336
    -> send conn#4 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=166/112
    -> send conn#8 EntityUpdate vid=4 parts=[0, 0, 0, 0] speed=166/112
    -> send conn#4 PointsChanged 16=8 18=22 20=8
    -> send conn#4 Affects 3:1=12 40s, 3:2=11 10s
    -> send conn#4 EntitySkills vid=4 skills=[3]
    -> send conn#8 EntitySkills vid=4 skills=[3]
-   -> send conn#4 EntityMove kind=1 vid=2 (474998, 966299) angle=15 duration=280
-   -> send conn#8 EntityMove kind=1 vid=2 (474998, 966299) angle=15 duration=280
+   -> send conn#4 EntityMove kind=1 vid=3 (475001, 966299) angle=10 duration=277
+   -> send conn#8 EntityMove kind=1 vid=3 (475001, 966299) angle=10 duration=277
    -> send conn#4 EntityMove kind=1 vid=1 (474999, 966303) angle=230 duration=205
    -> send conn#8 EntityMove kind=1 vid=1 (474999, 966303) angle=230 duration=205
 @26000 conn#4 sends Pong
@@ -58,6 +58,9 @@ expression: h.log
 @26000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
+   -> send conn#4 PointsChanged 7=339
+   -> send conn#4 EntityMove kind=1 vid=2 (474998, 966299) angle=15 duration=280
+   -> send conn#8 EntityMove kind=1 vid=2 (474998, 966299) angle=15 duration=280
 @31000 conn#4 sends Pong
 @31000 conn#8 sends Pong
 @31000 tick
@@ -72,20 +75,20 @@ expression: h.log
 @36000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
-   -> send conn#4 EntityMove kind=1 vid=2 (474999, 966299) angle=65 duration=2
-   -> send conn#8 EntityMove kind=1 vid=2 (474999, 966299) angle=65 duration=2
-   -> send conn#4 EntityMove kind=1 vid=1 (475000, 966301) angle=160 duration=4
-   -> send conn#8 EntityMove kind=1 vid=1 (475000, 966301) angle=160 duration=4
 @41000 conn#4 sends Pong
 @41000 conn#8 sends Pong
 @41000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
+   -> send conn#4 EntityMove kind=1 vid=1 (475000, 966301) angle=160 duration=4
+   -> send conn#8 EntityMove kind=1 vid=1 (475000, 966301) angle=160 duration=4
 @46000 conn#4 sends Pong
 @46000 conn#8 sends Pong
 @46000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
+   -> send conn#4 EntityMove kind=1 vid=2 (474999, 966299) angle=65 duration=2
+   -> send conn#8 EntityMove kind=1 vid=2 (474999, 966299) angle=65 duration=2
 @51000 conn#4 sends Pong
 @51000 conn#8 sends Pong
 @51000 tick
@@ -96,8 +99,6 @@ expression: h.log
 @56000 tick
    -> send conn#4 Ping
    -> send conn#8 Ping
-   -> send conn#4 EntityMove kind=1 vid=1 (475000, 966300) angle=180 duration=2
-   -> send conn#8 EntityMove kind=1 vid=1 (475000, 966300) angle=180 duration=2
 @61000 conn#4 sends Pong
 @61000 conn#8 sends Pong
 @61000 tick
@@ -109,3 +110,5 @@ expression: h.log
    -> send conn#4 Affects
    -> send conn#4 EntitySkills vid=4 skills=[]
    -> send conn#8 EntitySkills vid=4 skills=[]
+   -> send conn#4 EntityMove kind=1 vid=1 (475000, 966300) angle=180 duration=2
+   -> send conn#8 EntityMove kind=1 vid=1 (475000, 966300) angle=180 duration=2

@@ -2,7 +2,8 @@
 //! bar"): what skills raise on our character for now, ours
 //! and others' on us. Each skill shows its icon with the seconds left on
 //! it (none for a skill that stays on), and a tooltip of what it raises;
-//! then each item we used that raises a point for a while, by its icon.
+//! then each item we used that raises a point for a while, or keeps the
+//! experience our next death would cost, by its icon.
 
 use m2_assets::items::Items;
 use m2_assets::skills::Skills;
@@ -107,7 +108,7 @@ impl AffectsBar {
                     .and_then(|info| info.icon.as_deref())
                     .map(|path| String::from_utf8_lossy(path).into_owned())
                     .unwrap_or_default();
-                let seconds = seconds_left(Some(boost.until), now).unwrap_or(0);
+                let left = seconds_left(boost.until, now);
                 let item = SlotItem {
                     icon,
                     name: item_name(Some(&self.items), boost.item),
@@ -115,7 +116,7 @@ impl AffectsBar {
                     height: 1,
                     dimmed: false,
                     pending: false,
-                    cooldown: Some(Cooldown { left: 0, seconds }),
+                    cooldown: left.map(|seconds| Cooldown { left: 0, seconds }),
                 };
                 ui.set_slot(ids::AFFECTS_ICONS, cell, Some(item));
                 continue;
@@ -163,12 +164,17 @@ impl AffectsBar {
                 skill: 0,
                 point: boost.point,
                 amount: boost.amount,
-                until: Some(boost.until),
+                until: boost.until,
             };
             let mut lines = vec![(name, NAME_COLOUR)];
             lines.extend(affect_line(&raised).map(|line| (line, DETAIL_COLOUR)));
-            let seconds = seconds_left(Some(boost.until), now).unwrap_or(0);
-            lines.push((format!("{seconds} s left"), DETAIL_COLOUR));
+            lines.push((
+                match seconds_left(boost.until, now) {
+                    Some(seconds) => format!("{seconds} s left"),
+                    None => "Your next death costs no experience".to_owned(),
+                },
+                DETAIL_COLOUR,
+            ));
             return Some(lines);
         }
         let (skill, affects) = self.shown.get(cell)?;
@@ -291,6 +297,28 @@ mod tests {
         let lines = bar.tooltip(1, Millis(1_000)).unwrap();
         assert_eq!(lines[0].0, "Skill 63");
         assert_eq!(lines.last().unwrap().0, "On until used again");
+        // After them the items: one for a while, and one until our next
+        // death, without a time.
+        let boost = |item: u32, point: u8, until: Option<Millis>| ItemBoost {
+            item,
+            point,
+            amount: 20,
+            until,
+        };
+        let world = World {
+            item_boosts: vec![boost(71, 0, None), boost(72, 2, Some(Millis(61_000)))],
+            ..world
+        };
+        bar.update(&mut ui, &world, Millis(1_000));
+        assert_eq!(ui.slot(ids::AFFECTS_ICONS, 2).unwrap().cooldown, None);
+        let timed = ui.slot(ids::AFFECTS_ICONS, 3).unwrap().cooldown;
+        assert_eq!(timed.map(|cooldown| cooldown.seconds), Some(60));
+        let lines = |cell| -> Vec<String> {
+            let lines = bar.tooltip(cell, Millis(1_000)).unwrap();
+            lines.into_iter().map(|(line, _)| line).collect()
+        };
+        assert_eq!(lines(2), ["Item 71", "Your next death costs no experience"]);
+        assert_eq!(lines(3), ["Item 72", "Movement speed +20%", "60 s left"]);
         // When the last ends, the bar is empty.
         bar.update(&mut ui, &World::default(), Millis(2_000));
         assert!(ui.slot(ids::AFFECTS_ICONS, 0).is_none());

@@ -27,6 +27,8 @@ const LOST: u8 = 4;
 
 /// The client's item kind of fish, for the line a catch gets.
 const FISH_KIND: u8 = 12;
+/// The most items ItemBoosts carries.
+const MOST_BOOSTS: usize = 16;
 
 /// How far before its lighter a fire is lit, in centimetres (the
 /// original's metre).
@@ -81,7 +83,7 @@ fn boost_of(apply: u8) -> Option<Boost> {
 
 impl Server {
     /// The item's name, for lines.
-    fn item_name(&self, vnum: u32) -> String {
+    pub(super) fn item_name(&self, vnum: u32) -> String {
         self.content
             .item(vnum)
             .map_or_else(|| format!("item {vnum}"), |item| item.name.clone())
@@ -723,12 +725,21 @@ impl Server {
     }
 
     /// ItemBoosts: what items raise on the player on `conn` now, when it
-    /// has any or had some when last told.
+    /// has any or had some when last told ([`MOST_BOOSTS`] at most); first
+    /// the one that takes its next death's price, with no time of its own.
     pub(super) fn send_item_boosts(&mut self, now: Millis, conn: ConnId) {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        let boosts: Vec<WireBoost> = player
+        let guard = Some(player.character.guard)
+            .filter(|item| *item != 0)
+            .map(|item| WireBoost {
+                item,
+                point: 0,
+                amount: 0,
+                seconds: 0,
+            });
+        let raised = player
             .buffs
             .iter()
             .filter(|buff| buff.item != 0)
@@ -739,8 +750,8 @@ impl Server {
                 seconds: buff.until.map_or(0, |until| {
                     u32::try_from(until.since(now).div_ceil(1_000)).unwrap_or(u32::MAX)
                 }),
-            })
-            .collect();
+            });
+        let boosts: Vec<WireBoost> = guard.into_iter().chain(raised).take(MOST_BOOSTS).collect();
         if boosts.is_empty() && !player.boosts_told {
             return;
         }

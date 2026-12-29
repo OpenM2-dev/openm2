@@ -12,11 +12,11 @@ expression: h.log
    -> send conn#8 Chat kind=1 vid=0 "Unknown command gold"
 -- alice is: her health, her level (bob sees it), gold and items
 @1000 conn#4 sends SendChat kind=0 "/heal"
-   -> send conn#4 PointsChanged 5=796
+   -> send conn#4 PointsChanged 5=760
    -> send conn#4 Chat kind=1 vid=0 "Healed."
    -> event: conn#4: game master account 1 on character 1: /heal
 @1000 conn#4 sends SendChat kind=0 "/level 30"
-   -> send conn#4 PointsChanged 1=30 4=183000 5=1840 6=1840 7=1580 8=1580 16=33 18=72 20=33 26=87 28=29
+   -> send conn#4 PointsChanged 1=30 4=2034000 5=1918 6=1918 7=839 8=839 16=33 18=72 20=33 26=87 28=29
    -> send conn#4 EntityEffect kind=2 vid=1
    -> send conn#8 EntityEffect kind=2 vid=1
    -> send conn#4 EntityInfo vid=1 Alice empire=1 level=30

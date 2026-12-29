@@ -67,6 +67,14 @@ pub struct Character {
     pub sp: u32,
     /// Experience gathered towards the next level.
     pub exp: u32,
+    /// The quarters of its level it has had the status points of, 0 to 3:
+    /// kept, as a death may take it back below one.
+    pub quarters: u8,
+    /// The health and mana its levels gave it; `None` for a character from
+    /// before they were kept, whose levels then count as average ones.
+    pub grown: Option<Grown>,
+    /// The item it used that takes the price of its next death; 0 for none.
+    pub guard: u32,
     /// Gold.
     pub gold: u32,
     /// Status points not spent yet.
@@ -100,6 +108,16 @@ pub struct Character {
     pub mount_skill_points: u8,
     /// A game master's character whose mark doesn't show (`/gm off`).
     pub incognito: bool,
+}
+
+/// The health and mana a character's levels gave it, over its class's
+/// start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Grown {
+    /// Health.
+    pub hp: u32,
+    /// Mana.
+    pub sp: u32,
 }
 
 /// A friend of a character, as loaded with it.

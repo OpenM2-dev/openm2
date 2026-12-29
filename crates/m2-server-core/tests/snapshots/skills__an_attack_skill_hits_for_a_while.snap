@@ -7,24 +7,24 @@ expression: h.log
    -> event: conn#4: ignored Hit with a skill not in use
 -- the wide swing costs 12 mana; its hits do skill damage
 @1000 conn#4 sends UseSkill 1 target=Some(1)
-   -> send conn#4 PointsChanged 7=468
+   -> send conn#4 PointsChanged 7=327
 @1000 conn#4 sends Hit vid=1 skill=1
-   -> send conn#4 Damage vid=1 flags=1 amount=58
+   -> send conn#4 Damage vid=1 flags=1 amount=66
 -- ignored: the same hopper at once, a normal skill number not in use
 @1000 conn#4 sends Hit vid=1 skill=1
 @1000 conn#4 sends Hit vid=1 skill=2
    -> event: conn#4: ignored Hit with a skill not in use
 -- a second hopper; a third is past its two
 @1000 conn#4 sends Hit vid=2 skill=1
-   -> send conn#4 Damage vid=2 flags=1 amount=72
+   -> send conn#4 Damage vid=2 flags=1 amount=54
 @1000 conn#4 sends Hit vid=3 skill=1
 -- the first hopper five more times, 200 ms apart: the fifth hit is its last
 @1200 conn#4 sends Hit vid=1 skill=1
-   -> send conn#4 Damage vid=1 flags=1 amount=54
+   -> send conn#4 Damage vid=1 flags=1 amount=58
 @1400 conn#4 sends Hit vid=1 skill=1
-   -> send conn#4 Damage vid=1 flags=1 amount=72
+   -> send conn#4 Damage vid=1 flags=1 amount=68
 @1600 conn#4 sends Hit vid=1 skill=1
-   -> send conn#4 Damage vid=1 flags=1 amount=62
+   -> send conn#4 Damage vid=1 flags=1 amount=68
 @1800 conn#4 sends Hit vid=1 skill=1
    -> send conn#4 Damage vid=1 flags=1 amount=58
 @2000 conn#4 sends Hit vid=1 skill=1
@@ -36,9 +36,9 @@ expression: h.log
    -> event: conn#4: ignored Hit with a skill not in use
 -- 5 s after its use it can be used again
 @6200 conn#4 sends UseSkill 1 target=None
-   -> send conn#4 PointsChanged 7=456
+   -> send conn#4 PointsChanged 7=315
 -- the long reach hits one monster
 @6200 conn#4 sends UseSkill 2 target=Some(3)
-   -> send conn#4 PointsChanged 7=451
+   -> send conn#4 PointsChanged 7=310
 @6200 conn#4 sends Hit vid=3 skill=2
-   -> send conn#4 Damage vid=3 flags=1 amount=33
+   -> send conn#4 Damage vid=3 flags=1 amount=29

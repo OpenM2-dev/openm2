@@ -227,9 +227,9 @@ fn a_group_waits_for_its_level() {
 #[test]
 fn levelling_up_to_a_group_reminds() {
     let mut h = harness(false);
-    let game = player(&mut h, 0, |_| {});
+    let game = player(&mut h, 0, |c| (c.level, c.exp, c.quarters) = (4, 1_839, 3));
     h.log.clear();
-    h.note("the hopper's 7000 experience takes level 1 to 5: the reminder after the level-up");
+    h.note("one short of level 5, a hopper takes it there: the reminder after the level-up");
     h.attack(game, HOPPER);
     insta::assert_snapshot!(h.log);
 }

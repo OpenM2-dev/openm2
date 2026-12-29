@@ -192,20 +192,28 @@ impl Server {
         self.remove_ground(vid);
     }
 
-    /// What monster `vnum`, killed by the player on `killer`, leaves where
-    /// it died: gold, and each of its drops by its chance; all owned by
-    /// the killer for [`crate::Config::owner_time`]. The gold is the
+    /// What monster `vnum` leaves where it died: gold, and each of its drops
+    /// by its chance. The gold is the first of `owners`' and the items
+    /// theirs in turn, for [`crate::Config::owner_time`]. The gold is the
     /// operator's `[[gold]]` for it (`drops.toml`) by its chance, else its
     /// own range whenever its most is above 0 (openm2: QCX drops no gold).
     /// A builder's loot for it takes the place of all of these.
-    pub(super) fn drop_loot(&mut self, vnum: u32, at: (i32, i32), killer: ConnId, now: Millis) {
+    pub(super) fn drop_loot(&mut self, vnum: u32, at: (i32, i32), owners: &[ConnId], now: Millis) {
         let content = Arc::clone(&self.content);
         let Some(monster) = content.monster(vnum) else {
             return;
         };
-        let owner = self
-            .player(killer)
-            .map(|player| (player.character.id, player.character.name.clone()));
+        let Some(first) = owners.first().copied() else {
+            return;
+        };
+        let owners: Vec<_> = owners
+            .iter()
+            .map(|conn| {
+                self.player(*conn)
+                    .map(|player| (player.character.id, player.character.name.clone()))
+            })
+            .collect();
+        let mut turns = owners.iter().cycle();
         let own = self.own_loot(vnum).cloned();
         let (gold, chance) = match (&own, content.gold(vnum)) {
             (Some(loot), _) => (loot.gold, Some(loot.gold_chance)),
@@ -216,8 +224,8 @@ impl Server {
             Some(chance) if below(&mut self.world_rng, 1_000_000) >= chance => [0, 0],
             _ => gold,
         };
-        // What the killer wears may double each.
-        let worn = self.gear(killer).bonuses;
+        // What the first wears may double each.
+        let worn = self.gear(first).bonuses;
         if most > 0 {
             let mut gold = self.roll(least, most);
             if self.chance(worn.of(bonus::DOUBLE_GOLD)) {
@@ -227,7 +235,8 @@ impl Server {
             let gold = gold.min(self.config.max_gold);
             if gold > 0 {
                 let place = self.scatter(at);
-                self.lay(Held::new(GOLD_VNUM, 0), gold, place, owner.clone(), now);
+                let owner = owners.first().cloned().flatten();
+                self.lay(Held::new(GOLD_VNUM, 0), gold, place, owner, now);
             }
         }
         let drops: Vec<(Held, u32)> = match own {
@@ -251,7 +260,8 @@ impl Server {
             if below(&mut self.world_rng, 1_000_000) < chance {
                 for _ in 0..times {
                     let place = self.scatter(at);
-                    self.lay(item, 0, place, owner.clone(), now);
+                    let owner = turns.next().cloned().flatten();
+                    self.lay(item, 0, place, owner, now);
                 }
             }
         }
