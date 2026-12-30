@@ -99,6 +99,7 @@ impl Session {
 
     /// The party we are in now, whole.
     pub(super) fn on_party(&mut self, party: msg::Party, out: &mut Vec<Effect>) {
+        let names = party.members.iter().map(|m| m.name.clone()).collect();
         self.world.party = Some(Party {
             you: party.you,
             share: PartyShare::from_wire(party.share),
@@ -112,7 +113,7 @@ impl Session {
         // Who is in a party is invited no more: the one it joined by, and
         // the others, whose end the server says.
         self.world.party_asks.retain(|ask| ask.join);
-        out.push(Effect::Event(Event::PartyJoined));
+        out.push(Effect::Event(Event::PartyJoined { members: names }));
     }
 
     /// A member joined, or something of one changed: an event for what a

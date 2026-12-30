@@ -155,7 +155,7 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::WhisperRefused { .. }
         | Event::FriendNotice { .. }
         | Event::FriendChanged { .. }
-        | Event::PartyJoined
+        | Event::PartyJoined { .. }
         | Event::PartyMember { .. }
         | Event::PartyEnded(_)
         | Event::PartyShare(_)
@@ -411,7 +411,9 @@ mod tests {
         };
         for event in [
             named(m2_core::PartyNotice::Invited),
-            Event::PartyJoined,
+            Event::PartyJoined {
+                members: vec!["Ann".to_owned(), "Bob".to_owned()],
+            },
             Event::PartyMember {
                 name: "Bob".to_owned(),
                 change: m2_core::PartyChange::Joined,

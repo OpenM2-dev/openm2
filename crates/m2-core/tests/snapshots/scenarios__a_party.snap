@@ -63,7 +63,7 @@ expression: s.log
 @320ms Command(AnswerParty { name: "bob", accept: true })
     -> Send { conn: ConnId(2), message: AnswerParty(AnswerParty { name: "bob", accept: true }) }
 @330ms Message(ConnId(2), Party(Party { you: 2, share: 0, members: [PartyMember { member: 1, name: "Bob", vid: 900, level: 30, health: 100, role: 1, bonus: 0, experience: 0 }, PartyMember { member: 2, name: "Alice", vid: 4660, level: 30, health: 100, role: 0, bonus: 0, experience: 0 }] }))
-    -> Event(PartyJoined)
+    -> Event(PartyJoined { members: ["Bob", "Alice"] })
 @340ms Command(RemoveFromParty { member: 1 })
     -> Event(Ignored { what: "RemoveFromParty", why: "only the party's leader may" })
 @400ms Message(ConnId(2), PartyMemberChanged(PartyMemberChanged { member: PartyMember { member: 3, name: "Dee", vid: 903, level: 30, health: 100, role: 0, bonus: 0, experience: 0 } }))
@@ -86,7 +86,7 @@ expression: s.log
 @470ms Message(ConnId(2), PartyShare(PartyShare { share: 1 }))
     -> Event(Ignored { what: "PartyShare", why: "we are in no party" })
 @500ms Message(ConnId(2), Party(Party { you: 1, share: 0, members: [PartyMember { member: 1, name: "Alice", vid: 4660, level: 30, health: 100, role: 1, bonus: 0, experience: 0 }, PartyMember { member: 2, name: "Bob", vid: 900, level: 30, health: 100, role: 0, bonus: 0, experience: 0 }] }))
-    -> Event(PartyJoined)
+    -> Event(PartyJoined { members: ["Alice", "Bob"] })
 @510ms Message(ConnId(2), PartyRoles(PartyRoles { roles: [2, 6] }))
 @520ms Command(SetPartyRole { member: 2, role: Berserker })
     -> Send { conn: ConnId(2), message: SetPartyRole(SetPartyRole { member: 2, role: 6 }) }

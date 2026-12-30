@@ -67,7 +67,7 @@ Players together: inviting, asking to join, the members as they come and go, rol
 
 ## What the client keeps
 - `m2_core::World::party`: our number, how experience is shared, the members by number, and the roles we may give; `None` in no party. The phase going to the character list or loading forgets it and the requests.
-- Events: `PartyJoined`, `PartyMember` (joined, left, in the game, out of it, another role), `PartyEnded`, `PartyShare`, `PartyAsked`, `PartyNotice`. PartyMemberChanged of a number it does not know is a member that joined. PartyMemberHealth and PartyMemberLeft of one, and any of these without a party, are ignored (an `Ignored` event).
+- Events: `PartyJoined` (with its members' names), `PartyMember` (joined, left, in the game, out of it, another role), `PartyEnded`, `PartyShare`, `PartyAsked`, `PartyNotice`. PartyMemberChanged of a number it does not know is a member that joined. PartyMemberHealth and PartyMemberLeft of one, and any of these without a party, are ignored (an `Ignored` event).
 - The commands (`InviteToParty`, `AskToJoinParty`, `AnswerParty`, `LeaveParty`, `RemoveFromParty`, `SetPartyRole`, `SetPartyShare`) send nothing where the message could only be ignored: outside the game, about ourselves, without a party, or as another than its leader.
 
 ## Out of turn

@@ -59,11 +59,6 @@ impl TargetButtons {
     /// Shows the buttons for our target, if it is another player.
     pub fn update(&mut self, ui: &mut Ui, world: &World) {
         let me = world.me.as_ref().map(|me| me.vid);
-        // Who is in our party by now was let in, however it was asked.
-        if let Some(party) = &world.party {
-            let member = |who: &String| party.members.values().any(|member| member.name == *who);
-            self.waiting.retain(|waiting| !member(&waiting.who));
-        }
         let was = self.shown.take();
         self.shown = world
             .target
@@ -190,11 +185,13 @@ impl TargetButtons {
                 name,
                 change: PartyChange::Joined,
             } => name,
-            // In a party now: we ask to join none, and our invitations to
-            // others wait on.
-            Event::PartyJoined => {
+            // In a party now: we ask to join none, and our invitations wait
+            // on but for those of who is in it. By the event, not by the
+            // world: a window that was not drawn hears of it late.
+            Event::PartyJoined { members } => {
                 self.joining.clear();
-                self.waiting.retain(|waiting| waiting.joining.is_none());
+                self.waiting
+                    .retain(|waiting| waiting.joining.is_none() && !members.contains(&waiting.who));
                 return;
             }
             _ => return,
@@ -318,6 +315,13 @@ mod tests {
             ]
             .into(),
             open_roles: Vec::new(),
+        }
+    }
+
+    /// We are in a party with Bob now.
+    fn joined() -> Event {
+        Event::PartyJoined {
+            members: ["Ann", "Bob"].map(ToOwned::to_owned).into(),
         }
     }
 
@@ -480,7 +484,7 @@ mod tests {
         }
         // Bob accepts, which makes our party; Cid has not answered yet.
         world.party = Some(party(PartyRole::Leader, BOB));
-        buttons.on_event(&Event::PartyJoined);
+        buttons.on_event(&joined());
         let mut at = |buttons: &mut TargetButtons, world: &mut World, vid| {
             world.target = Some(vid);
             buttons.update(&mut ui, world);
@@ -488,10 +492,20 @@ mod tests {
         };
         assert_eq!(at(&mut buttons, &mut world, CID), "Waiting\u{2026}");
         assert_eq!(at(&mut buttons, &mut world, BOB), "Send away");
-        // Bob was let in: once he has left he can be asked again.
-        world.party = Some(party(PartyRole::Leader, 9));
-        world.party.as_mut().unwrap().members.remove(&2);
+        // A window not drawn meanwhile hears that he joined and left at
+        // once, in no party any more: he can be asked again.
+        let mut buttons = TargetButtons::default();
+        for name in ["Bob", "Cid"] {
+            buttons.on_event(&Event::PartyNotice {
+                name: name.to_owned(),
+                notice: PartyNotice::Invited,
+            });
+        }
+        world.party = None;
+        buttons.on_event(&joined());
+        buttons.on_event(&Event::PartyEnded(m2_core::PartyEnd::Ended));
         assert_eq!(at(&mut buttons, &mut world, BOB), "Invite");
+        assert_eq!(at(&mut buttons, &mut world, CID), "Waiting\u{2026}");
     }
 
     #[test]
@@ -514,7 +528,7 @@ mod tests {
         buttons.update(&mut ui, &world);
         assert!(ui.is_pressed(ids::TARGET_PARTY), "nothing changed yet");
         world.party = Some(party(PartyRole::Leader, BOB));
-        buttons.on_event(&Event::PartyJoined);
+        buttons.on_event(&joined());
         buttons.update(&mut ui, &world);
         assert_eq!(ui.text(ids::TARGET_PARTY), Some("Send away"));
         ui.release();

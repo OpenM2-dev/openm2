@@ -448,7 +448,7 @@ fn short_name(member: &PartyMember) -> String {
 /// none for other events, and for what the windows show by themselves.
 pub(crate) fn party_line(event: &Event, show: impl Fn(&str) -> String) -> Option<String> {
     Some(match event {
-        Event::PartyJoined => "You are in a party.".to_owned(),
+        Event::PartyJoined { .. } => "You are in a party.".to_owned(),
         Event::PartyMember { name, change } => {
             let name = show(name);
             match change {

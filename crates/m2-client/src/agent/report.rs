@@ -990,7 +990,7 @@ impl News {
                 format!("{} {what}", quoted(name))
             }
             Event::PartyNotice { .. }
-            | Event::PartyJoined
+            | Event::PartyJoined { .. }
             | Event::PartyMember { .. }
             | Event::PartyEnded(_)
             | Event::PartyShare(_) => match party_line(event, quoted) {

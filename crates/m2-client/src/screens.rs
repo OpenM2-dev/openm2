@@ -1068,7 +1068,7 @@ impl PlayInterface {
                     self.notice(&line);
                 }
             }
-            Event::PartyJoined
+            Event::PartyJoined { .. }
             | Event::PartyMember { .. }
             | Event::PartyEnded(_)
             | Event::PartyShare(_)

@@ -933,7 +933,11 @@ pub enum Event {
     },
     /// We are in a party now ([`World::party`]; `parties.md`): as we join
     /// one, and as we enter the game in one.
-    PartyJoined,
+    PartyJoined {
+        /// Its members' names, ours too, as it was then: the world may have
+        /// gone on by the time the event is heard.
+        members: Vec<String>,
+    },
     /// Something of a member of our party changed.
     PartyMember {
         /// Its name.

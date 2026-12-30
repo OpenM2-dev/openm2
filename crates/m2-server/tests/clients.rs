@@ -560,7 +560,7 @@ impl Controller for Fellow {
                     accept: true,
                 }];
             }
-            Event::PartyJoined => {
+            Event::PartyJoined { .. } => {
                 self.seen.push("in a party".to_owned());
                 if !self.leads {
                     return vec![say("here I am")];

@@ -411,7 +411,7 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::PartyNotice { name, notice } => {
             line!("{at} party request, {}: {notice:?}", shown(name));
         }
-        Event::PartyJoined => line!("{at} in a party"),
+        Event::PartyJoined { .. } => line!("{at} in a party"),
         Event::PartyMember { name, change } => {
             line!("{at} party member {}: {change:?}", shown(name));
         }
