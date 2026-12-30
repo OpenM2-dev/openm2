@@ -8,7 +8,7 @@
 //! Used as an end-to-end test of protocol, core and net together, against
 //! openm2's own server.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -431,10 +431,10 @@ struct Bot {
     accept_friends: bool,
     /// `--unfriend`, until entering.
     unfriends: Vec<String>,
-    /// `--invite`, until we see each, those we see now, and when the next
-    /// may be invited.
+    /// `--invite`, until each is invited, those of them we see now, and
+    /// when the next may be invited.
     invites: Vec<String>,
-    invited: VecDeque<u32>,
+    to_invite: Vec<(String, u32)>,
     next_invite: Millis,
     /// `--accept-party`.
     accept_party: bool,
@@ -879,25 +879,22 @@ impl Controller for Bot {
             .collect();
         self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
         let me = world.me.as_ref().map(|me| me.vid);
-        for entity in world.entities.values() {
-            // An NPC may have a player's name.
-            let player = matches!(
-                entity.kind,
-                EntityKind::Player | EntityKind::TransformedPlayer
-            );
-            let Some(info) = entity
-                .info
-                .as_ref()
-                .filter(|_| player && Some(entity.vid) != me)
-            else {
-                continue;
-            };
-            let named = |name: &String| name.eq_ignore_ascii_case(&info.name);
-            if let Some(at) = self.invites.iter().position(named) {
-                self.invites.remove(at);
-                self.invited.push_back(entity.vid);
-            }
-        }
+        let named = |name: &String| {
+            let player = world.entities.values().find(|entity| {
+                // An NPC may have a player's name.
+                let player = matches!(
+                    entity.kind,
+                    EntityKind::Player | EntityKind::TransformedPlayer
+                );
+                let info = entity.info.as_ref();
+                player
+                    && Some(entity.vid) != me
+                    && info.is_some_and(|info| info.name.eq_ignore_ascii_case(name))
+            })?;
+            Some((name.clone(), player.vid))
+        };
+        // The first named is the last here, taken from the end.
+        self.to_invite = self.invites.iter().rev().filter_map(named).collect();
         if self.shopping == (Shopping::Open { printed: false })
             && let Some(shop) = &world.shop
         {
@@ -920,8 +917,9 @@ impl Controller for Bot {
             return retries;
         }
         if now >= self.next_invite
-            && let Some(vid) = self.invited.pop_front()
+            && let Some((name, vid)) = self.to_invite.pop()
         {
+            self.invites.retain(|other| *other != name);
             self.next_invite = now.plus(INVITE_EVERY_MS);
             return vec![Command::InviteToParty { vid }];
         }
@@ -989,7 +987,10 @@ impl Controller for Bot {
             return self.next_walk(now);
         }
         match self.staying_since {
-            Some(at) if !self.leaving && now.since(at) >= self.stay_ms => {
+            // Those we see are all invited first.
+            Some(at)
+                if !self.leaving && now.since(at) >= self.stay_ms && self.to_invite.is_empty() =>
+            {
                 if std::mem::take(&mut self.change_character) {
                     // Entering again starts the stay over.
                     println!("{} changing character", stamp(now));
@@ -1117,7 +1118,7 @@ pub fn run(mut args: BotArgs) -> Result<ExitCode> {
         accept_friends: args.accept_friends,
         unfriends: args.unfriends.clone(),
         invites: args.invites.clone(),
-        invited: VecDeque::new(),
+        to_invite: Vec::new(),
         next_invite: Millis(0),
         accept_party: args.accept_party,
     };

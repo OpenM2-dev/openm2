@@ -117,26 +117,21 @@ impl Server {
     }
 
     /// The `experience` of monster `vid`, of `level`, dead at `at`, shared
-    /// by `killers`: those of one party have a part together, shared again
-    /// by its members near enough ([`Self::party_parts`]). Each part by its
+    /// by the `claims` on it ([`Self::claims`]): a party's part is shared
+    /// again by its members near enough ([`Self::party_parts`]). Each part by its
     /// player's level, more by what the player wears, at most a tenth of
     /// what its level needs. It flies to each of them, for the players that
     /// see the monster, however much it was: none at all, a high level's
-    /// 1 % rounded down, or at the highest level. What kills give back by
-    /// what a player wears goes to the first of the killers.
+    /// 1 % rounded down, or at the highest level.
     pub(super) fn share_experience(
         &mut self,
         vid: u32,
         level: u8,
         experience: u64,
-        killers: &Killers,
+        claims: &[(Claim, u64)],
         at: (i32, i32),
         now: Millis,
     ) {
-        if let Some((most, _)) = killers.first() {
-            self.kill_gives_back(*most);
-        }
-        let claims = self.claims(killers);
         let damage: Vec<u64> = claims.iter().map(|(_, damage)| *damage).collect();
         // Everyone's part before anyone gets it: a level gained changes no
         // other's.

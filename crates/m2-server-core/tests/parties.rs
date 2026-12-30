@@ -32,6 +32,8 @@ const ATTACK: u8 = 18;
 /// Items: one a hopper leaves, one that may not be given, and the books.
 const PELT: u32 = 2002;
 const HEIRLOOM: u32 = 2003;
+/// A blade that always does the same damage.
+const EVEN_BLADE: u32 = 2004;
 const FIRST_BOOK: u32 = 2010;
 const SECOND_BOOK: u32 = 2011;
 /// Roles.
@@ -68,6 +70,13 @@ vnum = 2003
 name = "Heirloom"
 kind = 5
 anti_flags = 8192
+
+[[item]]
+vnum = 2004
+name = "Even Blade"
+kind = 1
+wear_flags = 16
+values = [0, 0, 0, 180, 180, 0]
 
 [[item]]
 vnum = 2010
@@ -603,6 +612,51 @@ fn a_party_hurts_as_one_and_those_far_away_get_nothing() {
     assert_eq!(h.point(carol, EXP), 0);
     // The far hopper, 43 m south of the leader, is in reach of both still.
     assert!(h.server.mob_hp(FAR_HOPPER, h.now).is_some());
+}
+
+#[test]
+fn of_equal_claims_the_one_of_who_killed_it_comes_first() {
+    // Carol hits twice, Alice and Bob of one party once each: as much
+    // together. Who lands the last blow has the first fifth.
+    for (last, party_first) in [("Bob", true), ("Carol", false)] {
+        let mut h = harness(|_| {});
+        let conns = ["Alice", "Bob", "Carol"].map(|name| {
+            player(&mut h, name, 20, |c| {
+                c.items.push(StoredItem {
+                    slot: 94,
+                    vnum: EVEN_BLADE,
+                    count: 1,
+                    ..StoredItem::default()
+                });
+            })
+        });
+        let [alice, bob, carol] = conns;
+        take_in(&mut h, alice, "Alice", bob);
+        h.send(
+            alice,
+            ClientMessage::SetPartyShare(SetPartyShare { share: 1 }),
+        );
+        let blows = if last == "Bob" {
+            [carol, carol, alice, bob]
+        } else {
+            [alice, bob, carol, carol]
+        };
+        for conn in blows {
+            assert!(h.server.mob_hp(HOPPER, h.now).is_some(), "it still lives");
+            h.attack(conn, HOPPER);
+            h.wait(1_000);
+        }
+        assert!(
+            h.server.mob_hp(HOPPER, h.now).is_none(),
+            "four blows kill it"
+        );
+        // 400 for each claim, and the fifth, 200; 12 % more for the party.
+        let (party, alone) = if party_first { (600, 400) } else { (400, 600) };
+        assert_eq!(h.point(carol, EXP), alone, "{last} last");
+        for conn in [alice, bob] {
+            assert_eq!(h.point(conn, EXP), party * 112 / 100 / 2, "{last} last");
+        }
+    }
 }
 
 #[test]

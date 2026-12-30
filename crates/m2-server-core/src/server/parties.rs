@@ -1143,19 +1143,22 @@ impl Server {
     // Sharing.
 
     /// `killers`, with those of one party as one claim: the damage each did,
-    /// the most first.
-    pub(super) fn claims(&self, killers: &[(ConnId, u64)]) -> Vec<(Claim, u64)> {
+    /// the most first; of equals, the one of who killed it (`last`).
+    pub(super) fn claims(&self, killers: &[(ConnId, u64)], last: ConnId) -> Vec<(Claim, u64)> {
+        let claim_of = |conn| {
+            self.party_of(conn)
+                .map_or(Claim::Player(conn), |(id, _)| Claim::Party(id))
+        };
         let mut claims: Vec<(Claim, u64)> = Vec::new();
         for (conn, damage) in killers {
-            let claim = self
-                .party_of(*conn)
-                .map_or(Claim::Player(*conn), |(id, _)| Claim::Party(id));
+            let claim = claim_of(*conn);
             match claims.iter_mut().find(|(known, _)| *known == claim) {
                 Some((_, sum)) => *sum = sum.saturating_add(*damage),
                 None => claims.push((claim, *damage)),
             }
         }
-        claims.sort_by_key(|(_, damage)| std::cmp::Reverse(*damage));
+        let lasts = claim_of(last);
+        claims.sort_by_key(|(claim, damage)| (std::cmp::Reverse(*damage), *claim != lasts));
         claims
     }
 
