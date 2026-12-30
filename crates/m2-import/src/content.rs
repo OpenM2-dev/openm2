@@ -54,7 +54,7 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 4;
+pub const IMPORT: u32 = 5;
 
 /// The AI flags of a monster's abilities, and openm2's own numbers for a
 /// table that marks an ability and gives no number: clients' tables don't.
@@ -1062,6 +1062,11 @@ const KEEPS_FEET: [&[u8]; 2] = [b"CHEONGEUN", b"16"];
 /// openm2's flag for a skill that gives it.
 const KEEPS_FEET_FLAG: &str = "keeps_feet";
 
+/// openm2's flag for a skill that is on the weapon in its user's hand and
+/// ends with it: the client's descriptions say it stands on its user and
+/// needs a weapon.
+const ON_WEAPON_FLAG: &str = "on_weapon";
+
 /// The skills that hit with fire and with lightning, by what clients name
 /// them and draw. Their tables don't say, but where they do it is with
 /// these words.
@@ -1109,6 +1114,8 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
             continue;
         }
         let described = descriptions.as_ref().and_then(|d| d.get(line.vnum));
+        let on_weapon = described
+            .is_some_and(|d| d.has_flag("STANDING_SKILL") && d.has_flag("WEAPON_LIMITATION"));
         let fight = described
             .map(|d| skill_fight(vfs, job, d.icon.as_bytes()))
             .unwrap_or_default();
@@ -1124,6 +1131,9 @@ fn skills(vfs: &Vfs, locale: &str, codepage: u32, tally: &mut Tally) -> Vec<Skil
         let states = [&line.affect, &line.affect2];
         if states.iter().any(|s| KEEPS_FEET.contains(&s.as_bytes())) {
             skill.flags.push(KEEPS_FEET_FLAG.to_owned());
+        }
+        if on_weapon && !skill.has_flag("attack") {
+            skill.flags.push(ON_WEAPON_FLAG.to_owned());
         }
         for (skills, element) in [(&FIRE_SKILLS[..], "fire"), (&LIGHTNING_SKILLS[..], "elec")] {
             if skills.contains(&line.vnum) && skill.has_flag("attack") && !skill.has_flag(element) {

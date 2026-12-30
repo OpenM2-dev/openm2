@@ -34,6 +34,7 @@ mod select;
 mod shops;
 mod shots;
 mod skills;
+mod sockets;
 mod training;
 mod upgrades;
 mod walk;
@@ -398,6 +399,20 @@ pub enum Event {
         /// down to or itself; none when it broke.
         after: Option<u32>,
     },
+    /// A player put an item onto one with sockets: a spirit stone into it,
+    /// or what takes the stones out or clears the broken ones away.
+    SocketsChanged {
+        /// Its connection.
+        conn: ConnId,
+        /// The character's number.
+        character: u32,
+        /// The item with the sockets.
+        item: u32,
+        /// The item put onto it.
+        used: u32,
+        /// Whether it worked; a stone that didn't go in broke.
+        worked: bool,
+    },
     /// A player forgot its skills and its skill group.
     SkillsForgotten {
         /// Its connection.
@@ -569,6 +584,17 @@ impl fmt::Display for Event {
                 f,
                 "{conn}: character {character} trained skill {skill} with item {item}: {}, level {level}",
                 if *learned { "learned" } else { "not learned" }
+            ),
+            Event::SocketsChanged {
+                conn,
+                character,
+                item,
+                used,
+                worked,
+            } => write!(
+                f,
+                "{conn}: character {character} put item {used} onto item {item}: {}",
+                if *worked { "worked" } else { "failed" }
             ),
             Event::ItemUpgraded {
                 conn,
@@ -1102,6 +1128,7 @@ impl Server {
             ClientMessage::TrainMount(train) => self.train_mount(now, conn, train),
             ClientMessage::GiveItem(ask) => self.give_item(now, conn, ask),
             ClientMessage::UseItemOnItem(used) => self.use_item_on_item(now, conn, used),
+            ClientMessage::ChangeSockets(change) => self.change_sockets(now, conn, change),
             ClientMessage::Upgrade(upgrade) => self.upgrade(now, conn, upgrade),
             ClientMessage::Cast(cast) => self.cast(now, conn, cast),
             ClientMessage::ReelIn(_) => self.reel_in(now, conn),

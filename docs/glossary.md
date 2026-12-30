@@ -71,7 +71,9 @@ Terms used in code and docs. Add a term when you meet one; don't guess.
 | **Skin** | A texture of a model swapped for another by a model script (`SourceSkin` → `TargetSkin`): armour colours, hair colours. In the interface, a named look in openm2's skin file (a board, a bar, a button; `docs/specs/ui.md`). |
 | **Slot** | Position 0–3 of a character in the character list. |
 | **Sound script (`.mss`)** | The sounds a motion or an effect plays and when (`ScriptType CharacterSoundInformation`), at the path of the motion or effect under `sound/` (`docs/specs/formats/sound.md`). |
+| **Socket** | A place in a weapon or a body armour for a spirit stone; an item has up to three (`docs/specs/server/world.md`, "Spirit stones"). Items' three socket numbers hold other things too, such as a fishing pole's points and bait. |
 | **Sound spot** | A place on a map where a sound plays around it, looped: a line of an area's `areaambiencedata.txt` naming an `Ambience` property (waterfalls; `docs/specs/formats/sound.md`). |
+| **Spirit stone** | An item (type 10) put into the socket of a weapon or a body armour, where it adds its bonus, or breaks. Not a soul stone, which trains a grand master's skill (`docs/specs/server/content.md`, "Training"), nor a metin stone. |
 | **Sub-image (`.sub`)** | A text file naming a rectangle of a larger interface image (buttons, icons and digits packed in one texture); version 1.0 cuts from a file in `d:/ymir work/ui/`, 2.0 from one beside it (`docs/specs/formats/script.md`). |
 | **Palette** | The skinning matrices of one part, one per bone of its skeleton plus an identity, uploaded for each frame (`docs/specs/render.md`). |
 | **Part** | One model drawn as part of a character: the body (armour), the hair, later weapons. Parts follow the main skeleton by bone name (`docs/specs/render.md`). |

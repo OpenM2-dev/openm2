@@ -6,8 +6,9 @@ use m2_content::{
     Area, Bonuses, Books, Content, Drop, GoldDrop, GroupSpawn, Header, Help, IMPORT_MARKER,
     ItemUse, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts,
     MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood, SkillJob, SkillKind,
-    Smith, Sources, Spawned, Stable, StartItem, Stones, Teacher, Training, UpgradeCost,
-    UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage, bonus, parse, parse_packs, wear,
+    Smith, SocketRules, SocketWork, Sources, Spawned, Stable, StartItem, Stones, Teacher, Training,
+    UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage, bonus, parse,
+    parse_packs, wear,
 };
 
 const CONTENT: &str = "format = 1\nname = \"test world\"\n";
@@ -1819,6 +1820,161 @@ fn upgrades_read_with_their_smiths_scrolls_and_sets() {
         .unwrap();
     insta::assert_snapshot!(text);
     assert_eq!(parse(&sources_of(files)).unwrap(), content);
+}
+
+/// Items with sockets, stones and what works on them, added to
+/// [`UPGRADE_ITEMS`]: a pole, whose sockets hold no stones, among them.
+const SOCKET_ITEMS: &str = r#"
+[[item]]
+vnum = 2321
+name = "Socket Blade"
+kind = 1
+wear_flags = 16
+socket_percent = 2
+
+[[item]]
+vnum = 2322
+name = "Socket Coat"
+kind = 2
+wear_flags = 1
+socket_percent = 200
+
+[[item]]
+vnum = 2323
+name = "Socket Cap"
+kind = 2
+subtype = 1
+wear_flags = 2
+socket_percent = 3
+
+[[item]]
+vnum = 2324
+name = "Arrows"
+kind = 1
+subtype = 6
+wear_flags = 512
+socket_percent = 3
+
+[[item]]
+vnum = 2325
+name = "Pole"
+kind = 13
+wear_flags = 16
+socket_percent = 3
+
+[[item]]
+vnum = 2326
+name = "Darts"
+kind = 1
+flags = 4
+wear_flags = 16
+socket_percent = 3
+
+[[item]]
+vnum = 2331
+name = "Keen Stone"
+kind = 10
+wear_flags = 16
+applies = [{ kind = 5, value = 9 }]
+values = [0, 0, 0, 0, 0, 7]
+
+[[item]]
+vnum = 2332
+name = "Hide Stone"
+kind = 10
+wear_flags = 1
+
+[[item]]
+vnum = 2333
+name = "Ear Stone"
+kind = 10
+wear_flags = 64
+
+[[item]]
+vnum = 2334
+name = "Stone Shards"
+kind = 10
+
+[[item]]
+vnum = 2335
+name = "Stone Dust"
+kind = 10
+
+[[item]]
+vnum = 2336
+name = "Chisel"
+kind = 3
+subtype = 14
+
+[[item]]
+vnum = 2337
+name = "Brush"
+kind = 3
+subtype = 17
+"#;
+
+#[test]
+fn spirit_stones_go_into_weapons_and_body_armour() {
+    let mut sources = upgrade_folder();
+    let items = format!("{ITEMS}{UPGRADE_ITEMS}{SOCKET_ITEMS}");
+    sources.insert("items.toml", items).unwrap();
+    let content = parse(&sources).unwrap();
+    let item = |vnum: u32| content.item(vnum).unwrap();
+    let sockets = [2321, 2322, 2323, 2324, 2325, 2326, 2331].map(|vnum| item(vnum).stone_sockets());
+    assert_eq!(sockets, [2, 3, 0, 0, 0, 0, 0], "3 at most");
+    let (keen, hide, ear, shards) = (item(2331), item(2332), item(2333), item(2334));
+    let (blade, coat, pole) = (item(2321), item(2322), item(2325));
+    assert!(keen.goes_into(blade) && !keen.goes_into(coat) && !keen.goes_into(pole));
+    assert!(hide.goes_into(coat) && !hide.goes_into(blade));
+    assert!(!ear.goes_into(coat) && !shards.goes_into(blade) && !blade.goes_into(blade));
+    assert_eq!((keen.stone_sort(), hide.stone_sort()), (7, 0));
+    // What a stone that breaks leaves: the first that goes nowhere at all.
+    assert_eq!(content.broken_stone(), Some(2334));
+    assert!(shards.is_broken_stone() && !ear.is_broken_stone());
+    assert_eq!(parse(&upgrade_folder()).unwrap().broken_stone(), None);
+    let within: Vec<u32> = content
+        .stones_in(blade, [2331, 2334, 9_999])
+        .map(|stone| stone.vnum)
+        .collect();
+    assert_eq!(within, [2331, 2334]);
+    assert_eq!(content.stones_in(pole, [2331, 0, 2331]).count(), 0);
+
+    for (vnum, used) in [
+        (2331, Some(ItemUse::Sockets(SocketWork::PutIn))),
+        (2333, None),
+        (2334, None),
+        (2336, Some(ItemUse::Sockets(SocketWork::TakeOut))),
+        (2337, Some(ItemUse::Sockets(SocketWork::Clear))),
+    ] {
+        assert_eq!(content.item_use(vnum), used, "{vnum}");
+    }
+
+    // The chance: 30 unless the file says another.
+    assert_eq!(content.upgrades().sockets(), SocketRules { chance: 30 });
+    let with = |rules: &str| UPGRADES.replacen("format = 1\n", &format!("format = 1\n{rules}"), 1);
+    sources
+        .insert("upgrades.toml", with("\n[sockets]\nchance = 75\n"))
+        .unwrap();
+    let content = parse(&sources).unwrap();
+    assert_eq!(content.upgrades().sockets().chance, 75);
+    let files = content.to_files(Header::Plain);
+    let read = parse(&sources_of(files)).unwrap();
+    assert_eq!(read, content);
+    sources
+        .insert("upgrades.toml", with("\n[sockets]\nchance = 0\n"))
+        .unwrap();
+    assert_eq!(
+        errors(&sources),
+        "upgrades.toml:3:1: chance 0: it must be from 1 to 100"
+    );
+    // The operator's word goes before an item's own: a chisel may be an
+    // upgrade scroll.
+    sources
+        .insert("upgrades.toml", "format = 1\n\n[[scroll]]\nitem = 2336\n")
+        .unwrap();
+    let content = parse(&sources).unwrap();
+    assert_eq!(content.item_use(2336), Some(ItemUse::UpgradeScroll));
+    assert!(!content.upgrades().is_empty());
 }
 
 #[test]

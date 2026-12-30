@@ -605,6 +605,7 @@ fn client(folder: &Folder) {
             skill_desc::write(
                 &[
                     (1, "Wide Swing", "swing"),
+                    (3, "Quick Step", "step"),
                     (4, "Shot", "shot"),
                     (5, "Burst", "burst"),
                 ]
@@ -614,6 +615,15 @@ fn client(folder: &Folder) {
                     names: [RawStr::from(name), RawStr::from(""), RawStr::from("")],
                     icon: RawStr::from(icon),
                     motion: Some(vnum),
+                    // The step is said to be on the weapon; so is the shot,
+                    // but it attacks.
+                    flags: match vnum {
+                        3 | 4 => vec![
+                            RawStr::from("STANDING_SKILL"),
+                            RawStr::from("WEAPON_LIMITATION"),
+                        ],
+                        _ => Vec::new(),
+                    },
                     ..SkillLine::default()
                 }),
             )
@@ -922,8 +932,9 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     assert_eq!(lands(5), (false, 0.7, 0.0));
     let step = content.skill(3).unwrap();
     assert_eq!((step.name.as_str(), step.level), ("Quick Step", 5));
-    // Its state keeps who has it on its feet.
-    assert_eq!(step.flags, ["selfonly", "keeps_feet"]);
+    // Its state keeps who has it on its feet, and it is on the weapon.
+    assert_eq!(step.flags, ["selfonly", "keeps_feet", "on_weapon"]);
+    assert!(!content.skill(4).unwrap().has_flag("on_weapon"));
     assert!(step.blows.is_empty());
     assert_eq!(step.point2.as_deref(), Some("mov_speed"));
     assert_eq!(step.duration2.as_ref().map(|f| f.text()), Some("40+60*k"));

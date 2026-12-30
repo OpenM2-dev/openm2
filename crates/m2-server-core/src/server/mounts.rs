@@ -443,7 +443,7 @@ impl Server {
             ..held
         });
         player.bag.set(slot, after);
-        self.send(conn, item_set(slot, after));
+        self.send(conn, item_set(&self.content, slot, after));
         self.send_mount(conn);
     }
 
@@ -590,7 +590,7 @@ impl Server {
         });
         self.send_points(conn);
         for (slot, held) in changes {
-            self.send(conn, item_set(slot, held));
+            self.send(conn, item_set(&self.content, slot, held));
         }
         let look_after = self.mount_grade(conn).map(|grade| grade.look);
         if summoned && look_after != look_before {
@@ -672,7 +672,7 @@ impl Server {
             match player.bag.give(&content, summon, 1) {
                 Some(changes) => {
                     for (slot, held) in changes {
-                        self.send(conn, item_set(slot, Some(held)));
+                        self.send(conn, item_set(&self.content, slot, Some(held)));
                     }
                 }
                 None => self.info(conn, "Your bag is full: no room for the mount's call."),

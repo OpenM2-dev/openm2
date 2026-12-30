@@ -329,7 +329,7 @@ impl Server {
         match player.bag.give(&content, item, 1) {
             Some(changes) => {
                 for (slot, held) in changes {
-                    self.send(conn, item_set(slot, Some(held)));
+                    self.send(conn, item_set(&self.content, slot, Some(held)));
                 }
             }
             None => {
@@ -408,7 +408,7 @@ impl Server {
                     ..line.pole
                 };
                 player.bag.set(slot, Some(pole));
-                self.send(conn, item_set(slot, Some(pole)));
+                self.send(conn, item_set(&self.content, slot, Some(pole)));
             }
         }
         self.tell_fishing(conn, step, line.float);
@@ -486,7 +486,7 @@ impl Server {
         let changes = bag.changes(&player.bag);
         player.bag = bag;
         for (place, after) in changes {
-            self.send(conn, item_set(place, after));
+            self.send(conn, item_set(&self.content, place, after));
         }
         let line = match old {
             Some(old) => format!(
@@ -538,7 +538,7 @@ impl Server {
         let changes = bag.changes(&player.bag);
         player.bag = bag;
         for (place, after) in changes {
-            self.send(conn, item_set(place, after));
+            self.send(conn, item_set(&self.content, place, after));
         }
         let line = match gift {
             Some(gift) if gift.count > 1 => format!(
@@ -658,7 +658,7 @@ impl Server {
         }
         let grilled = Held::new(into, held.count);
         player.bag.set(slot, Some(grilled));
-        self.send(conn, item_set(slot, Some(grilled)));
+        self.send(conn, item_set(&self.content, slot, Some(grilled)));
         let line = if held.count > 1 {
             format!(
                 "You grilled {} × {}: {}.",

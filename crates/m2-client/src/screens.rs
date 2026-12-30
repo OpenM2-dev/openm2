@@ -30,8 +30,8 @@ use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud,
-    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, STABLE, TEACHER, UPGRADE,
-    WHISPER, chat_colour, ids, new_ui, printable, ui_key,
+    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, SOCKETS, STABLE, TEACHER,
+    UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
 };
 use crate::inventory::Inventory;
 use crate::menu::GameMenu;
@@ -42,6 +42,7 @@ use crate::server_list::{ServerAction, ServerList, ServerRow};
 use crate::settings::Settings;
 use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
+use crate::sockets::SocketWindow;
 use crate::stable::StableWindow;
 use crate::teacher::TeacherWindow;
 use crate::upgrade::UpgradeWindow;
@@ -210,6 +211,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             CHOOSE_SKILL,
             STABLE,
             UPGRADE,
+            SOCKETS,
             CHARACTER_WINDOW,
             MENU,
             WHISPER,
@@ -429,6 +431,7 @@ pub(crate) struct PlayInterface {
     skill_choice: SkillChoiceWindow,
     stable: StableWindow,
     upgrade: UpgradeWindow,
+    sockets: SocketWindow,
     whispers: WhisperWindows,
     friends: FriendsWindow,
     build: BuildWindow,
@@ -505,6 +508,7 @@ impl PlayInterface {
             skill_choice: SkillChoiceWindow::new(),
             stable: StableWindow::new(),
             upgrade: UpgradeWindow::new(),
+            sockets: SocketWindow::new(),
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
             build: BuildWindow::new(),
@@ -594,6 +598,7 @@ impl PlayInterface {
         self.shop.set_items(items.clone());
         self.stable.set_items(items.clone());
         self.upgrade.set_items(items.clone());
+        self.sockets.set_items(items.clone());
         self.affects.set_items(items.clone());
         self.build.set_items(&items);
         self.inventory.set_items(items);
@@ -791,6 +796,7 @@ impl PlayInterface {
             self.skill_choice.reset(&mut self.ui);
             self.stable.reset(&mut self.ui);
             self.upgrade.reset(&mut self.ui);
+            self.sockets.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
             self.build.reset(&mut self.ui);
@@ -821,6 +827,12 @@ impl PlayInterface {
     /// Follows the session to the screen it is at, and writes its values
     /// into the windows.
     pub fn follow(&mut self, progress: Progress, world: &World) {
+        // A click made in the game before this is one on what its windows
+        // showed then. The other screens' wait: what they begin, as a
+        // sign-in, isn't in `progress` yet, which would undo it.
+        if self.screen == Screen::Game {
+            self.hear();
+        }
         match progress {
             Progress::Offline => {
                 self.busy = false;
@@ -952,6 +964,7 @@ impl PlayInterface {
                             .map(|npc| self.hud.name_of(npc)),
                     });
                     self.upgrade.update(&mut self.ui, world, title);
+                    self.sockets.update(&mut self.ui, world);
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
@@ -1482,6 +1495,10 @@ impl PlayInterface {
                     self.actions.push(Action::Command(Command::CloseUpgrade));
                     return true;
                 }
+                if self.sockets.is_open() {
+                    self.actions.push(Action::Command(Command::CloseSockets));
+                    return true;
+                }
                 if self.whispers.cancel(&mut self.ui) || self.friends.cancel(&mut self.ui) {
                     return true;
                 }
@@ -1523,7 +1540,7 @@ impl PlayInterface {
     pub fn set_modifiers(&mut self, alt: bool, shift: bool) {
         // A click made before Shift changed is one of before.
         if shift != self.shift {
-            self.actions = self.take_actions();
+            self.hear();
         }
         self.inventory.set_alt(alt);
         self.shift = shift;
@@ -1587,6 +1604,13 @@ impl PlayInterface {
 
     /// What the player asked for since the last call.
     pub fn take_actions(&mut self) -> Vec<Action> {
+        self.hear();
+        std::mem::take(&mut self.actions)
+    }
+
+    /// Makes actions of what the player did on the windows so far, by what
+    /// they show now.
+    fn hear(&mut self) {
         for event in self.ui.take_events() {
             if matches!(event, UiEvent::Clicked(_) | UiEvent::Submitted { .. }) {
                 self.sounds.push(InterfaceSound::Click);
@@ -1752,7 +1776,6 @@ impl PlayInterface {
         let skills = self.inventory.take_skills();
         self.actions
             .extend(skills.into_iter().map(Action::UseSkill));
-        std::mem::take(&mut self.actions)
     }
 
     fn clicked(&mut self, id: &str) {
@@ -1834,6 +1857,15 @@ impl PlayInterface {
             }
             ids::UPGRADE_OK => {
                 if let Some(command) = self.upgrade.upgrade() {
+                    self.actions.push(Action::Command(command));
+                }
+            }
+            ids::SOCKETS_CLOSE | ids::SOCKETS_CANCEL => {
+                self.actions.push(Action::Command(Command::CloseSockets));
+            }
+            ids::SOCKETS_OK => {
+                if let Some((command, sound)) = self.sockets.accept() {
+                    self.sounds.extend(sound);
                     self.actions.push(Action::Command(command));
                 }
             }
@@ -2199,6 +2231,7 @@ mod tests {
             CHOOSE_SKILL,
             STABLE,
             UPGRADE,
+            SOCKETS,
             CHARACTER_WINDOW,
             MENU,
             WHISPER,
@@ -2450,6 +2483,38 @@ mod tests {
         assert!(matches!(
             interface.take_actions().as_slice(),
             [Action::Quit]
+        ));
+    }
+
+    #[test]
+    fn a_sign_in_clicked_before_a_frame_is_under_way_after_it() {
+        let mut interface = interface();
+        interface.join_server("Example", "play.example.net");
+        interface.set_providers(vec![SignInProvider {
+            id: "example".to_owned(),
+            name: "Example ID".to_owned(),
+            authorize: "https://id.example/authorize".to_owned(),
+            client_id: "openm2".to_owned(),
+        }]);
+        interface.follow(Progress::Offline, &World::default());
+        interface.ui.layout(1280.0, 800.0);
+        let rect = interface.ui.rect(ids::PROVIDER_BUTTONS[0]).unwrap();
+        interface
+            .ui
+            .pointer_moved(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        interface.ui.press();
+        interface.ui.release();
+        interface.follow(Progress::Offline, &World::default());
+        assert!(matches!(
+            interface.take_actions().as_slice(),
+            [Action::LogIn(_)]
+        ));
+        assert_eq!(interface.ui.text(ids::LOGIN_QUIT), Some("Cancel"));
+        // Escape cancels it: it doesn't quit.
+        press(&mut interface, NamedKey::Escape);
+        assert!(matches!(
+            interface.take_actions().as_slice(),
+            [Action::Back]
         ));
     }
 
@@ -2993,6 +3058,83 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect()
+    }
+
+    /// A click counts for the offer it was made on, though another comes
+    /// before the frame that sees it, or between its press and its release.
+    #[test]
+    fn a_click_is_for_the_offer_it_was_made_on() {
+        let sockets = |slot| m2_core::SocketOffer {
+            work: m2_core::SocketWork::PutIn,
+            slot,
+            used: 9_411,
+            onto: 4,
+            vnum: 9_401,
+            sockets: [9_411, 1, 0],
+            chance: 30,
+        };
+        let upgrade = |slot| m2_core::UpgradeOffer {
+            smith: None,
+            scroll: Some(9),
+            slot,
+            vnum: 9_301,
+            next: 9_302,
+            gold: 0,
+            items: Vec::new(),
+            chance: 50,
+            on_fail: m2_core::UpgradeFailure::Destroyed,
+        };
+        let stones = |slot| World {
+            sockets: Some(sockets(slot)),
+            ..World::default()
+        };
+        let scroll = |slot| World {
+            upgrade: Some(upgrade(slot)),
+            ..World::default()
+        };
+        for (button, first, second, asked) in [
+            (
+                ids::SOCKETS_OK,
+                stones(7),
+                stones(8),
+                [7, 8].map(|slot| Command::ChangeSockets {
+                    offer: sockets(slot),
+                }),
+            ),
+            (
+                ids::UPGRADE_OK,
+                scroll(7),
+                scroll(8),
+                [7, 8].map(|slot| Command::Upgrade {
+                    offer: upgrade(slot),
+                }),
+            ),
+        ] {
+            let [of_first, of_second] = asked;
+            let mut interface = interface();
+            interface.follow(Progress::Playing, &first);
+            interface.ui.layout(1280.0, 800.0);
+            let rect = interface.ui.rect(button).unwrap();
+            interface
+                .ui
+                .pointer_moved(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            // Clicked, and another comes before the frame sees it.
+            interface.ui.press();
+            interface.ui.release();
+            interface.follow(Progress::Playing, &second);
+            assert_eq!(commands(interface.take_actions()), [of_first]);
+            // Pressed, and the first is back before the button comes up.
+            interface.ui.press();
+            interface.follow(Progress::Playing, &first);
+            interface.ui.release();
+            assert!(interface.take_actions().is_empty());
+            // Held while nothing changes, it is a click as ever.
+            interface.follow(Progress::Playing, &second);
+            interface.ui.press();
+            interface.follow(Progress::Playing, &second);
+            interface.ui.release();
+            assert_eq!(commands(interface.take_actions()), [of_second]);
+        }
     }
 
     /// Alice in the game with 1,000 gold, 40 potions in slot 6 and one in

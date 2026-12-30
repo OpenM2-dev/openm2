@@ -49,6 +49,7 @@ How openm2 plays an asset folder's sounds and music ([`assets.md`](assets.md), "
 | `scroll`, `drink`, `put` | an item used up: a scroll that takes us elsewhere (type 3, subtype 1), one that raises something for a while (subtype 7), anything else; a potion is heard when it works (above) | `potal_scroll.wav`, `eat_potion.wav`, `drop.wav` |
 | `gold` | gold dropped, something sold | `money.wav` |
 | `upgraded`, `upgrade_failed` | an upgrade worked or failed, as the server says (UpgradeResult); a refusal is neither | `make_soket.wav`, `jaeryun_fail.wav` |
+| `stone` | a spirit stone put into an item: Put in clicked in its window, whether it breaks or not | `metinstone_insert.wav` |
 | `signed_in`, `sign_in_failed` | signed in on a server, or not | `loginok.wav`, `loginfail.wav` |
 
 - A move or a use is heard when it is asked for, as in the client, not when the server answers.
@@ -78,6 +79,6 @@ The map page (`?map=NAME`, [`../roadmap.md`](../roadmap.md), "In a browser") pla
 The game in a page (`?play`) plays what `play` plays, its music the screen's, and from the player's first click or key (but Escape) too: its audio opens then, at the volumes of the player's settings, which the page keeps in the browser's storage ([`client.md`](client.md), "The player's settings").
 
 ## Not yet
-- The sounds of what openm2 doesn't have yet: a soul stone put into an item, a quest's, trading with a player.
+- The sounds of what openm2 doesn't have yet: a quest's, trading with a player.
 - Music by map, the spots' `playinterval`. (Skills play their motions' sound scripts like any motion.)
 - Sounds in `view map` and `view model` (the browser's map page plays its spots and music: above).

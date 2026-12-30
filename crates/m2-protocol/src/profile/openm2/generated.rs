@@ -255,6 +255,11 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 51,
         secrets: &[],
     },
+    MessageSpec {
+        name: "ChangeSockets",
+        id: 52,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -592,6 +597,11 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "UpgradeResult",
         id: 68,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SocketOffer",
+        id: 69,
         secrets: &[],
     },
 ];
@@ -2817,6 +2827,45 @@ impl Message for SetStart {
     const NAME: &'static str = "SetStart";
 }
 
+/// Does what a SocketOffer showed: the item put onto another changes its sockets, and one of it is used up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeSockets {
+    /// The place in the bag of the item put on it, from SocketOffer.
+    pub slot: u16,
+    /// The item the offer showed there: nothing happens if another lies there now.
+    pub used: u32,
+    /// The place in the bag of the item with the sockets.
+    pub onto: u16,
+    /// The item the offer showed there, as used.
+    pub vnum: u32,
+}
+
+impl Decode for ChangeSockets {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            slot: Decode::decode(r)?,
+            used: Decode::decode(r)?,
+            onto: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for ChangeSockets {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.slot.encode(w)?;
+        self.used.encode(w)?;
+        self.onto.encode(w)?;
+        self.vnum.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for ChangeSockets {
+    const ID: u16 = 52;
+    const NAME: &'static str = "ChangeSockets";
+}
+
 /// The server speaks the client's protocol: the session goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
@@ -3627,7 +3676,7 @@ pub struct ItemSet {
     pub flags: u32,
     /// Who may not use or trade it.
     pub anti_flags: u32,
-    /// Socket values.
+    /// Of a weapon or a body armour: 0 no socket, 1 a free one, else the stone in it. Of a fishing pole: its points, 0, its bait.
     pub sockets: [u32; 3],
     /// Its bonuses.
     pub bonuses: Vec<ItemBonus>,
@@ -5096,6 +5145,57 @@ impl Message for UpgradeResult {
     const NAME: &'static str = "UpgradeResult";
 }
 
+/// What the item we put onto another of our bag would do to its sockets: a spirit stone put in, stones taken out, or broken ones cleared away. Nothing is done before ChangeSockets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketOffer {
+    /// 0 a stone goes in, 1 the stones come out, 2 the broken ones go.
+    pub work: u8,
+    /// The place in the bag of the item put on it; one of it is used up.
+    pub slot: u16,
+    /// That item.
+    pub used: u32,
+    /// The place in the bag of the item with the sockets.
+    pub onto: u16,
+    /// That item.
+    pub vnum: u32,
+    /// Its sockets when it works, as in ItemSet.
+    pub sockets: [u32; 3],
+    /// The percent chance it works; a stone that doesn't go in breaks.
+    pub chance: u8,
+}
+
+impl Decode for SocketOffer {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            work: Decode::decode(r)?,
+            slot: Decode::decode(r)?,
+            used: Decode::decode(r)?,
+            onto: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+            sockets: Decode::decode(r)?,
+            chance: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for SocketOffer {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.work.encode(w)?;
+        self.slot.encode(w)?;
+        self.used.encode(w)?;
+        self.onto.encode(w)?;
+        self.vnum.encode(w)?;
+        self.sockets.encode(w)?;
+        self.chance.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for SocketOffer {
+    const ID: u16 = 69;
+    const NAME: &'static str = "SocketOffer";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -5201,6 +5301,8 @@ pub enum ClientMessage {
     SetLoot(SetLoot),
     /// Says what new characters start with from now on (Build mode).
     SetStart(SetStart),
+    /// Does what a SocketOffer showed: the item put onto another changes its sockets, and one of it is used up.
+    ChangeSockets(ChangeSockets),
 }
 
 impl ClientMessage {
@@ -5258,6 +5360,7 @@ impl ClientMessage {
             49 => SetShop::from_bytes(bytes).map(Self::SetShop),
             50 => SetLoot::from_bytes(bytes).map(Self::SetLoot),
             51 => SetStart::from_bytes(bytes).map(Self::SetStart),
+            52 => ChangeSockets::from_bytes(bytes).map(Self::ChangeSockets),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -5315,6 +5418,7 @@ impl ClientMessage {
             Self::SetShop(m) => m.to_bytes(),
             Self::SetLoot(m) => m.to_bytes(),
             Self::SetStart(m) => m.to_bytes(),
+            Self::ChangeSockets(m) => m.to_bytes(),
         }
     }
 
@@ -5371,6 +5475,7 @@ impl ClientMessage {
             Self::SetShop(_) => SetShop::ID,
             Self::SetLoot(_) => SetLoot::ID,
             Self::SetStart(_) => SetStart::ID,
+            Self::ChangeSockets(_) => ChangeSockets::ID,
         }
     }
 
@@ -5427,6 +5532,7 @@ impl ClientMessage {
             Self::SetShop(_) => SetShop::NAME,
             Self::SetLoot(_) => SetLoot::NAME,
             Self::SetStart(_) => SetStart::NAME,
+            Self::ChangeSockets(_) => ChangeSockets::NAME,
         }
     }
 
@@ -5483,6 +5589,7 @@ impl ClientMessage {
             Self::SetShop(m) => Self::SetShop(m.clone()),
             Self::SetLoot(m) => Self::SetLoot(m.clone()),
             Self::SetStart(m) => Self::SetStart(m.clone()),
+            Self::ChangeSockets(m) => Self::ChangeSockets(m.clone()),
         }
     }
 }
@@ -5626,6 +5733,8 @@ pub enum ServerMessage {
     EntityPushed(EntityPushed),
     /// How the upgrade we asked for went, after what it changed.
     UpgradeResult(UpgradeResult),
+    /// What the item we put onto another of our bag would do to its sockets: a spirit stone put in, stones taken out, or broken ones cleared away. Nothing is done before ChangeSockets.
+    SocketOffer(SocketOffer),
 }
 
 impl ServerMessage {
@@ -5700,6 +5809,7 @@ impl ServerMessage {
             66 => Wearables::from_bytes(bytes).map(Self::Wearables),
             67 => EntityPushed::from_bytes(bytes).map(Self::EntityPushed),
             68 => UpgradeResult::from_bytes(bytes).map(Self::UpgradeResult),
+            69 => SocketOffer::from_bytes(bytes).map(Self::SocketOffer),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -5774,6 +5884,7 @@ impl ServerMessage {
             Self::Wearables(m) => m.to_bytes(),
             Self::EntityPushed(m) => m.to_bytes(),
             Self::UpgradeResult(m) => m.to_bytes(),
+            Self::SocketOffer(m) => m.to_bytes(),
         }
     }
 
@@ -5847,6 +5958,7 @@ impl ServerMessage {
             Self::Wearables(_) => Wearables::ID,
             Self::EntityPushed(_) => EntityPushed::ID,
             Self::UpgradeResult(_) => UpgradeResult::ID,
+            Self::SocketOffer(_) => SocketOffer::ID,
         }
     }
 
@@ -5920,6 +6032,7 @@ impl ServerMessage {
             Self::Wearables(_) => Wearables::NAME,
             Self::EntityPushed(_) => EntityPushed::NAME,
             Self::UpgradeResult(_) => UpgradeResult::NAME,
+            Self::SocketOffer(_) => SocketOffer::NAME,
         }
     }
 
@@ -5993,6 +6106,7 @@ impl ServerMessage {
             Self::Wearables(m) => Self::Wearables(m.clone()),
             Self::EntityPushed(m) => Self::EntityPushed(m.clone()),
             Self::UpgradeResult(m) => Self::UpgradeResult(m.clone()),
+            Self::SocketOffer(m) => Self::SocketOffer(m.clone()),
         }
     }
 }

@@ -10,11 +10,11 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use m2_content::{Content, Sources, parse};
+use m2_content::{Content, FREE_SOCKET, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerFriend, AskEconomy, AskFriend, ClientMessage, CreateCharacter, LayItem, LeaveGame, Loot,
-    LootDrop, PROTOCOL, Place, Placement, RemoveFriend, SendWhisper, ServerMessage, SetLoot,
-    SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
+    AnswerFriend, AskEconomy, AskFriend, ChangeSockets, ClientMessage, CreateCharacter, LayItem,
+    LeaveGame, Loot, LootDrop, PROTOCOL, Place, Placement, RemoveFriend, SendWhisper,
+    ServerMessage, SetLoot, SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
 };
 use m2_server_core::{AccountId, Config, ConnId, Event, Input, Listener, SignInRefusal};
 use proptest::prelude::*;
@@ -120,6 +120,9 @@ enum Action {
     SetEconomy(usize, u8, u32, Option<Vec<(u32, u8)>>),
     /// UseItemOnItem: one place onto another.
     UseOnItem(usize, u16, u16),
+    /// ChangeSockets: a place and what it should hold, onto another and
+    /// what that should.
+    ChangeSockets(usize, (u16, u32), (u16, u32)),
     /// Upgrade: by a smith's vid, a scroll's place, both or neither, the
     /// item's place and the number it should be.
     Upgrade(usize, Option<u32>, Option<u16>, u16, u32),
@@ -237,6 +240,23 @@ fn action() -> impl Strategy<Value = Action> {
         )
             .prop_map(|(c, kind, number, items)| Action::SetEconomy(c, kind, number, items)),
         (0..6usize, slot(), slot()).prop_map(|(c, s, o)| Action::UseOnItem(c, s, o)),
+        (
+            0..6usize,
+            // Where a new character has the stones and what works on them,
+            // and its coat, or anywhere.
+            prop_oneof![
+                Just((11u16, 3111u32)),
+                Just((11, 3111)),
+                Just((12, 3113)),
+                Just((13, 3114)),
+                (slot(), 3_111..3_115u32)
+            ],
+            prop_oneof![
+                Just((0u16, 3103u32)),
+                (slot(), prop_oneof![Just(3101u32), Just(3109), Just(3103)])
+            ]
+        )
+            .prop_map(|(c, used, onto)| Action::ChangeSockets(c, used, onto)),
         (
             0..6usize,
             proptest::option::of(0..12u32),
@@ -469,6 +489,24 @@ fn check_bag(content: &Content, items: &BTreeMap<u16, (u32, u8)>, whose: &str) {
     }
 }
 
+/// Checks an item's sockets, `free` standing for an empty one: stones only
+/// in the sockets an item has, and nothing in any other.
+fn check_sockets(content: &Content, vnum: u32, sockets: [u32; 3], free: u32, whose: &str) {
+    let item = content.item(vnum).expect("an item of the content");
+    let has = usize::from(item.stone_sockets());
+    for (n, held) in sockets.into_iter().enumerate() {
+        let stone = content
+            .item(held)
+            .is_some_and(|item| item.is_spirit_stone());
+        let fits = if n < has {
+            held == free || stone
+        } else {
+            held == 0
+        };
+        assert!(fits, "{whose}: {held} in socket {n} of {vnum}, of {has}");
+    }
+}
+
 /// Checks every bag as its client sees it after each ItemSet (a client
 /// forgets its items at the select and loading phases), and every stored
 /// bag.
@@ -484,6 +522,7 @@ fn check_bags(h: &Harness, content: &Content) {
                 if i.vnum == 0 {
                     bag.remove(&i.slot);
                 } else {
+                    check_sockets(content, i.vnum, i.sockets, FREE_SOCKET, &conn.to_string());
                     bag.insert(i.slot, (i.vnum, i.count));
                 }
                 check_bag(content, bag, &conn.to_string());
@@ -492,6 +531,9 @@ fn check_bags(h: &Harness, content: &Content) {
         }
     }
     for (_, character) in h.store.characters.values() {
+        for item in &character.items {
+            check_sockets(content, item.vnum, item.sockets, 0, &character.name);
+        }
         let bag = character
             .items
             .iter()
@@ -694,6 +736,7 @@ wear_flags = 16
 values = [0, 0, 0, 5, 8, 0]
 upgrade = 3109
 upgrade_set = 1
+socket_percent = 2
 [[item]]
 vnum = 3109
 name = "Blade+1"
@@ -701,6 +744,7 @@ kind = 1
 size = 2
 wear_flags = 16
 values = [0, 0, 0, 6, 9, 0]
+socket_percent = 3
 [[item]]
 vnum = 3110
 name = "Upgrade Scroll"
@@ -718,6 +762,7 @@ vnum = 3103
 name = "Coat"
 kind = 2
 size = 3
+socket_percent = 3
 wear_flags = 1
 values = [0, 4, 0, 0, 0, 0]
 [[item]]
@@ -744,6 +789,29 @@ vnum = 3108
 name = "Scroll"
 kind = 3
 subtype = 8
+flags = 4
+[[item]]
+vnum = 3111
+name = "Stone"
+kind = 10
+flags = 4
+wear_flags = 17
+applies = [{ kind = 1, value = 30 }, { kind = 5, value = 3 }]
+[[item]]
+vnum = 3112
+name = "Broken Stone"
+kind = 10
+[[item]]
+vnum = 3113
+name = "Chisel"
+kind = 3
+subtype = 14
+flags = 4
+[[item]]
+vnum = 3114
+name = "Brush"
+kind = 3
+subtype = 17
 flags = 4
 "#;
     // Short waits, so that sessions see them end.
@@ -902,6 +970,15 @@ count = 3
 [[item]]
 item = 3110
 count = 3
+[[item]]
+item = 3111
+count = 9
+[[item]]
+item = 3113
+count = 3
+[[item]]
+item = 3114
+count = 3
 "#;
     const DROPS: &str = r#"format = 1
 [[drop]]
@@ -1028,7 +1105,7 @@ fn check_builders(h: &Harness) {
 
 /// The numbers of the content's items, and of none.
 fn item_vnum() -> impl Strategy<Value = u32> {
-    prop_oneof![3_101..3_111u32, 3_201..3_203u32, Just(1), Just(9_999)]
+    prop_oneof![3_101..3_115u32, 3_201..3_203u32, Just(1), Just(9_999)]
 }
 
 /// SetShop, SetLoot or SetStart, as `kind` says, with `items`.
@@ -1226,6 +1303,7 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::AskEconomy(c, ..)
         | Action::SetEconomy(c, ..)
         | Action::UseOnItem(c, ..)
+        | Action::ChangeSockets(c, ..)
         | Action::Upgrade(c, ..)
         | Action::Skill(c, ..)
         | Action::Raise(c, _)
@@ -1336,6 +1414,15 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
             h.send(conn, set_economy(kind, number, items));
         }
         Action::UseOnItem(_, slot, onto) => h.use_item_on_item(conn, slot, onto),
+        Action::ChangeSockets(_, (slot, used), (onto, vnum)) => {
+            let change = ChangeSockets {
+                slot,
+                used,
+                onto,
+                vnum,
+            };
+            h.send(conn, ClientMessage::ChangeSockets(change));
+        }
         Action::Upgrade(_, smith, scroll, slot, vnum) => {
             h.upgrade(conn, smith, scroll, slot, vnum);
         }

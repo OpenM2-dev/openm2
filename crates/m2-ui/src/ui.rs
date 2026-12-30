@@ -1237,6 +1237,14 @@ impl Ui {
         self.dragged = None;
     }
 
+    /// The button `id` is held down no more: letting go on it is no click.
+    /// For one that means something else from now on.
+    pub fn unpress(&mut self, id: &str) {
+        if self.pressed.is_some() && self.pressed == self.ids.get(id).copied() {
+            self.pressed = None;
+        }
+    }
+
     /// The main button came up. True if the pointer is over a window or a
     /// button was pressed.
     pub fn release(&mut self) -> bool {

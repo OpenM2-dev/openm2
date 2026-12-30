@@ -73,7 +73,7 @@ impl Server {
             ..held
         });
         player.bag.set(slot, after);
-        self.send(conn, item_set(slot, after));
+        self.send(conn, item_set(&self.content, slot, after));
     }
 
     /// Whether the player on `conn` may train skill `skill` with

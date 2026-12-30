@@ -66,6 +66,7 @@ pub mod servers;
 pub mod settings;
 mod shop;
 mod skills;
+mod sockets;
 pub mod source;
 mod stable;
 mod steer;

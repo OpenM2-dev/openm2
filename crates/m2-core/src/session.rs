@@ -20,9 +20,9 @@ use crate::world::{
     EntityEffectKind, EntityInfo, EntityKind, EntityState, FRIEND_REQUESTS, Fall, FishingLine,
     FishingStep, FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item, ItemBoost, Me,
     Mount, MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS, QuickSlot,
-    QuickSlotKind, SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, Stable, Teacher,
-    Track, UpgradeCost, UpgradeFailure, UpgradeOffer, WhisperKind, WhisperLine, WhisperRefusal,
-    Window, World, skill_motion,
+    QuickSlotKind, SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, SocketOffer,
+    SocketWork, Stable, Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer, WORN_FROM,
+    WORN_SLOTS, WhisperKind, WhisperLine, WhisperRefusal, Window, World, skill_motion,
 };
 
 /// A connection that sends nothing for this long is given up.
@@ -824,6 +824,15 @@ pub enum Event {
         /// It is the next item now; else it failed.
         worked: bool,
     },
+    /// The server offered to change the sockets of an item of our bag
+    /// (`sockets.md`); [`World::sockets`] holds the offer.
+    SocketsOffered {
+        /// The slot of the item with the sockets.
+        slot: u16,
+    },
+    /// The offer to change sockets closed: we took or closed it, either
+    /// item's slot changed, or an upgrade, shop, teacher or stable opened.
+    SocketsClosed,
     /// A player got on or off its mount (`mounts.md`): [`Entity::mount`].
     MountChanged {
         /// The player.
@@ -1260,18 +1269,34 @@ pub enum Command {
         /// content says.
         start: Option<crate::world::StartKit>,
     },
-    /// Put the item at bag slot `slot` onto the one at `onto` (in game
-    /// only): an upgrade scroll gets an offer, in [`World::upgrade`].
+    /// Put the item at bag slot `slot` onto the one at `onto`, in the bag
+    /// or worn (in game only): an upgrade scroll gets an offer, in
+    /// [`World::upgrade`], a spirit stone one in [`World::sockets`]; a worn
+    /// item a line that says to take it off.
     UseItemOnItem {
         /// The item put on the other.
         slot: u16,
         /// The item it is put on.
         onto: u16,
     },
+    /// Do what the offer open does to an item's sockets (in game only;
+    /// `sockets.md`); the offer closes. The server checks it all again; the
+    /// result comes back as the ItemSets of both and a line.
+    ChangeSockets {
+        /// The offer said yes to: nothing is done when another is open by
+        /// now.
+        offer: SocketOffer,
+    },
+    /// Close the offer to change sockets.
+    CloseSockets,
     /// Upgrade the item of the offer open, at its costs (in game only;
     /// `upgrades.md`); the offer closes. The server checks it all again;
     /// the result comes back as the item's ItemSet and a line.
-    Upgrade,
+    Upgrade {
+        /// The offer said yes to: nothing is done when another is open by
+        /// now.
+        offer: UpgradeOffer,
+    },
     /// Close the upgrade offer open.
     CloseUpgrade,
     /// Spend a skill point on one of our skills (in game only; `skills.md`).
@@ -2259,15 +2284,15 @@ impl Session {
                 self.send_building("SetStart", ClientMessage::SetStart(set), out);
             }
             Command::UseItemOnItem { slot, onto } => {
-                if slot < BAG_SLOTS && onto < BAG_SLOTS && slot != onto {
+                if slot < BAG_SLOTS && onto < WORN_FROM + WORN_SLOTS && slot != onto {
                     let message = ClientMessage::UseItemOnItem(msg::UseItemOnItem { slot, onto });
                     self.send_in_game("UseItemOnItem", message, out);
                 } else {
-                    out.push(ignored("UseItemOnItem", "not two slots of the bag"));
+                    out.push(ignored("UseItemOnItem", "not a bag slot onto another slot"));
                 }
             }
-            Command::Upgrade => match self.world.upgrade.as_ref() {
-                Some(offer) => {
+            Command::Upgrade { offer } => match self.world.upgrade.as_ref() {
+                Some(open) if *open == offer => {
                     let message = ClientMessage::Upgrade(msg::Upgrade {
                         smith: offer.smith,
                         scroll: offer.scroll,
@@ -2277,6 +2302,7 @@ impl Session {
                     self.send_in_game("Upgrade", message, out);
                     self.close_upgrade(out);
                 }
+                Some(_) => out.push(ignored("Upgrade", "another offer is open now")),
                 None => out.push(ignored("Upgrade", "no upgrade is offered")),
             },
             Command::CloseUpgrade => {
@@ -2284,6 +2310,27 @@ impl Session {
                     out.push(ignored("CloseUpgrade", "no upgrade is offered"));
                 } else {
                     self.close_upgrade(out);
+                }
+            }
+            Command::ChangeSockets { offer } => match self.world.sockets {
+                Some(open) if open == offer => {
+                    let message = ClientMessage::ChangeSockets(msg::ChangeSockets {
+                        slot: offer.slot,
+                        used: offer.used,
+                        onto: offer.onto,
+                        vnum: offer.vnum,
+                    });
+                    self.send_in_game("ChangeSockets", message, out);
+                    self.close_sockets(out);
+                }
+                Some(_) => out.push(ignored("ChangeSockets", "another offer is open now")),
+                None => out.push(ignored("ChangeSockets", "no change is offered")),
+            },
+            Command::CloseSockets => {
+                if self.world.sockets.is_none() {
+                    out.push(ignored("CloseSockets", "no change is offered"));
+                } else {
+                    self.close_sockets(out);
                 }
             }
             Command::SkillUp { skill } => {
@@ -2571,6 +2618,12 @@ impl Session {
         if step == FishingStep::Cast {
             entity.angle = entity.track.to.angle_to(float);
         }
+        // The server has forgotten the shop of who casts: nothing to tell
+        // it, or it would close one opened since.
+        if step == FishingStep::Cast && self.is_me(fishing.vid) && self.world.shop.take().is_some()
+        {
+            out.push(Effect::Event(Event::ShopClosed));
+        }
         out.push(Effect::Event(Event::Fishing {
             vid: fishing.vid,
             step,
@@ -2635,12 +2688,48 @@ impl Session {
         out.push(Effect::Event(Event::UpgradeClosed));
     }
 
-    /// Closes the upgrade offer, if one is open (a shop, teacher or stable
-    /// opened).
-    fn close_any_upgrade(&mut self, out: &mut Vec<Effect>) {
+    /// Forgets the offer to change sockets; the server keeps nothing of it.
+    fn close_sockets(&mut self, out: &mut Vec<Effect>) {
+        self.world.sockets = None;
+        out.push(Effect::Event(Event::SocketsClosed));
+    }
+
+    /// Closes the offer to upgrade an item or to change its sockets, if one
+    /// is open (a shop, teacher or stable opened).
+    fn close_any_offer(&mut self, out: &mut Vec<Effect>) {
         if self.world.upgrade.is_some() {
             self.close_upgrade(out);
         }
+        if self.world.sockets.is_some() {
+            self.close_sockets(out);
+        }
+    }
+
+    /// The server offered to change the sockets of an item of our bag
+    /// (`sockets.md`), in place of any offer open.
+    fn on_socket_offer(&mut self, offer: &msg::SocketOffer, out: &mut Vec<Effect>) {
+        let work = SocketWork::from_wire(offer.work);
+        let bag = offer.slot < BAG_SLOTS && offer.onto < BAG_SLOTS && offer.slot != offer.onto;
+        let Some(work) = work.filter(|_| bag) else {
+            out.push(ignored(
+                "SocketOffer",
+                "not two bag slots, or a work this build does not know",
+            ));
+            return;
+        };
+        if self.world.upgrade.is_some() {
+            self.close_upgrade(out);
+        }
+        self.world.sockets = Some(SocketOffer {
+            work,
+            slot: offer.slot,
+            used: offer.used,
+            onto: offer.onto,
+            vnum: offer.vnum,
+            sockets: offer.sockets,
+            chance: offer.chance.min(100),
+        });
+        out.push(Effect::Event(Event::SocketsOffered { slot: offer.onto }));
     }
 
     /// The server offered to upgrade an item of our bag (`upgrades.md`),
@@ -2652,6 +2741,9 @@ impl Session {
                 "not a bag slot, or not by one smith or scroll",
             ));
             return;
+        }
+        if self.world.sockets.is_some() {
+            self.close_sockets(out);
         }
         let slot = offer.slot;
         self.world.upgrade = Some(UpgradeOffer {
@@ -2682,7 +2774,7 @@ impl Session {
         if self.world.shop.take().is_some() {
             out.push(Effect::Event(Event::ShopClosed));
         }
-        self.close_any_upgrade(out);
+        self.close_any_offer(out);
         if self.world.teacher.is_some() {
             self.close_teacher(out);
         }
@@ -2757,7 +2849,7 @@ impl Session {
         if self.world.shop.take().is_some() {
             out.push(Effect::Event(Event::ShopClosed));
         }
-        self.close_any_upgrade(out);
+        self.close_any_offer(out);
         if self.world.stable.is_some() {
             self.close_stable(out);
         }
@@ -2777,7 +2869,7 @@ impl Session {
         if self.world.teacher.is_some() {
             self.close_teacher(out);
         }
-        self.close_any_upgrade(out);
+        self.close_any_offer(out);
         if self.world.stable.is_some() {
             self.close_stable(out);
         }
@@ -3306,6 +3398,14 @@ impl Session {
                 if at_upgrade {
                     self.close_upgrade(out);
                 }
+                // So did either item of the offer to change sockets.
+                let at_sockets = self.world.sockets.is_some_and(|offer| {
+                    Window::from_wire(item.window) == Window::Inventory
+                        && (offer.slot == item.slot || offer.onto == item.slot)
+                });
+                if at_sockets {
+                    self.close_sockets(out);
+                }
                 self.on_item_set(&item);
             }
             ServerMessage::GroundItemAdd(item) => {
@@ -3374,6 +3474,7 @@ impl Session {
             ServerMessage::TeacherOpened(opened) => self.on_teacher_opened(&opened, out),
             ServerMessage::ChooseSkill(choose) => self.on_choose_skill(&choose, out),
             ServerMessage::UpgradeOffer(offer) => self.on_upgrade_offer(&offer, out),
+            ServerMessage::SocketOffer(offer) => self.on_socket_offer(&offer, out),
             ServerMessage::UpgradeResult(result) => {
                 out.push(Effect::Event(Event::UpgradeDone {
                     slot: result.slot,
@@ -3565,6 +3666,7 @@ impl Session {
             self.world.skill_choice = None;
             self.world.stable = None;
             self.world.upgrade = None;
+            self.world.sockets = None;
             self.world.mount = None;
             self.world.affects.clear();
             self.world.item_boosts.clear();

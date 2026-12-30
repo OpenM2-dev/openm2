@@ -12,9 +12,10 @@ use m2_core::{
     EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind, GOLD_POINT, GOLD_VNUM,
     GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, Pace,
     PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig,
-    SessionError, ShopGood, ShopRefusal, Skill, SkillChoice, Stage, Teacher, Track, UpgradeCost,
-    UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window,
-    group_skills, skill_motion, skill_of_motion, walk_duration, walk_time_percent,
+    SessionError, ShopGood, ShopRefusal, Skill, SkillChoice, SocketOffer, SocketWork, Stage,
+    Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind,
+    WhisperRefusal, Window, group_skills, skill_motion, skill_of_motion, walk_duration,
+    walk_time_percent,
 };
 use m2_protocol::profile::openm2::{
     self as msg, Affects, Channel, Character, CharacterCreateFailed, CharacterCreated,
@@ -2483,6 +2484,142 @@ fn a_soul_stones_choice_opens_and_sends_the_skill_picked() {
 }
 
 #[test]
+fn an_offer_to_change_sockets_opens_and_is_taken() {
+    let mut s = in_game();
+    s.message(141, GAME, item(4, 9_401, 1));
+    s.message(142, GAME, item(7, 9_411, 1));
+    // A worn item is asked about too: the server says to take it off.
+    let effects = command(&mut s, 150, Command::UseItemOnItem { slot: 7, onto: 94 });
+    assert_eq!(sent(&effects).len(), 1);
+    for (slot, onto) in [(94, 4), (7, 101)] {
+        assert_eq!(
+            command(&mut s, 151, Command::UseItemOnItem { slot, onto }),
+            ignored("UseItemOnItem", "not a bag slot onto another slot")
+        );
+    }
+    let offer = msg::SocketOffer {
+        work: 0,
+        slot: 7,
+        used: 9_411,
+        onto: 4,
+        vnum: 9_401,
+        sockets: [9_411, 1, 0],
+        chance: 30,
+    };
+    let open = SocketOffer {
+        work: SocketWork::PutIn,
+        slot: 7,
+        used: 9_411,
+        onto: 4,
+        vnum: 9_401,
+        sockets: [9_411, 1, 0],
+        chance: 30,
+    };
+    let take = Command::ChangeSockets { offer: open };
+    for (closed, what) in [
+        (take.clone(), "ChangeSockets"),
+        (Command::CloseSockets, "CloseSockets"),
+    ] {
+        assert_eq!(
+            command(&mut s, 160, closed),
+            ignored(what, "no change is offered")
+        );
+    }
+    let offered = |s: &mut Script, now| {
+        let effects = s.message(now, GAME, ServerMessage::SocketOffer(offer.clone()));
+        assert_eq!(
+            effects.last(),
+            Some(&Effect::Event(Event::SocketsOffered { slot: 4 }))
+        );
+        effects
+    };
+    offered(&mut s, 200);
+    assert_eq!(s.session.world().sockets, Some(open));
+    // A click on another offer than the one open takes neither.
+    let other = SocketOffer {
+        slot: 8,
+        used: 9_412,
+        ..open
+    };
+    assert_eq!(
+        command(&mut s, 205, Command::ChangeSockets { offer: other }),
+        ignored("ChangeSockets", "another offer is open now")
+    );
+    assert_eq!(s.session.world().sockets, Some(open));
+    // Taken: what it showed is asked for, and it closes.
+    let effects = command(&mut s, 210, take);
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::ChangeSockets(msg::ChangeSockets {
+            slot: 7,
+            used: 9_411,
+            onto: 4,
+            vnum: 9_401,
+        })]
+    );
+    let closed = Effect::Event(Event::SocketsClosed);
+    assert!(effects.contains(&closed));
+    assert_eq!(s.session.world().sockets, None);
+
+    // It closes when either item's place changes, but no other's; and when
+    // we close it.
+    for (now, slot, closes) in [(300, 7, true), (310, 4, true), (320, 5, false)] {
+        offered(&mut s, now);
+        let effects = s.message(now + 1, GAME, item(slot, 9_401, 1));
+        assert_eq!(effects.contains(&closed), closes, "slot {slot}");
+    }
+    assert_eq!(
+        command(&mut s, 330, Command::CloseSockets),
+        vec![closed.clone()]
+    );
+
+    // An offer to upgrade takes its place, and it an upgrade's.
+    offered(&mut s, 400);
+    let upgrade = msg::UpgradeOffer {
+        smith: None,
+        scroll: Some(8),
+        slot: 4,
+        vnum: 9_401,
+        next: 9_402,
+        gold: 0,
+        items: Vec::new(),
+        chance: 50,
+        on_fail: 0,
+    };
+    let effects = s.message(410, GAME, ServerMessage::UpgradeOffer(upgrade));
+    assert!(effects.contains(&closed));
+    let effects = offered(&mut s, 420);
+    assert!(effects.contains(&Effect::Event(Event::UpgradeClosed)));
+    assert_eq!(s.session.world().upgrade, None);
+
+    // One of a work this build doesn't know, off the bag, or of one item
+    // onto itself is ignored, and leaves what is open.
+    for wrong in [
+        msg::SocketOffer {
+            work: 3,
+            ..offer.clone()
+        },
+        msg::SocketOffer {
+            onto: 94,
+            ..offer.clone()
+        },
+        msg::SocketOffer {
+            onto: 7,
+            ..offer.clone()
+        },
+    ] {
+        assert_eq!(
+            s.message(500, GAME, ServerMessage::SocketOffer(wrong)),
+            ignored(
+                "SocketOffer",
+                "not two bag slots, or a work this build does not know"
+            )
+        );
+    }
+    assert!(s.session.world().sockets.is_some());
+}
+
+#[test]
 fn an_upgrade_offer_opens_and_sends_the_upgrade() {
     let mut s = in_game();
     s.message(141, GAME, item(4, 9_301, 1));
@@ -2494,7 +2631,7 @@ fn an_upgrade_offer_opens_and_sends_the_upgrade() {
     );
     assert_eq!(
         command(&mut s, 151, Command::UseItemOnItem { slot: 7, onto: 7 }),
-        ignored("UseItemOnItem", "not two slots of the bag")
+        ignored("UseItemOnItem", "not a bag slot onto another slot")
     );
     let effects = command(&mut s, 160, Command::GiveItem { vid: 3, slot: 4 });
     assert_eq!(
@@ -2509,11 +2646,6 @@ fn an_upgrade_offer_opens_and_sends_the_upgrade() {
             onto: 4
         })]
     );
-    assert_eq!(
-        command(&mut s, 200, Command::Upgrade),
-        ignored("Upgrade", "no upgrade is offered")
-    );
-
     // A smith's offer: empty costs are left out.
     let at_smith = msg::UpgradeOffer {
         smith: Some(3),
@@ -2532,31 +2664,42 @@ fn an_upgrade_offer_opens_and_sends_the_upgrade() {
         chance: 50,
         on_fail: 0,
     };
+    let open = UpgradeOffer {
+        smith: Some(3),
+        scroll: None,
+        slot: 4,
+        vnum: 9_301,
+        next: 9_302,
+        gold: 1_200,
+        items: vec![UpgradeCost {
+            vnum: 9_311,
+            count: 2,
+        }],
+        chance: 50,
+        on_fail: UpgradeFailure::Destroyed,
+    };
+    let take = Command::Upgrade {
+        offer: open.clone(),
+    };
+    assert_eq!(
+        command(&mut s, 200, take.clone()),
+        ignored("Upgrade", "no upgrade is offered")
+    );
     let effects = s.message(210, GAME, ServerMessage::UpgradeOffer(at_smith.clone()));
     assert_eq!(
         effects,
         vec![Effect::Event(Event::UpgradeOffered { slot: 4 })]
     );
+    assert_eq!(s.session.world().upgrade, Some(open.clone()));
+    // A click on another offer than the one open does nothing.
+    let other = UpgradeOffer { slot: 5, ..open };
     assert_eq!(
-        s.session.world().upgrade,
-        Some(UpgradeOffer {
-            smith: Some(3),
-            scroll: None,
-            slot: 4,
-            vnum: 9_301,
-            next: 9_302,
-            gold: 1_200,
-            items: vec![UpgradeCost {
-                vnum: 9_311,
-                count: 2
-            }],
-            chance: 50,
-            on_fail: UpgradeFailure::Destroyed,
-        })
+        command(&mut s, 220, Command::Upgrade { offer: other }),
+        ignored("Upgrade", "another offer is open now")
     );
 
     // Upgrade sends what the offer showed, then the offer closes.
-    let effects = command(&mut s, 300, Command::Upgrade);
+    let effects = command(&mut s, 300, take);
     assert_eq!(
         sent(&effects),
         vec![ClientMessage::Upgrade(msg::Upgrade {
@@ -3604,6 +3747,20 @@ fn a_cast_turns_us_and_the_fishing_steps_keep_the_line() {
         s.message(260, GAME, step(9)),
         ignored("Fishing", "an unknown step")
     );
+    // The server forgets the shop of who casts: its window closes.
+    const SHOPKEEPER: u32 = 30_001;
+    s.message(261, GAME, spawn(SHOPKEEPER, 1, 9_001, START, 0));
+    let opened = ShopOpened {
+        vid: SHOPKEEPER,
+        goods: vec![good(0, 27_001, 50, 5)],
+    };
+    s.message(262, GAME, ServerMessage::ShopOpened(opened));
+    assert!(s.session.world().shop.is_some());
+    let effects = s.message(263, GAME, step(0));
+    assert!(effects.contains(&Effect::Event(Event::ShopClosed)));
+    assert!(sent(&effects).is_empty(), "the server knows");
+    assert!(s.session.world().shop.is_none());
+    s.message(264, GAME, step(3));
     // What items raise, with when each ends by our clock.
     let boosts = msg::ItemBoosts {
         boosts: vec![

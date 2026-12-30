@@ -8,9 +8,11 @@
 
 mod support;
 
+use std::collections::BTreeMap;
+
 use m2_content::{Content, Sources, parse};
 use m2_protocol::profile::openm2::ServerMessage;
-use m2_server_core::store::{Character, StoredSkill};
+use m2_server_core::store::{Character, StoredItem, StoredSkill};
 use m2_server_core::{Config, ConnId, StateRule};
 use support::Harness;
 
@@ -148,6 +150,25 @@ max_hit = 1
 target_range = 8
 
 [[skill]]
+vnum = 63
+name = "Lit Blade"
+job = "sura"
+flags = ["selfonly", "toggle", "on_weapon"]
+point = "att_grade"
+amount = "20"
+sp_cost = "1"
+
+[[skill]]
+vnum = 64
+name = "Edge"
+job = "sura"
+flags = ["selfonly", "on_weapon"]
+point = "att_grade"
+amount = "30"
+duration = "60"
+sp_cost = "1"
+
+[[skill]]
 vnum = 91
 name = "Ward"
 job = "shaman"
@@ -181,6 +202,34 @@ sp_cost = "1"
 target_range = 10
 "#;
 
+const ITEMS: &str = r#"format = 1
+
+[[item]]
+vnum = 2001
+name = "Pale Blade"
+kind = 1
+wear_flags = 16
+
+[[item]]
+vnum = 2002
+name = "Long Blade"
+kind = 1
+wear_flags = 16
+
+[[item]]
+vnum = 2003
+name = "Felt Cap"
+kind = 2
+wear_flags = 2
+
+[[item]]
+vnum = 2004
+name = "Thin Blade"
+kind = 1
+flags = 4
+wear_flags = 16
+"#;
+
 const SPAWNS: &str = r#"format = 1
 
 [[group]]
@@ -205,6 +254,7 @@ fn content() -> Content {
         .unwrap();
     sources.insert("monsters.toml", MONSTERS).unwrap();
     sources.insert("skills.toml", SKILLS).unwrap();
+    sources.insert("items.toml", ITEMS).unwrap();
     sources
         .insert("start.toml", "format = 1\nlevel = 5\n")
         .unwrap();
@@ -387,6 +437,124 @@ fn a_skill_that_stays_on_until_it_is_used_again() {
     h.use_skill(alice, 62, Some(1));
     idle(&mut h, 5_000, 1_000, &[alice]);
     insta::assert_snapshot!(h.log);
+}
+
+/// The skills on `conn` its last Affects told, by number.
+fn skills_on(h: &Harness, conn: ConnId) -> Vec<u8> {
+    let last = h.sent.iter().rev().find_map(|(to, message)| match message {
+        ServerMessage::Affects(affects) if *to == conn => Some(affects),
+        _ => None,
+    });
+    last.map(|affects| affects.affects.iter().map(|a| a.skill).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn skills_on_a_weapon_end_with_it() {
+    const HAND: u16 = 94;
+    let mut h = harness();
+    let item = |slot, vnum| StoredItem {
+        slot,
+        vnum,
+        count: 1,
+        sockets: [0; 3],
+    };
+    let skills = [(61, 20), (63, 20), (64, 20)];
+    let alice = player(&mut h, "alice", 2, &skills, |c| {
+        c.sp = 330;
+        c.items = vec![
+            item(HAND, 2001),
+            item(0, 2002),
+            item(5, 2003),
+            item(6, 2001),
+        ];
+    });
+    let light = |h: &mut Harness| {
+        // Past the cooldowns, one by one.
+        for (skill, _) in skills {
+            if !skills_on(h, alice).contains(&skill) {
+                idle(h, 3_000, 3_000, &[alice]);
+                h.use_skill(alice, skill, None);
+            }
+        }
+        let mut on = skills_on(h, alice);
+        on.sort_unstable();
+        on.dedup();
+        assert_eq!(on, [61, 63, 64]);
+    };
+    light(&mut h);
+    // A cap put on leaves the hand as it is.
+    h.use_item(alice, 5);
+    assert_eq!(skills_on(&h, alice).len(), 4, "61 raises two points");
+    // Another blade just like it in its place: they were on the first.
+    h.use_item(alice, 6);
+    assert_eq!(skills_on(&h, alice), [61, 61]);
+    light(&mut h);
+    // The blade taken off: only what isn't on it stays, for all to see.
+    let attack = h.point(alice, 18);
+    h.sent.clear();
+    h.use_item(alice, HAND);
+    assert_eq!(skills_on(&h, alice), [61, 61]);
+    assert_eq!(h.point(alice, 18), attack - 50, "with what they raised");
+    let shown = h.sent.iter().any(|(_, message)| {
+        matches!(message, ServerMessage::EntitySkills(shown) if shown.skills == [61])
+    });
+    assert!(shown);
+    // Another blade in its place, by a use or a move.
+    h.use_item(alice, 0);
+    light(&mut h);
+    let other = |h: &Harness| {
+        let stored = held(h, alice);
+        *stored
+            .iter()
+            .find(|(slot, vnum)| **slot < 90 && **vnum != 2003)
+            .unwrap()
+            .0
+    };
+    let slot = other(&h);
+    h.use_item(alice, slot);
+    assert_eq!(skills_on(&h, alice), [61, 61]);
+    light(&mut h);
+    h.move_item(alice, HAND, 20);
+    assert_eq!(skills_on(&h, alice), [61, 61]);
+}
+
+#[test]
+fn skills_on_a_weapon_end_when_it_joins_a_stack() {
+    const HAND: u16 = 94;
+    let mut h = harness();
+    let item = |slot, count| StoredItem {
+        slot,
+        vnum: 2004,
+        count,
+        sockets: [0; 3],
+    };
+    let alice = player(&mut h, "alice", 2, &[(63, 20)], |c| {
+        c.sp = 330;
+        c.items = vec![item(HAND, 3), item(0, 199), item(1, 5)];
+    });
+    idle(&mut h, 3_000, 3_000, &[alice]);
+    h.use_skill(alice, 63, None);
+    // As many as the stack takes: two stay in hand.
+    h.move_item(alice, HAND, 0);
+    assert_eq!(skills_on(&h, alice), [63]);
+    // All of them.
+    h.move_item(alice, HAND, 1);
+    assert!(skills_on(&h, alice).is_empty());
+}
+
+/// What `conn` holds by place, from every ItemSet it got.
+fn held(h: &Harness, conn: ConnId) -> BTreeMap<u16, u32> {
+    let mut held = BTreeMap::new();
+    for (to, message) in &h.sent {
+        if let ServerMessage::ItemSet(set) = message
+            && *to == conn
+        {
+            held.insert(set.slot, set.vnum);
+        }
+    }
+    held.retain(|_, vnum| *vnum != 0);
+    held
 }
 
 #[test]

@@ -1,0 +1,47 @@
+// What an item put onto one with sockets would do to them, in `openm2 play`:
+// a spirit stone put in, the stones taken out, or the broken ones cleared
+// away. The item, its three sockets, the chance and what a failure does,
+// then the button that does it and Cancel. Skins are in skin.ron; the format
+// is in docs/specs/ui.md ("Spirit stones"). The ids are what `play` fills in
+// (crates/m2-client/src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            // Where the upgrade window stands: one of the two is open.
+            id: "sockets",
+            anchor: Center,
+            pos: (0, -40),
+            size: (330, 268),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    // the name of the item put on it; stops short of the X
+                    (id: "sockets.title", pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "Spirit stone", align: Center, size: 11)),
+                    // over the X drawn in the bar's right end
+                    (id: "sockets.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                // The item with the sockets, as tall as it is.
+                (id: "sockets.icon", pos: (16, 70), size: (32, 96), kind: Slots(skin: "slot", columns: 1, rows: 3)),
+                (id: "sockets.name", anchor: Top, pos: (0, 46), size: (Fill(16), 18), kind: Text(text: "", align: Center)),
+                // Its sockets, a row each, only those it has: the stone, its
+                // name and what it adds.
+                (id: "sockets.slot0", pos: (62, 70), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
+                (id: "sockets.slot1", pos: (62, 102), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
+                (id: "sockets.slot2", pos: (62, 134), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
+                (id: "sockets.stone0", pos: (102, 71), size: (Fill(12), 15), kind: Text(text: "")),
+                (id: "sockets.adds0", pos: (102, 86), size: (Fill(12), 15), kind: Text(text: "")),
+                (id: "sockets.stone1", pos: (102, 103), size: (Fill(12), 15), kind: Text(text: "")),
+                (id: "sockets.adds1", pos: (102, 118), size: (Fill(12), 15), kind: Text(text: "")),
+                (id: "sockets.stone2", pos: (102, 135), size: (Fill(12), 15), kind: Text(text: "")),
+                (id: "sockets.adds2", pos: (102, 150), size: (Fill(12), 15), kind: Text(text: "")),
+                // The chance, and what it risks or leaves.
+                (id: "sockets.chance", anchor: Top, pos: (0, 180), size: (Fill(16), 16), kind: Text(text: "", align: Center)),
+                (id: "sockets.fail", anchor: Top, pos: (0, 198), size: (Fill(16), 16), kind: Text(text: "", align: Center)),
+                (id: "sockets.ok", anchor: BottomLeft, pos: (60, 14), size: (88, 21), kind: Button(skin: "large_button", text: "Put in")),
+                (id: "sockets.cancel", anchor: BottomRight, pos: (60, 14), size: (88, 21), kind: Button(skin: "large_button", text: "Cancel")),
+            ],
+        ),
+    ],
+)

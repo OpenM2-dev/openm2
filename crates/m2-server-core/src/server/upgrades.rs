@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use m2_content::{OnFail, UpgradeSet};
+use m2_content::{ItemUse, OnFail, UpgradeSet};
 use m2_protocol::profile::openm2::{
     GiveItem, ServerMessage, Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItemOnItem,
 };
@@ -15,6 +15,7 @@ use m2_protocol::profile::openm2::{
 use super::grid::within;
 use super::items::{BAG, Held, item_set, position_of, size_of};
 use super::mobs::below;
+use super::sockets::without_broken;
 use super::{Event, Holder, Server, Stage};
 use crate::time::{ConnId, Millis};
 
@@ -73,7 +74,9 @@ impl Server {
 
     /// UseItemOnItem: an item of the bag put onto another of the bag. An
     /// upgrade scroll answers UpgradeOffer for the item it was put on, or
-    /// a line that says why not; any other item does nothing.
+    /// a line that says why not; a spirit stone, or an item that takes
+    /// stones out or clears sockets, answers SocketOffer the same way
+    /// (`sockets.rs`); any other item does nothing.
     pub(super) fn use_item_on_item(&mut self, now: Millis, conn: ConnId, used: UseItemOnItem) {
         if !self.may_handle_items(now, conn) {
             return;
@@ -85,10 +88,11 @@ impl Server {
         let Some(held) = self.player(conn).and_then(|player| player.bag.get(slot)) else {
             return;
         };
-        if self.content.upgrades().scroll(held.vnum).is_none() {
-            return;
+        match self.content.item_use(held.vnum) {
+            Some(ItemUse::UpgradeScroll) => self.offer(conn, By::Scroll(slot), onto),
+            Some(ItemUse::Sockets(_)) => self.offer_sockets(conn, slot, onto),
+            _ => {}
         }
-        self.offer(conn, By::Scroll(slot), onto);
     }
 
     /// Upgrade: the upgrade an UpgradeOffer showed, checked again from
@@ -394,10 +398,12 @@ impl Server {
                 OnFail::Kept => Some(plan.held.vnum),
             }
         };
-        // A bettered pole starts again with no points or bait.
+        // A bettered pole starts again with no points or bait. An item keeps
+        // its stones; the broken ones go when it becomes another item.
         let sockets = match by {
             By::Fisher(_) => [0; 3],
-            By::Smith(..) | By::Scroll(_) => plan.held.sockets,
+            By::Smith(..) | By::Scroll(_) if after == Some(plan.held.vnum) => plan.held.sockets,
+            By::Smith(..) | By::Scroll(_) => without_broken(&content, plan.held),
         };
         bag.set(
             slot,
@@ -424,7 +430,7 @@ impl Server {
         });
         self.send_points(conn);
         for (place, held) in changes {
-            self.send(conn, item_set(place, held));
+            self.send(conn, item_set(&self.content, place, held));
         }
         let result = UpgradeResult { slot, worked };
         self.send(conn, ServerMessage::UpgradeResult(result));
