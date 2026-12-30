@@ -3,8 +3,8 @@
 //! told to, fights a monster if told to, picks up what lies at its feet if
 //! told to, buys and sells in an NPC's shop if told to, learns a teacher's
 //! skill group if told to, levels and uses skills if told to, whispers and
-//! makes or ends friendships if told to, walks where it is told, stays a
-//! while and logs out.
+//! makes or ends friendships if told to, makes or joins a party if told to,
+//! walks where it is told, stays a while and logs out.
 //! Used as an end-to-end test of protocol, core and net together, against
 //! openm2's own server.
 
@@ -196,6 +196,12 @@ pub struct BotArgs {
     /// (repeatable)
     #[arg(long = "unfriend", value_name = "NAME", value_parser = parse_name)]
     unfriends: Vec<String>,
+    /// Invite the character NAME to our party once we see it (repeatable)
+    #[arg(long = "invite", value_name = "NAME", value_parser = parse_name)]
+    invites: Vec<String>,
+    /// Accept every invitation to a party, and every request to join ours
+    #[arg(long)]
+    accept_party: bool,
     /// After entering, walk this many metres east and south: DX,DY
     /// (repeatable; each walk starts where the last one ended)
     #[arg(long, value_name = "DX,DY", value_parser = parse_walk, allow_hyphen_values = true)]
@@ -421,6 +427,11 @@ struct Bot {
     accept_friends: bool,
     /// `--unfriend`, until entering.
     unfriends: Vec<String>,
+    /// `--invite`, until we see each, and those we see now.
+    invites: Vec<String>,
+    invited: Vec<u32>,
+    /// `--accept-party`.
+    accept_party: bool,
 }
 
 impl Bot {
@@ -736,6 +747,13 @@ impl Controller for Bot {
                     accept: true,
                 }]
             }
+            Event::PartyAsked { name, .. } if self.accept_party => {
+                println!("{} accepting {}", stamp(now), shown(name));
+                vec![Command::AnswerParty {
+                    name: name.clone(),
+                    accept: true,
+                }]
+            }
             // Our own character: the server has placed us, walks can start.
             Event::EntityAppeared { vid, at, .. }
                 if self.entered.is_some_and(|(me, _)| me == *vid) && !self.walking =>
@@ -854,6 +872,16 @@ impl Controller for Bot {
             .map(|((_, slot), item)| (*slot, item.count))
             .collect();
         self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
+        for entity in world.entities.values() {
+            let Some(info) = &entity.info else {
+                continue;
+            };
+            let named = |name: &String| name.eq_ignore_ascii_case(&info.name);
+            if let Some(at) = self.invites.iter().position(named) {
+                self.invites.remove(at);
+                self.invited.push(entity.vid);
+            }
+        }
         if self.shopping == (Shopping::Open { printed: false })
             && let Some(shop) = &world.shop
         {
@@ -874,6 +902,10 @@ impl Controller for Bot {
         let retries = self.social_retries(now);
         if !retries.is_empty() {
             return retries;
+        }
+        if !self.invited.is_empty() {
+            let invited = self.invited.drain(..);
+            return invited.map(|vid| Command::InviteToParty { vid }).collect();
         }
         if self.restart
             && let Some(died) = self.dead_since
@@ -1066,6 +1098,9 @@ pub fn run(mut args: BotArgs) -> Result<ExitCode> {
             .collect(),
         accept_friends: args.accept_friends,
         unfriends: args.unfriends.clone(),
+        invites: args.invites.clone(),
+        invited: Vec::new(),
+        accept_party: args.accept_party,
     };
     let traffic = m2_net::run(&mut session, &net, &mut bot, capture.as_mut())?;
     println!(

@@ -954,9 +954,10 @@ impl Ui {
         }
     }
 
-    /// Draws a panel or a gauge with another look of the skin file, of its
-    /// kind (the frames of an animation the application plays). False if
-    /// the node is neither, or the look is missing or of another kind.
+    /// Draws a panel, a gauge or a button with another look of the skin
+    /// file, of its kind (the frames of an animation the application plays, a
+    /// button that says what is so). False if the node is none of them, or
+    /// the look is missing or of another kind.
     pub fn set_look(&mut self, id: &str, look: &str) -> bool {
         let (Some(new), Some(node)) = (
             self.skins.skins.get(look),
@@ -971,15 +972,20 @@ impl Ui {
             Widget::Gauge { skin, .. } if matches!(new, Skin::Gauge { .. }) => {
                 look.clone_into(skin);
             }
+            Widget::Button { skin, .. } if matches!(new, Skin::Button { .. }) => {
+                look.clone_into(skin);
+            }
             _ => return false,
         }
         true
     }
 
-    /// The look a panel or a gauge draws with.
+    /// The look a panel, a gauge or a button draws with.
     pub fn look(&self, id: &str) -> Option<&str> {
         match &self.nodes.get(*self.ids.get(id)?)?.widget {
-            Widget::Panel { skin } | Widget::Gauge { skin, .. } => Some(skin),
+            Widget::Panel { skin } | Widget::Gauge { skin, .. } | Widget::Button { skin, .. } => {
+                Some(skin)
+            }
             _ => None,
         }
     }

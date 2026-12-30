@@ -334,6 +334,7 @@ fn item(vnum: u32) -> impl Strategy<Value = Item> {
                     magic_percent,
                     socket_percent,
                     specular,
+                    teaches: 0,
                 }
             },
         )

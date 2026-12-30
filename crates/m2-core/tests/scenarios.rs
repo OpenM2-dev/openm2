@@ -11,11 +11,11 @@ use m2_core::{
     Affect, CharacterChoice, CharacterClass, ChatKind, Command, ConnId, Effect, EntityEffectKind,
     EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind, GOLD_POINT, GOLD_VNUM,
     GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, Pace,
-    PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal, ServerKind, Session, SessionConfig,
-    SessionError, ShopGood, ShopRefusal, Skill, SkillChoice, SocketOffer, SocketWork, Stage,
-    Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind,
-    WhisperRefusal, Window, group_skills, skill_motion, skill_of_motion, walk_duration,
-    walk_time_percent,
+    PartyRole, PartyShare, PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal, ServerKind,
+    Session, SessionConfig, SessionError, ShopGood, ShopRefusal, Skill, SkillChoice, SocketOffer,
+    SocketWork, Stage, Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer,
+    WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills, skill_motion,
+    skill_of_motion, walk_duration, walk_time_percent,
 };
 use m2_protocol::profile::openm2::{
     self as msg, Affects, Channel, Character, CharacterCreateFailed, CharacterCreated,
@@ -3555,6 +3555,164 @@ fn whispers_and_friends() {
     assert!(world.whispers.is_empty() && world.friends.is_empty());
     assert!(world.friend_requests.is_empty());
     insta::assert_snapshot!("whispers_and_friends", s.log);
+}
+
+fn party_member(member: u16, name: &str, vid: u32, role: u8) -> msg::PartyMember {
+    msg::PartyMember {
+        member,
+        name: name.to_owned(),
+        vid,
+        level: 30,
+        health: 100,
+        role,
+        bonus: 0,
+        experience: 0,
+    }
+}
+
+fn member_changed(member: msg::PartyMember) -> ServerMessage {
+    ServerMessage::PartyMemberChanged(msg::PartyMemberChanged { member })
+}
+
+#[test]
+fn a_party_joined_led_and_ended() {
+    let mut s = in_game();
+    s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
+    s.message(100, GAME, spawn(901, 0, 101, Point::new(0, 0), 100));
+    // Only another player we see is invited; nothing is asked of a party we
+    // are not in.
+    let invite = |vid| Input::Command(Command::InviteToParty { vid });
+    assert_eq!(
+        sent(&s.input(200, invite(900))),
+        [ClientMessage::InviteToParty(msg::InviteToParty {
+            vid: 900
+        })]
+    );
+    assert!(sent(&s.input(200, invite(901))).is_empty());
+    assert!(sent(&s.input(200, invite(902))).is_empty());
+    assert!(sent(&s.input(200, invite(MY_VID))).is_empty());
+    assert!(sent(&s.input(200, Input::Command(Command::LeaveParty))).is_empty());
+    let ask = Command::AskToJoinParty { vid: 900 };
+    assert_eq!(sent(&s.input(210, Input::Command(ask))).len(), 1);
+    // Two invite us: one takes it back, we accept the other.
+    let asked = |name: &str, join| {
+        ServerMessage::PartyAsked(msg::PartyAsked {
+            name: name.to_owned(),
+            join,
+        })
+    };
+    s.message(300, GAME, asked("Cid", false));
+    s.message(300, GAME, asked("Bob", false));
+    let notice = |name: &str, notice| {
+        ServerMessage::PartyNotice(msg::PartyNotice {
+            name: name.to_owned(),
+            notice,
+        })
+    };
+    s.message(310, GAME, notice("Cid", 13));
+    assert_eq!(s.session.world().party_asks.len(), 1);
+    let answer = Command::AnswerParty {
+        name: "bob".to_owned(),
+        accept: true,
+    };
+    assert_eq!(sent(&s.input(320, Input::Command(answer))).len(), 1);
+    assert!(s.session.world().party_asks.is_empty());
+    let party = msg::Party {
+        you: 2,
+        share: 0,
+        members: vec![
+            party_member(1, "Bob", 900, 1),
+            party_member(2, "Alice", MY_VID, 0),
+        ],
+    };
+    s.message(330, GAME, ServerMessage::Party(party));
+    let party = |s: &Script| s.session.world().party.clone().unwrap();
+    assert!(!party(&s).leads());
+    assert_eq!(party(&s).leader().map(|(number, _)| number), Some(1));
+    // Orders are the leader's.
+    let remove = |member| Input::Command(Command::RemoveFromParty { member });
+    assert!(sent(&s.input(340, remove(1))).is_empty());
+    // Someone joins, gets a role, is hurt, leaves the game and is sent away.
+    s.message(400, GAME, member_changed(party_member(3, "Dee", 903, 0)));
+    let mut dee = party_member(3, "Dee", 903, 2);
+    dee.bonus = 25;
+    dee.experience = 24;
+    s.message(410, GAME, member_changed(dee));
+    let health = |member, health| {
+        ServerMessage::PartyMemberHealth(msg::PartyMemberHealth { member, health })
+    };
+    s.message(420, GAME, health(3, 40));
+    s.message(420, GAME, health(9, 40));
+    let dee = party(&s).members[&3].clone();
+    assert_eq!(
+        (dee.health, dee.bonus, dee.role),
+        (40, 25, PartyRole::Attacker)
+    );
+    s.message(430, GAME, member_changed(party_member(3, "Dee", 0, 2)));
+    assert_eq!(party(&s).members[&3].vid, None);
+    let left = |member| ServerMessage::PartyMemberLeft(msg::PartyMemberLeft { member });
+    s.message(440, GAME, left(3));
+    s.message(440, GAME, left(3));
+    assert_eq!(party(&s).members.len(), 2);
+    let share = ServerMessage::PartyShare(msg::PartyShare { share: 1 });
+    s.message(450, GAME, share.clone());
+    assert_eq!(party(&s).share, PartyShare::Even);
+    s.message(
+        460,
+        GAME,
+        ServerMessage::PartyEnded(msg::PartyEnded { reason: 2 }),
+    );
+    assert_eq!(s.session.world().party, None);
+    s.message(470, GAME, share);
+
+    // Leading one: its orders go out, and who asks to join it waits.
+    let party_of_ours = msg::Party {
+        you: 1,
+        share: 0,
+        members: vec![
+            party_member(1, "Alice", MY_VID, 1),
+            party_member(2, "Bob", 900, 0),
+        ],
+    };
+    s.message(500, GAME, ServerMessage::Party(party_of_ours));
+    let roles = msg::PartyRoles { roles: vec![2, 6] };
+    s.message(510, GAME, ServerMessage::PartyRoles(roles));
+    assert!(party(&s).leads());
+    assert_eq!(
+        party(&s).open_roles,
+        [PartyRole::Attacker, PartyRole::Berserker]
+    );
+    for command in [
+        Command::SetPartyRole {
+            member: 2,
+            role: PartyRole::Berserker,
+        },
+        Command::SetPartyShare {
+            share: PartyShare::Even,
+        },
+        Command::RemoveFromParty { member: 2 },
+        Command::Chat {
+            kind: ChatKind::Party,
+            text: "over here".to_owned(),
+        },
+        Command::LeaveParty,
+    ] {
+        assert_eq!(sent(&s.input(520, Input::Command(command))).len(), 1);
+    }
+    s.message(530, GAME, asked("Eve", true));
+    s.message(530, GAME, asked("Fay", false));
+    s.message(
+        540,
+        GAME,
+        ServerMessage::PartyEnded(msg::PartyEnded { reason: 1 }),
+    );
+    let waiting = &s.session.world().party_asks;
+    assert_eq!(waiting.len(), 1, "nobody joins a party that is gone");
+    assert_eq!(waiting[0].name, "Fay");
+    // Back at the character list, all of it is forgotten.
+    s.phase(700, GAME, 1);
+    assert!(s.session.world().party_asks.is_empty());
+    insta::assert_snapshot!("a_party", s.log);
 }
 
 #[test]

@@ -753,6 +753,7 @@ impl Server {
                     continue;
                 }
                 let seconds = self.work_out(duration.as_ref(), from, level, fight, 0);
+                let seconds = self.longer(from, seconds);
                 match u64::try_from(seconds) {
                     Ok(seconds) if seconds > 0 => Some(now.plus(seconds.saturating_mul(1_000))),
                     _ => continue,
@@ -779,6 +780,16 @@ impl Server {
         true
     }
 
+    /// How long a skill of the player on `conn` lasts, `seconds` by its
+    /// formula: a party's buffer's longer, if it lasts at all.
+    fn longer(&self, conn: ConnId, seconds: i64) -> i64 {
+        if seconds > 0 {
+            seconds.saturating_add(self.longer_skills(conn))
+        } else {
+            seconds
+        }
+    }
+
     /// The player on `conn` hides with skill `skill` for its duration.
     /// Returns whether it does.
     fn hide(
@@ -791,6 +802,7 @@ impl Server {
         fight: (i64, u32, u32),
     ) -> bool {
         let seconds = self.work_out(data.duration.as_ref(), conn, level, fight, 0);
+        let seconds = self.longer(conn, seconds);
         let Ok(seconds) = u64::try_from(seconds) else {
             return false;
         };

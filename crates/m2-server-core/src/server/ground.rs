@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use m2_content::{GOLD_VNUM, bonus};
+use m2_content::{GOLD_VNUM, Item, bonus};
 use m2_protocol::profile::openm2::{
     DropItem, GroundItemAdd, GroundItemRemove, ItemOwnership, PickUp, ServerMessage,
 };
@@ -111,8 +111,11 @@ impl Server {
 
     /// PickUp: an item the player sees, within
     /// [`crate::Config::pick_up_reach`] (openm2: QCX checks no distance),
-    /// that is not someone else's while it is owned. Gold goes to the
-    /// purse up to [`crate::Config::max_gold`], an item into the bag; then
+    /// that is not someone else's while it is owned; a fellow of its party's
+    /// it may take, unless the item may not be given. Gold goes to the
+    /// purse up to [`crate::Config::max_gold`], shared by its party
+    /// ([`Self::take_gold`]), an item into the bag, a fellow's into its own
+    /// while that has room; then
     /// it leaves the ground at once (QCX waits for its next map update and
     /// can give it twice). Anything else is ignored; someone else's item,
     /// a full purse or bag get a line in the chat.
@@ -133,59 +136,117 @@ impl Server {
             return;
         }
         let me = player.character.id;
-        if item
+        let content = Arc::clone(&self.content);
+        let (vnum, count, gold, sockets) = (item.vnum, item.count, item.gold, item.sockets);
+        // Someone else's: a fellow of our party's may be taken for it.
+        let theirs = item
             .owner
             .as_ref()
-            .is_some_and(|(owner, _)| *owner != me && now < item.owned_until)
-        {
+            .filter(|(owner, _)| *owner != me && now < item.owned_until)
+            .map(|(owner, _)| *owner);
+        let given = vnum == GOLD_VNUM || content.item(vnum).is_some_and(Item::may_be_given);
+        let fellow = theirs
+            .filter(|_| given)
+            .and_then(|owner| self.fellow(conn, owner));
+        if theirs.is_some() && fellow.is_none() {
             self.info(conn, "That is not yours yet.");
             return;
         }
-        let (vnum, count, gold, sockets) = (item.vnum, item.count, item.gold, item.sockets);
-        let content = Arc::clone(&self.content);
-        let max_gold = self.config.max_gold;
-        let Some(player) = self.player_mut(conn) else {
-            return;
-        };
         if vnum == GOLD_VNUM {
-            match player.character.gold.checked_add(gold) {
-                Some(total) if total <= max_gold => player.character.gold = total,
-                _ => {
-                    self.info(conn, "You cannot carry more gold.");
-                    return;
-                }
+            if !self.take_gold(conn, gold, now) {
+                self.info(conn, "You cannot carry more gold.");
+                return;
             }
-            self.send_points(conn);
         } else {
             let held = Held {
                 vnum,
                 count,
                 sockets,
             };
-            let Some(changes) = player.bag.give_held(&content, held) else {
-                self.info(conn, "Your bag is full.");
-                return;
-            };
-            for (slot, held) in changes {
-                self.send(conn, item_set(&self.content, slot, Some(held)));
-            }
             let name = content
                 .item(vnum)
                 .map_or("an item", |item| item.name.as_str());
-            let name = shown(name, ITEM_NAME_SHOWN);
-            let line = if count > 1 {
-                format!("You picked up {name} ({count}).")
+            let mut name = shown(name, ITEM_NAME_SHOWN);
+            if count > 1 {
+                name = format!("{name} ({count})");
+            }
+            if let Some(fellow) = fellow.filter(|fellow| self.take_item(*fellow, held)) {
+                let of = |c| {
+                    self.player(c)
+                        .map(|p| p.character.name.clone())
+                        .unwrap_or_default()
+                };
+                let (mine, theirs) = (of(conn), of(fellow));
+                self.info(conn, &format!("You picked up {name} for {theirs}."));
+                self.info(fellow, &format!("{mine} picked up {name} for you."));
+            } else if self.take_item(conn, held) {
+                self.info(conn, &format!("You picked up {name}."));
             } else {
-                format!("You picked up {name}.")
-            };
-            self.info(conn, &line);
+                self.info(conn, "Your bag is full.");
+                return;
+            }
         }
         self.remove_ground(vid);
     }
 
+    /// `held` goes into the bag of the player on `conn`, all of it or
+    /// nothing. Returns whether it did.
+    fn take_item(&mut self, conn: ConnId, held: Held) -> bool {
+        let content = Arc::clone(&self.content);
+        let changes = self
+            .player_mut(conn)
+            .and_then(|player| player.bag.give_held(&content, held));
+        let Some(changes) = changes else {
+            return false;
+        };
+        for (slot, held) in changes {
+            self.send(conn, item_set(&content, slot, Some(held)));
+        }
+        true
+    }
+
+    /// `gold` picked up by the player on `conn` goes to its purse, or as
+    /// much to each member of its party near it
+    /// ([`Self::gold_shared_by`]), what is left over and what the others
+    /// can't carry to the player. False, with nothing given, when the
+    /// player can't carry its own part.
+    fn take_gold(&mut self, conn: ConnId, gold: u32, now: Millis) -> bool {
+        let most = self.config.max_gold;
+        let sharers = self.gold_shared_by(conn, now);
+        let share = gold / u32::try_from(sharers.len()).unwrap_or(1).max(1);
+        let fits = |purse: u32, more: u32| purse.checked_add(more).filter(|sum| *sum <= most);
+        let taking: Vec<ConnId> = sharers
+            .into_iter()
+            .filter(|other| *other != conn && share > 0)
+            .filter(|other| {
+                self.player(*other)
+                    .is_some_and(|p| fits(p.character.gold, share).is_some())
+            })
+            .collect();
+        let given = share.saturating_mul(u32::try_from(taking.len()).unwrap_or(0));
+        let Some(own) = self
+            .player(conn)
+            .and_then(|p| fits(p.character.gold, gold.saturating_sub(given)))
+        else {
+            return false;
+        };
+        if let Some(player) = self.player_mut(conn) {
+            player.character.gold = own;
+        }
+        self.send_points(conn);
+        for other in taking {
+            if let Some(player) = self.player_mut(other) {
+                player.character.gold = player.character.gold.saturating_add(share);
+            }
+            self.send_points(other);
+        }
+        true
+    }
+
     /// What monster `vnum` leaves where it died: gold, and each of its drops
     /// by its chance. The gold is the first of `owners`' and the items
-    /// theirs in turn, for [`crate::Config::owner_time`]. The gold is the
+    /// theirs in turn, one in a party's its members' in turn
+    /// ([`Self::loot_turn`]), for [`crate::Config::owner_time`]. The gold is the
     /// operator's `[[gold]]` for it (`drops.toml`) by its chance, else its
     /// own range whenever its most is above 0 (openm2: QCX drops no gold).
     /// A builder's loot for it takes the place of all of these.
@@ -197,13 +258,6 @@ impl Server {
         let Some(first) = owners.first().copied() else {
             return;
         };
-        let owners: Vec<_> = owners
-            .iter()
-            .map(|conn| {
-                self.player(*conn)
-                    .map(|player| (player.character.id, player.character.name.clone()))
-            })
-            .collect();
         let mut turns = owners.iter().cycle();
         let own = self.own_loot(vnum).cloned();
         let (gold, chance) = match (&own, content.gold(vnum)) {
@@ -226,7 +280,7 @@ impl Server {
             let gold = gold.min(self.config.max_gold);
             if gold > 0 {
                 let place = self.scatter(at);
-                let owner = owners.first().cloned().flatten();
+                let owner = self.owner(first);
                 self.lay(Held::new(GOLD_VNUM, 0), gold, place, owner, now);
             }
         }
@@ -251,11 +305,19 @@ impl Server {
             if below(&mut self.world_rng, 1_000_000) < chance {
                 for _ in 0..times {
                     let place = self.scatter(at);
-                    let owner = turns.next().cloned().flatten();
+                    let whose = turns.next().copied().unwrap_or(first);
+                    let whose = self.loot_turn(whose, at, now);
+                    let owner = self.owner(whose);
                     self.lay(item, 0, place, owner, now);
                 }
             }
         }
+    }
+
+    /// The player on `conn` as an item's owner.
+    fn owner(&self, conn: ConnId) -> Option<(u32, String)> {
+        self.player(conn)
+            .map(|player| (player.character.id, player.character.name.clone()))
     }
 
     /// A point up to [`SCATTER`] from `at` each way.

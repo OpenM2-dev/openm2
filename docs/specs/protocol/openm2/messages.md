@@ -61,6 +61,13 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 50 | SetLoot | Says what every monster of a number leaves on the ground from now on (Build mode). |
 | 51 | SetStart | Says what new characters start with from now on (Build mode). |
 | 52 | ChangeSockets | Does what a SocketOffer showed: the item put onto another changes its sockets, and one of it is used up. |
+| 53 | InviteToParty | Invite a player we see to our party, or to one with us when we have none. |
+| 54 | AskToJoinParty | Ask to join the party of a player we see: its leader is asked. |
+| 55 | AnswerParty | Answer the player that invited us, or that asked to join our party. |
+| 56 | LeaveParty | Leave our party; the leader ends it. |
+| 57 | RemoveFromParty | Send a member of our party away (the leader only); it need not be in the game. |
+| 58 | SetPartyRole | Give a member of our party a role, or none (the leader only). |
+| 59 | SetPartyShare | How our party's experience is shared (the leader only). |
 
 ## Server → client
 
@@ -134,6 +141,15 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 67 | EntityPushed | A hit pushed an entity or threw it down; our own character too. |
 | 68 | UpgradeResult | How the upgrade we asked for went, after what it changed. |
 | 69 | SocketOffer | What the item we put onto another of our bag would do to its sockets: a spirit stone put in, stones taken out, or broken ones cleared away. Nothing is done before ChangeSockets. |
+| 70 | PartyAsked | A player invites us to its party, or asks to join ours: answer with AnswerParty. |
+| 71 | PartyNotice | What became of an invitation or a request to join, ours or one to us, or of a role we gave. |
+| 72 | Party | The party we are in, whole: as we join it, and as we enter the game in one. |
+| 73 | PartyMemberChanged | A member joined our party, or something of one changed but its health alone. |
+| 74 | PartyMemberHealth | A member's health changed. |
+| 75 | PartyMemberLeft | A member left our party or was sent away. |
+| 76 | PartyEnded | We are in no party any more. |
+| 77 | PartyShare | How our party's experience is shared changed. |
+| 78 | PartyRoles | The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change. |
 
 ## Message layouts
 
@@ -577,6 +593,62 @@ Does what a SocketOffer showed: the item put onto another changes its sockets, a
 | `used` | `u32` | The item the offer showed there: nothing happens if another lies there now. |
 | `onto` | `u16` | The place in the bag of the item with the sockets. |
 | `vnum` | `u32` | The item the offer showed there, as used. |
+
+### InviteToParty (id 53, client → server)
+
+Invite a player we see to our party, or to one with us when we have none.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player. |
+
+### AskToJoinParty (id 54, client → server)
+
+Ask to join the party of a player we see: its leader is asked.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player, any of its members. |
+
+### AnswerParty (id 55, client → server)
+
+Answer the player that invited us, or that asked to join our party.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name, as PartyAsked gave it. |
+| `accept` | `bool` | True for yes. |
+
+### LeaveParty (id 56, client → server)
+
+Leave our party; the leader ends it.
+
+No fields.
+
+### RemoveFromParty (id 57, client → server)
+
+Send a member of our party away (the leader only); it need not be in the game.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number. |
+
+### SetPartyRole (id 58, client → server)
+
+Give a member of our party a role, or none (the leader only).
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number. |
+| `role` | `u8` | 0 none, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender. |
+
+### SetPartyShare (id 59, client → server)
+
+How our party's experience is shared (the leader only).
+
+| Field | Type | Description |
+|---|---|---|
+| `share` | `u8` | 0 by level, 1 evenly. |
 
 ### Welcome (id 1, server → client)
 
@@ -1240,6 +1312,83 @@ What the item we put onto another of our bag would do to its sockets: a spirit s
 | `sockets` | `[u32; 3]` | Its sockets when it works, as in ItemSet. |
 | `chance` | `u8` | The percent chance it works; a stone that doesn't go in breaks. |
 
+### PartyAsked (id 70, server → client)
+
+A player invites us to its party, or asks to join ours: answer with AnswerParty.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name. |
+| `join` | `bool` | True when it asks to join ours. |
+
+### PartyNotice (id 71, server → client)
+
+What became of an invitation or a request to join, ours or one to us, or of a role we gave.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The other player's name; empty when there is none to name. |
+| `notice` | `u8` | 1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken. |
+
+### Party (id 72, server → client)
+
+The party we are in, whole: as we join it, and as we enter the game in one.
+
+| Field | Type | Description |
+|---|---|---|
+| `you` | `u16` | Our own number in it. |
+| `share` | `u8` | How its experience is shared: 0 by level, 1 evenly. |
+| `members` | `list<PartyMember; 8>` | Its members, by number, us among them. |
+
+### PartyMemberChanged (id 73, server → client)
+
+A member joined our party, or something of one changed but its health alone.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `PartyMember` | The member as it is now. |
+
+### PartyMemberHealth (id 74, server → client)
+
+A member's health changed.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number. |
+| `health` | `u8` | Its health in percent, 0 to 100. |
+
+### PartyMemberLeft (id 75, server → client)
+
+A member left our party or was sent away.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number. |
+
+### PartyEnded (id 76, server → client)
+
+We are in no party any more.
+
+| Field | Type | Description |
+|---|---|---|
+| `reason` | `u8` | 0 the party ended, 1 we left it, 2 the leader sent us away. |
+
+### PartyShare (id 77, server → client)
+
+How our party's experience is shared changed.
+
+| Field | Type | Description |
+|---|---|---|
+| `share` | `u8` | 0 by level, 1 evenly. |
+
+### PartyRoles (id 78, server → client)
+
+The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change.
+
+| Field | Type | Description |
+|---|---|---|
+| `roles` | `list<u8; 8>` | Their numbers, as PartyMember's, in the order they open; a role twice when two may have it. |
+
 ## Structs
 
 ### Character
@@ -1465,3 +1614,18 @@ What new characters start with (Build mode).
 | `level` | `u8` | Their level, from 1. |
 | `gold` | `u32` | Their gold. |
 | `items` | `list<StartItem; 90>` | Their items, in the order they go into the bag. |
+
+### PartyMember
+
+A member of our party.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number in the party, given as it joined and to nobody after it. |
+| `name` | `string<24>` | Its character's name. |
+| `vid` | `u32` | Its character; 0 while it is out of the game. |
+| `level` | `u8` | Its level. |
+| `health` | `u8` | Its health in percent, 0 to 100; 0 for the dead. |
+| `role` | `u8` | 0 none, 1 the leader, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender. |
+| `bonus` | `u16` | What its role gives it now: attack, health, seconds of its skills, mana, percent of attack speed or defence; 0 without one, or away from the leader. |
+| `experience` | `u8` | The percent of experience more it gets from the party's kills now; 0 away from the leader. |

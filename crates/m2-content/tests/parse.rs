@@ -4,11 +4,11 @@
 
 use m2_content::{
     Area, Bonuses, Books, Content, Drop, GoldDrop, GroupSpawn, Header, Help, IMPORT_MARKER,
-    ItemUse, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel, MountParts,
-    MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood, SkillJob, SkillKind,
-    Smith, SocketRules, SocketWork, Sources, Spawned, Stable, StartItem, Stones, Teacher, Training,
-    UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage, bonus, parse,
-    parse_packs, wear,
+    ItemUse, LEADERSHIP, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel,
+    MountParts, MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood, SkillJob,
+    SkillKind, Smith, SocketRules, SocketWork, Sources, Spawned, Stable, StartItem, Stones,
+    Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage,
+    bonus, parse, parse_packs, wear,
 };
 
 const CONTENT: &str = "format = 1\nname = \"test world\"\n";
@@ -990,6 +990,46 @@ chance = 5
         )
         .unwrap();
     insta::assert_snapshot!(errors(&sources));
+}
+
+/// Books that name the skill they teach, from one level to another.
+#[test]
+fn a_book_teaches_from_one_level_to_another() {
+    let items = |rest: &str| {
+        let mut sources = Sources::new();
+        sources
+            .insert("content.toml", "format = 1\nname = \"books\"\n")
+            .unwrap();
+        let text = format!(
+            "format = 1\n\n[[item]]\nvnum = 2401\nname = \"Lessons\"\nkind = 3\nsubtype = 10\n{rest}"
+        );
+        sources.insert("items.toml", &text).unwrap();
+        sources
+    };
+    let taught = items("teaches = 121\nvalues = [20, 30, 0, 0, 0, 0]\nanti_flags = 256\n");
+    let content = parse(&taught).unwrap();
+    let manual = m2_content::Manual {
+        skill: LEADERSHIP,
+        from: 20,
+        to: 30,
+    };
+    assert_eq!(content.item_use(2401), Some(ItemUse::Manual(manual)));
+    assert!(content.item(2401).unwrap().may_be_given());
+    let files = content.to_files(Header::Plain);
+    assert_eq!(parse(&sources_of(files)).unwrap(), content);
+    // The same item without a skill has no use, whatever its values.
+    let mute = parse(&items("values = [20, 30, 0, 0, 0, 0]\nanti_flags = 128\n")).unwrap();
+    assert_eq!(mute.item_use(2401), None);
+    assert!(!mute.item(2401).unwrap().may_be_given());
+    for values in [
+        "[30, 20, 0, 0, 0, 0]",
+        "[5, 5, 0, 0, 0, 0]",
+        "[-1, 20, 0, 0, 0, 0]",
+        "[0, 41, 0, 0, 0, 0]",
+    ] {
+        let wrong = errors(&items(&format!("teaches = 121\nvalues = {values}\n")));
+        assert!(wrong.contains("it teaches skill 121 from"), "{wrong}");
+    }
 }
 
 #[test]

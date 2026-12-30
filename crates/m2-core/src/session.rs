@@ -5,6 +5,8 @@
 //! `docs/specs/protocol/openm2/` (session, chat, entities, movement,
 //! inventory, combat, ground-items, shops, skills).
 
+mod party;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -14,6 +16,7 @@ use m2_protocol::profile::openm2::{self as msg, ClientMessage, PROTOCOL, ServerM
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use thiserror::Error;
 
+use crate::party::{PartyChange, PartyEnd, PartyNotice, PartyRole, PartyShare};
 use crate::time::{ConnId, Millis};
 use crate::world::{
     Affect, BAG_SLOTS, CharacterClass, CharacterSummary, ChatKind, ChatLine, Empire, Entity,
@@ -928,6 +931,36 @@ pub enum Event {
         /// What became of it.
         notice: FriendNotice,
     },
+    /// We are in a party now ([`World::party`]; `parties.md`): as we join
+    /// one, and as we enter the game in one.
+    PartyJoined,
+    /// Something of a member of our party changed.
+    PartyMember {
+        /// Its name.
+        name: String,
+        /// What changed.
+        change: PartyChange,
+    },
+    /// We are in no party any more.
+    PartyEnded(PartyEnd),
+    /// How our party's experience is shared changed.
+    PartyShare(PartyShare),
+    /// A player invites us to its party, or asks to join ours: answer with
+    /// [`Command::AnswerParty`]. [`World::party_asks`] holds it.
+    PartyAsked {
+        /// Its name.
+        name: String,
+        /// True when it asks to join ours.
+        join: bool,
+    },
+    /// What became of an invitation or a request to join, ours or one to
+    /// us.
+    PartyNotice {
+        /// The other player's name; empty when there is none to name.
+        name: String,
+        /// What became of it.
+        notice: PartyNotice,
+    },
     /// We logged out on request.
     LoggedOut,
     /// The session stopped; see [`Session::error`].
@@ -1365,6 +1398,46 @@ pub enum Command {
     RemoveFriend {
         /// The friend's name.
         name: String,
+    },
+    /// Invite a player we see to our party, or to one with us when we have
+    /// none (in game only; `parties.md`).
+    InviteToParty {
+        /// The player.
+        vid: u32,
+    },
+    /// Ask to join the party of a player we see (in game only): its leader
+    /// answers.
+    AskToJoinParty {
+        /// The player, any of its members.
+        vid: u32,
+    },
+    /// Answer a player that invited us or asked to join our party (in game
+    /// only).
+    AnswerParty {
+        /// Its name.
+        name: String,
+        /// True for yes.
+        accept: bool,
+    },
+    /// Leave our party; as its leader, end it.
+    LeaveParty,
+    /// Send a member of our party away, as its leader.
+    RemoveFromParty {
+        /// Its number in the party.
+        member: u16,
+    },
+    /// Give a member of our party a role, or [`PartyRole::None`], as its
+    /// leader.
+    SetPartyRole {
+        /// Its number in the party.
+        member: u16,
+        /// The role.
+        role: PartyRole,
+    },
+    /// Share our party's experience this way, as its leader.
+    SetPartyShare {
+        /// How.
+        share: PartyShare,
     },
     /// Forget our whisper conversation with a player; nothing is sent.
     ForgetWhispers {
@@ -2000,6 +2073,27 @@ impl Session {
                     let remove = msg::RemoveFriend { name };
                     self.send_in_game("RemoveFriend", ClientMessage::RemoveFriend(remove), out);
                 }
+            }
+            Command::InviteToParty { vid } => self.ask_about_party(vid, false, out),
+            Command::AskToJoinParty { vid } => self.ask_about_party(vid, true, out),
+            Command::AnswerParty { name, accept } => self.answer_party(name, accept, out),
+            Command::LeaveParty => {
+                let leave = ClientMessage::LeaveParty(msg::LeaveParty);
+                self.send_in_party("LeaveParty", false, leave, out);
+            }
+            Command::RemoveFromParty { member } => {
+                let remove = ClientMessage::RemoveFromParty(msg::RemoveFromParty { member });
+                self.send_in_party("RemoveFromParty", true, remove, out);
+            }
+            Command::SetPartyRole { member, role } => {
+                let role = role.to_wire();
+                let set = ClientMessage::SetPartyRole(msg::SetPartyRole { member, role });
+                self.send_in_party("SetPartyRole", true, set, out);
+            }
+            Command::SetPartyShare { share } => {
+                let share = share.to_wire();
+                let set = ClientMessage::SetPartyShare(msg::SetPartyShare { share });
+                self.send_in_party("SetPartyShare", true, set, out);
             }
             Command::ForgetWhispers { name } => self.world.forget_whispers(&name),
             Command::MoveTo { path } => self.move_to(now, path, out),
@@ -3487,6 +3581,15 @@ impl Session {
             ServerMessage::FriendChanged(changed) => self.on_friend_changed(changed, out),
             ServerMessage::FriendAsked(asked) => self.on_friend_asked(asked, out),
             ServerMessage::FriendNotice(notice) => self.on_friend_notice(notice, out),
+            ServerMessage::PartyAsked(asked) => self.on_party_asked(asked, out),
+            ServerMessage::PartyNotice(notice) => self.on_party_notice(notice, out),
+            ServerMessage::Party(party) => self.on_party(party, out),
+            ServerMessage::PartyMemberChanged(changed) => self.on_party_member(changed, out),
+            ServerMessage::PartyMemberHealth(health) => self.on_party_health(&health, out),
+            ServerMessage::PartyMemberLeft(left) => self.on_party_left(&left, out),
+            ServerMessage::PartyEnded(ended) => self.on_party_ended(&ended, out),
+            ServerMessage::PartyShare(share) => self.on_party_share(&share, out),
+            ServerMessage::PartyRoles(roles) => self.on_party_roles(&roles, out),
             ServerMessage::EntityMount(mount) => self.on_entity_mount(mount, out),
             ServerMessage::MountState(state) => self.on_mount_state(state, out),
             ServerMessage::RunSpeed(speed) => self.on_run_speed(speed, now, out),
@@ -3675,7 +3778,10 @@ impl Session {
             self.world.skills.clear();
             self.world.target = None;
             self.world.build = None;
-            // Whispers and friends are the character's: another may come.
+            // Whispers, friends and the party are the character's: another
+            // may come.
+            self.world.party = None;
+            self.world.party_asks.clear();
             self.world.whispers.clear();
             self.world.friends.clear();
             self.world.friend_requests.clear();

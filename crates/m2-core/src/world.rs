@@ -2,13 +2,14 @@
 //!
 //! The account (empire, characters), our own character, the channel and the
 //! chat log, and in game the entities around us, our target, our points, our
-//! items, our skills, the items on the ground, our whispers and our
-//! friends.
+//! items, our skills, the items on the ground, our whispers, our
+//! friends and our party.
 //! Everything here is plain data in a fixed order, so it can be snapshotted
 //! and dumped.
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::party::{Party, PartyAsk};
 use crate::session::walk_duration;
 use crate::time::Millis;
 
@@ -548,6 +549,8 @@ impl FishingStep {
 
 /// The state flag of a game master whose mark shows (`entities.md`).
 const GAME_MASTER: u8 = 2;
+/// The state flag of a player that is in a party.
+const IN_PARTY: u8 = 4;
 
 /// A state shown on an entity: a bit of its `affects` (`entities.md`,
 /// "State and parts").
@@ -585,6 +588,11 @@ impl Entity {
     /// Whether it is a game master whose mark shows: its state's flag 2.
     pub fn is_game_master(&self) -> bool {
         self.state & GAME_MASTER != 0
+    }
+
+    /// Whether it is a player in a party: its state's flag 4.
+    pub fn in_party(&self) -> bool {
+        self.state & IN_PARTY != 0
     }
 
     /// Whether `state` is shown on it.
@@ -1586,6 +1594,11 @@ pub struct World {
     /// The players asking to be our friend, by name, oldest first; at most
     /// [`FRIEND_REQUESTS`].
     pub friend_requests: Vec<String>,
+    /// The party our character is in (`parties.md`).
+    pub party: Option<Party>,
+    /// The players inviting us to their party or asking to join ours,
+    /// oldest first; at most [`crate::PARTY_ASKS`].
+    pub party_asks: Vec<PartyAsk>,
     /// The rest of our walk while our character walks a path of more than
     /// one leg.
     pub path: Option<Path>,

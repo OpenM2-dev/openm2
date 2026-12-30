@@ -1836,7 +1836,7 @@ impl Server {
         }
         if let Some(monster) = content.monster(vnum) {
             let left = self.experience_left(vid, monster.experience);
-            self.share_experience(vid, monster.level, left, &killers);
+            self.share_experience(vid, monster.level, left, &killers, here, now);
         }
         if !risen {
             self.drop_loot(vnum, here, &loot_owners(&killers, killer), now);

@@ -31,7 +31,7 @@ pub mod sign_in;
 pub mod store;
 pub mod time;
 
-pub use config::{ClassBase, Config, ProviderOffer, Start, StateRule};
+pub use config::{ClassBase, Config, PartyRoleRule, ProviderOffer, Start, StateRule};
 pub use server::{Effect, Event, Input, Listener, Server, walk_duration, walk_time_percent};
 pub use sign_in::{Identity, KeySignIn, SignIn, SignInRefusal};
 pub use store::{

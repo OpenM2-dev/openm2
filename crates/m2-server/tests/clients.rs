@@ -528,3 +528,94 @@ fn two_players_whisper_and_become_friends() {
     let pair = (ids[0].min(ids[1]), ids[0].max(ids[1]));
     assert_eq!(memory.friendships(), [pair]);
 }
+
+/// Alice invites Bob, who accepts; each says a line to the party, and Alice
+/// ends it once she hears his.
+struct Fellow {
+    leads: bool,
+    me: Option<u32>,
+    invited: bool,
+    /// What happened to its party, in order.
+    seen: Vec<String>,
+}
+
+impl Controller for Fellow {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        let say = |text: &str| Command::Chat {
+            kind: ChatKind::Party,
+            text: text.to_owned(),
+        };
+        match event {
+            Event::EnteredGame(me) => self.me = me.as_ref().map(|me| me.vid),
+            Event::EntityAppeared { vid, .. }
+                if Some(*vid) != self.me && self.leads && !self.invited =>
+            {
+                self.invited = true;
+                return vec![Command::InviteToParty { vid: *vid }];
+            }
+            Event::PartyAsked { name, join: false } => {
+                self.seen.push(format!("asked by {name}"));
+                return vec![Command::AnswerParty {
+                    name: name.clone(),
+                    accept: true,
+                }];
+            }
+            Event::PartyJoined => {
+                self.seen.push("in a party".to_owned());
+                if !self.leads {
+                    return vec![say("here I am")];
+                }
+            }
+            Event::Chat(line) if line.kind == ChatKind::Party => {
+                self.seen.push(line.text.clone());
+                if self.leads {
+                    return vec![Command::LeaveParty];
+                }
+            }
+            Event::PartyEnded(why) => {
+                self.seen.push(format!("{why:?}"));
+                return vec![Command::Logout];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn two_players_make_a_party_and_end_it() {
+    let (mut harness, _store) = server();
+    let net = harness.net();
+    let player = |subject: &'static str, name: &'static str, leads: bool| {
+        let net = net.clone();
+        thread::spawn(move || {
+            let mut config = support::config();
+            config.character = CharacterChoice::Create(
+                NewCharacter::new(name, CharacterClass::WarriorMale, Empire::Jinno).unwrap(),
+            );
+            let mut session = Session::new(config);
+            let fellow = Fellow {
+                leads,
+                me: None,
+                invited: false,
+                seen: Vec::new(),
+            };
+            let mut fellow = As::new(subject, fellow);
+            m2_net::run(&mut session, &net, &mut fellow, None).unwrap();
+            assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
+            fellow.inner.seen
+        })
+    };
+    let bob = player("bob", "Bob", false);
+    thread::sleep(Duration::from_millis(500));
+    let alice = player("alice", "Alice", true);
+    let said = "Bob: here I am";
+    assert_eq!(alice.join().unwrap(), ["in a party", said, "Left"]);
+    let bob = bob.join().unwrap();
+    assert_eq!(bob, ["asked by Alice", "in a party", said, "Ended"]);
+    harness.stop();
+}

@@ -9,6 +9,7 @@ use m2_protocol::profile::openm2::{
 use super::blows::Swing;
 use super::grid::within;
 use super::hello::shown;
+use super::parties::PARTY_CHAT;
 use super::walk::{length, remaining, walk_duration};
 use super::{Event, Player, Server, Stage, phase};
 use crate::time::{ConnId, Millis};
@@ -19,6 +20,8 @@ const PLAYER_KIND: u8 = 6;
 const DEAD: u8 = 1;
 /// Their state of a game master whose mark shows.
 const GAME_MASTER: u8 = 2;
+/// Their state of a player in a party.
+const IN_PARTY: u8 = 4;
 /// The channel number every player is on.
 const CHANNEL: u8 = 1;
 /// The longest chat line accepted, in bytes: what SendChat carries.
@@ -108,6 +111,7 @@ impl Server {
             self.names.insert(name, conn);
         }
         self.friends_entered(conn);
+        self.party_entered(now, conn);
         self.build_entered(conn);
         self.send_item_boosts(now, conn);
         self.event(Event::Entered {
@@ -522,8 +526,8 @@ impl Server {
         }))
     }
 
-    /// The player's state flags: dead, and a game master whose mark shows
-    /// (not after `/gm off`).
+    /// The player's state flags: dead, a game master whose mark shows (not
+    /// after `/gm off`), and in a party.
     pub(super) fn state_of(&self, conn: ConnId) -> u8 {
         let Some(player) = self.player(conn) else {
             return 0;
@@ -534,7 +538,8 @@ impl Server {
         } else {
             0
         };
-        dead | master
+        let party = if self.in_party(conn) { IN_PARTY } else { 0 };
+        dead | master | party
     }
 
     /// The player's EntityInfo: its name, what it wears, its empire and
@@ -552,7 +557,8 @@ impl Server {
     }
 
     /// SendChat: talk goes to the speaker and the players that see it, shout
-    /// to everyone in game, both as `Name: text`. A line starting with `/` is
+    /// to everyone in game and a party's line to its members in game, all as
+    /// `Name: text`. A line starting with `/` is
     /// a command. Empty lines, lines over [`MAX_CHAT`] bytes and lines with
     /// control characters are dropped.
     pub(super) fn chat(&mut self, now: Millis, conn: ConnId, chat: SendChat) {
@@ -582,6 +588,7 @@ impl Server {
                 .filter(|(_, state)| state.stage == Stage::Game)
                 .map(|(other, _)| *other)
                 .collect(),
+            PARTY_CHAT => Vec::new(),
             _ => return,
         };
         let line = Chat {
@@ -590,6 +597,10 @@ impl Server {
             empire: player.character.empire,
             text: format!("{}: {text}", player.character.name),
         };
+        if chat.kind == PARTY_CHAT {
+            self.party_chat(conn, &line);
+            return;
+        }
         for recipient in recipients {
             self.send(recipient, ServerMessage::Chat(line.clone()));
         }

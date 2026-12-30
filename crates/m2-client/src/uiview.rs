@@ -16,8 +16,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use glam::Vec3;
 use m2_core::{
-    Affect, Empire, Friend, Item, Me, Millis, QuickSlot, QuickSlotKind, SHOP_PLACES, SKILL_POINT,
-    Shop, ShopGood, Skill, SkillChoice, Teacher, WhisperKind, WhisperLine, Window, World,
+    Affect, Empire, EntityInfo, EntityKind, Friend, Item, Me, Millis, Party, PartyAsk, PartyMember,
+    PartyRole, PartyShare, Point, QuickSlot, QuickSlotKind, SHOP_PLACES, SKILL_POINT, Shop,
+    ShopGood, Skill, SkillChoice, Teacher, WhisperKind, WhisperLine, Window, World,
 };
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{Camera, Gpu, GpuOptions, Offscreen, Renderer, Scene};
@@ -31,10 +32,11 @@ use winit::window::WindowId;
 use crate::affects::AffectsBar;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
-use crate::interface::{self, GpuInterface, ScaleArgs};
+use crate::interface::{self, GpuInterface, Hud, ScaleArgs};
 use crate::inventory::Inventory;
 use crate::messenger::FriendsWindow;
 use crate::parts::Files;
+use crate::party::PartyWindow;
 use crate::screens::{self, Screen};
 use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
@@ -42,6 +44,7 @@ use crate::sockets::SocketWindow;
 use crate::source::Source;
 use crate::stable::StableWindow;
 use crate::surface::Surface;
+use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
 use crate::upgrade::UpgradeWindow;
 use crate::whisper::WhisperWindows;
@@ -181,6 +184,19 @@ pub struct UiArgs {
     /// shows
     #[arg(long, value_name = "NAME")]
     friend_request: Option<String>,
+    /// With --screen game: a member of our party, NAME or NAME:ROLE
+    /// (repeatable; attacker, tank, buffer, skill_master, berserker or
+    /// defender): the first leads it, and is us
+    #[arg(long, value_name = "NAME[:ROLE]")]
+    party: Vec<String>,
+    /// With --screen game: a player inviting us to its party: the question
+    /// shows
+    #[arg(long, value_name = "NAME")]
+    party_invite: Option<String>,
+    /// With --screen game: the target window on a player of this name, with
+    /// its buttons
+    #[arg(long, value_name = "NAME")]
+    target_player: Option<String>,
     /// With --screen game: where the pointer is in the picture, X,Y in
     /// pixels, for the tooltip of the item or skill there
     #[arg(long, value_name = "X,Y", value_parser = parse_place)]
@@ -633,6 +649,82 @@ fn fill_social(args: &UiArgs, ui: &mut Ui) -> Result<()> {
     Ok(())
 }
 
+/// Fills the party's windows from `--party` and `--party-invite`, and the
+/// target window from `--target-player`; we are Hero, or lead the party.
+fn fill_party(args: &UiArgs, ui: &mut Ui) -> Result<()> {
+    if args.party.is_empty() && args.party_invite.is_none() && args.target_player.is_none() {
+        return Ok(());
+    }
+    if !ui.has(interface::ids::PARTY) {
+        bail!("--party, --party-invite and --target-player need --screen game");
+    }
+    let mut world = World::default();
+    let mut members = std::collections::BTreeMap::new();
+    for (number, text) in (1..).zip(&args.party) {
+        let (name, role) = text.split_once(':').unwrap_or((text, ""));
+        let role = match role {
+            _ if number == 1 => PartyRole::Leader,
+            "" => PartyRole::None,
+            "attacker" => PartyRole::Attacker,
+            "tank" => PartyRole::Tank,
+            "buffer" => PartyRole::Buffer,
+            "skill_master" => PartyRole::SkillMaster,
+            "berserker" => PartyRole::Berserker,
+            "defender" => PartyRole::Defender,
+            other => bail!("no role `{other}`"),
+        };
+        let given = PartyRole::GIVEN.contains(&role);
+        let member = PartyMember {
+            name: name.to_owned(),
+            vid: Some(u32::from(number)),
+            level: 30,
+            health: 100 - (number as u8 - 1) * 12 % 100,
+            role,
+            bonus: if given { 70 } else { 0 },
+            experience: 24,
+        };
+        members.insert(number, member);
+    }
+    if !members.is_empty() {
+        world.party = Some(Party {
+            you: 1,
+            share: PartyShare::Level,
+            members,
+            open_roles: PartyRole::GIVEN.to_vec(),
+        });
+    }
+    world.party_asks.extend(
+        args.party_invite
+            .clone()
+            .map(|name| PartyAsk { name, join: false }),
+    );
+    PartyWindow::new().update(ui, &world);
+    if let Some(name) = &args.target_player {
+        const VID: u32 = 1_000;
+        world.me = Some(Me {
+            vid: 1,
+            name: "Hero".to_owned(),
+            class: 0,
+            empire: Empire::Shinsoo,
+            position: (0, 0, 0),
+        });
+        world.target = Some(VID);
+        let mut player = crate::play::preview_entity(0, 0, Point::new(0, 0), Millis(0));
+        player.vid = VID;
+        player.kind = EntityKind::Player;
+        player.info = Some(EntityInfo {
+            name: name.clone(),
+            empire: Empire::Shinsoo,
+            level: 30,
+            guild: 0,
+        });
+        world.entities.insert(VID, player);
+        Hud::default().update_fight(ui, &world);
+        TargetButtons::default().update(ui, &world);
+    }
+    Ok(())
+}
+
 /// `--affect`'s SKILL:POINT=AMOUNT/SECONDS, its time from 0.
 fn parse_affect(text: &str) -> Result<Affect> {
     let (head, tail) = pair(text)?;
@@ -688,6 +780,7 @@ fn build(args: &UiArgs, source: Option<&Source>) -> Result<Ui> {
     };
     fill_inventory(args, &mut ui, source)?;
     fill_social(args, &mut ui)?;
+    fill_party(args, &mut ui)?;
     let unknown = |id: &str, what: &str| anyhow!("no {what} has the id `{id}`");
     for item in &args.set {
         let (id, text) = pair(item)?;

@@ -18,7 +18,7 @@ Items lying on the ground: dropped by a player, left by a monster, picked up.
 
 ## Picking up
 - **PickUp** `vid`. The client sends it only for an item it knows, in the game, with our character in the world and alive. Walking up to it first is the caller's business; `openm2 play` does ([`render.md`](../../render.md), "Items on the ground").
-- The server takes an item the player sees, within 5 m, that is not someone else's while it is owned ([`server/world.md`](../../server/world.md), "The ground"):
+- The server takes an item the player sees, within 5 m, that is not someone else's while it is owned ([`server/world.md`](../../server/world.md), "The ground"). In a party, gold is shared, and a member picks up what is another's for it ([`server/parties.md`](../../server/parties.md), "A kill"):
   - **gold** goes to our gold (point 11), then PointsChanged;
   - **an item** goes onto the bag's stacks of it first, then to the first free place: an ItemSet for each slot that changed, then the info line `You picked up <name>.` (`You picked up <name> (<count>).` for more than one);
   - then GroundItemRemove goes to everyone who sees the item.
@@ -43,4 +43,3 @@ Items lying on the ground: dropped by a player, left by a monster, picked up.
 ## Not covered yet
 - Items that may not be dropped (the item table's anti flags).
 - How much gold lies on the ground.
-- Parties.

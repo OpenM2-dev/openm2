@@ -402,6 +402,21 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::FriendNotice { name, notice } => {
             line!("{at} friend request, {}: {notice:?}", shown(name));
         }
+        Event::PartyAsked { name, join: false } => {
+            line!("{at} {} invites us to a party", shown(name));
+        }
+        Event::PartyAsked { name, join: true } => {
+            line!("{at} {} asks to join our party", shown(name));
+        }
+        Event::PartyNotice { name, notice } => {
+            line!("{at} party request, {}: {notice:?}", shown(name));
+        }
+        Event::PartyJoined => line!("{at} in a party"),
+        Event::PartyMember { name, change } => {
+            line!("{at} party member {}: {change:?}", shown(name));
+        }
+        Event::PartyEnded(why) => line!("{at} in no party any more: {why:?}"),
+        Event::PartyShare(share) => line!("{at} the party shares experience: {share:?}"),
         Event::LoggedOut => line!("{at} logged out"),
         // Printed once at the end from `Session::error`.
         Event::Failed(_) => {}

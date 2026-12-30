@@ -11,6 +11,7 @@ use m2_protocol::profile::openm2::{
 };
 
 use super::mobs::slower;
+use super::parties::role;
 use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION, defence};
 use super::skills::{Boost, Buff};
 use super::sockets::shown_sockets;
@@ -503,6 +504,22 @@ impl Gear {
 }
 
 impl Gear {
+    /// Adds what `role` in a party gives, `by` how much. A buffer's is for
+    /// its skills ([`Server::longer_skills`]).
+    fn lift(&mut self, role: u8, by: u16) {
+        match role {
+            role::ATTACKER => self.attack_grade = self.attack_grade.saturating_add(by.into()),
+            role::DEFENDER => self.defence = self.defence.saturating_add(by.into()),
+            role::BERSERKER => {
+                let speed = u16::from(self.attack_speed).saturating_add(by);
+                self.attack_speed = u8::try_from(speed).unwrap_or(u8::MAX);
+            }
+            role::TANK => self.bonuses.add(bonus::MAX_HEALTH, by.into()),
+            role::SKILL_MASTER => self.bonuses.add(bonus::MAX_MANA, by.into()),
+            _ => {}
+        }
+    }
+
     /// The defence of `character`, its stats as items raise them: its own,
     /// what it wears and skills add, and the percent more it wears.
     pub fn whole_defence(&self, character: &Character) -> u32 {
@@ -642,6 +659,9 @@ impl Server {
             .is_some_and(|player| player.slowed.is_some())
         {
             gear.move_speed = slower(gear.move_speed, self.config.slowness.amount);
+        }
+        if let Some((role, bonus)) = self.party_bonus(conn) {
+            gear.lift(role, bonus);
         }
         // Past 255, the most EntityUpdate carries, the run speed takes the
         // rest (`Server::run_speed`).
@@ -823,6 +843,7 @@ impl Server {
             }
             Some(ItemUse::SkillBook) => self.read_book(now, conn, slot, held, item.book_skill()),
             Some(ItemUse::Forget) => self.forget_skills(conn, slot, held),
+            Some(ItemUse::Manual(manual)) => self.read_manual(now, conn, slot, held, manual),
             Some(ItemUse::SoulStone) => self.offer_stone(now, conn, slot),
             Some(ItemUse::Help) => {
                 if let Some(help) = content.help(held.vnum).copied() {
@@ -1230,6 +1251,7 @@ mod tests {
             magic_percent: 0,
             socket_percent: 0,
             specular: 0,
+            teaches: 0,
         };
         Content::build(Parts {
             name: "bag".to_owned(),

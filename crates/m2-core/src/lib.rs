@@ -8,6 +8,7 @@
 //!
 //! - [`session`]: the login → character select (or create) → game flow
 //!   ([`Session::step`]).
+//! - [`party`]: the party our character is in.
 //! - [`world`]: what the session has learned (characters, our character,
 //!   chat, the entities around us and how they move, points, items,
 //!   quickslots, the items on the ground, the open shop, skills).
@@ -20,10 +21,15 @@
     clippy::panic
 )]
 
+pub mod party;
 pub mod session;
 pub mod time;
 pub mod world;
 
+pub use party::{
+    PARTY_ASKS, Party, PartyAsk, PartyChange, PartyEnd, PartyMember, PartyNotice, PartyRole,
+    PartyShare,
+};
 pub use session::{
     BUILD, CharacterChoice, Command, ConfigError, Effect, Event, FriendChange, Input, LoginRefusal,
     NewCharacter, Phase, Refusal, ServerKind, Session, SessionConfig, SessionError, ShopRefusal,

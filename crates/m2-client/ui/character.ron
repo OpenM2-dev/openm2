@@ -142,7 +142,10 @@
                     (id: "skills.up5", pos: (130, 157), size: (13, 13), hidden: true, kind: Button(skin: "plus", text: "")),
                     (pos: (15, 224), size: (223, 32), kind: Panel(skin: "horizontal_bar")),
                     (pos: (22, 224), size: (150, 17), kind: Text(text: "Support skills", colour: (255, 227, 173, 255))),
-                    (pos: (18, 245), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
+                    // Leadership, covered until its first book teaches it.
+                    (id: "skills.support", pos: (18, 245), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
+                    (id: "skills.support_cover", pos: (18, 245), size: (32, 32), hidden: true, kind: Panel(skin: "skill_cover")),
+                    (id: "skills.support_mark", pos: (18, 265), size: (29, 11), kind: Text(text: "", align: Right, colour: (255, 255, 255, 255), size: 10)),
                     (pos: (55, 245), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
                     (pos: (92, 245), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
                     (pos: (129, 245), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),

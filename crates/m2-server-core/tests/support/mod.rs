@@ -958,6 +958,13 @@ fn show_client(message: &ClientMessage) -> String {
         ClientMessage::AskFriend(a) => format!("AskFriend {}", a.name),
         ClientMessage::AnswerFriend(a) => format!("AnswerFriend {} accept={}", a.name, a.accept),
         ClientMessage::RemoveFriend(r) => format!("RemoveFriend {}", r.name),
+        ClientMessage::InviteToParty(i) => format!("InviteToParty vid={}", i.vid),
+        ClientMessage::AskToJoinParty(a) => format!("AskToJoinParty vid={}", a.vid),
+        ClientMessage::AnswerParty(a) => format!("AnswerParty {} accept={}", a.name, a.accept),
+        ClientMessage::LeaveParty(_) => "LeaveParty".to_owned(),
+        ClientMessage::RemoveFromParty(r) => format!("RemoveFromParty #{}", r.member),
+        ClientMessage::SetPartyRole(s) => format!("SetPartyRole #{} role={}", s.member, s.role),
+        ClientMessage::SetPartyShare(s) => format!("SetPartyShare {}", s.share),
         ClientMessage::SetTarget(t) => format!("SetTarget vid={}", t.vid),
         ClientMessage::Hit(h) => format!("Hit vid={} skill={}", h.vid, h.skill),
         ClientMessage::UseItem(u) => format!("UseItem {}:{}", u.window, u.slot),
@@ -1158,6 +1165,24 @@ fn show_points(points: &[m2_protocol::profile::openm2::PointValue]) -> String {
         .join(" ")
 }
 
+/// A member of a party, what is 0 left out.
+fn show_member(m: &m2_protocol::profile::openm2::PartyMember) -> String {
+    let mut words = format!(
+        "#{} {} vid={} lv{} {}%",
+        m.member, m.name, m.vid, m.level, m.health
+    );
+    for (name, value) in [
+        ("role", u16::from(m.role)),
+        ("bonus", m.bonus),
+        ("experience", u16::from(m.experience)),
+    ] {
+        if value != 0 {
+            words.push_str(&format!(" {name}={value}"));
+        }
+    }
+    words
+}
+
 /// EntitySpawn's and EntityUpdate's state flags, as words after a line.
 fn show_state(state: u8) -> String {
     let mut words = String::new();
@@ -1166,6 +1191,9 @@ fn show_state(state: u8) -> String {
     }
     if state & 2 != 0 {
         words.push_str(" game-master");
+    }
+    if state & 4 != 0 {
+        words.push_str(" in-party");
     }
     words
 }
@@ -1426,6 +1454,28 @@ pub fn show_server_as(message: &ServerMessage, detailed: bool) -> String {
         ServerMessage::FriendChanged(c) => format!("FriendChanged {} status={}", c.name, c.status),
         ServerMessage::FriendAsked(a) => format!("FriendAsked {}", a.name),
         ServerMessage::FriendNotice(n) => format!("FriendNotice {} notice={}", n.name, n.notice),
+        ServerMessage::PartyAsked(a) => format!("PartyAsked {} join={}", a.name, a.join),
+        ServerMessage::PartyNotice(n) => format!("PartyNotice {:?} notice={}", n.name, n.notice),
+        ServerMessage::Party(p) => format!(
+            "Party you=#{} share={} [{}]",
+            p.you,
+            p.share,
+            p.members
+                .iter()
+                .map(show_member)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        ServerMessage::PartyMemberChanged(c) => {
+            format!("PartyMemberChanged {}", show_member(&c.member))
+        }
+        ServerMessage::PartyMemberHealth(h) => {
+            format!("PartyMemberHealth #{} {}%", h.member, h.health)
+        }
+        ServerMessage::PartyMemberLeft(l) => format!("PartyMemberLeft #{}", l.member),
+        ServerMessage::PartyEnded(e) => format!("PartyEnded reason={}", e.reason),
+        ServerMessage::PartyShare(s) => format!("PartyShare {}", s.share),
+        ServerMessage::PartyRoles(r) => format!("PartyRoles {:?}", r.roles),
         ServerMessage::EntityMount(m) => format!("EntityMount vid={} look={}", m.vid, m.look),
         ServerMessage::MountState(m) => format!(
             "MountState level={} grade={} look={} stamina={}/{} ride_from={} fights={} skills={} points={} summoned={:?}",

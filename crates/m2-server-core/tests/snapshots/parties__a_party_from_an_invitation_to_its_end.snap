@@ -1,0 +1,81 @@
+---
+source: crates/m2-server-core/tests/parties.rs
+expression: h.log
+---
+-- Alice invites Bob twice: he is asked once; he accepts, and they are a party
+@1000 conn#2 sends InviteToParty vid=2
+   -> send conn#4 PartyAsked Alice join=false
+   -> send conn#2 PartyNotice "Bob" notice=1
+@1000 conn#2 sends InviteToParty vid=2
+   -> send conn#2 PartyNotice "Bob" notice=1
+@1000 conn#4 sends AnswerParty alice accept=true
+   -> event: character 1 joined party 1
+   -> event: character 2 joined party 1
+   -> send conn#2 Party you=#1 share=0 [#1 Alice vid=1 lv1 100% role=1, #2 Bob vid=2 lv1 100%]
+   -> send conn#2 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#4 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#6 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#2 PartyMemberChanged #2 Bob vid=2 lv1 100%
+   -> send conn#4 Party you=#2 share=0 [#1 Alice vid=1 lv1 100% role=1, #2 Bob vid=2 lv1 100%]
+   -> send conn#4 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#2 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#6 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#2 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=12
+   -> send conn#4 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=12
+   -> send conn#2 PartyMemberChanged #2 Bob vid=2 lv1 100% experience=12
+   -> send conn#4 PartyMemberChanged #2 Bob vid=2 lv1 100% experience=12
+-- Carol asks Bob's party to let her in: Alice, its leader, is asked and does
+@1000 conn#6 sends AskToJoinParty vid=2
+   -> send conn#2 PartyAsked Carol join=true
+   -> send conn#6 PartyNotice "Alice" notice=2
+@1000 conn#2 sends AnswerParty Carol accept=true
+   -> event: character 3 joined party 1
+   -> send conn#2 PartyMemberChanged #3 Carol vid=3 lv1 100%
+   -> send conn#4 PartyMemberChanged #3 Carol vid=3 lv1 100%
+   -> send conn#6 Party you=#3 share=0 [#1 Alice vid=1 lv1 100% role=1 experience=12, #2 Bob vid=2 lv1 100% experience=12, #3 Carol vid=3 lv1 100%]
+   -> send conn#6 EntityUpdate vid=3 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#2 EntityUpdate vid=3 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#4 EntityUpdate vid=3 parts=[0, 0, 0, 0] speed=150/100 in-party
+   -> send conn#2 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=24
+   -> send conn#4 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=24
+   -> send conn#6 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=24
+   -> send conn#2 PartyMemberChanged #2 Bob vid=2 lv1 100% experience=24
+   -> send conn#4 PartyMemberChanged #2 Bob vid=2 lv1 100% experience=24
+   -> send conn#6 PartyMemberChanged #2 Bob vid=2 lv1 100% experience=24
+   -> send conn#2 PartyMemberChanged #3 Carol vid=3 lv1 100% experience=24
+   -> send conn#4 PartyMemberChanged #3 Carol vid=3 lv1 100% experience=24
+   -> send conn#6 PartyMemberChanged #3 Carol vid=3 lv1 100% experience=24
+-- only Alice may share the experience evenly
+@1000 conn#4 sends SetPartyShare 1
+   -> event: conn#4: ignored SetPartyShare
+@1000 conn#2 sends SetPartyShare 1
+   -> send conn#2 PartyShare 1
+   -> send conn#4 PartyShare 1
+   -> send conn#6 PartyShare 1
+-- Bob leaves; Alice sends Carol away, and the party ends: it would be hers alone
+@1000 conn#4 sends LeaveParty
+   -> send conn#2 PartyMemberLeft #2
+   -> send conn#6 PartyMemberLeft #2
+   -> event: character 2 left party 1
+   -> send conn#4 PartyEnded reason=1
+   -> send conn#4 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#2 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#6 EntityUpdate vid=2 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#2 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=12
+   -> send conn#6 PartyMemberChanged #1 Alice vid=1 lv1 100% role=1 experience=12
+   -> send conn#2 PartyMemberChanged #3 Carol vid=3 lv1 100% experience=12
+   -> send conn#6 PartyMemberChanged #3 Carol vid=3 lv1 100% experience=12
+@1000 conn#2 sends RemoveFromParty #3
+   -> event: character 1 left party 1
+   -> send conn#2 PartyEnded reason=0
+   -> send conn#2 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#4 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#6 EntityUpdate vid=1 parts=[0, 0, 0, 0] speed=150/100
+   -> event: character 3 left party 1
+   -> send conn#6 PartyEnded reason=2
+   -> send conn#6 EntityUpdate vid=3 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#2 EntityUpdate vid=3 parts=[0, 0, 0, 0] speed=150/100
+   -> send conn#4 EntityUpdate vid=3 parts=[0, 0, 0, 0] speed=150/100
+-- nothing of it is left
+@1000 conn#2 sends LeaveParty
+   -> event: conn#2: ignored LeaveParty

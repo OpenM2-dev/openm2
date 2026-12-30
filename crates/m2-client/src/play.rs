@@ -912,6 +912,15 @@ enum Aim {
     Charge { foe: u32, to: Point },
 }
 
+/// Whether character `vid` is another of our party.
+fn fellow(world: &World, vid: u32) -> bool {
+    let party = world.party.as_ref();
+    party.is_some_and(|party| {
+        let member = party.member_of(vid);
+        member.is_some_and(|(number, _)| number != party.you)
+    })
+}
+
 /// Who skill of flags `flag` goes on, for our character `me` at `now`
 /// (`docs/specs/ui.md`, "Skills"): `foe` (else our target)
 /// if it can be fought; for a skill used on oneself (`CAN_USE_FOR_ME`), us;
@@ -1069,7 +1078,7 @@ const PREVIEW_VID: u32 = u32::MAX;
 
 /// The monster `look` Build mode shows under the pointer at `at`, facing
 /// `angle`. An NPC whatever it is, so nothing aims at it.
-fn preview_entity(look: u32, angle: u16, at: Point, now: Millis) -> m2_core::Entity {
+pub(crate) fn preview_entity(look: u32, angle: u16, at: Point, now: Millis) -> m2_core::Entity {
     m2_core::Entity {
         vid: PREVIEW_VID,
         kind: m2_core::EntityKind::Npc,
@@ -1724,7 +1733,11 @@ impl Game {
             .entities
             .values()
             .filter(|e| e.vid != me.vid && !e.dead && !e.shows(EntityState::Hidden))
-            .filter_map(|e| Some((at(e), MarkKind::of(e.kind)?)))
+            .filter_map(|e| {
+                let kind = MarkKind::of(e.kind)?;
+                let fellow = fellow(world, e.vid);
+                Some((at(e), if fellow { MarkKind::Fellow } else { kind }))
+            })
             .collect();
         let target = world
             .target
@@ -2993,7 +3006,10 @@ impl Game {
                     return None;
                 }
                 let entity = world.entities.get(&body.vid)?;
-                let tag = nametags::name_tag(entity, self.monsters.as_ref())?;
+                let mut tag = nametags::name_tag(entity, self.monsters.as_ref())?;
+                if fellow(world, body.vid) {
+                    tag.colour = nametags::FELLOW;
+                }
                 Some((distance, body, tag))
             })
             .collect();

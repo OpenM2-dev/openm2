@@ -48,6 +48,8 @@ pub(crate) enum MarkKind {
     Npc,
     Stone,
     Player,
+    /// A player of our party.
+    Fellow,
     Warp,
 }
 
@@ -86,6 +88,7 @@ impl MarkKind {
             MarkKind::Npc => [255, 210, 50],
             MarkKind::Stone => [190, 110, 240],
             MarkKind::Player => [80, 160, 255],
+            MarkKind::Fellow => [90, 245, 235],
             MarkKind::Warp => [90, 230, 120],
         };
         [unit(r), unit(g), unit(b), 1.0]

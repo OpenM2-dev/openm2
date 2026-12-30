@@ -551,6 +551,28 @@ pub struct Item {
     /// How it shines.
     #[serde(default)]
     pub specular: u8,
+    /// The skill it teaches, for a book that teaches one of every job's
+    /// from the start ([`Item::manual`]); 0 for none. The client's table
+    /// doesn't say it: the import knows the books of Leadership.
+    #[serde(default)]
+    pub teaches: u8,
+}
+
+/// The skill whose level opens the roles of a party's members (the client's
+/// numbering).
+pub const LEADERSHIP: u8 = 121;
+/// The highest level of a skill: a perfect master's.
+pub const MAX_SKILL_LEVEL: u8 = 40;
+
+/// A book that teaches a skill of every job's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Manual {
+    /// The skill.
+    pub skill: u8,
+    /// The lowest level of it the book teaches at: its value 0.
+    pub from: u8,
+    /// The level the book takes it to: its value 1.
+    pub to: u8,
 }
 
 /// The item flag of items that stack (the client's numbering).
@@ -619,6 +641,9 @@ const LEVEL_LIMIT: u8 = 1;
 const ANTI_FEMALE: u32 = 1;
 const ANTI_MALE: u32 = 2;
 const ANTI_CLASS: [u32; 4] = [4, 8, 16, 32];
+/// What may not be dropped, and what may not be given to another player.
+const ANTI_DROP: u32 = 128;
+const ANTI_GIVE: u32 = 8_192;
 
 /// Where items are worn: position `n` is the bag's cell 90 + `n`
 /// (`inventory.md`).
@@ -966,6 +991,24 @@ impl Item {
     /// item to use of the lasting effects' subtype, with that effect.
     pub fn guards(&self) -> bool {
         self.kind == USE && self.subtype == EFFECT && self.values[0] == KEEPS_EXPERIENCE
+    }
+
+    /// Whether it may be another player's: neither anti flag says it may
+    /// not be dropped or given.
+    pub fn may_be_given(&self) -> bool {
+        self.anti_flags & (ANTI_DROP | ANTI_GIVE) == 0
+    }
+
+    /// What it teaches from the start, for a book that names a skill
+    /// (`teaches`): from its value 0 up to its value 1.
+    pub fn manual(&self) -> Option<Manual> {
+        let level = |value: i32| u8::try_from(value).ok().filter(|l| *l <= MAX_SKILL_LEVEL);
+        let (from, to) = (level(self.values[0])?, level(self.values[1])?);
+        (self.teaches != 0 && from < to).then_some(Manual {
+            skill: self.teaches,
+            from,
+            to,
+        })
     }
 
     /// Whether it is a skill book: of kind 17 (the client's numbering).
@@ -1900,6 +1943,8 @@ pub enum ItemUse {
     SkillBook,
     /// A book that makes a character forget its skills (kind 22).
     Forget,
+    /// A book that teaches a skill of every job's.
+    Manual(Manual),
     /// A soul stone (`training.toml`).
     SoulStone,
     /// An item that helps the next training (`training.toml`).
@@ -1966,6 +2011,7 @@ impl ItemUse {
             ItemUse::Potion { .. } => "a potion",
             ItemUse::SkillBook => "a skill book",
             ItemUse::Forget => "a book that forgets skills",
+            ItemUse::Manual(_) => "a book that teaches",
             ItemUse::SoulStone => "a soul stone",
             ItemUse::Help => "an item that helps training",
             ItemUse::CallMount => "the mount's call",
@@ -2551,7 +2597,7 @@ impl Content {
     }
 
     /// What using item `vnum` from the bag does, its one use: worn, a
-    /// potion, a skill book, a book that forgets, a soul stone, an item
+    /// potion, a skill book, a book that forgets or teaches, a soul stone, an item
     /// that helps training, the mount's call or its food, an upgrade
     /// scroll, a spirit stone; `None` for an item with no use (or none at
     /// all). What the operator's files make of an item goes before what its
@@ -2702,6 +2748,9 @@ pub(crate) fn item_own_use(item: &Item) -> Option<ItemUse> {
     }
     if item.forgets_skills() {
         return Some(ItemUse::Forget);
+    }
+    if let Some(manual) = item.manual() {
+        return Some(ItemUse::Manual(manual));
     }
     item.socket_work().map(ItemUse::Sockets)
 }

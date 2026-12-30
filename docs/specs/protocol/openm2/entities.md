@@ -42,7 +42,7 @@ EntitySpawn's `kind` says what an entity is, its `race` which one. The values ar
 - **EntityDied:** an entity died; it stays until its EntityRemove ([`combat.md`](combat.md), "Dying").
 
 ## State and parts
-- `state`: flag 1 is dead; flag 2 is a game master whose mark shows ([`../../server/session.md`](../../server/session.md), "Game masters"), only on players. openm2's server sends no other. `play` draws the mark over the name ([`../../render.md`](../../render.md), "Names over characters").
+- `state`: flag 1 is dead; flag 2 is a game master whose mark shows ([`../../server/session.md`](../../server/session.md), "Game masters"), and flag 4 is in a party ([`parties.md`](parties.md)), both only on players. openm2's server sends no other. `play` draws the mark over the name ([`../../render.md`](../../render.md), "Names over characters").
 - `parts` (EntityInfo, EntityUpdate): body item, weapon item, head, hair.
   - openm2's server sends the item numbers of the worn armour and weapon, 0 for none, and 0 for head and hair.
   - The armour's item number becomes the model script's shape, the weapon's a model in the character's hand ([`formats/script.md`](../../formats/script.md), "Worn items").

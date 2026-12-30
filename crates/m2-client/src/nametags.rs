@@ -27,6 +27,8 @@ pub(crate) const NAME_LINE: f32 = 15.0;
 
 /// A player's name, ours too.
 pub(crate) const PLAYER: Colour = [240, 240, 240, 255];
+/// The name of a player of our party.
+pub(crate) const FELLOW: Colour = [128, 192, 255, 255];
 /// An NPC's name.
 pub(crate) const NPC: Colour = [150, 215, 255, 255];
 /// A monster's or a metin stone's name.

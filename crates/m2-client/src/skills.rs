@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use m2_assets::skills::{JOB_WORDS, Skills};
-use m2_content::{Formula, ONE, SKILL_POWER, Values, skill_power};
+use m2_content::{Formula, LEADERSHIP, MAX_SKILL_LEVEL, ONE, SKILL_POWER, Values, skill_power};
 use m2_core::{Command, GROUP_SKILLS, SKILL_POINT, Skill, World, group_skills};
 use m2_formats::script::skill_desc::SkillLine;
 use m2_ui::{Colour, Cooldown, SlotItem, Ui};
@@ -420,15 +420,65 @@ impl SkillWindow {
             }
             ui.set_visible(up, self.can_level(skill));
         }
+        self.update_support(ui);
         if let Some(lines) = ui.hovered_slot().and_then(|(id, _)| self.tooltip(id)) {
             ui.set_tooltip(lines);
         }
+    }
+
+    /// Leadership in the first of the support skills' places, by its
+    /// books' levels: every job's, with a group or without.
+    fn update_support(&self, ui: &mut Ui) {
+        let described = self.line(LEADERSHIP).is_some();
+        let level = self.known.get(&LEADERSHIP).map_or(0, |s| s.level);
+        let shown = described.then(|| SlotItem {
+            icon: self.icon(LEADERSHIP),
+            name: self.name(LEADERSHIP),
+            count: 0,
+            height: 1,
+            dimmed: false,
+            pending: false,
+            cooldown: None,
+        });
+        ui.set_slot(ids::SKILLS_SUPPORT, 0, shown);
+        ui.set_visible(ids::SKILLS_SUPPORT_COVER, described && level == 0);
+        let mark = if level > 0 {
+            level_mark(level)
+        } else {
+            String::new()
+        };
+        ui.set_text(ids::SKILLS_SUPPORT_MARK, &mark);
+    }
+
+    /// Leadership's tooltip: its level, when it may be read about next,
+    /// its description and notes.
+    fn support_tooltip(&self) -> Option<Vec<(String, Colour)>> {
+        self.line(LEADERSHIP)?;
+        let known = self.known.get(&LEADERSHIP);
+        let level = known.map_or(0, |s| s.level);
+        let left = u64::from(known.map_or(0, |s| s.next_read)).saturating_sub(self.clock);
+        let training = if level >= MAX_SKILL_LEVEL {
+            None
+        } else if left > 0 {
+            Some(format!("Next book in {}", wait_words(left)))
+        } else {
+            Some("Ready for one of its books".to_owned())
+        };
+        let mut lines = vec![(self.name(LEADERSHIP), NAME_COLOUR)];
+        let details = std::iter::once(level_text(level))
+            .chain(training)
+            .chain(skill_notes(&self.skills, LEADERSHIP));
+        lines.extend(details.map(|line| (line, DETAIL_COLOUR)));
+        Some(lines)
     }
 
     /// The lines shown over an icon: at the grade reached, the skill's
     /// name, level, mana, training, description and notes; at another, its
     /// name and that grade, as the original client shows only the name.
     fn tooltip(&self, id: &str) -> Option<Vec<(String, Colour)>> {
+        if id == ids::SKILLS_SUPPORT {
+            return self.support_tooltip();
+        }
         let (row, grade) = Self::at(id)?;
         let skill = self.rows.get(row).copied().flatten()?;
         if grade != self.reached(skill) {
@@ -530,6 +580,48 @@ mod tests {
         world.skills.insert(1, skill(5, 0));
         world.skills.insert(2, skill(40, 3));
         world
+    }
+
+    #[test]
+    fn leadership_is_among_the_support_skills_with_a_group_or_without() {
+        let mut ui = ui();
+        let mut window = SkillWindow::new();
+        let leadership = SkillLine {
+            job: RawStr::from("SUPPORT"),
+            ..line(u32::from(LEADERSHIP), "Leadership", "tongsol", 0)
+        };
+        window.set_skills(Skills::new(vec![leadership]));
+        window.set_clock(1_000);
+        let mut world = World {
+            skill_group: 0,
+            ..world(0)
+        };
+        world.skills.clear();
+        window.update(&mut ui, &world);
+        // Not known yet: covered, and its tooltip says how to learn it.
+        assert!(ui.slot(ids::SKILLS_SUPPORT, 0).is_some());
+        assert!(ui.is_visible(ids::SKILLS_SUPPORT_COVER));
+        assert_eq!(ui.text(ids::SKILLS_SUPPORT_MARK), Some(""));
+        let lines = |window: &SkillWindow| -> Vec<String> {
+            let lines = window.tooltip(ids::SKILLS_SUPPORT).unwrap();
+            lines.into_iter().map(|(line, _)| line).take(3).collect()
+        };
+        assert_eq!(
+            lines(&window),
+            ["Leadership", &level_text(0), "Ready for one of its books"]
+        );
+        let known = Skill {
+            level: 12,
+            grade: 0,
+            next_read: 1_600,
+        };
+        world.skills.insert(LEADERSHIP, known);
+        window.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::SKILLS_SUPPORT_COVER));
+        assert_eq!(ui.text(ids::SKILLS_SUPPORT_MARK), Some("12"));
+        assert_eq!(lines(&window)[2], "Next book in 10 min");
+        // It is not used: nothing to pick up from its icon.
+        assert_eq!(window.skill_at(ids::SKILLS_SUPPORT), None);
     }
 
     #[test]
