@@ -1282,13 +1282,21 @@ pub enum Command {
     /// Do what the offer open does to an item's sockets (in game only;
     /// `sockets.md`); the offer closes. The server checks it all again; the
     /// result comes back as the ItemSets of both and a line.
-    ChangeSockets,
+    ChangeSockets {
+        /// The offer said yes to: nothing is done when another is open by
+        /// now.
+        offer: SocketOffer,
+    },
     /// Close the offer to change sockets.
     CloseSockets,
     /// Upgrade the item of the offer open, at its costs (in game only;
     /// `upgrades.md`); the offer closes. The server checks it all again;
     /// the result comes back as the item's ItemSet and a line.
-    Upgrade,
+    Upgrade {
+        /// The offer said yes to: nothing is done when another is open by
+        /// now.
+        offer: UpgradeOffer,
+    },
     /// Close the upgrade offer open.
     CloseUpgrade,
     /// Spend a skill point on one of our skills (in game only; `skills.md`).
@@ -2283,8 +2291,8 @@ impl Session {
                     out.push(ignored("UseItemOnItem", "not a bag slot onto another slot"));
                 }
             }
-            Command::Upgrade => match self.world.upgrade.as_ref() {
-                Some(offer) => {
+            Command::Upgrade { offer } => match self.world.upgrade.as_ref() {
+                Some(open) if *open == offer => {
                     let message = ClientMessage::Upgrade(msg::Upgrade {
                         smith: offer.smith,
                         scroll: offer.scroll,
@@ -2294,6 +2302,7 @@ impl Session {
                     self.send_in_game("Upgrade", message, out);
                     self.close_upgrade(out);
                 }
+                Some(_) => out.push(ignored("Upgrade", "another offer is open now")),
                 None => out.push(ignored("Upgrade", "no upgrade is offered")),
             },
             Command::CloseUpgrade => {
@@ -2303,8 +2312,8 @@ impl Session {
                     self.close_upgrade(out);
                 }
             }
-            Command::ChangeSockets => match self.world.sockets {
-                Some(offer) => {
+            Command::ChangeSockets { offer } => match self.world.sockets {
+                Some(open) if open == offer => {
                     let message = ClientMessage::ChangeSockets(msg::ChangeSockets {
                         slot: offer.slot,
                         used: offer.used,
@@ -2314,6 +2323,7 @@ impl Session {
                     self.send_in_game("ChangeSockets", message, out);
                     self.close_sockets(out);
                 }
+                Some(_) => out.push(ignored("ChangeSockets", "another offer is open now")),
                 None => out.push(ignored("ChangeSockets", "no change is offered")),
             },
             Command::CloseSockets => {
@@ -2608,9 +2618,11 @@ impl Session {
         if step == FishingStep::Cast {
             entity.angle = entity.track.to.angle_to(float);
         }
-        // The server forgets the shop of who casts.
-        if step == FishingStep::Cast && self.is_me(fishing.vid) && self.world.shop.is_some() {
-            self.close_shop(out);
+        // The server has forgotten the shop of who casts: nothing to tell
+        // it, or it would close one opened since.
+        if step == FishingStep::Cast && self.is_me(fishing.vid) && self.world.shop.take().is_some()
+        {
+            out.push(Effect::Event(Event::ShopClosed));
         }
         out.push(Effect::Event(Event::Fishing {
             vid: fishing.vid,

@@ -719,10 +719,10 @@ impl Server {
         self.check_line(conn);
     }
 
-    /// The player put something on or took it off; `hand` is the weapon it
-    /// held before. With another now, or none, the skills it had on that
-    /// weapon end ([`ON_WEAPON`]).
-    fn worn_changed(&mut self, now: Millis, conn: ConnId, hand: Option<Held>) {
+    /// The player put something on or took it off: `weapon`, what it holds
+    /// in its hand. The skills it had on that weapon end then
+    /// ([`ON_WEAPON`]), if the new one is just like it too.
+    fn worn_changed(&mut self, now: Millis, conn: ConnId, weapon: bool) {
         let content = Arc::clone(&self.content);
         let on_weapon = |skill: u8| {
             let skill = content.skill(u32::from(skill));
@@ -730,7 +730,7 @@ impl Server {
         };
         let ended = self
             .player_mut(conn)
-            .filter(|player| player.bag.worn(wear::WEAPON) != hand)
+            .filter(|_| weapon)
             .is_some_and(|player| {
                 let before = player.buffs.len() + player.toggles.len();
                 player.buffs.retain(|buff| !on_weapon(buff.skill));
@@ -860,10 +860,9 @@ impl Server {
             self.info(conn, "Your bag is full.");
             return;
         };
-        let hand = player.bag.worn(wear::WEAPON);
         player.bag.set(slot, None);
         player.bag.set(to, Some(held));
-        self.worn_changed(now, conn, hand);
+        self.worn_changed(now, conn, slot == worn_slot(wear::WEAPON));
         // What lies there now: a line out ended with the pole may
         // have taken its bait.
         let held = self.player(conn).and_then(|player| player.bag.get(to));
@@ -903,13 +902,12 @@ impl Server {
             };
             back = Some((to, old));
         }
-        let hand = player.bag.worn(wear::WEAPON);
         player.bag.set(slot, None);
         player.bag.set(target, Some(held));
         if let Some((to, old)) = back {
             player.bag.set(to, Some(old));
         }
-        self.worn_changed(now, conn, hand);
+        self.worn_changed(now, conn, position == wear::WEAPON);
         // What lies there now: a line out ended with the pole may
         // have taken its bait.
         let now_at = |server: &Self, place: u16| server.player(conn).and_then(|p| p.bag.get(place));
@@ -1061,11 +1059,12 @@ impl Server {
             }
             return;
         }
-        let hand = player.bag.worn(wear::WEAPON);
         player.bag.set(from, stays);
         player.bag.set(to, Some(goes));
         if worn_before || position_of(to).is_some() {
-            self.worn_changed(now, conn, hand);
+            let hand = worn_slot(wear::WEAPON);
+            let another = to == hand || (from == hand && stays.is_none());
+            self.worn_changed(now, conn, another);
         }
         // What lies there now: a line out ended with the pole may
         // have taken its bait.

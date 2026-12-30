@@ -21,4 +21,4 @@ openm2's own. Weapons and body armour have sockets, up to three. A spirit stone 
 ## Client rules
 - UseItemOnItem goes out for an item of the bag put onto another of the bag, and for one that isn't worn put onto a worn item: the server answers `Take the item off first.`
 - One offer is open at a time, a SocketOffer or an UpgradeOffer: the newer closes the other.
-- ChangeSockets sends what the open offer showed and closes it. The offer closes too with the X, Cancel, Escape, either item's place changing, or a shop, teacher or stable opening.
+- ChangeSockets sends what the open offer showed and closes it. The click names the offer it was made on (`Command::ChangeSockets`): when another is open by the time it is handled, nothing is sent. So it is with Upgrade. The offer closes too with the X, Cancel, Escape, either item's place changing, or a shop, teacher or stable opening.

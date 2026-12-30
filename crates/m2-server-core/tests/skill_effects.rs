@@ -455,7 +455,12 @@ fn skills_on_a_weapon_end_with_it() {
     let skills = [(61, 20), (63, 20), (64, 20)];
     let alice = player(&mut h, "alice", 2, &skills, |c| {
         c.sp = 330;
-        c.items = vec![item(HAND, 2001), item(0, 2002), item(5, 2003)];
+        c.items = vec![
+            item(HAND, 2001),
+            item(0, 2002),
+            item(5, 2003),
+            item(6, 2001),
+        ];
     });
     let light = |h: &mut Harness| {
         // Past the cooldowns, one by one.
@@ -474,6 +479,10 @@ fn skills_on_a_weapon_end_with_it() {
     // A cap put on leaves the hand as it is.
     h.use_item(alice, 5);
     assert_eq!(skills_on(&h, alice).len(), 4, "61 raises two points");
+    // Another blade just like it in its place: they were on the first.
+    h.use_item(alice, 6);
+    assert_eq!(skills_on(&h, alice), [61, 61]);
+    light(&mut h);
     // The blade taken off: only what isn't on it stays, for all to see.
     let attack = h.point(alice, 18);
     h.sent.clear();

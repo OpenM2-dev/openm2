@@ -36,12 +36,11 @@ enum Socket {
 }
 
 impl Socket {
-    /// What the server's number says (`Item::sockets`): 2 is a free socket
-    /// too, in the client's numbering.
+    /// What the server's number says (`Item::sockets`).
     fn of(number: u32) -> Self {
         match number {
             0 => Socket::None,
-            FREE_SOCKET | 2 => Socket::Free,
+            FREE_SOCKET => Socket::Free,
             stone => Socket::Stone(stone),
         }
     }
@@ -159,7 +158,7 @@ impl SocketWindow {
     pub fn accept(&self) -> Option<(Command, Option<InterfaceSound>)> {
         let offer = self.open?;
         let sound = (offer.work == SocketWork::PutIn).then_some(InterfaceSound::Stone);
-        Some((Command::ChangeSockets, sound))
+        Some((Command::ChangeSockets { offer }, sound))
     }
 
     /// The icon and size of item `vnum` for a slot.
@@ -320,7 +319,8 @@ mod tests {
     fn a_tooltip_says_what_the_sockets_hold() {
         assert_eq!(texts(BLADE, [0; 3]), [""; 0], "no sockets");
         assert_eq!(texts(BLADE, [1, 0, 0]), ["1 free socket"]);
-        assert_eq!(texts(BLADE, [1, 1, 2]), ["3 free sockets"]);
+        assert_eq!(texts(BLADE, [1, 1, 1]), ["3 free sockets"]);
+        assert_eq!(texts(BLADE, [2, 0, 0]), ["item 2: No effect"]);
         assert_eq!(
             texts(BLADE, [KEEN, PIECE, 1]),
             [
@@ -432,8 +432,12 @@ mod tests {
             (SocketWork::TakeOut, None),
             (SocketWork::Clear, None),
         ] {
-            window.open = Some(offer(work, [1; 3]));
-            assert_eq!(window.accept(), Some((Command::ChangeSockets, sound)));
+            let offer = offer(work, [1; 3]);
+            window.open = Some(offer);
+            assert_eq!(
+                window.accept(),
+                Some((Command::ChangeSockets { offer }, sound))
+            );
         }
     }
 }

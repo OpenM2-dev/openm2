@@ -48,11 +48,13 @@ expression: s.log
     -> Send { conn: ConnId(2), message: GiveItem(GiveItem { vid: 3, slot: 4 }) }
 @170ms Command(UseItemOnItem { slot: 7, onto: 4 })
     -> Send { conn: ConnId(2), message: UseItemOnItem(UseItemOnItem { slot: 7, onto: 4 }) }
-@200ms Command(Upgrade)
+@200ms Command(Upgrade { offer: UpgradeOffer { smith: Some(3), scroll: None, slot: 4, vnum: 9301, next: 9302, gold: 1200, items: [UpgradeCost { vnum: 9311, count: 2 }], chance: 50, on_fail: Destroyed } })
     -> Event(Ignored { what: "Upgrade", why: "no upgrade is offered" })
 @210ms Message(ConnId(2), UpgradeOffer(UpgradeOffer { smith: Some(3), scroll: None, slot: 4, vnum: 9301, next: 9302, gold: 1200, items: [UpgradeCost { vnum: 9311, count: 2 }, UpgradeCost { vnum: 0, count: 1 }], chance: 50, on_fail: 0 }))
     -> Event(UpgradeOffered { slot: 4 })
-@300ms Command(Upgrade)
+@220ms Command(Upgrade { offer: UpgradeOffer { smith: Some(3), scroll: None, slot: 5, vnum: 9301, next: 9302, gold: 1200, items: [UpgradeCost { vnum: 9311, count: 2 }], chance: 50, on_fail: Destroyed } })
+    -> Event(Ignored { what: "Upgrade", why: "another offer is open now" })
+@300ms Command(Upgrade { offer: UpgradeOffer { smith: Some(3), scroll: None, slot: 4, vnum: 9301, next: 9302, gold: 1200, items: [UpgradeCost { vnum: 9311, count: 2 }], chance: 50, on_fail: Destroyed } })
     -> Send { conn: ConnId(2), message: Upgrade(Upgrade { smith: Some(3), scroll: None, slot: 4, vnum: 9301 }) }
     -> Event(UpgradeClosed)
 @310ms Message(ConnId(2), UpgradeResult(UpgradeResult { slot: 4, worked: true }))

@@ -32,7 +32,8 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 
 ## Closing
 - **ShopClose**: the server forgets our shop.
-- The client sends it when the window closes (`Command::CloseShop`), when our line goes out to fish, which makes the server forget the shop too, and when the shop's NPC leaves (EntityRemove): the core forgets the shop and says so. `openm2 play` closes the shop when our character walks more than 10 m from the NPC.
+- The client sends it when the window closes (`Command::CloseShop`), and when the shop's NPC leaves (EntityRemove): the core forgets the shop and says so. `openm2 play` closes the shop when our character walks more than 10 m from the NPC.
+- A line of ours going out to fish makes the server forget the shop by itself: the core forgets it too, and sends nothing.
 - The server handles requests in the order they come, so buys and sells sent just before a ShopClose still count.
 - Outside the game, Talk and the shop messages close the connection.
 

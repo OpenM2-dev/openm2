@@ -23,9 +23,8 @@ use crate::interface::{ids, text};
 /// The upgrade window's state between frames.
 pub(crate) struct UpgradeWindow {
     items: Items,
-    /// The offer shown (its item's place and number), to tell when one
-    /// opens.
-    open: Option<(u16, u32)>,
+    /// The offer shown, to tell when one opens, and to ask for that one.
+    open: Option<UpgradeOffer>,
 }
 
 /// The window's text: the item now, what it becomes, the chance, the gold,
@@ -66,7 +65,8 @@ impl UpgradeWindow {
 
     /// Upgrade: the command, while an offer is shown.
     pub fn upgrade(&self) -> Option<Command> {
-        self.open.map(|_| Command::Upgrade)
+        let offer = self.open.clone()?;
+        Some(Command::Upgrade { offer })
     }
 
     /// An item's name, its number without one.
@@ -134,9 +134,8 @@ impl UpgradeWindow {
     /// name) into the window.
     pub fn update(&mut self, ui: &mut Ui, world: &World, title: Option<String>) {
         let offer = world.upgrade.as_ref();
-        let shown = offer.map(|offer| (offer.slot, offer.vnum));
-        let opened = shown.is_some() && shown != self.open;
-        self.open = shown;
+        let opened = offer.is_some() && offer != self.open.as_ref();
+        self.open = offer.cloned();
         ui.set_visible(ids::UPGRADE, offer.is_some());
         let Some(offer) = offer else {
             return;
