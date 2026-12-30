@@ -22,6 +22,8 @@ monsters.toml:39:1: an attack's lands is -1; it must be from 0 to 60
 monsters.toml:39:1: falls' front is 61; it must be from 0 to 60
 items.toml:3:1: item number 0 is not allowed
 items.toml:3:1: size 0: it must be from 1 to 9
+items.toml:32:1: it teaches skill 121 from 30 to 20: values 0 and 1 are levels from 0 to 40, the first below the second
+items.toml:40:1: it teaches skill 121, but is a potion: a book that teaches has no other use
 races.toml:3:1: race 9: races are 0 to 7
 races.toml:7:1: race 9: races are 0 to 7
 races.toml:7:1: run_speed is 0; it must be above 0 and at most 100

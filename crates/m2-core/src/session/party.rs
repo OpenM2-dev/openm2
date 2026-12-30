@@ -109,6 +109,9 @@ impl Session {
                 .collect(),
             open_roles: Vec::new(),
         });
+        // Who is in a party is invited no more: the one it joined by, and
+        // the others, whose end the server says.
+        self.world.party_asks.retain(|ask| ask.join);
         out.push(Effect::Event(Event::PartyJoined));
     }
 
@@ -133,7 +136,11 @@ impl Session {
             }));
         };
         match party.members.insert(number, member) {
-            None => tell(PartyChange::Joined),
+            None => {
+                tell(PartyChange::Joined);
+                // What it asked us came true, however it was accepted.
+                self.forget_party_ask(&name);
+            }
             Some(before) => {
                 if before.vid.is_some() != online {
                     tell(if online {

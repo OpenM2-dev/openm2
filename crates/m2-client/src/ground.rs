@@ -103,14 +103,14 @@ pub(crate) fn item_name(items: Option<&Items>, vnum: u32) -> String {
 }
 
 /// True if `item` is someone else's: the server named an owner, and not
-/// us or one of our party, for whom we may pick it up.
+/// us or one of our party in the game, for whom we may pick it up.
 pub(crate) fn others(item: &GroundItem, world: &World) -> bool {
     let ours = |owner: &str| {
         let me = world.me.as_ref().is_some_and(|me| me.name == owner);
         me || world
             .party
             .as_ref()
-            .is_some_and(|party| party.has_named(owner))
+            .is_some_and(|party| party.has_in_game(owner))
     };
     item.owner.as_ref().is_some_and(|owner| !ours(owner))
 }
@@ -467,26 +467,27 @@ mod tests {
         };
         world.ground.insert(600, bobs.clone());
         assert_eq!(name_colour(&bobs, &world), OTHERS_COLOUR);
-        // One of our party's is ours to pick up for them.
-        let bob = m2_core::PartyMember {
+        // One of our party's is ours to pick up for them, in the game.
+        let bob = |vid| m2_core::PartyMember {
             name: "Bob".to_owned(),
-            vid: None,
+            vid,
             level: 1,
             health: 0,
             role: m2_core::PartyRole::Leader,
             bonus: 0,
             experience: 0,
         };
-        let fellows = World {
+        let fellows = |vid| World {
             party: Some(m2_core::Party {
                 you: 2,
                 share: m2_core::PartyShare::Level,
-                members: [(1, bob)].into(),
+                members: [(1, bob(vid))].into(),
                 open_roles: Vec::new(),
             }),
             ..world.clone()
         };
-        assert_eq!(name_colour(&bobs, &fellows), NAME_COLOUR);
+        assert_eq!(name_colour(&bobs, &fellows(Some(9))), NAME_COLOUR);
+        assert_eq!(name_colour(&bobs, &fellows(None)), OTHERS_COLOUR);
         assert_eq!(name_colour(&world.ground[&SWORD], &world), NAME_COLOUR);
         let ours = GroundItem {
             owner: Some("Alice".to_owned()),

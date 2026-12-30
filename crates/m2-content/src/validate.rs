@@ -14,7 +14,7 @@ use crate::model::{
     NpcSpawn, Pack, Parts, Race, ShopGood, Skill, Spawned, StartItem, Stones, Teacher, UpgradeCost,
     UpgradeSet, Upgrades, cm, rotation_steps, shop,
 };
-use crate::model::{Blow, Falls};
+use crate::model::{Blow, Falls, item_own_use};
 use crate::sources::{SPAWNS_DIR, WALK_DIR, valid_spawn_name, walk_file};
 use crate::walk::{MAX_WALK_SIDE, WalkMap};
 
@@ -827,15 +827,28 @@ fn check_item(ctx: &mut Ctx<'_>, item: &Located<Item>) {
             format!("more than {MAX_BONUSES} limits or applies on one item"),
         );
     }
-    if i.teaches != 0 && i.manual().is_none() {
-        let [from, to, ..] = i.values;
-        ctx.error(
-            loc,
-            format!(
-                "it teaches skill {} from {from} to {to}: values 0 and 1 are levels from 0 to {MAX_SKILL_LEVEL}, the first below the second",
-                i.teaches
-            ),
-        );
+    if i.teaches != 0 {
+        let manual = i.manual().map(ItemUse::Manual);
+        if manual.is_none() {
+            let [from, to, ..] = i.values;
+            ctx.error(
+                loc,
+                format!(
+                    "it teaches skill {} from {from} to {to}: values 0 and 1 are levels from 0 to {MAX_SKILL_LEVEL}, the first below the second",
+                    i.teaches
+                ),
+            );
+        }
+        if let Some(other) = item_own_use(i).filter(|own| Some(*own) != manual) {
+            ctx.error(
+                loc,
+                format!(
+                    "it teaches skill {}, but is {}: a book that teaches has no other use",
+                    i.teaches,
+                    other.what()
+                ),
+            );
+        }
     }
 }
 

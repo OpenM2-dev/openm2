@@ -18,10 +18,11 @@ Items lying on the ground: dropped by a player, left by a monster, picked up.
 
 ## Picking up
 - **PickUp** `vid`. The client sends it only for an item it knows, in the game, with our character in the world and alive. Walking up to it first is the caller's business; `openm2 play` does ([`render.md`](../../render.md), "Items on the ground").
-- The server takes an item the player sees, within 5 m, that is not someone else's while it is owned ([`server/world.md`](../../server/world.md), "The ground"). In a party, gold is shared, and a member picks up what is another's for it ([`server/parties.md`](../../server/parties.md), "A kill"):
+- The server takes an item the player sees, within 5 m, that is not someone else's while it is owned ([`server/world.md`](../../server/world.md), "The ground").:
   - **gold** goes to our gold (point 11), then PointsChanged;
   - **an item** goes onto the bag's stacks of it first, then to the first free place: an ItemSet for each slot that changed, then the info line `You picked up <name>.` (`You picked up <name> (<count>).` for more than one);
   - then GroundItemRemove goes to everyone who sees the item.
+- In a party ([`server/parties.md`](../../server/parties.md), "A kill"): the gold goes in equal parts to the members near, a PointsChanged each. What is another member's goes into its bag, and into ours when that is full; the ItemSets go to the one who has it, and an info line to each (`You picked up <name> for <member>.`, `<member> picked up <name> for you.`; `Your bag is full: <member> picked up your <name>.`).
 - Refused with an info line, the item staying where it is: someone else's (`That is not yours yet.`), more gold than a character holds (`You cannot carry more gold.`), a full bag (`Your bag is full.`). Anything else is ignored.
 
 ## Dropping

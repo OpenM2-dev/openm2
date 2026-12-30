@@ -8,7 +8,7 @@
 //! Used as an end-to-end test of protocol, core and net together, against
 //! openm2's own server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -77,6 +77,10 @@ const SKILL_HIT_MS: u64 = 160;
 /// another bot started at the same time may still be on its way in.
 const SOCIAL_RETRY_MS: u64 = 1_000;
 const SOCIAL_WAIT_MS: u64 = 10_000;
+
+/// `--invite` leaves this long between two invitations: the server takes
+/// five in ten seconds.
+const INVITE_EVERY_MS: u64 = 2_100;
 
 /// Arguments of `openm2 bot`.
 #[derive(Debug, Args)]
@@ -427,9 +431,11 @@ struct Bot {
     accept_friends: bool,
     /// `--unfriend`, until entering.
     unfriends: Vec<String>,
-    /// `--invite`, until we see each, and those we see now.
+    /// `--invite`, until we see each, those we see now, and when the next
+    /// may be invited.
     invites: Vec<String>,
-    invited: Vec<u32>,
+    invited: VecDeque<u32>,
+    next_invite: Millis,
     /// `--accept-party`.
     accept_party: bool,
 }
@@ -872,14 +878,24 @@ impl Controller for Bot {
             .map(|((_, slot), item)| (*slot, item.count))
             .collect();
         self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
+        let me = world.me.as_ref().map(|me| me.vid);
         for entity in world.entities.values() {
-            let Some(info) = &entity.info else {
+            // An NPC may have a player's name.
+            let player = matches!(
+                entity.kind,
+                EntityKind::Player | EntityKind::TransformedPlayer
+            );
+            let Some(info) = entity
+                .info
+                .as_ref()
+                .filter(|_| player && Some(entity.vid) != me)
+            else {
                 continue;
             };
             let named = |name: &String| name.eq_ignore_ascii_case(&info.name);
             if let Some(at) = self.invites.iter().position(named) {
                 self.invites.remove(at);
-                self.invited.push(entity.vid);
+                self.invited.push_back(entity.vid);
             }
         }
         if self.shopping == (Shopping::Open { printed: false })
@@ -903,9 +919,11 @@ impl Controller for Bot {
         if !retries.is_empty() {
             return retries;
         }
-        if !self.invited.is_empty() {
-            let invited = self.invited.drain(..);
-            return invited.map(|vid| Command::InviteToParty { vid }).collect();
+        if now >= self.next_invite
+            && let Some(vid) = self.invited.pop_front()
+        {
+            self.next_invite = now.plus(INVITE_EVERY_MS);
+            return vec![Command::InviteToParty { vid }];
         }
         if self.restart
             && let Some(died) = self.dead_since
@@ -1099,7 +1117,8 @@ pub fn run(mut args: BotArgs) -> Result<ExitCode> {
         accept_friends: args.accept_friends,
         unfriends: args.unfriends.clone(),
         invites: args.invites.clone(),
-        invited: Vec::new(),
+        invited: VecDeque::new(),
+        next_invite: Millis(0),
         accept_party: args.accept_party,
     };
     let traffic = m2_net::run(&mut session, &net, &mut bot, capture.as_mut())?;

@@ -31,7 +31,7 @@ Players together: inviting, asking to join, the members as they come and go, rol
 - The server answers both with **PartyNotice** (`name`, `notice`), and the one asked gets **PartyAsked** (`name`, `join`: true when it asks to join ours, false when it invites us).
 - **AnswerParty** (`name`, `accept`): the answer, by the asker's name. Declining tells the asker (notice 11). Accepting is checked again from the start.
 - Asking back a player who asked us accepts what it asked. A request waits half a minute (`Config::party_ask_time`) and ends when either leaves the game or joins a party.
-- The client keeps the requests waiting for our answer, oldest first, eight at most (`World::party_asks`); answering one, or notice 13 about it, takes it away.
+- The client keeps the requests waiting for our answer, oldest first, eight at most (`World::party_asks`); answering one, notice 13 about it, or its coming true takes it away.
 
 | Notice | Meaning |
 |---|---|
@@ -46,7 +46,7 @@ Players together: inviting, asking to join, the members as they come and go, rol
 | 9 | they are of another empire |
 | 10 | too many requests: ours in a short time (`name` is empty), or waiting for them |
 | 11 | they declined |
-| 12 | our request ended unanswered: it expired, or they left or joined another |
+| 12 | our request ended unanswered: it expired, they left or joined another, or it came too late to be accepted |
 | 13 | their request to us ended, or there was none to answer |
 | 14 | the party's leader, named, is out of the game |
 | 15 | the member named can't have that role: it is not open, or another has it |
@@ -67,7 +67,7 @@ Players together: inviting, asking to join, the members as they come and go, rol
 
 ## What the client keeps
 - `m2_core::World::party`: our number, how experience is shared, the members by number, and the roles we may give; `None` in no party. The phase going to the character list or loading forgets it and the requests.
-- Events: `PartyJoined`, `PartyMember` (joined, left, in the game, out of it, another role), `PartyEnded`, `PartyShare`, `PartyAsked`, `PartyNotice`. A message about a member it does not know, or without a party, is ignored (an `Ignored` event).
+- Events: `PartyJoined`, `PartyMember` (joined, left, in the game, out of it, another role), `PartyEnded`, `PartyShare`, `PartyAsked`, `PartyNotice`. PartyMemberChanged of a number it does not know is a member that joined. PartyMemberHealth and PartyMemberLeft of one, and any of these without a party, are ignored (an `Ignored` event).
 - The commands (`InviteToParty`, `AskToJoinParty`, `AnswerParty`, `LeaveParty`, `RemoveFromParty`, `SetPartyRole`, `SetPartyShare`) send nothing where the message could only be ignored: outside the game, about ourselves, without a party, or as another than its leader.
 
 ## Out of turn

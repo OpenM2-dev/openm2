@@ -435,7 +435,10 @@ impl Server {
             } else {
                 (asked, asker)
             };
-            self.let_in(now, asker, leader, guest);
+            if !self.let_in(now, asker, leader, guest) {
+                // It is over all the same.
+                self.party_notice(asker, &them.name, notice::ENDED);
+            }
             return;
         }
         let sent = if join {
@@ -486,22 +489,25 @@ impl Server {
             self.party_notice(conn, &answer.name, notice::ENDED);
             return;
         };
-        if !answer.accept {
-            self.party_notice(ask.asker, &me.name, notice::DECLINED);
-        } else if ask.join {
-            self.let_in(now, conn, conn, ask.asker);
+        let (leader, guest) = if ask.join {
+            (conn, ask.asker)
         } else {
-            self.let_in(now, conn, ask.asker, conn);
+            (ask.asker, conn)
+        };
+        if answer.accept {
+            self.let_in(now, conn, leader, guest);
+        } else {
+            self.party_notice(ask.asker, &me.name, notice::DECLINED);
         }
     }
 
     /// The player on `guest` joins the party of the one on `leader`, made
-    /// now if it has none; `who` of the two accepted, and hears why when it
-    /// cannot be. A full party is told to both.
-    fn let_in(&mut self, now: Millis, who: ConnId, leader: ConnId, guest: ConnId) {
+    /// now if it has none. `who` of the two accepted; both hear why when it
+    /// cannot be, as the request is over. Returns whether it joined.
+    fn let_in(&mut self, now: Millis, who: ConnId, leader: ConnId, guest: ConnId) -> bool {
         let other = if who == leader { guest } else { leader };
         let (Some(accepts), Some(asked)) = (self.party_me(who), self.party_me(other)) else {
-            return;
+            return false;
         };
         let refusal = if !self.may_lead(leader) {
             // It joined another's party since it asked.
@@ -514,11 +520,18 @@ impl Server {
         match refusal {
             Some(refusal) => {
                 self.party_notice(who, &asked.name, refusal);
-                if refusal == notice::FULL {
-                    self.party_notice(other, &accepts.name, refusal);
-                }
+                let theirs = match refusal {
+                    // Its own doing: to it, the request came to nothing.
+                    notice::ENDED | notice::IN_PARTY => notice::UNANSWERED,
+                    refusal => refusal,
+                };
+                self.party_notice(other, &accepts.name, theirs);
+                false
             }
-            None => self.join_party(now, leader, guest),
+            None => {
+                self.join_party(now, leader, guest);
+                true
+            }
         }
     }
 
@@ -802,10 +815,15 @@ impl Server {
         // Its new bonus is worked out with everyone's. When it gets none,
         // what the old one gave goes, and the others still hear of the role.
         if !self.settle_party(now, id).contains(&member) {
-            if let Some(conn) = lost {
-                self.gear_changed(conn);
-            }
             self.tell_member(id, member, None);
+        }
+        let gives = self
+            .parties
+            .get(&id)
+            .and_then(|party| party.members.get(&member))
+            .is_some_and(|member| member.bonus > 0);
+        if let Some(conn) = lost.filter(|_| !gives) {
+            self.gear_changed(conn);
         }
     }
 

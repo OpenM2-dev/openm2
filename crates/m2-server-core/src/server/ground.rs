@@ -170,17 +170,21 @@ impl Server {
             if count > 1 {
                 name = format!("{name} ({count})");
             }
+            let of = |c| {
+                self.player(c)
+                    .map(|p| p.character.name.clone())
+                    .unwrap_or_default()
+            };
+            let (mine, theirs) = (of(conn), fellow.map(of).unwrap_or_default());
             if let Some(fellow) = fellow.filter(|fellow| self.take_item(*fellow, held)) {
-                let of = |c| {
-                    self.player(c)
-                        .map(|p| p.character.name.clone())
-                        .unwrap_or_default()
-                };
-                let (mine, theirs) = (of(conn), of(fellow));
                 self.info(conn, &format!("You picked up {name} for {theirs}."));
                 self.info(fellow, &format!("{mine} picked up {name} for you."));
             } else if self.take_item(conn, held) {
                 self.info(conn, &format!("You picked up {name}."));
+                if let Some(fellow) = fellow {
+                    let line = format!("Your bag is full: {mine} picked up your {name}.");
+                    self.info(fellow, &line);
+                }
             } else {
                 self.info(conn, "Your bag is full.");
                 return;

@@ -691,6 +691,58 @@ fn a_full_bag_or_purse_leaves_it_to_who_picks_up() {
     );
     h.pick_up(bob, vid(PELT));
     assert_eq!(last_line(&h, bob, 1), Some("You picked up Pelt."));
+    assert_eq!(
+        last_line(&h, alice, 1),
+        Some("Your bag is full: Bob picked up your Pelt.")
+    );
+}
+
+#[test]
+fn a_request_that_cannot_be_any_more_is_over_for_both() {
+    let mut h = harness(|_| {});
+    // Alice, 30 levels above Bob, goes up one before he accepts.
+    let alice = player(&mut h, "Alice", 50, |c| c.exp = 1);
+    let bob = player(&mut h, "Bob", 20, |_| {});
+    invite(&mut h, alice, bob);
+    let needs = h.point(alice, 4);
+    h.close(alice);
+    // She leaves instead: his question ends, and accepting tells him so.
+    assert_eq!(notice(&h, bob), Some(("Alice".to_owned(), 13)));
+    stored(&mut h, "Alice").exp = needs - 1;
+    let alice = enter(&mut h, "Alice");
+    invite(&mut h, alice, bob);
+    kill(&mut h, &[alice], HOPPER);
+    assert_eq!(h.point(alice, LEVEL), 51);
+    answer(&mut h, bob, "Alice", true);
+    assert_eq!(notice(&h, bob), Some(("Alice".to_owned(), 8)));
+    assert_eq!(
+        notice(&h, alice),
+        Some(("Bob".to_owned(), 8)),
+        "she waits no more"
+    );
+    assert_eq!(members(&h, bob), []);
+    answer(&mut h, bob, "Alice", true);
+    assert_eq!(notice(&h, bob), Some(("Alice".to_owned(), 13)));
+}
+
+#[test]
+fn a_role_taken_from_who_just_walked_away_takes_its_bonus() {
+    let mut h = harness(|_| {});
+    let alice = leader(&mut h, "Alice", 40);
+    let bob = player(&mut h, "Bob", 20, |_| {});
+    let carol = player(&mut h, "Carol", 20, |_| {});
+    take_in(&mut h, alice, "Alice", bob);
+    take_in(&mut h, alice, "Alice", carol);
+    let own = h.point(bob, MAX_HP);
+    give_role(&mut h, alice, 2, TANK);
+    assert_eq!(h.point(bob, MAX_HP), own + 1_500);
+    // Out of the leader's reach, which no tick has looked at yet.
+    h.walk(bob, 1, START.0 - 6_000, START.1);
+    h.wait(20_000);
+    give_role(&mut h, alice, 2, 0);
+    assert_eq!(h.point(bob, MAX_HP), own);
+    let told = &members(&h, carol)[1];
+    assert_eq!((told.role, told.bonus, told.experience), (0, 0, 0));
 }
 
 #[test]

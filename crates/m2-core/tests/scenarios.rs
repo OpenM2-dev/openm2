@@ -3575,6 +3575,40 @@ fn member_changed(member: msg::PartyMember) -> ServerMessage {
 }
 
 #[test]
+fn a_question_about_a_party_that_came_true_is_gone() {
+    let asked = |name: &str, join| {
+        ServerMessage::PartyAsked(msg::PartyAsked {
+            name: name.to_owned(),
+            join,
+        })
+    };
+    let mut s = in_game();
+    s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
+    // Bob invites us, and we invite him back in place of answering.
+    s.message(300, GAME, asked("Bob", false));
+    let invite = Command::InviteToParty { vid: 900 };
+    assert_eq!(sent(&s.input(310, Input::Command(invite))).len(), 1);
+    assert_eq!(s.session.world().party_asks.len(), 1, "not yet");
+    let party = msg::Party {
+        you: 1,
+        share: 0,
+        members: vec![
+            party_member(1, "Alice", MY_VID, 1),
+            party_member(2, "Bob", 900, 0),
+        ],
+    };
+    s.message(320, GAME, ServerMessage::Party(party));
+    assert!(s.session.world().party_asks.is_empty());
+    // Dee and Eve ask to join ours; Dee is let in by our inviting her.
+    s.message(400, GAME, asked("Dee", true));
+    s.message(400, GAME, asked("Eve", true));
+    s.message(410, GAME, member_changed(party_member(3, "Dee", 903, 0)));
+    let asks = &s.session.world().party_asks;
+    let left: Vec<&str> = asks.iter().map(|ask| ask.name.as_str()).collect();
+    assert_eq!(left, ["Eve"]);
+}
+
+#[test]
 fn a_party_joined_led_and_ended() {
     let mut s = in_game();
     s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));

@@ -38,28 +38,52 @@ struct Shown {
 #[derive(Default)]
 pub(crate) struct TargetButtons {
     shown: Option<Shown>,
-    /// The player we last asked about a party.
-    asked: Option<u32>,
-    /// Those whose answer about a party we wait for: who was asked, by
-    /// name, and the player we asked it of (another of the party than its
-    /// leader, maybe).
-    waiting: Vec<(String, u32)>,
+    /// The players whose party we asked to join, until the server says who
+    /// it asked: its leader, by name.
+    joining: Vec<u32>,
+    /// Those whose answer about a party we wait for.
+    waiting: Vec<Waiting>,
+}
+
+/// Someone whose answer about a party we wait for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Waiting {
+    /// Who was asked.
+    who: String,
+    /// For a request to join, the player we made it at, maybe another than
+    /// who was asked; `None` for an invitation.
+    joining: Option<u32>,
 }
 
 impl TargetButtons {
     /// Shows the buttons for our target, if it is another player.
     pub fn update(&mut self, ui: &mut Ui, world: &World) {
         let me = world.me.as_ref().map(|me| me.vid);
+        let was = self.shown.take();
         self.shown = world
             .target
             .filter(|vid| Some(*vid) != me)
             .and_then(|vid| world.entities.get(&vid))
             .and_then(|entity| shown(entity, world));
-        if let Some(shown) = &mut self.shown
-            && let Some(PartyButton::Invite | PartyButton::AskToJoin) = shown.party
-            && self.waiting.iter().any(|(_, vid)| *vid == shown.vid)
-        {
-            shown.party = Some(PartyButton::Waiting);
+        if let Some(shown) = &mut self.shown {
+            let waits = self.waiting.iter().any(|waiting| match shown.party {
+                Some(PartyButton::Invite) => waiting.joining.is_none() && waiting.who == shown.name,
+                Some(PartyButton::AskToJoin) => waiting.joining == Some(shown.vid),
+                _ => false,
+            });
+            if waits {
+                shown.party = Some(PartyButton::Waiting);
+            }
+        }
+        // A button held down that means something else by now is no click:
+        // another player, or another thing to do about a party with it.
+        let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| (shown.vid, shown.party));
+        if of(&was) != of(&self.shown) {
+            ui.unpress(ids::TARGET_PARTY);
+        }
+        if of(&was).map(|(vid, _)| vid) != of(&self.shown).map(|(vid, _)| vid) {
+            ui.unpress(ids::TARGET_WHISPER);
+            ui.unpress(ids::TARGET_FRIEND);
         }
         let shown = self.shown.as_ref();
         let party = shown.and_then(|shown| shown.party);
@@ -104,11 +128,15 @@ impl TargetButtons {
                 name: shown.name.clone(),
             }),
             ids::TARGET_PARTY => shown.and_then(|shown| {
-                self.asked = Some(shown.vid);
                 Some(match shown.party? {
                     PartyButton::Waiting => return None,
                     PartyButton::Invite => Command::InviteToParty { vid: shown.vid },
-                    PartyButton::AskToJoin => Command::AskToJoinParty { vid: shown.vid },
+                    PartyButton::AskToJoin => {
+                        if !self.joining.contains(&shown.vid) {
+                            self.joining.push(shown.vid);
+                        }
+                        Command::AskToJoinParty { vid: shown.vid }
+                    }
                     PartyButton::SendAway(member) => Command::RemoveFromParty { member },
                 })
             }),
@@ -129,27 +157,42 @@ impl TargetButtons {
     pub fn on_event(&mut self, event: &Event) {
         let answered = match event {
             Event::PartyNotice { name, notice } => {
-                if let PartyNotice::Invited | PartyNotice::AskedToJoin = notice {
-                    if let Some(vid) = self.asked
-                        && !self.waiting.iter().any(|(who, _)| who == name)
-                    {
-                        self.waiting.push((name.clone(), vid));
+                // Of two requests to join under way, the server's answers
+                // don't say which is whose: then neither is waited for.
+                let joining = std::mem::take(&mut self.joining);
+                let joining = match (notice, joining.as_slice()) {
+                    (PartyNotice::Invited, _) => {
+                        self.joining = joining;
+                        None
                     }
-                    return;
+                    (PartyNotice::AskedToJoin, [vid]) => Some(*vid),
+                    (PartyNotice::AskedToJoin, _) => return,
+                    _ => {
+                        self.waiting.retain(|waiting| waiting.who != *name);
+                        return;
+                    }
+                };
+                let waiting = Waiting {
+                    who: name.clone(),
+                    joining,
+                };
+                if !self.waiting.contains(&waiting) {
+                    self.waiting.push(waiting);
                 }
-                name
+                return;
             }
             Event::PartyMember {
                 name,
                 change: PartyChange::Joined,
             } => name,
             Event::PartyJoined => {
+                self.joining.clear();
                 self.waiting.clear();
                 return;
             }
             _ => return,
         };
-        self.waiting.retain(|(who, _)| who != answered);
+        self.waiting.retain(|waiting| waiting.who != *answered);
     }
 }
 
@@ -363,11 +406,84 @@ mod tests {
         });
         assert_eq!(text(&mut buttons, &mut ui), "Invite");
         // To join his party it is its leader who is asked, by another name.
-        command(&mut buttons, ids::TARGET_PARTY);
+        let joining = self::world(4);
+        buttons.update(&mut ui, &joining);
+        let ask = command(&mut buttons, ids::TARGET_PARTY);
+        assert_eq!(ask, Some(Command::AskToJoinParty { vid: BOB }));
         buttons.on_event(&notice("Dee", PartyNotice::AskedToJoin));
-        assert_eq!(text(&mut buttons, &mut ui), "Waiting\u{2026}");
+        buttons.update(&mut ui, &joining);
+        assert_eq!(ui.text(ids::TARGET_PARTY), Some("Waiting\u{2026}"));
+        buttons.on_event(&notice("Dee", PartyNotice::Declined));
+        buttons.update(&mut ui, &joining);
+        assert_eq!(ui.text(ids::TARGET_PARTY), Some("Ask to join"));
+    }
+
+    #[test]
+    fn two_players_asked_at_once_are_waited_for_apart() {
+        const CID: u32 = 3;
+        let (mut ui, mut buttons) = (ui(), TargetButtons::default());
+        let notice = |name: &str, notice| Event::PartyNotice {
+            name: name.to_owned(),
+            notice,
+        };
+        for state in [0, 4] {
+            let mut world = world(state);
+            world.entities.insert(CID, player(CID, "Cid", state));
+            let mut at = |buttons: &mut TargetButtons, vid| {
+                world.target = Some(vid);
+                buttons.update(&mut ui, &world);
+                ui.text(ids::TARGET_PARTY).unwrap().to_owned()
+            };
+            // Both asked before the server says anything of either.
+            for vid in [BOB, CID] {
+                at(&mut buttons, vid);
+                assert!(command(&mut buttons, ids::TARGET_PARTY).is_some());
+            }
+            if state == 0 {
+                for name in ["Bob", "Cid"] {
+                    buttons.on_event(&notice(name, PartyNotice::Invited));
+                }
+                assert_eq!(at(&mut buttons, BOB), "Waiting\u{2026}");
+                buttons.on_event(&notice("Bob", PartyNotice::Declined));
+                assert_eq!(at(&mut buttons, BOB), "Invite");
+                assert_eq!(at(&mut buttons, CID), "Waiting\u{2026}");
+                buttons.reset();
+            } else {
+                // Their leaders' names don't say whose party is whose.
+                for name in ["Dee", "Eve"] {
+                    buttons.on_event(&notice(name, PartyNotice::AskedToJoin));
+                }
+                assert_eq!(at(&mut buttons, BOB), "Ask to join");
+                assert_eq!(at(&mut buttons, CID), "Ask to join");
+            }
+        }
+    }
+
+    #[test]
+    fn a_button_held_while_it_changes_is_no_click() {
+        let (mut ui, mut buttons) = (ui(), TargetButtons::default());
+        let mut world = world(0);
+        ui.set_visible(ids::TARGET, true);
+        buttons.update(&mut ui, &world);
+        command(&mut buttons, ids::TARGET_PARTY);
+        buttons.on_event(&Event::PartyNotice {
+            name: "Bob".to_owned(),
+            notice: PartyNotice::Invited,
+        });
+        buttons.update(&mut ui, &world);
+        // Held on Waiting while he accepts: he is not sent away.
+        ui.layout(1280.0, 800.0);
+        let at = ui.rect(ids::TARGET_PARTY).unwrap();
+        ui.pointer_moved(at.x + 5.0, at.y + 5.0);
+        ui.press();
+        buttons.update(&mut ui, &world);
+        assert!(ui.is_pressed(ids::TARGET_PARTY), "nothing changed yet");
+        world.party = Some(party(PartyRole::Leader, BOB));
         buttons.on_event(&Event::PartyJoined);
-        assert_eq!(text(&mut buttons, &mut ui), "Invite");
+        buttons.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::TARGET_PARTY), Some("Send away"));
+        ui.release();
+        assert_eq!(ui.take_events(), []);
     }
 
     #[test]

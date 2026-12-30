@@ -9,7 +9,7 @@ What a party is, its size, its roles and the levels that open them, how near cou
 - Only the leader takes someone in. A player in no party that invites another makes one with it, and leads it; it is made when the other accepts, not before.
 - The player asked for must be one the asker sees: the request names it by its vid, checked against the asker's view.
 - **Requests** count towards 5 in 10 s (`party_ask_burst`, `party_ask_window`), whatever comes of them; past it, notice 10. At most 5 wait for one player (`max_party_asks`), each for 30 s (`party_ask_time`). Asking again while one waits is no other request, and doesn't count: the asker gets notice 1 or 2 once more, and the asked hears nothing.
-- Accepting checks everything again: the asker may have joined another party since, the levels or the room may have changed. Who accepts hears why not; a full party is told to both.
+- Accepting checks everything again: the asker may have joined another party since, the levels or the room may have changed. When it cannot be any more, both hear why, and the request is over.
 - As a player joins, every request it made or was asked ends, and the invitations its new leader was asked.
 
 ## Leaving
@@ -48,7 +48,7 @@ The leader gives a member a role, one each. The level of the leader's **Leadersh
 - **What a kill gives back** in health and mana goes to the killer who did the most, not to the party.
 - **Loot:** each drop that would be a member's goes to the party's members within 30 m of the monster in turn (`party_loot_reach`), in the order they joined; the turns go on from one kill to the next. The gold is the killer's.
 - **Gold** picked up by a member is shared evenly by those in the game within 50 m of it (`party_reach`); what is left over is the picker's, as is the part of one whose purse is full.
-- **Items:** a member may pick up what is another's of its party while it is still owned. It goes into the owner's bag, or into its own when that is full; both get a line. An item that may not be dropped or given (`anti_flags` 128, 8192) waits for its owner.
+- **Items:** a member may pick up what is another's of its party while it is still owned. It goes into the owner's bag, or into its own when that is full; both get a line, saying who has it. An item that may not be dropped or given (`anti_flags` 128, 8192) waits for its owner.
 
 ## Chat
 A line of kind 3 goes to every member in the game as `Name: text`, wherever they are. A player in no party gets the info line `You are in no party.`

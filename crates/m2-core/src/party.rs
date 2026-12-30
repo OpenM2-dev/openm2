@@ -180,11 +180,11 @@ impl Party {
             .map(|(number, member)| (*number, member))
     }
 
-    /// Whether a member has this name.
-    pub fn has_named(&self, name: &str) -> bool {
+    /// Whether a member in the game has this name.
+    pub fn has_in_game(&self, name: &str) -> bool {
         self.members
             .values()
-            .any(|member| member.name.eq_ignore_ascii_case(name))
+            .any(|member| member.vid.is_some() && member.name.eq_ignore_ascii_case(name))
     }
 }
 
@@ -345,7 +345,8 @@ mod tests {
         assert_eq!(party.member_of(0), None);
         assert_eq!(party.members[&2].vid, None);
         assert_eq!(party.members[&2].health, 100);
-        assert!(party.has_named("bob") && !party.has_named("Cid"));
+        assert!(party.has_in_game("ann") && !party.has_in_game("Cid"));
+        assert!(!party.has_in_game("Bob"), "out of the game");
         let leading = Party { you: 1, ..party };
         assert!(leading.leads());
     }

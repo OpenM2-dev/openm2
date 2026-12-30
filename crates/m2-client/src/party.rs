@@ -230,7 +230,15 @@ impl PartyWindow {
             return;
         };
         ui.set_visible(ids::PARTY, true);
-        self.rows = party.members.keys().copied().take(ROWS).collect();
+        let rows: Vec<u16> = party.members.keys().copied().take(ROWS).collect();
+        // A button held down over someone else's row by now is no click.
+        for (row, (state, pick)) in ids::PARTY_STATES.iter().zip(ids::PARTY_PICKS).enumerate() {
+            if self.rows.get(row) != rows.get(row) {
+                ui.unpress(state);
+                ui.unpress(pick);
+            }
+        }
+        self.rows = rows;
         let sees = |member: &PartyMember| {
             member
                 .vid
@@ -262,6 +270,9 @@ impl PartyWindow {
         {
             self.question = None;
             ui.set_visible(ids::PARTY_QUESTION, false);
+            // What is held down was for that one, not for the next.
+            ui.unpress(ids::PARTY_QUESTION_YES);
+            ui.unpress(ids::PARTY_QUESTION_NO);
         }
         if self.question.is_none()
             && let Some(ask) = world.party_asks.first()
@@ -289,7 +300,7 @@ impl PartyWindow {
             .and_then(|number| Some((number, party.members.get(&number)?)));
         self.picked = picked.map(|(number, _)| number);
         ui.set_visible(ids::PARTY_ORDERS, picked.is_some());
-        self.gives.clear();
+        let gave = std::mem::take(&mut self.gives);
         let Some((number, member)) = picked else {
             return;
         };
@@ -302,6 +313,9 @@ impl PartyWindow {
         ui.set_pos(ids::PARTY_ORDERS, (110.0, row as f32 * ROW_STEP));
         for (at, button) in ids::PARTY_GIVES.iter().enumerate() {
             let role = self.gives.get(at).copied();
+            if gave.get(at).copied() != role {
+                ui.unpress(button);
+            }
             ui.set_visible(button, role.is_some());
             if let Some(role) = role {
                 ui.set_look(button, role_look(role));
@@ -757,6 +771,52 @@ mod tests {
         window.update(&mut ui, &world);
         assert_eq!(window.cancel_question(&mut ui), Some(answer(false)));
         assert_eq!(window.cancel_question(&mut ui), None);
+    }
+
+    /// The pointer goes down on `id`; what a release then clicks.
+    fn hold(ui: &mut Ui, id: &str) {
+        ui.layout(1280.0, 800.0);
+        let at = ui.rect(id).unwrap();
+        ui.pointer_moved(at.x + at.w / 2.0, at.y + at.h / 2.0);
+        ui.press();
+    }
+
+    fn let_go(ui: &mut Ui) -> Vec<UiEvent> {
+        ui.release();
+        ui.take_events()
+    }
+
+    #[test]
+    fn a_button_held_while_it_changes_is_no_click() {
+        let (mut ui, mut window, mut world) = (ui(), PartyWindow::new(), world(1));
+        window.update(&mut ui, &world);
+        // Tank, held for the third member; then Attacker is free and in its
+        // place.
+        press(&mut ui, &mut window, &world, ids::PARTY_STATES[2]);
+        hold(&mut ui, ids::PARTY_GIVES[0]);
+        window.update(&mut ui, &world);
+        assert!(ui.is_pressed(ids::PARTY_GIVES[0]), "nothing changed yet");
+        let party = world.party.as_mut().unwrap();
+        party.open_roles.insert(0, PartyRole::Attacker);
+        window.update(&mut ui, &world);
+        assert_eq!(let_go(&mut ui), []);
+        // The second row, held; its member leaves and the third is there.
+        hold(&mut ui, ids::PARTY_STATES[1]);
+        world.party.as_mut().unwrap().members.remove(&2);
+        window.update(&mut ui, &world);
+        assert_eq!(let_go(&mut ui), []);
+        // Yes to one, held; it ends, and the next is asked about.
+        let ask = |name: &str| PartyAsk {
+            name: name.to_owned(),
+            join: true,
+        };
+        world.party_asks = vec![ask("Dee"), ask("Eve")];
+        window.update(&mut ui, &world);
+        hold(&mut ui, ids::PARTY_QUESTION_YES);
+        world.party_asks.remove(0);
+        window.update(&mut ui, &world);
+        assert!(ui.is_visible(ids::PARTY_QUESTION));
+        assert_eq!(let_go(&mut ui), []);
     }
 
     #[test]

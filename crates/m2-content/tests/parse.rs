@@ -1181,6 +1181,22 @@ size = 9
 vnum = 2005
 name = "Gem"
 sell_price = 50
+
+[[item]]
+vnum = 2006
+name = "Lessons back to front"
+kind = 3
+subtype = 10
+values = [30, 20, 0, 0, 0, 0]
+teaches = 121
+
+[[item]]
+vnum = 2007
+name = "Drinkable Lessons"
+kind = 3
+subtype = 0
+values = [0, 20, 0, 0, 0, 0]
+teaches = 121
 "#,
         )
         .unwrap();
