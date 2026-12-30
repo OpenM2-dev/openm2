@@ -827,8 +827,12 @@ impl PlayInterface {
     /// Follows the session to the screen it is at, and writes its values
     /// into the windows.
     pub fn follow(&mut self, progress: Progress, world: &World) {
-        // A click made before this is one on what the windows showed then.
-        self.hear();
+        // A click made in the game before this is one on what its windows
+        // showed then. The other screens' wait: what they begin, as a
+        // sign-in, isn't in `progress` yet, which would undo it.
+        if self.screen == Screen::Game {
+            self.hear();
+        }
         match progress {
             Progress::Offline => {
                 self.busy = false;
@@ -2479,6 +2483,38 @@ mod tests {
         assert!(matches!(
             interface.take_actions().as_slice(),
             [Action::Quit]
+        ));
+    }
+
+    #[test]
+    fn a_sign_in_clicked_before_a_frame_is_under_way_after_it() {
+        let mut interface = interface();
+        interface.join_server("Example", "play.example.net");
+        interface.set_providers(vec![SignInProvider {
+            id: "example".to_owned(),
+            name: "Example ID".to_owned(),
+            authorize: "https://id.example/authorize".to_owned(),
+            client_id: "openm2".to_owned(),
+        }]);
+        interface.follow(Progress::Offline, &World::default());
+        interface.ui.layout(1280.0, 800.0);
+        let rect = interface.ui.rect(ids::PROVIDER_BUTTONS[0]).unwrap();
+        interface
+            .ui
+            .pointer_moved(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        interface.ui.press();
+        interface.ui.release();
+        interface.follow(Progress::Offline, &World::default());
+        assert!(matches!(
+            interface.take_actions().as_slice(),
+            [Action::LogIn(_)]
+        ));
+        assert_eq!(interface.ui.text(ids::LOGIN_QUIT), Some("Cancel"));
+        // Escape cancels it: it doesn't quit.
+        press(&mut interface, NamedKey::Escape);
+        assert!(matches!(
+            interface.take_actions().as_slice(),
+            [Action::Back]
         ));
     }
 
