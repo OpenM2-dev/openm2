@@ -221,6 +221,13 @@ vnum = 2003
 name = "Felt Cap"
 kind = 2
 wear_flags = 2
+
+[[item]]
+vnum = 2004
+name = "Thin Blade"
+kind = 1
+flags = 4
+wear_flags = 16
 "#;
 
 const SPAWNS: &str = r#"format = 1
@@ -510,6 +517,30 @@ fn skills_on_a_weapon_end_with_it() {
     light(&mut h);
     h.move_item(alice, HAND, 20);
     assert_eq!(skills_on(&h, alice), [61, 61]);
+}
+
+#[test]
+fn skills_on_a_weapon_end_when_it_joins_a_stack() {
+    const HAND: u16 = 94;
+    let mut h = harness();
+    let item = |slot, count| StoredItem {
+        slot,
+        vnum: 2004,
+        count,
+        sockets: [0; 3],
+    };
+    let alice = player(&mut h, "alice", 2, &[(63, 20)], |c| {
+        c.sp = 330;
+        c.items = vec![item(HAND, 3), item(0, 199), item(1, 5)];
+    });
+    idle(&mut h, 3_000, 3_000, &[alice]);
+    h.use_skill(alice, 63, None);
+    // As many as the stack takes: two stay in hand.
+    h.move_item(alice, HAND, 0);
+    assert_eq!(skills_on(&h, alice), [63]);
+    // All of them.
+    h.move_item(alice, HAND, 1);
+    assert!(skills_on(&h, alice).is_empty());
 }
 
 /// What `conn` holds by place, from every ItemSet it got.

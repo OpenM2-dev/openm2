@@ -827,6 +827,8 @@ impl PlayInterface {
     /// Follows the session to the screen it is at, and writes its values
     /// into the windows.
     pub fn follow(&mut self, progress: Progress, world: &World) {
+        // A click made before this is one on what the windows showed then.
+        self.hear();
         match progress {
             Progress::Offline => {
                 self.busy = false;
@@ -1534,7 +1536,7 @@ impl PlayInterface {
     pub fn set_modifiers(&mut self, alt: bool, shift: bool) {
         // A click made before Shift changed is one of before.
         if shift != self.shift {
-            self.actions = self.take_actions();
+            self.hear();
         }
         self.inventory.set_alt(alt);
         self.shift = shift;
@@ -1598,6 +1600,13 @@ impl PlayInterface {
 
     /// What the player asked for since the last call.
     pub fn take_actions(&mut self) -> Vec<Action> {
+        self.hear();
+        std::mem::take(&mut self.actions)
+    }
+
+    /// Makes actions of what the player did on the windows so far, by what
+    /// they show now.
+    fn hear(&mut self) {
         for event in self.ui.take_events() {
             if matches!(event, UiEvent::Clicked(_) | UiEvent::Submitted { .. }) {
                 self.sounds.push(InterfaceSound::Click);
@@ -1763,7 +1772,6 @@ impl PlayInterface {
         let skills = self.inventory.take_skills();
         self.actions
             .extend(skills.into_iter().map(Action::UseSkill));
-        std::mem::take(&mut self.actions)
     }
 
     fn clicked(&mut self, id: &str) {
@@ -3014,6 +3022,83 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect()
+    }
+
+    /// A click counts for the offer it was made on, though another comes
+    /// before the frame that sees it, or between its press and its release.
+    #[test]
+    fn a_click_is_for_the_offer_it_was_made_on() {
+        let sockets = |slot| m2_core::SocketOffer {
+            work: m2_core::SocketWork::PutIn,
+            slot,
+            used: 9_411,
+            onto: 4,
+            vnum: 9_401,
+            sockets: [9_411, 1, 0],
+            chance: 30,
+        };
+        let upgrade = |slot| m2_core::UpgradeOffer {
+            smith: None,
+            scroll: Some(9),
+            slot,
+            vnum: 9_301,
+            next: 9_302,
+            gold: 0,
+            items: Vec::new(),
+            chance: 50,
+            on_fail: m2_core::UpgradeFailure::Destroyed,
+        };
+        let stones = |slot| World {
+            sockets: Some(sockets(slot)),
+            ..World::default()
+        };
+        let scroll = |slot| World {
+            upgrade: Some(upgrade(slot)),
+            ..World::default()
+        };
+        for (button, first, second, asked) in [
+            (
+                ids::SOCKETS_OK,
+                stones(7),
+                stones(8),
+                [7, 8].map(|slot| Command::ChangeSockets {
+                    offer: sockets(slot),
+                }),
+            ),
+            (
+                ids::UPGRADE_OK,
+                scroll(7),
+                scroll(8),
+                [7, 8].map(|slot| Command::Upgrade {
+                    offer: upgrade(slot),
+                }),
+            ),
+        ] {
+            let [of_first, of_second] = asked;
+            let mut interface = interface();
+            interface.follow(Progress::Playing, &first);
+            interface.ui.layout(1280.0, 800.0);
+            let rect = interface.ui.rect(button).unwrap();
+            interface
+                .ui
+                .pointer_moved(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            // Clicked, and another comes before the frame sees it.
+            interface.ui.press();
+            interface.ui.release();
+            interface.follow(Progress::Playing, &second);
+            assert_eq!(commands(interface.take_actions()), [of_first]);
+            // Pressed, and the first is back before the button comes up.
+            interface.ui.press();
+            interface.follow(Progress::Playing, &first);
+            interface.ui.release();
+            assert!(interface.take_actions().is_empty());
+            // Held while nothing changes, it is a click as ever.
+            interface.follow(Progress::Playing, &second);
+            interface.ui.press();
+            interface.follow(Progress::Playing, &second);
+            interface.ui.release();
+            assert_eq!(commands(interface.take_actions()), [of_second]);
+        }
     }
 
     /// Alice in the game with 1,000 gold, 40 potions in slot 6 and one in

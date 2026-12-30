@@ -233,6 +233,8 @@ impl SocketWindow {
         };
         if opened {
             ui.raise(ids::SOCKETS);
+            // Pressed on the offer before, it is no click on this one.
+            ui.unpress(ids::SOCKETS_OK);
         }
         let lines = self.lines(world, offer);
         ui.set_text(ids::SOCKETS_TITLE, &name(&self.items, offer.used));

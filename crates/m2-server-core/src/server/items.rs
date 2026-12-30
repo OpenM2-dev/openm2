@@ -1033,7 +1033,7 @@ impl Server {
             && there.stacks_with(&held)
             && item.stackable()
         {
-            self.merge(conn, (from, held), (to, there), moving, item.stack());
+            self.merge(now, conn, (from, held), (to, there), moving, item.stack());
             return;
         }
         let worn_before = position_of(from).is_some();
@@ -1079,6 +1079,7 @@ impl Server {
     /// ([`Held::parts`]).
     fn merge(
         &mut self,
+        now: Millis,
         conn: ConnId,
         (from, held): (u16, Held),
         (to, there): (u16, Held),
@@ -1102,7 +1103,7 @@ impl Server {
         player.bag.set(from, left);
         player.bag.set(to, Some(onto));
         if left.is_none() && position_of(from).is_some() {
-            self.gear_changed(conn);
+            self.worn_changed(now, conn, from == worn_slot(wear::WEAPON));
         }
         self.send(conn, item_set(&self.content, from, left));
         self.send(conn, item_set(&self.content, to, Some(onto)));

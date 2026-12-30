@@ -142,6 +142,8 @@ impl UpgradeWindow {
         };
         if opened {
             ui.raise(ids::UPGRADE);
+            // Pressed on the offer before, it is no click on this one.
+            ui.unpress(ids::UPGRADE_OK);
             ui.set_text(ids::UPGRADE_TITLE, title.as_deref().unwrap_or("Upgrade"));
             ui.set_slot(ids::UPGRADE_ICON, 0, Some(self.slot_item(offer.next)));
         }
