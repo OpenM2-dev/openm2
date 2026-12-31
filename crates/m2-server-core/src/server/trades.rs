@@ -240,7 +240,10 @@ impl Server {
         }
         let slots: [Option<u16>; 2] = match message {
             ClientMessage::UseItem(m) if m.window == INVENTORY => [Some(m.slot), None],
-            ClientMessage::MoveItem(m) => [Some(m.from_slot), Some(m.to_slot)],
+            ClientMessage::MoveItem(m) => [
+                (m.from_window == INVENTORY).then_some(m.from_slot),
+                (m.to_window == INVENTORY).then_some(m.to_slot),
+            ],
             ClientMessage::DropItem(m) => [Some(m.slot), None],
             ClientMessage::ShopSell(m) => [Some(m.slot), None],
             ClientMessage::GiveItem(m) => [Some(m.slot), None],
@@ -313,7 +316,7 @@ impl Server {
         }
         if self.trade_asks.remove(&(me, them)).is_some() {
             // They asked us first: asking them back accepts.
-            self.open_trade([conn, other]);
+            self.open_trade(now, [conn, other]);
             return;
         }
         if self.refuses(other, refusals::TRADES) {
@@ -371,13 +374,14 @@ impl Server {
             self.trade_notice(conn, &name, notice::TOO_FAR);
             self.trade_notice(asker, &my_name, notice::TOO_FAR);
         } else {
-            self.open_trade([asker, conn]);
+            self.open_trade(now, [asker, conn]);
         }
     }
 
     /// The two players trade from now on: a shop either has open is
-    /// forgotten, and who else asked either hears that it ended.
-    fn open_trade(&mut self, players: [ConnId; 2]) {
+    /// forgotten, its storeroom closed, and who else asked either hears that
+    /// it ended.
+    fn open_trade(&mut self, now: Millis, players: [ConnId; 2]) {
         self.last_trade = self.last_trade.wrapping_add(1);
         let id = self.last_trade;
         for conn in players {
@@ -385,6 +389,7 @@ impl Server {
             if let Some(player) = self.player_mut(conn) {
                 player.shop = None;
             }
+            self.close_storeroom(now, conn);
         }
         let trade = Trade {
             sides: players.map(Side::new),

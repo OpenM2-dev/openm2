@@ -35,6 +35,7 @@ impl Content {
     /// new characters start with anything, `shops.toml` if NPCs sell
     /// anything, `teachers.toml` if NPCs teach, `training.toml` if skills
     /// train otherwise than by default, `mounts.toml` if there are mounts,
+    /// `storeroom.toml` if NPCs keep storerooms,
     /// `skills.toml` if there are skills, `packs.toml` if there are packs,
     /// then one file per spawn file.
     pub fn to_files(&self, header: Header) -> Vec<(String, String)> {
@@ -175,6 +176,17 @@ impl Content {
             let mut text = start(header);
             write_fishing(&mut text, &self.fishing);
             files.push(("fishing.toml".to_owned(), text));
+        }
+
+        if !self.storerooms.is_empty() {
+            let mut text = start(header);
+            let _ = writeln!(text, "\n[storeroom]");
+            let _ = writeln!(text, "pages = {}", self.storerooms.pages());
+            for npc in self.storerooms.keepers() {
+                let _ = writeln!(text, "\n[[keeper]]");
+                let _ = writeln!(text, "npc = {npc}");
+            }
+            files.push(("storeroom.toml".to_owned(), text));
         }
 
         if !self.packs.is_empty() {

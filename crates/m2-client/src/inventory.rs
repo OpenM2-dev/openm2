@@ -18,6 +18,9 @@
 //! - Right click uses an item (wears it, takes it off, uses it up); while we
 //!   trade, it puts one of the bag into the trade (`trading.rs`). What is in
 //!   the trade lies dimmed in its slot.
+//! - While our storeroom is open (`storeroom.rs`), its places take and give
+//!   items as the bag's do, and a right click sends an item of either over
+//!   to the other.
 //! - A quickslot picked up and put on another swaps them; let go over the
 //!   world, it is emptied.
 //! - A skill picked up in the skills window (`skills.rs`) and put on a
@@ -34,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use m2_assets::actor::ROD;
 use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
-use m2_content::wear_position;
+use m2_content::{MAX_STACK, wear_position};
 use m2_core::{
     BAG_SLOTS, Command, Emote, GOLD_POINT, GOLD_VNUM, Item, QUICK_PAGE_SLOTS, QUICK_PAGES,
     QuickSlot, QuickSlotKind, WORN_FROM, Window, World,
@@ -72,12 +75,16 @@ pub(crate) const WORN: [(&str, u16, &str); 11] = [
     (ids::WORN_SHIELD, 10, "Shield"),
 ];
 
+/// A slot of a window: of [`Window::Inventory`] (the bag, then what is
+/// worn) or [`Window::Storeroom`].
+pub(crate) type Spot = (Window, u16);
+
 /// What the pointer carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
-    /// The item in this slot of the inventory window (bag or worn): so
+    /// The item in this slot (of the bag, worn, or in our storeroom): so
     /// many of its stack, all of it without a count.
-    Item(u16, Option<u8>),
+    Item(Spot, Option<u8>),
     /// So much of our gold.
     Gold(u32),
     /// What this quickslot holds.
@@ -106,11 +113,11 @@ pub(crate) struct SkillShown {
     pub name: String,
 }
 
-/// A place the player can point at: a slot of the inventory window or a
-/// quickslot.
+/// A place the player can point at: a slot of the inventory window or of
+/// the storeroom's, or a quickslot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
-    Slot(u16),
+    Slot(Spot),
     Quick(u8),
 }
 
@@ -160,6 +167,13 @@ pub(crate) struct Inventory {
     gold: u32,
     /// The slots whose items are in our trade: they lie there, dimmed.
     offered: BTreeSet<u16>,
+    /// The pages of our storeroom while it is open, else 0, how many of them
+    /// take items, and the one that shows.
+    store_pages: u16,
+    store_takes: u16,
+    store_page: u16,
+    /// Why an item stayed where it was, not taken yet.
+    notice: Option<&'static str>,
     /// The quickslot bar's page, 0 to 3.
     quick_page: u8,
     /// Alt is held: the bar shows the next page.
@@ -191,6 +205,10 @@ impl Inventory {
             quick: BTreeMap::new(),
             gold: 0,
             offered: BTreeSet::new(),
+            store_pages: 0,
+            store_takes: 0,
+            store_page: 0,
+            notice: None,
             quick_page: 0,
             alt: false,
             skills: BTreeMap::new(),
@@ -208,36 +226,37 @@ impl Inventory {
     }
 
     /// The stack in cell `cell` of slot grid `id`: its slot, its item and
-    /// how many, if something of the bag or the body lies there.
-    pub fn stack_at(&self, id: &str, cell: usize) -> Option<(u16, u32, u8)> {
+    /// how many, if something of the bag, the body or the storeroom lies
+    /// there.
+    pub fn stack_at(&self, id: &str, cell: usize) -> Option<(Spot, u32, u8)> {
         match self.place(id, cell)? {
-            Place::Slot(slot) => self.item_at(slot).map(|item| (slot, item.vnum, item.count)),
+            Place::Slot(spot) => self.item_at(spot).map(|item| (spot, item.vnum, item.count)),
             Place::Quick(_) => None,
         }
     }
 
-    /// Whether part of the stack in `slot` may be taken: its sockets are
+    /// Whether part of the stack at `spot` may be taken: its sockets are
     /// empty. The server moves and drops any other stack only as a whole.
-    pub fn may_split(&self, slot: u16) -> bool {
-        self.item_at(slot)
+    pub fn may_split(&self, spot: Spot) -> bool {
+        self.item_at(spot)
             .is_some_and(|item| item.sockets == [0; 3])
     }
 
-    /// How many of item `vnum` lie in `slot`: none when it is gone or
+    /// How many of item `vnum` lie at `spot`: none when it is gone or
     /// another item lies there.
-    pub fn count_at(&self, slot: u16, vnum: u32) -> u8 {
-        self.item_at(slot)
+    pub fn count_at(&self, spot: Spot, vnum: u32) -> u8 {
+        self.item_at(spot)
             .filter(|item| item.vnum == vnum)
             .map_or(0, |item| item.count)
     }
 
-    /// Takes `count` of the item in `slot` onto the pointer.
-    pub fn hold_some(&mut self, slot: u16, count: u32) {
-        let Some(there) = self.item_at(slot).map(|item| item.count) else {
+    /// Takes `count` of the item at `spot` onto the pointer.
+    pub fn hold_some(&mut self, spot: Spot, count: u32) {
+        let Some(there) = self.item_at(spot).map(|item| item.count) else {
             return;
         };
         let count = u8::try_from(count).unwrap_or(u8::MAX);
-        self.held = Some(Held::Item(slot, (count < there).then_some(count)));
+        self.held = Some(Held::Item(spot, (count < there).then_some(count)));
         self.held_at = None;
     }
 
@@ -300,6 +319,12 @@ impl Inventory {
         std::mem::take(&mut self.used_emotes)
     }
 
+    /// Why an item stayed where it was, since the last call: a line for the
+    /// chat.
+    pub fn take_notice(&mut self) -> Option<&'static str> {
+        self.notice.take()
+    }
+
     /// The skills quickslots were used for since the last call.
     pub fn take_skills(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.used_skills)
@@ -324,6 +349,10 @@ impl Inventory {
         self.quick.clear();
         self.gold = 0;
         self.offered.clear();
+        self.store_pages = 0;
+        self.store_takes = 0;
+        self.store_page = 0;
+        self.notice = None;
         self.used_skills.clear();
         self.used_emotes.clear();
         ui.set_held(None);
@@ -337,7 +366,7 @@ impl Inventory {
         ui.set_visible(ids::INVENTORY, open);
         if open {
             ui.raise(ids::INVENTORY);
-        } else if matches!(self.held, Some(Held::Item(..) | Held::Gold(_))) {
+        } else if self.holds_a_gift() {
             self.drop_held();
         }
     }
@@ -372,41 +401,95 @@ impl Inventory {
         self.held.is_some()
     }
 
-    /// True while the pointer carries an item or some of our gold: what
-    /// another player may be given.
+    /// True while the pointer carries an item of ours or some of our gold:
+    /// what another player may be given. What lies in the storeroom is none.
     pub fn holds_a_gift(&self) -> bool {
-        matches!(self.held, Some(Held::Item(..) | Held::Gold(_)))
+        matches!(
+            self.held,
+            Some(Held::Item((Window::Inventory, _), _) | Held::Gold(_))
+        )
     }
 
     /// The slot of the item of the bag the pointer carries, if it carries
     /// one (not a worn item, a quickslot or a skill).
     pub fn held_bag_item(&self) -> Option<u16> {
         match self.held? {
-            Held::Item(slot, _) if slot < BAG_SLOTS => Some(slot),
+            Held::Item((Window::Inventory, slot), _) if slot < BAG_SLOTS => Some(slot),
             Held::Item(..) | Held::Gold(_) | Held::Quick(_) | Held::Skill(_) | Held::Emote(_) => {
                 None
             }
         }
     }
 
-    /// The slot of the item of the bag that covers cell `cell` (its top
-    /// slot, or one of the cells below of a tall item), if one does.
-    fn covering(&self, cell: u16) -> Option<u16> {
-        if cell >= BAG_SLOTS {
+    /// The slot of the item that covers slot `cell` of the bag or the
+    /// storeroom (its top slot, or one of the cells below of a tall item),
+    /// if one does.
+    fn covering(&self, (window, cell): Spot) -> Option<u16> {
+        let worn = |slot: u16| window == Window::Inventory && slot >= BAG_SLOTS;
+        if worn(cell) {
             return None;
         }
         let page = cell / PAGE_CELLS;
-        self.bag.iter().find_map(|((window, slot), item)| {
-            if *window != Window::Inventory || *slot >= BAG_SLOTS || *slot / PAGE_CELLS != page {
+        self.bag.iter().find_map(|((there, slot), item)| {
+            if *there != window || worn(*slot) || *slot / PAGE_CELLS != page {
                 return None;
             }
-            let height = self
-                .items
-                .get(item.vnum)
-                .map_or(1, |info| u16::from(info.record.size.clamp(1, 3)));
-            let covers = (0..height).any(|row| slot + row * 5 == cell);
+            let covers = (0..self.height(item.vnum)).any(|row| slot + row * 5 == cell);
             covers.then_some(*slot)
         })
+    }
+
+    /// Cells an item takes, from its top one down.
+    fn height(&self, vnum: u32) -> u16 {
+        let info = self.items.get(vnum);
+        info.map_or(1, |info| u16::from(info.record.size.clamp(1, 3)))
+    }
+
+    /// Where `item` goes when it is sent into `window`: onto a stack of it
+    /// that takes it all, else to the first free place, from the page that
+    /// shows on.
+    fn room_for(&self, item: &Item, window: Window) -> Option<u16> {
+        let (pages, shown) = match window {
+            Window::Storeroom => (self.store_takes, self.store_page),
+            _ => (BAG_SLOTS / PAGE_CELLS, self.page),
+        };
+        // From the first, when the one that shows takes nothing.
+        let shown = if shown < pages { shown } else { 0 };
+        let info = self.items.get(item.vnum);
+        if info.is_some_and(|info| m2_content::stacks(info.record.kind, info.record.flags)) {
+            let onto = self.bag.iter().find(|((there, slot), other)| {
+                *there == window
+                    && *slot < pages * PAGE_CELLS
+                    && (other.vnum, other.sockets) == (item.vnum, item.sockets)
+                    && other.count.saturating_add(item.count) <= MAX_STACK
+            });
+            if let Some(((_, slot), _)) = onto {
+                return Some(*slot);
+            }
+        }
+        let height = self.height(item.vnum);
+        (0..pages)
+            .map(|n| (shown + n) % pages)
+            .flat_map(|page| (0..PAGE_CELLS).map(move |cell| page * PAGE_CELLS + cell))
+            .find(|slot| {
+                (slot % PAGE_CELLS) / 5 + height <= PAGE_CELLS / 5
+                    && (0..height).all(|row| self.covering((window, slot + row * 5)).is_none())
+            })
+    }
+
+    /// The item at `from`, of the bag or the storeroom, sent over to the
+    /// other. With no room there it stays, and a line says so.
+    fn send_over(&mut self, from: Spot) -> Option<Command> {
+        let item = self.item_at(from)?.clone();
+        let (into, full) = match from.0 {
+            Window::Storeroom => (Window::Inventory, "There is no room in your bag."),
+            _ => (Window::Storeroom, "There is no room in your storeroom."),
+        };
+        let Some(to) = self.room_for(&item, into) else {
+            self.notice = Some(full);
+            return None;
+        };
+        self.move_item(from, (into, to), None)
     }
 
     /// True while the pointer carries something or the drop question or
@@ -417,16 +500,18 @@ impl Inventory {
 
     /// Puts back what the pointer carries (it went onto a shop): the slot
     /// of the item and how many of it were carried, if one of the bag or
-    /// the body was.
+    /// the body was; one of the storeroom is only put back.
     pub fn put_back(&mut self) -> Option<(u16, u8)> {
         let held = self.held?;
         self.drop_held();
         match held {
-            Held::Item(slot, count) => {
-                let there = self.item_at(slot)?.count;
+            Held::Item((Window::Inventory, slot), count) => {
+                let there = self.bag_at(slot)?.count;
                 Some((slot, count.unwrap_or(there).min(there)))
             }
-            Held::Gold(_) | Held::Quick(_) | Held::Skill(_) | Held::Emote(_) => None,
+            Held::Item(..) | Held::Gold(_) | Held::Quick(_) | Held::Skill(_) | Held::Emote(_) => {
+                None
+            }
         }
     }
 
@@ -438,20 +523,21 @@ impl Inventory {
             return Some(Carried::Gold(gold));
         }
         let (slot, count) = self.put_back()?;
-        let vnum = self.item_at(slot)?.vnum;
+        let vnum = self.bag_at(slot)?.vnum;
         Some(Carried::Item { slot, vnum, count })
     }
 
     /// A press on the world (not on a window) while something is carried:
     /// an item of the bag, or some of our gold, is asked about before it is
-    /// dropped, a carried quickslot is emptied, a worn item is put back.
+    /// dropped, a carried quickslot is emptied, a worn item or one of the
+    /// storeroom is put back.
     pub fn world_press(&mut self) -> Option<Command> {
         let held = self.held?;
         self.drop_held();
         match held {
             Held::Quick(index) => Some(Command::ClearQuickSlot { index }),
-            Held::Item(slot, count) if slot < BAG_SLOTS => {
-                let item = self.item_at(slot)?;
+            Held::Item((Window::Inventory, slot), count) if slot < BAG_SLOTS => {
+                let item = self.bag_at(slot)?;
                 self.asking = Some(Asked::Item(Dropping {
                     slot,
                     vnum: item.vnum,
@@ -475,7 +561,7 @@ impl Inventory {
         let asked = self.asking.take().filter(|_| drop)?;
         match asked {
             Asked::Item(asked) => {
-                let count = asked.count.min(self.count_at(asked.slot, asked.vnum));
+                let count = asked.count.min(self.bag_count(asked.slot, asked.vnum));
                 (count > 0).then_some(Command::Drop {
                     slot: asked.slot,
                     count,
@@ -492,7 +578,7 @@ impl Inventory {
     /// book is used, if it is still there.
     pub fn answer_forget(&mut self, forget: bool) -> Option<Command> {
         let (slot, vnum) = self.forgetting.take()?;
-        self.item_at(slot).filter(|item| item.vnum == vnum)?;
+        self.bag_at(slot).filter(|item| item.vnum == vnum)?;
         forget.then(|| {
             self.sounds.extend(item_sounds::used(&self.items, vnum));
             Command::UseItem {
@@ -507,6 +593,9 @@ impl Inventory {
         match id {
             ids::INVENTORY_PAGE1 => self.page = 0,
             ids::INVENTORY_PAGE2 => self.page = 1,
+            page if let Some(page) = ids::STOREROOM_PAGE.iter().position(|id| *id == page) => {
+                self.store_page = u16::try_from(page).unwrap_or_default();
+            }
             ids::INVENTORY_CLOSE | ids::TASKBAR_INVENTORY => self.toggle(ui),
             ids::TASKBAR_PAGE_UP => {
                 self.set_quick_page((self.quick_page + QUICK_PAGES - 1) % QUICK_PAGES);
@@ -582,9 +671,13 @@ impl Inventory {
     fn place(&self, id: &str, cell: usize) -> Option<Place> {
         let cell = u16::try_from(cell).ok()?;
         match id {
-            ids::INVENTORY_BAG if cell < PAGE_CELLS => {
-                Some(Place::Slot(self.page * PAGE_CELLS + cell))
-            }
+            ids::INVENTORY_BAG if cell < PAGE_CELLS => Some(Place::Slot((
+                Window::Inventory,
+                self.page * PAGE_CELLS + cell,
+            ))),
+            ids::STOREROOM_PLACES if cell < PAGE_CELLS && self.store_pages > 0 => Some(
+                Place::Slot((Window::Storeroom, self.store_page * PAGE_CELLS + cell)),
+            ),
             ids::TASKBAR_QUICK => u8::try_from(cell)
                 .ok()
                 .filter(|cell| *cell < QUICK_PAGE_SLOTS)
@@ -592,18 +685,28 @@ impl Inventory {
             worn => WORN
                 .iter()
                 .find(|(node, _, _)| *node == worn)
-                .map(|(_, position, _)| Place::Slot(WORN_FROM + position)),
+                .map(|(_, position, _)| Place::Slot((Window::Inventory, WORN_FROM + position))),
         }
     }
 
-    fn item_at(&self, slot: u16) -> Option<&Item> {
-        self.bag.get(&(Window::Inventory, slot))
+    fn item_at(&self, spot: Spot) -> Option<&Item> {
+        self.bag.get(&spot)
+    }
+
+    /// The item in `slot` of the bag or worn there.
+    fn bag_at(&self, slot: u16) -> Option<&Item> {
+        self.item_at((Window::Inventory, slot))
+    }
+
+    /// [`Inventory::count_at`] of the bag.
+    fn bag_count(&self, slot: u16, vnum: u32) -> u8 {
+        self.count_at((Window::Inventory, slot), vnum)
     }
 
     /// Using the item at `slot`: UseItem, but a book that forgets asks
     /// first.
     fn use_slot(&mut self, slot: u16) -> Option<Command> {
-        let vnum = self.item_at(slot)?.vnum;
+        let vnum = self.bag_at(slot)?.vnum;
         let forgets = self
             .items
             .get(vnum)
@@ -622,7 +725,7 @@ impl Inventory {
 
     /// The name of the item at bag `slot`, if there is one.
     pub fn name_at(&self, slot: u16) -> Option<String> {
-        self.item_at(slot).map(|item| self.name(item.vnum))
+        self.bag_at(slot).map(|item| self.name(item.vnum))
     }
 
     /// A slot event: picking up, putting down, using. Returns what to ask
@@ -639,7 +742,13 @@ impl Inventory {
                             return None;
                         }
                         match place {
-                            Place::Slot(slot) => self.use_slot(slot),
+                            Place::Slot(spot @ (Window::Storeroom, _)) => self.send_over(spot),
+                            Place::Slot(spot @ (_, slot))
+                                if self.store_pages > 0 && slot < BAG_SLOTS =>
+                            {
+                                self.send_over(spot)
+                            }
+                            Place::Slot((_, slot)) => self.use_slot(slot),
                             Place::Quick(index) => self.use_quick(index),
                         }
                     }
@@ -666,7 +775,7 @@ impl Inventory {
             return self.put(place);
         }
         let held = match place {
-            Place::Slot(slot) => self.item_at(slot).map(|_| Held::Item(slot, None)),
+            Place::Slot(spot) => self.item_at(spot).map(|_| Held::Item(spot, None)),
             Place::Quick(index) => self
                 .quick
                 .contains_key(&index)
@@ -687,33 +796,53 @@ impl Inventory {
         let held = self.held?;
         self.drop_held();
         match (held, place) {
-            (Held::Item(from, count), Place::Slot(to)) if from < BAG_SLOTS && to < BAG_SLOTS => {
+            // Into, out of or within the storeroom: where it is free, or onto
+            // the same item. Nothing comes out of it onto the body; what is
+            // worn, the server says to take off first.
+            (Held::Item(from, count), Place::Slot(to))
+                if [from.0, to.0].contains(&Window::Storeroom) =>
+            {
                 let vnum = self.item_at(from)?.vnum;
-                match self.covering(to) {
+                if to.0 == Window::Storeroom && to.1 / PAGE_CELLS >= self.store_takes {
+                    self.notice = Some("This page only gives back what lies there.");
+                    return None;
+                }
+                let onto = self.covering(to).map(|slot| (to.0, slot));
+                let free = match onto {
+                    Some(onto) => onto != from && self.item_at(onto)?.vnum == vnum,
+                    None => to.0 == Window::Storeroom || to.1 < BAG_SLOTS,
+                };
+                free.then(|| self.move_item(from, to, count)).flatten()
+            }
+            (Held::Item((_, from), count), Place::Slot((_, to)))
+                if from < BAG_SLOTS && to < BAG_SLOTS =>
+            {
+                let vnum = self.bag_at(from)?.vnum;
+                match self.covering((Window::Inventory, to)) {
                     // Onto itself: nothing.
                     Some(onto) if onto == from => None,
                     // Onto another item: the server says what that does
                     // (an upgrade scroll offers its upgrade).
-                    Some(onto) if self.item_at(onto).is_some_and(|item| item.vnum != vnum) => {
+                    Some(onto) if self.bag_at(onto).is_some_and(|item| item.vnum != vnum) => {
                         Some(Command::UseItemOnItem { slot: from, onto })
                     }
-                    _ => self.move_item(from, to, count),
+                    _ => self.move_in_bag(from, to, count),
                 }
             }
             // Onto a worn item, one that isn't worn itself: the server says
             // to take that off first, for a scroll or a stone.
-            (Held::Item(from, _), Place::Slot(to))
-                if from < BAG_SLOTS && self.item_at(to).is_some() && !self.is_worn(from) =>
+            (Held::Item((_, from), _), Place::Slot((_, to)))
+                if from < BAG_SLOTS && self.bag_at(to).is_some() && !self.is_worn(from) =>
             {
                 Some(Command::UseItemOnItem {
                     slot: from,
                     onto: to,
                 })
             }
-            (Held::Item(from, count), Place::Slot(to)) if from != to => {
-                self.move_item(from, to, count)
+            (Held::Item((_, from), count), Place::Slot((_, to))) if from != to => {
+                self.move_in_bag(from, to, count)
             }
-            (Held::Item(from, _), Place::Quick(index)) if from < BAG_SLOTS => {
+            (Held::Item((Window::Inventory, from), _), Place::Quick(index)) if from < BAG_SLOTS => {
                 let position = u8::try_from(from).ok()?;
                 let slot = QuickSlot {
                     kind: QuickSlotKind::Item,
@@ -738,8 +867,9 @@ impl Inventory {
                 };
                 Some(Command::SetQuickSlot { index, slot })
             }
-            // Put back where it was, a worn item on the quickslot bar, a
-            // quickslot or our gold in the bag: nothing.
+            // Put back where it was, a worn item or one of the storeroom on
+            // the quickslot bar, a quickslot or our gold in the bag:
+            // nothing.
             _ => None,
         }
     }
@@ -747,20 +877,24 @@ impl Inventory {
     /// Whether the item in `slot` is one that is worn; true for one the
     /// item table doesn't have, whose use the server knows.
     fn is_worn(&self, slot: u16) -> bool {
-        let info = self
-            .item_at(slot)
-            .and_then(|item| self.items.get(item.vnum));
+        let info = self.bag_at(slot).and_then(|item| self.items.get(item.vnum));
         info.is_none_or(|info| wear_position(info.record.kind, info.record.wear_flags).is_some())
     }
 
-    /// `count` of the item in slot `from`, all of it without one, moved to
-    /// slot `to`.
-    fn move_item(&mut self, from: u16, to: u16, count: Option<u8>) -> Option<Command> {
+    /// `count` of the item in slot `from` of the bag or worn, all of it
+    /// without one, moved to slot `to`.
+    fn move_in_bag(&mut self, from: u16, to: u16, count: Option<u8>) -> Option<Command> {
+        let window = Window::Inventory;
+        self.move_item((window, from), (window, to), count)
+    }
+
+    /// `count` of the item at `from`, all of it without one, moved to `to`.
+    fn move_item(&mut self, from: Spot, to: Spot, count: Option<u8>) -> Option<Command> {
         let (vnum, there) = self.item_at(from).map(|item| (item.vnum, item.count))?;
         self.sounds.push(item_sounds::put_down(&self.items, vnum));
         Some(Command::MoveItem {
-            from: (Window::Inventory, from),
-            to: (Window::Inventory, to),
+            from,
+            to,
             count: count.unwrap_or(there).min(there),
         })
     }
@@ -776,21 +910,21 @@ impl Inventory {
             icon,
             name: self.name(item.vnum),
             count: u32::from(item.count),
-            height: info.map_or(1, |info| u16::from(info.record.size.clamp(1, 3))),
+            height: self.height(item.vnum),
             dimmed,
             pending: false,
             cooldown: None,
         }
     }
 
-    /// The item in `slot` as it lies there while the pointer carries
+    /// The item at `spot` as it lies there while the pointer carries
     /// `held` (a slot, and how many of its stack): dimmed when all of it is
     /// carried or it is in our trade, else what is left of it.
-    fn lying(&self, slot: u16, item: &Item, held: Option<(u16, Option<u8>)>) -> SlotItem {
-        if self.offered.contains(&slot) {
+    fn lying(&self, spot: Spot, item: &Item, held: Option<(Spot, Option<u8>)>) -> SlotItem {
+        if spot.0 == Window::Inventory && self.offered.contains(&spot.1) {
             return self.slot_item(item, true);
         }
-        match held.filter(|(from, _)| *from == slot) {
+        match held.filter(|(from, _)| *from == spot) {
             Some((_, Some(count))) if count < item.count => SlotItem {
                 count: u32::from(item.count - count),
                 ..self.slot_item(item, false)
@@ -824,9 +958,15 @@ impl Inventory {
         self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
         let ours = world.trade.iter().flat_map(|t| t.ours.items.values());
         self.offered = ours.map(|item| item.slot).collect();
+        self.store_pages = world.storeroom.map_or(0, |room| u16::from(room.pages));
+        self.store_takes = world.storeroom.map_or(0, |room| u16::from(room.takes));
+        if self.store_page >= self.store_pages {
+            // Closed, or smaller: it opens on its first page.
+            self.store_page = 0;
+        }
         // What was picked up may be gone (used up, moved by the server).
         let still_there = match self.held {
-            Some(Held::Item(slot, _)) => self.item_at(slot).is_some(),
+            Some(Held::Item(spot, _)) => self.item_at(spot).is_some(),
             Some(Held::Gold(amount)) => amount <= self.gold,
             Some(Held::Quick(index)) => self.quick.contains_key(&index),
             Some(Held::Skill(_) | Held::Emote(_)) | None => true,
@@ -835,24 +975,33 @@ impl Inventory {
             self.drop_held();
         }
         let held_slot = match self.held {
-            Some(Held::Item(slot, count)) => Some((slot, count)),
+            Some(Held::Item(spot, count)) => Some((spot, count)),
             _ => None,
         };
 
-        ui.clear_slots(ids::INVENTORY_BAG);
-        let first = self.page * PAGE_CELLS;
-        for cell in 0..PAGE_CELLS {
-            let slot = first + cell;
-            if let Some(item) = self.item_at(slot) {
-                let shown = self.lying(slot, item, held_slot);
-                ui.set_slot(ids::INVENTORY_BAG, usize::from(cell), Some(shown));
+        for (id, window, page) in [
+            (ids::INVENTORY_BAG, Window::Inventory, self.page),
+            (ids::STOREROOM_PLACES, Window::Storeroom, self.store_page),
+        ] {
+            ui.clear_slots(id);
+            for cell in 0..PAGE_CELLS {
+                let spot = (window, page * PAGE_CELLS + cell);
+                if let Some(item) = self.item_at(spot) {
+                    let shown = self.lying(spot, item, held_slot);
+                    ui.set_slot(id, usize::from(cell), Some(shown));
+                }
             }
         }
+        for (page, id) in (0u16..).zip(ids::STOREROOM_PAGE) {
+            // One page alone needs no tab.
+            ui.set_visible(id, page < self.store_pages && self.store_pages > 1);
+            ui.set_latched(id, page == self.store_page);
+        }
         for (id, position, _) in WORN {
-            let slot = WORN_FROM + position;
+            let spot = (Window::Inventory, WORN_FROM + position);
             let shown = self
-                .item_at(slot)
-                .map(|item| self.lying(slot, item, held_slot));
+                .item_at(spot)
+                .map(|item| self.lying(spot, item, held_slot));
             ui.set_slot(id, 0, shown);
         }
         let first = self.shown_quick_page() * QUICK_PAGE_SLOTS;
@@ -883,7 +1032,7 @@ impl Inventory {
         ui.set_latched(ids::INVENTORY_PAGE2, self.page == 1);
 
         let held = match self.held {
-            Some(Held::Item(slot, count)) => self.item_at(slot).map(|item| {
+            Some(Held::Item(spot, count)) => self.item_at(spot).map(|item| {
                 let shown = self.slot_item(item, false);
                 SlotItem {
                     count: count.map_or(shown.count, |count| shown.count.min(count.into())),
@@ -909,7 +1058,7 @@ impl Inventory {
 
         // The question goes when its item does.
         let gone = match self.asking {
-            Some(Asked::Item(asked)) => self.count_at(asked.slot, asked.vnum) == 0,
+            Some(Asked::Item(asked)) => self.bag_count(asked.slot, asked.vnum) == 0,
             Some(Asked::Gold(amount)) => amount > self.gold,
             None => false,
         };
@@ -926,7 +1075,7 @@ impl Inventory {
             ui.set_text(ids::DROP_TEXT, &question);
         }
         if let Some((slot, vnum)) = self.forgetting
-            && self.item_at(slot).is_none_or(|item| item.vnum != vnum)
+            && self.bag_at(slot).is_none_or(|item| item.vnum != vnum)
         {
             self.forgetting = None;
         }
@@ -969,7 +1118,7 @@ impl Inventory {
             return None;
         }
         let slot = u16::from(quick.position);
-        self.item_at(slot).map(|item| (item, slot))
+        self.bag_at(slot).map(|item| (item, slot))
     }
 
     /// An item's name: the item table's.
@@ -996,7 +1145,7 @@ impl Inventory {
     /// empty worn slot is for.
     fn tooltip(&self, id: &str, cell: usize) -> Option<Vec<(String, Colour)>> {
         let item = match self.place(id, cell)? {
-            Place::Slot(slot) => match self.item_at(slot) {
+            Place::Slot(spot) => match self.item_at(spot) {
                 Some(item) => item,
                 None => {
                     let (_, _, what) = WORN.iter().find(|(node, _, _)| *node == id)?;
@@ -1089,14 +1238,14 @@ pub(crate) fn grouped(value: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interface::{GAME, INVENTORY, SKIN};
+    use crate::interface::{GAME, INVENTORY, SKIN, STOREROOM};
     use m2_formats::script::item_list::ItemLine;
     use m2_formats::{ItemRecord, RawStr, proto::TypeValue};
     use m2_ui::{Fonts, Layout, Skins};
 
     fn ui() -> Ui {
         let mut ui = Ui::new(Skins::parse(SKIN).unwrap(), Fonts::empty());
-        for layout in [GAME, INVENTORY] {
+        for layout in [GAME, INVENTORY, STOREROOM] {
             ui.add(&Layout::parse(layout).unwrap()).unwrap();
         }
         ui.layout(1280.0, 800.0);
@@ -1219,6 +1368,271 @@ mod tests {
         inventory.update(&mut ui, &world());
         assert_eq!(bag(&ui, 0), None);
         assert_eq!(bag(&ui, 5).map(|i| i.count), Some(1));
+    }
+
+    /// A storeroom of so many pages, so many of which take items.
+    fn open_with(pages: u8, takes: u8) -> m2_core::Storeroom {
+        let vid = 9;
+        m2_core::Storeroom { vid, pages, takes }
+    }
+
+    #[test]
+    fn a_page_that_takes_nothing_only_gives_back() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let mut world = at_the_keeper();
+        world.storeroom = Some(open_with(2, 1));
+        inventory.update(&mut ui, &world);
+        inventory.clicked(&mut ui, ids::STOREROOM_PAGE[1]);
+        inventory.update(&mut ui, &world);
+        let (bag, room) = (ids::INVENTORY_BAG, ids::STOREROOM_PLACES);
+        let main = PointerButton::Main;
+        // Put there, it goes back, and a line says why: from the bag, and
+        // within the page.
+        for (from, cell) in [(bag, 7), (room, 0)] {
+            inventory.on_event(&press(from, cell, main));
+            assert_eq!(inventory.on_event(&release(room, 3)), None);
+            assert!(!inventory.holding());
+            assert_eq!(
+                inventory.take_notice(),
+                Some("This page only gives back what lies there.")
+            );
+        }
+        // A right click finds a place on the page that takes items; what
+        // lies here comes out.
+        let right = |id, cell| press(id, cell, PointerButton::Secondary);
+        let to = |command| match command {
+            Some(Command::MoveItem { to, .. }) => to,
+            other => panic!("{other:?}"),
+        };
+        let sent = inventory.on_event(&right(bag, 7));
+        assert_eq!(to(sent), (Window::Storeroom, 1));
+        let sent = inventory.on_event(&right(room, 0));
+        assert_eq!(to(sent), (Window::Inventory, 1));
+    }
+
+    #[test]
+    fn a_right_click_sends_a_stack_onto_one_that_takes_it_all() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        // An item that stacks: its flag says so.
+        let arrows = ItemRecord {
+            vnum: 8_000,
+            size: 1,
+            flags: m2_content::STACKABLE,
+            ..ItemRecord::default()
+        };
+        inventory.set_items(Items::new(vec![arrows], &[]));
+        let stored = |slot| (Window::Storeroom, slot);
+        let sent_to = |inventory: &mut Inventory, ui: &mut Ui, count, there: Item| {
+            let mut world = World {
+                storeroom: Some(open_with(2, 2)),
+                ..World::default()
+            };
+            let from = (Window::Inventory, 3);
+            world.items.insert(from, item(8_000, count));
+            world.items.insert(stored(60), there);
+            inventory.update(ui, &world);
+            let right = press(ids::INVENTORY_BAG, 3, PointerButton::Secondary);
+            match inventory.on_event(&right) {
+                Some(Command::MoveItem { to, .. }) => to,
+                other => panic!("{other:?}"),
+            }
+        };
+        let mut to = |count, there| sent_to(&mut inventory, &mut ui, count, there);
+        assert_eq!(to(40, item(8_000, 160)), stored(60));
+        // One too many, or with something else in its sockets: a place of
+        // its own.
+        assert_eq!(to(41, item(8_000, 160)), stored(0));
+        let other = Item {
+            sockets: [1, 0, 0],
+            ..item(8_000, 1)
+        };
+        assert_eq!(to(40, other), stored(0));
+    }
+
+    /// [`world`] with our storeroom of two pages open: a sword in its slot
+    /// 0, potions in 7 and, on the second page, 45.
+    fn at_the_keeper() -> World {
+        let mut world = world();
+        world.storeroom = Some(open_with(2, 2));
+        for (slot, vnum, count) in [(0, 10, 1), (7, 27_001, 9), (45, 27_001, 3)] {
+            let spot = (Window::Storeroom, slot);
+            world.items.insert(spot, item(vnum, count));
+        }
+        world
+    }
+
+    #[test]
+    fn the_storeroom_shows_its_pages() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let there = |ui: &Ui, cell| ui.slot(ids::STOREROOM_PLACES, cell).map(|i| i.count);
+        let tabs = |ui: &Ui| ids::STOREROOM_PAGE.map(|id| ui.is_visible(id));
+        inventory.update(&mut ui, &world());
+        assert_eq!(there(&ui, 7), None);
+        // Shut, a press there is nothing.
+        let main = PointerButton::Main;
+        assert_eq!(
+            inventory.on_event(&press(ids::STOREROOM_PLACES, 7, main)),
+            None
+        );
+        assert!(!inventory.holding());
+        let world = at_the_keeper();
+        ui.set_visible(ids::STOREROOM, true);
+        inventory.update(&mut ui, &world);
+        assert_eq!((there(&ui, 7), there(&ui, 0)), (Some(9), Some(1)));
+        assert_eq!(tabs(&ui), [true, true, false]);
+        // The bag's slot 7 is another one.
+        assert_eq!(ui.slot(ids::INVENTORY_BAG, 7).map(|i| i.count), Some(5));
+        assert!(inventory.clicked(&mut ui, ids::STOREROOM_PAGE[1]));
+        inventory.update(&mut ui, &world);
+        assert_eq!((there(&ui, 7), there(&ui, 0)), (None, Some(3)));
+        // Closed and opened again, it shows its first page; one page alone
+        // has no tab.
+        inventory.update(&mut ui, &self::world());
+        let mut one = world;
+        one.storeroom = Some(open_with(1, 1));
+        inventory.update(&mut ui, &one);
+        assert_eq!(there(&ui, 7), Some(9));
+        assert_eq!(tabs(&ui), [false; 3]);
+    }
+
+    #[test]
+    fn items_go_into_the_storeroom_and_out_of_it() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let world = at_the_keeper();
+        inventory.update(&mut ui, &world);
+        let main = PointerButton::Main;
+        let mut drag = |ui: &mut Ui, from: (&str, usize), to: (&str, usize)| {
+            assert_eq!(inventory.on_event(&press(from.0, from.1, main)), None);
+            inventory.update(ui, &world);
+            assert!(ui.held().is_some());
+            assert!(ui.slot(from.0, from.1).unwrap().dimmed);
+            let put = inventory.on_event(&release(to.0, to.1));
+            inventory.update(ui, &world);
+            assert!(ui.held().is_none() || put.is_none());
+            // What was let go where it was picked up is still carried.
+            let _ = inventory.put_back();
+            put
+        };
+        let (bag, room) = (ids::INVENTORY_BAG, ids::STOREROOM_PLACES);
+        let moved = |from, to, count| Some(Command::MoveItem { from, to, count });
+        let of = |slot| (Window::Inventory, slot);
+        let stored = |slot| (Window::Storeroom, slot);
+        assert_eq!(
+            drag(&mut ui, (bag, 7), (room, 12)),
+            moved(of(7), stored(12), 5)
+        );
+        // Onto the same item, and within the storeroom.
+        assert_eq!(
+            drag(&mut ui, (bag, 7), (room, 7)),
+            moved(of(7), stored(7), 5)
+        );
+        assert_eq!(
+            drag(&mut ui, (room, 0), (room, 1)),
+            moved(stored(0), stored(1), 1)
+        );
+        assert_eq!(
+            drag(&mut ui, (room, 7), (bag, 12)),
+            moved(stored(7), of(12), 9)
+        );
+        // Not onto another item, a place one covers, or the quickslots, nor
+        // straight onto the body.
+        for to in [
+            (room, 0),
+            (room, 5),
+            (ids::TASKBAR_QUICK, 0),
+            (ids::WORN_BODY, 0),
+        ] {
+            assert_eq!(drag(&mut ui, (room, 7), to), None, "{to:?}");
+        }
+        assert_eq!(drag(&mut ui, (bag, 7), (room, 5)), None);
+        assert_eq!(drag(&mut ui, (room, 7), (bag, 5)), None);
+        // What is worn: the server says to take it off.
+        assert_eq!(
+            drag(&mut ui, (ids::WORN_WEAPON, 0), (room, 12)),
+            moved(of(94), stored(12), 1)
+        );
+        // Let go over the world, it goes back: nothing is dropped, and no
+        // player is asked to trade for it.
+        inventory.on_event(&press(room, 7, main));
+        assert!(!inventory.holds_a_gift() && inventory.held_bag_item().is_none());
+        assert_eq!(inventory.world_press(), None);
+        assert!(!inventory.busy());
+        // The bag's window closed, it stays on the pointer; the storeroom
+        // closed, it doesn't.
+        inventory.toggle(&mut ui);
+        inventory.on_event(&press(room, 7, main));
+        inventory.toggle(&mut ui);
+        assert!(inventory.holding());
+        inventory.update(&mut ui, &self::world());
+        assert!(!inventory.holding());
+    }
+
+    #[test]
+    fn a_right_click_sends_an_item_over() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let mut world = at_the_keeper();
+        inventory.update(&mut ui, &world);
+        let right = |id, cell| press(id, cell, PointerButton::Secondary);
+        let (bag, room) = (ids::INVENTORY_BAG, ids::STOREROOM_PLACES);
+        let moved = |from, to, count| Some(Command::MoveItem { from, to, count });
+        let of = |slot| (Window::Inventory, slot);
+        let stored = |slot| (Window::Storeroom, slot);
+        // This item table has no stacks: the first free place, counting what
+        // tall ones cover, on the page that shows.
+        assert_eq!(
+            inventory.on_event(&right(bag, 7)),
+            moved(of(7), stored(1), 5)
+        );
+        assert_eq!(
+            inventory.on_event(&right(room, 7)),
+            moved(stored(7), of(1), 9)
+        );
+        inventory.clicked(&mut ui, ids::STOREROOM_PAGE[1]);
+        inventory.clicked(&mut ui, ids::INVENTORY_PAGE2);
+        inventory.update(&mut ui, &world);
+        assert_eq!(
+            inventory.on_event(&right(bag, 5)),
+            moved(of(50), stored(46), 1)
+        );
+        assert_eq!(
+            inventory.on_event(&right(room, 0)),
+            moved(stored(45), of(45), 3)
+        );
+        // A worn item comes off as ever, and a quickslot is used.
+        let used = |slot| {
+            let window = Window::Inventory;
+            Some(Command::UseItem { window, slot })
+        };
+        assert_eq!(inventory.on_event(&right(ids::WORN_WEAPON, 0)), used(94));
+        assert_eq!(inventory.on_event(&right(ids::TASKBAR_QUICK, 2)), used(7));
+        assert_eq!(inventory.take_notice(), None);
+        // The page that shows is full: the next one.
+        for slot in 46..90 {
+            world.items.insert(stored(slot), item(70, 1));
+        }
+        inventory.update(&mut ui, &world);
+        assert_eq!(
+            inventory.on_event(&right(bag, 5)),
+            moved(of(50), stored(1), 1)
+        );
+        // No room for a sword's two places anywhere, though single ones are
+        // free, and one at the foot of a page over one at the top of the
+        // next: it stays, and a line says so.
+        for slot in (0..45).filter(|slot| slot % 10 >= 5) {
+            world.items.insert(stored(slot), item(70, 1));
+        }
+        world.items.remove(&stored(45));
+        inventory.clicked(&mut ui, ids::INVENTORY_PAGE1);
+        inventory.update(&mut ui, &world);
+        assert_eq!(inventory.on_event(&right(bag, 0)), None);
+        assert_eq!(
+            inventory.take_notice(),
+            Some("There is no room in your storeroom.")
+        );
+        assert_eq!(inventory.take_notice(), None);
+        // Shut, a right click uses the item again.
+        inventory.update(&mut ui, &self::world());
+        assert_eq!(inventory.on_event(&right(bag, 7)), used(7));
     }
 
     #[test]
@@ -1439,23 +1853,23 @@ mod tests {
         };
         assert_eq!(
             inventory.stack_at(ids::INVENTORY_BAG, 7),
-            Some((7, 27_001, 5))
+            Some(((Window::Inventory, 7), 27_001, 5))
         );
         assert_eq!(inventory.stack_at(ids::INVENTORY_BAG, 8), None);
         // Two of the five, onto a free place; back onto their stack nothing.
-        inventory.hold_some(7, 2);
+        inventory.hold_some((Window::Inventory, 7), 2);
         assert_eq!(
             inventory.on_event(&press(ids::INVENTORY_BAG, 12, main)),
             moved(7, 12, 2)
         );
-        inventory.hold_some(7, 2);
+        inventory.hold_some((Window::Inventory, 7), 2);
         assert_eq!(
             inventory.on_event(&press(ids::INVENTORY_BAG, 7, main)),
             None
         );
         assert!(!inventory.holding());
         // As many as there are, or more, is the stack.
-        inventory.hold_some(7, 5);
+        inventory.hold_some((Window::Inventory, 7), 5);
         inventory.update(&mut ui, &world());
         assert_eq!(ui.slot(ids::INVENTORY_BAG, 7).map(|s| s.dimmed), Some(true));
         assert_eq!(
@@ -1463,7 +1877,7 @@ mod tests {
             moved(7, 12, 5)
         );
         // Of a stack used up to less than was taken, what is left.
-        inventory.hold_some(7, 4);
+        inventory.hold_some((Window::Inventory, 7), 4);
         let mut used = world();
         used.items.insert((Window::Inventory, 7), item(27_001, 3));
         inventory.update(&mut ui, &used);
@@ -1475,11 +1889,11 @@ mod tests {
             moved(7, 12, 3)
         );
         // On a shop or an NPC: the slot, and how many.
-        inventory.hold_some(7, 2);
+        inventory.hold_some((Window::Inventory, 7), 2);
         assert_eq!(inventory.held_bag_item(), Some(7));
         assert_eq!(inventory.put_back(), Some((7, 2)));
         // Nothing there: nothing is taken.
-        inventory.hold_some(33, 2);
+        inventory.hold_some((Window::Inventory, 33), 2);
         assert!(!inventory.holding());
     }
 

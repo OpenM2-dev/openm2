@@ -365,9 +365,9 @@ dir = "c2s"
 id = 11
 doc = "Moves an item to another slot."
 fields = [
-  { name = "from_window", type = "u8", doc = "Window it is in." },
+  { name = "from_window", type = "u8", doc = "Window it is in: 1 inventory, 3 storeroom." },
   { name = "from_slot", type = "u16", doc = "Slot it is in." },
-  { name = "to_window", type = "u8", doc = "Window it goes to." },
+  { name = "to_window", type = "u8", doc = "Window it goes to: 1 inventory, 3 storeroom." },
   { name = "to_slot", type = "u16", doc = "Slot it goes to." },
   { name = "count", type = "u8", doc = "How many." },
 ]
@@ -913,6 +913,12 @@ fields = [
   { name = "refusals", type = "u8", doc = "1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined." },
 ]
 
+[[message]]
+name = "CloseStoreroom"
+dir = "c2s"
+id = 70
+doc = "Closes the open storeroom."
+
 # ---------------------------------------------------------------------------
 # Server → client
 
@@ -1171,7 +1177,7 @@ dir = "s2c"
 id = 25
 doc = "An item is put in one of our slots, or the slot is cleared."
 fields = [
-  { name = "window", type = "u8", doc = "1 inventory: the bag, and from slot 90 what is worn." },
+  { name = "window", type = "u8", doc = "1 inventory: the bag, and from slot 90 what is worn; 3 storeroom, from slot 0." },
   { name = "slot", type = "u16", doc = "Its slot." },
   { name = "vnum", type = "u32", doc = "Item number; 0 clears the slot." },
   { name = "count", type = "u8", doc = "How many; 0 clears the slot." },
@@ -1805,3 +1811,20 @@ fields = [
   { name = "name", type = "string<24>", doc = "The other player's name; empty when there is none to name." },
   { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they can't now, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 they take no such requests, 10 not while we ride, 11 something is in the way." },
 ]
+
+[[message]]
+name = "StoreroomOpened"
+dir = "s2c"
+id = 86
+doc = "A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it."
+fields = [
+  { name = "vid", type = "u32", doc = "The NPC." },
+  { name = "pages", type = "u8", doc = "Its pages, 1 to 3, of 45 slots each: 5 across, 9 down." },
+  { name = "takes", type = "u8", doc = "How many of them, from the first, take items; the others only give back what lies there." },
+]
+
+[[message]]
+name = "StoreroomClosed"
+dir = "s2c"
+id = 87
+doc = "Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it."

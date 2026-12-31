@@ -588,26 +588,26 @@ fn an_older_save_never_overwrites_a_newer_one() {
     // A periodic save and the save on leaving, answered out of order.
     let mut held = std::mem::take(&mut h.held);
     assert_eq!(held.len(), 1);
-    let (request, m2_server_core::StoreRequest::SaveCharacter { account, character }) =
-        held.remove(0)
-    else {
+    let (request, m2_server_core::StoreRequest::SaveCharacter { save }) = held.remove(0) else {
         panic!("a save");
     };
     let older = m2_server_core::Character {
-        saves: character.saves - 1,
+        saves: save.character.saves - 1,
         x: 0,
-        ..character.clone()
+        ..save.character.clone()
     };
     h.held = vec![
         (
             request,
-            m2_server_core::StoreRequest::SaveCharacter { account, character },
+            m2_server_core::StoreRequest::SaveCharacter { save: save.clone() },
         ),
         (
             m2_server_core::RequestId(999),
             m2_server_core::StoreRequest::SaveCharacter {
-                account,
-                character: older,
+                save: m2_server_core::Save {
+                    character: older,
+                    ..save
+                },
             },
         ),
     ];

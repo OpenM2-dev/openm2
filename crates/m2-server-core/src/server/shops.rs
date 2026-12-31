@@ -46,9 +46,10 @@ impl Server {
     /// [`crate::Config::talk_reach`]. A teacher (`teachers.toml`) sends
     /// TeacherOpened and forgets any shop open, a stable (`mounts.toml`)
     /// StableOpened likewise, a smith (`upgrades.toml`) a line that says
-    /// how it upgrades; an NPC with a shop opens it, in place of any shop
-    /// open before; any other does nothing. While it trades with another
-    /// player, a line says to end that first.
+    /// how it upgrades, a keeper (`storeroom.toml`) opens the storeroom; an
+    /// NPC with a shop opens it, in place of any shop open before; any other
+    /// does nothing. What opens closes a storeroom open at another NPC. While
+    /// it trades with another player, a line says to end that first.
     /// Anything else is ignored.
     pub(super) fn talk(&mut self, now: Millis, conn: ConnId, talk: Talk) {
         if self.stage(conn) != Some(Stage::Game) {
@@ -88,10 +89,16 @@ impl Server {
             if let Some(player) = self.player_mut(conn) {
                 player.shop = None;
             }
+            self.close_storeroom(now, conn);
             self.send(conn, ServerMessage::TeacherOpened(opened));
             return;
         }
+        if content.storerooms().is_keeper(vnum) {
+            self.open_storeroom(conn, vid, vnum);
+            return;
+        }
         if self.is_stable(vnum) {
+            self.close_storeroom(now, conn);
             self.open_stable(conn, vid);
             return;
         }
@@ -113,6 +120,7 @@ impl Server {
             }
             return;
         }
+        self.close_storeroom(now, conn);
         let Some(player) = self.player_mut(conn) else {
             return;
         };

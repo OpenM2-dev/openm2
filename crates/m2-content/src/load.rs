@@ -16,6 +16,7 @@ use crate::model::{
     Teacher, UpgradeScroll, UpgradeSet,
 };
 use crate::sources::{Sources, spawn_name};
+use crate::storeroom::{Keeper, StoreroomRules};
 use crate::walk::WalkMap;
 use crate::{Content, FORMAT, validate};
 
@@ -84,6 +85,9 @@ pub(crate) struct LocatedParts {
     pub mounts: LocatedMounts,
     pub upgrades: LocatedUpgrades,
     pub fishing: LocatedFishing,
+    /// `storeroom.toml`'s `[storeroom]` and `[[keeper]]`.
+    pub storeroom: Option<Located<StoreroomRules>>,
+    pub keepers: Vec<Located<Keeper>>,
     pub skills: Vec<Located<Skill>>,
     pub packs: Vec<Located<Pack>>,
     pub spawns: Vec<LocatedSpawns>,
@@ -357,6 +361,17 @@ struct FishingFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StoreroomFile {
+    #[allow(dead_code)]
+    format: i64,
+    #[serde(default)]
+    storeroom: Option<Spanned<StoreroomRules>>,
+    #[serde(default)]
+    keeper: Vec<Spanned<Keeper>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PacksFile {
     #[allow(dead_code)]
     format: i64,
@@ -463,6 +478,11 @@ pub fn parse(sources: &Sources) -> Result<Content, Errors> {
             fire: file.fire.map(|fire| Located::spanned(fire, path)),
             grills: all(file.grill, path),
         };
+    }
+    if let Some(file) = read_file::<StoreroomFile>(&mut ctx, sources, "storeroom.toml") {
+        let path = "storeroom.toml";
+        parts.storeroom = file.storeroom.map(|rules| Located::spanned(rules, path));
+        parts.keepers = all(file.keeper, path);
     }
     if let Some(file) = read_file::<SkillsFile>(&mut ctx, sources, "skills.toml") {
         parts.skills = all(file.skill, "skills.toml");

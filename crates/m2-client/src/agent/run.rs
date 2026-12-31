@@ -836,7 +836,8 @@ impl Runner {
             || world
                 .stable
                 .as_ref()
-                .is_some_and(|stable| stable.vid == vid);
+                .is_some_and(|stable| stable.vid == vid)
+            || world.storeroom.is_some_and(|room| room.vid == vid);
         if answered {
             return Ok(Progress::Done);
         }

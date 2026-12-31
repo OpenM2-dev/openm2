@@ -22,6 +22,11 @@ kind = "npc"
 vnum = 1003
 name = "Teacher"
 kind = "npc"
+
+[[monster]]
+vnum = 1004
+name = "Storekeeper"
+kind = "npc"
 "#;
 
 const ITEMS: &str = r#"format = 1
@@ -53,6 +58,7 @@ fn content() -> Content {
             "teachers.toml",
             "format = 1\n\n[[teacher]]\nnpc = 1003\njob = \"warrior\"\ngroup = 1\n",
         ),
+        ("storeroom.toml", "format = 1\n\n[[keeper]]\nnpc = 1004\n"),
     ] {
         sources.insert(file, text).unwrap();
     }
@@ -119,6 +125,10 @@ fn what_breaks_a_rule_is_refused_with_why() {
         ["npc 1003 teaches skills: it has no shop"]
     );
     assert!(content.check_shop(1003, &[]).is_ok());
+    assert_eq!(
+        why(content.check_shop(1004, &one)),
+        ["npc 1004 keeps the storerooms: it has no shop"]
+    );
     assert_eq!(
         why(content.check_shop(1002, &[good(2009, 1, None), good(2001, 2, None)])),
         [

@@ -78,6 +78,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 67 | Emote | Does an emote alone, or asks a player near us to do one with us. EntityEmote shows it, and EmoteNotice says what became of a request. |
 | 68 | AnswerEmote | Answers a player that asked us to do an emote with it (EmoteAsked). |
 | 69 | SetRefusals | Which requests of other players the server refuses for us, until we leave the game: none as we enter it. |
+| 70 | CloseStoreroom | Closes the open storeroom. |
 
 ## Server → client
 
@@ -167,6 +168,8 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 83 | EntityEmote | A player does an emote, once; our own character too. It ends when the player moves or does something else. |
 | 84 | EmoteAsked | A player asks us to do an emote with it: answer with AnswerEmote. |
 | 85 | EmoteNotice | What became of a request to do an emote together, ours or one to us, or why we do none. |
+| 86 | StoreroomOpened | A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it. |
+| 87 | StoreroomClosed | Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it. |
 
 ## Message layouts
 
@@ -256,9 +259,9 @@ Moves an item to another slot.
 
 | Field | Type | Description |
 |---|---|---|
-| `from_window` | `u8` | Window it is in. |
+| `from_window` | `u8` | Window it is in: 1 inventory, 3 storeroom. |
 | `from_slot` | `u16` | Slot it is in. |
-| `to_window` | `u8` | Window it goes to. |
+| `to_window` | `u8` | Window it goes to: 1 inventory, 3 storeroom. |
 | `to_slot` | `u16` | Slot it goes to. |
 | `count` | `u8` | How many. |
 
@@ -751,6 +754,12 @@ Which requests of other players the server refuses for us, until we leave the ga
 |---|---|---|
 | `refusals` | `u8` | 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined. |
 
+### CloseStoreroom (id 70, client → server)
+
+Closes the open storeroom.
+
+No fields.
+
 ### Welcome (id 1, server → client)
 
 The server speaks the client's protocol: the session goes on.
@@ -984,7 +993,7 @@ An item is put in one of our slots, or the slot is cleared.
 
 | Field | Type | Description |
 |---|---|---|
-| `window` | `u8` | 1 inventory: the bag, and from slot 90 what is worn. |
+| `window` | `u8` | 1 inventory: the bag, and from slot 90 what is worn; 3 storeroom, from slot 0. |
 | `slot` | `u16` | Its slot. |
 | `vnum` | `u32` | Item number; 0 clears the slot. |
 | `count` | `u8` | How many; 0 clears the slot. |
@@ -1557,6 +1566,22 @@ What became of a request to do an emote together, ours or one to us, or why we d
 |---|---|---|
 | `name` | `string<24>` | The other player's name; empty when there is none to name. |
 | `notice` | `u8` | 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they can't now, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 they take no such requests, 10 not while we ride, 11 something is in the way. |
+
+### StoreroomOpened (id 86, server → client)
+
+A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The NPC. |
+| `pages` | `u8` | Its pages, 1 to 3, of 45 slots each: 5 across, 9 down. |
+| `takes` | `u8` | How many of them, from the first, take items; the others only give back what lies there. |
+
+### StoreroomClosed (id 87, server → client)
+
+Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
+
+No fields.
 
 ## Structs
 

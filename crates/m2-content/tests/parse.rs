@@ -689,7 +689,7 @@ fn a_folder_reads_into_world_units() {
     assert_eq!(content.spawned(), 17);
     assert_eq!(
         format!("{content:?}"),
-        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, fishing: false }"
+        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, fishing: false, keepers: 0 }"
     );
     assert_eq!(
         content.drops(1001),
@@ -1500,6 +1500,88 @@ group = 1
          teachers.toml:13:1: group 3: it must be 1 or 2\n\
          teachers.toml:18:1: npc 1004 teaches again (first at teachers.toml:13)\n\
          teachers.toml:23:1: no monster 4040 in monsters.toml"
+    );
+}
+
+#[test]
+fn storerooms_read_with_their_keepers_and_are_written_back() {
+    let with = |text: &str| {
+        let mut sources = mount_folder();
+        sources.insert("storeroom.toml", text).unwrap();
+        sources
+    };
+    // Without the file, or without keepers, nobody opens one.
+    let none = parse(&folder()).unwrap();
+    assert_eq!(none.storerooms().keepers().count(), 0);
+    assert_eq!(none.storerooms().pages(), 3);
+    // All its pages, unless the file says fewer.
+    let all = parse(&with("format = 1\n\n[[keeper]]\nnpc = 1005\n")).unwrap();
+    assert_eq!(all.storerooms().pages(), 3);
+    assert!(all.storerooms().is_keeper(1005) && !all.storerooms().is_keeper(1002));
+    let one = parse(&with(
+        "format = 1\n\n[storeroom]\npages = 1\n\n[[keeper]]\nnpc = 1005\n",
+    ))
+    .unwrap();
+    assert_eq!(one.storerooms().pages(), 1);
+    for content in [all, one] {
+        let files = content.to_files(Header::Plain);
+        let written = files.iter().find(|(path, _)| path == "storeroom.toml");
+        let again = parse(&with(&written.unwrap().1)).unwrap();
+        assert_eq!(again.storerooms(), content.storerooms());
+    }
+}
+
+#[test]
+fn storerooms_break_their_rules_with_their_lines() {
+    let mut sources = mount_folder();
+    sources
+        .insert("upgrades.toml", "format = 1\n\n[[smith]]\nnpc = 1005\n")
+        .unwrap();
+    sources
+        .insert("fishing.toml", "format = 1\n\n[[fisher]]\nnpc = 1002\n")
+        .unwrap();
+    sources
+        .insert(
+            "storeroom.toml",
+            r#"format = 1
+
+[storeroom]
+pages = 4
+
+[[keeper]]
+npc = 1001
+
+[[keeper]]
+npc = 1002
+
+[[keeper]]
+npc = 1004
+
+[[keeper]]
+npc = 1005
+
+[[keeper]]
+npc = 1006
+
+[[keeper]]
+npc = 4040
+
+[[keeper]]
+npc = 4040
+"#,
+        )
+        .unwrap();
+    assert_eq!(
+        errors(&sources),
+        "storeroom.toml:3:1: pages 4: from 1 to 3\n\
+         storeroom.toml:6:1: monster 1001 is a monster: only an npc keeps storerooms\n\
+         storeroom.toml:9:1: npc 1002 has a shop in shops.toml: a keeper has none\n\
+         storeroom.toml:9:1: npc 1002 is a fisher in fishing.toml: a keeper is not\n\
+         storeroom.toml:12:1: npc 1004 teaches in teachers.toml: a keeper does not\n\
+         storeroom.toml:15:1: npc 1005 is a smith in upgrades.toml: a keeper is not\n\
+         storeroom.toml:18:1: npc 1006 keeps a stable in mounts.toml: a storerooms' keeper does not\n\
+         storeroom.toml:21:1: no monster 4040 in monsters.toml\n\
+         storeroom.toml:24:1: npc 4040 is a keeper again (first at storeroom.toml:21)"
     );
 }
 

@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::fishing::{Fishing, FishingParts};
 use crate::formula::Formula;
+use crate::storeroom::{StoreroomParts, Storerooms};
 use crate::walk::WalkMap;
 
 /// A map: its name and where it lies in the world.
@@ -641,9 +642,11 @@ const LEVEL_LIMIT: u8 = 1;
 const ANTI_FEMALE: u32 = 1;
 const ANTI_MALE: u32 = 2;
 const ANTI_CLASS: [u32; 4] = [4, 8, 16, 32];
-/// What may not be dropped, and what may not be given to another player.
+/// What may not be dropped, what may not be given to another player, and
+/// what may not go into a storeroom.
 const ANTI_DROP: u32 = 128;
 const ANTI_GIVE: u32 = 8_192;
+const ANTI_STORE: u32 = 131_072;
 
 /// Where items are worn: position `n` is the bag's cell 90 + `n`
 /// (`inventory.md`).
@@ -1003,6 +1006,11 @@ impl Item {
     /// given.
     pub fn may_be_traded(&self) -> bool {
         self.anti_flags & ANTI_GIVE == 0
+    }
+
+    /// Whether it may go into a storeroom: no anti flag says it may not.
+    pub fn may_be_stored(&self) -> bool {
+        self.anti_flags & ANTI_STORE == 0
     }
 
     /// What it teaches from the start, for a book that names a skill
@@ -2199,6 +2207,8 @@ pub struct Parts {
     pub upgrades: UpgradeParts,
     /// The fishing (`fishing.toml`).
     pub fishing: FishingParts,
+    /// The storerooms (`storeroom.toml`).
+    pub storerooms: StoreroomParts,
     /// The skills.
     pub skills: Vec<Skill>,
     /// The packs spawn files' groups may name.
@@ -2337,6 +2347,7 @@ pub struct Content {
     /// The maps' water masks, by map name.
     pub(crate) waters: BTreeMap<String, WalkMap>,
     pub(crate) fishing: Fishing,
+    pub(crate) storerooms: Storerooms,
 }
 
 impl Content {
@@ -2504,6 +2515,11 @@ impl Content {
     /// The fishing (`fishing.toml`): empty without the file.
     pub fn fishing(&self) -> &Fishing {
         &self.fishing
+    }
+
+    /// The storerooms (`storeroom.toml`): without keepers nobody opens one.
+    pub fn storerooms(&self) -> &Storerooms {
+        &self.storerooms
     }
 
     /// What item `vnum` upgrades to and the set that says what it takes:
@@ -2716,6 +2732,7 @@ impl fmt::Debug for Content {
             .field("walks", &self.walks.len())
             .field("waters", &self.waters.len())
             .field("fishing", &!self.fishing.is_empty())
+            .field("keepers", &self.storerooms.keepers.len())
             .finish()
     }
 }

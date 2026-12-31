@@ -365,6 +365,7 @@ impl Server {
     pub(super) fn fall(&mut self, conn: ConnId, now: Millis) {
         self.stop_fishing(conn);
         self.trade_died(conn);
+        self.close_storeroom(now, conn);
         self.mount_fell(now, conn);
         let watchers = self.watchers_of(conn);
         let Some(player) = self.player_mut(conn) else {

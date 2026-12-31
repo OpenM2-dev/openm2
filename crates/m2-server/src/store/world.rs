@@ -22,11 +22,14 @@ pub const WORLD_FILE: &str = "world.json";
 pub const TEMP_FILE: &str = "world.json.tmp";
 /// What a server holds while it runs on the save.
 pub const LOCK_FILE: &str = "world.lock";
-/// The newest format this server reads and writes: 3 holds what a
+/// The newest format this server reads and writes: 4 holds what lies in
+/// accounts' storerooms. A world is written in the oldest format that holds
+/// it, which an older server still reads.
+pub(crate) const FORMAT: u32 = 4;
+/// The format of a world with nothing in a storeroom: it holds what a
 /// character's levels gave it, the quarters of its level it has had and
-/// what takes its next death's price. A world is written in the oldest
-/// format that holds it, which an older server still reads.
-pub(crate) const FORMAT: u32 = 3;
+/// what takes its next death's price.
+const FORMAT_GROWN: u32 = 3;
 /// The format of a world whose characters have none of those: it holds what
 /// builders made (Build mode: placements, shops, loot and the start).
 const FORMAT_BUILT: u32 = 2;
@@ -83,7 +86,10 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MemoryData, ParseError> {
             "placements, shops, loot or a start in a world of format 1".to_owned(),
         ));
     }
-    if format < FORMAT && file.characters.iter().any(CharacterRow::has_grown) {
+    if format < FORMAT && !file.storerooms.is_empty() {
+        return Err(damaged(format!("storerooms in a world of format {format}")));
+    }
+    if format < FORMAT_GROWN && file.characters.iter().any(CharacterRow::has_grown) {
         return Err(damaged(format!(
             "what a character's levels gave it in a world of format {format}"
         )));
@@ -115,6 +121,18 @@ struct WorldFile {
     /// What builders said new characters start with; only in format 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start: Option<StartRow>,
+    /// What lies in accounts' storerooms, by account, those with nothing
+    /// left out; only in format 4.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    storerooms: Vec<StoreroomRow>,
+}
+
+/// What lies in an account's storeroom.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoreroomRow {
+    account: u64,
+    items: Vec<ItemRow>,
 }
 
 /// What an NPC's shop sells, in order.
@@ -457,6 +475,33 @@ struct ItemRow {
     sockets: [u32; 3],
 }
 
+impl ItemRow {
+    fn of(item: &StoredItem) -> Self {
+        Self {
+            slot: item.slot,
+            vnum: item.vnum,
+            count: item.count,
+            sockets: item.sockets,
+        }
+    }
+
+    fn into_item(self) -> StoredItem {
+        StoredItem {
+            slot: self.slot,
+            vnum: self.vnum,
+            count: self.count,
+            sockets: self.sockets,
+        }
+    }
+}
+
+/// Whether `items` are each a number and a count in a place of their own.
+fn items_fit(items: &[ItemRow]) -> bool {
+    let mut places = BTreeSet::new();
+    let mut each = items.iter();
+    each.all(|item| item.vnum != 0 && item.count != 0 && places.insert(item.slot))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct QuickSlotRow {
@@ -535,16 +580,7 @@ impl WorldFile {
                     stat_points: c.stat_points,
                     skill_points: c.skill_points,
                     saves: c.saves,
-                    items: c
-                        .items
-                        .iter()
-                        .map(|item| ItemRow {
-                            slot: item.slot,
-                            vnum: item.vnum,
-                            count: item.count,
-                            sockets: item.sockets,
-                        })
-                        .collect(),
+                    items: c.items.iter().map(ItemRow::of).collect(),
                     quickslots: c
                         .quickslots
                         .iter()
@@ -582,8 +618,20 @@ impl WorldFile {
             shops,
             loot,
             start,
+            storerooms: data
+                .storerooms
+                .iter()
+                .filter(|(_, items)| !items.is_empty())
+                .map(|(account, items)| StoreroomRow {
+                    account: *account,
+                    items: items.iter().map(ItemRow::of).collect(),
+                })
+                .collect(),
         };
         if world.characters.iter().any(CharacterRow::has_grown) {
+            world.format = FORMAT_GROWN;
+        }
+        if !world.storerooms.is_empty() {
             world.format = FORMAT;
         }
         world
@@ -665,6 +713,20 @@ impl WorldFile {
                 return Err(format!("two characters are number {id}"));
             }
         }
+        for StoreroomRow { account, items } in self.storerooms {
+            if !data.accounts.contains_key(&account) {
+                return Err(format!("a storeroom names no account {account}"));
+            }
+            if items.is_empty() || !items_fit(&items) {
+                return Err(format!(
+                    "the items in account {account}'s storeroom are not each a number and a count in a place of their own, or there are none"
+                ));
+            }
+            let items = items.into_iter().map(ItemRow::into_item).collect();
+            if data.storerooms.insert(account, items).is_some() {
+                return Err(format!("two storerooms of account {account}"));
+            }
+        }
         for [a, b] in self.friendships {
             if a >= b {
                 return Err(format!("the friendship {a}, {b} is not lower first"));
@@ -720,11 +782,8 @@ impl CharacterRow {
         if self.read_bonus > 100 {
             return bad("read bonus is over 100");
         }
-        let mut places = BTreeSet::new();
-        for item in &self.items {
-            if item.vnum == 0 || item.count == 0 || !places.insert(item.slot) {
-                return bad("items are not each a number and a count in a place of their own");
-            }
+        if !items_fit(&self.items) {
+            return bad("items are not each a number and a count in a place of their own");
         }
         let mut indices = BTreeSet::new();
         for quickslot in &self.quickslots {
@@ -763,16 +822,7 @@ impl CharacterRow {
             stat_points: self.stat_points,
             skill_points: self.skill_points,
             saves: self.saves,
-            items: self
-                .items
-                .into_iter()
-                .map(|item| StoredItem {
-                    slot: item.slot,
-                    vnum: item.vnum,
-                    count: item.count,
-                    sockets: item.sockets,
-                })
-                .collect(),
+            items: self.items.into_iter().map(ItemRow::into_item).collect(),
             quickslots: self
                 .quickslots
                 .into_iter()
@@ -865,14 +915,14 @@ mod tests {
         assert_eq!(c.grown, Some(Grown { hp: 812, sp: 401 }));
         assert_eq!((c.quarters, c.guard), (2, 71_004));
         let file = WorldFile::of(&data);
-        assert_eq!(file.format, FORMAT);
+        assert_eq!(file.format, FORMAT_GROWN);
         let written = serde_json::to_vec(&file).unwrap();
         assert_eq!(parse(&written).unwrap(), data);
         // Any of them alone needs the format; level 1's nothing doesn't.
         for (field, format) in [
-            (r#""grown": [812, 401]"#, FORMAT),
-            (r#""quarters": 1"#, FORMAT),
-            (r#""guard": 1"#, FORMAT),
+            (r#""grown": [812, 401]"#, FORMAT_GROWN),
+            (r#""quarters": 1"#, FORMAT_GROWN),
+            (r#""guard": 1"#, FORMAT_GROWN),
             (r#""grown": [0, 0]"#, FORMAT_NOT_BUILT),
         ] {
             let fields = format!("\"incognito\": false, {field}");
@@ -903,8 +953,8 @@ mod tests {
     #[test]
     fn a_newer_format_is_told_apart_from_damage() {
         assert_eq!(
-            parse(br#"{"format": 4, "whatever": true}"#),
-            Err(ParseError::Newer(4))
+            parse(br#"{"format": 5, "whatever": true}"#),
+            Err(ParseError::Newer(5))
         );
         assert!(matches!(parse(b"not json"), Err(ParseError::Damaged(_))));
         assert!(matches!(
@@ -965,6 +1015,65 @@ mod tests {
         assert_eq!(written.format, 2);
         let written = serde_json::to_vec(&written).unwrap();
         assert_eq!(parse(&written).unwrap(), data);
+    }
+
+    /// A world of format 4 with these storerooms.
+    fn with_storerooms(storerooms: &str) -> String {
+        world(HERO)
+            .replacen("\"format\": 1,", "\"format\": 4,", 1)
+            .replace(
+                "\"friendships\": []",
+                &format!("\"friendships\": [], \"storerooms\": {storerooms}"),
+            )
+    }
+
+    const STOREROOM: &str = r#"[{"account": 1, "items": [
+        {"slot": 0, "vnum": 19, "count": 1, "sockets": [0, 0, 0]},
+        {"slot": 134, "vnum": 27001, "count": 200, "sockets": [1, 28430, 0]}]}]"#;
+
+    #[test]
+    fn a_storeroom_is_read_and_written_back_in_format_4() {
+        let data = parse(with_storerooms(STOREROOM).as_bytes()).unwrap();
+        let items = data.storerooms.get(&1).unwrap();
+        assert_eq!((items.len(), items[1].slot, items[1].count), (2, 134, 200));
+        assert_eq!(items[1].sockets, [1, 28_430, 0]);
+        assert_eq!(WorldFile::of(&data).format, FORMAT);
+        assert_eq!(parse(&to_bytes(&data).unwrap()), Ok(data.clone()));
+        // Emptied, a server from before storerooms reads it again.
+        let mut emptied = data;
+        emptied.storerooms.insert(1, Vec::new());
+        assert_eq!(WorldFile::of(&emptied).format, FORMAT_NOT_BUILT);
+        let written = to_bytes(&emptied).unwrap();
+        assert!(!String::from_utf8(written).unwrap().contains("storerooms"));
+    }
+
+    #[test]
+    fn a_storeroom_that_breaks_a_rule_is_damage() {
+        let one = |from: &str, to: &str| with_storerooms(&STOREROOM.replacen(from, to, 1));
+        let twice = STOREROOM.trim_start_matches('[').trim_end_matches(']');
+        for (what, text) in [
+            (
+                "a storeroom in format 3",
+                with_storerooms(STOREROOM).replace("\"format\": 4,", "\"format\": 3,"),
+            ),
+            ("no such account", one("\"account\": 1", "\"account\": 2")),
+            ("item 0", one("\"vnum\": 19", "\"vnum\": 0")),
+            ("none of it", one("\"count\": 1,", "\"count\": 0,")),
+            ("two in a place", one("\"slot\": 134", "\"slot\": 0")),
+            (
+                "nothing in it",
+                with_storerooms(r#"[{"account": 1, "items": []}]"#),
+            ),
+            (
+                "two of an account",
+                with_storerooms(&format!("[{twice}, {twice}]")),
+            ),
+        ] {
+            assert!(
+                matches!(parse(text.as_bytes()), Err(ParseError::Damaged(_))),
+                "{what}: {text}"
+            );
+        }
     }
 
     #[test]

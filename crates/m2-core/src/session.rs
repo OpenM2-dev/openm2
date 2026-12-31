@@ -7,6 +7,7 @@
 
 mod emote;
 mod party;
+mod storeroom;
 mod trade;
 
 use std::cmp::Ordering;
@@ -813,6 +814,15 @@ pub enum Event {
     /// The stable closed: we closed it, its NPC left, or a shop or teacher
     /// opened.
     StableClosed,
+    /// A keeper opened our storeroom (`storerooms.md`);
+    /// [`World::storeroom`] holds it, and what lies in it arrives next.
+    StoreroomOpened {
+        /// The NPC.
+        vid: u32,
+    },
+    /// The storeroom closed: we or the server closed it, or its keeper
+    /// left.
+    StoreroomClosed,
     /// The server offered to upgrade an item of our bag (`upgrades.md`);
     /// [`World::upgrade`] holds the offer.
     UpgradeOffered {
@@ -1169,7 +1179,8 @@ pub enum Command {
         /// Its slot.
         slot: u16,
     },
-    /// Move an item to another slot (in game only).
+    /// Move an item to another slot (in game only), from or to the
+    /// storeroom too while it is open (`storerooms.md`).
     MoveItem {
         /// Window and slot it is in.
         from: (Window, u16),
@@ -1300,6 +1311,8 @@ pub enum Command {
     },
     /// Close the open stable.
     CloseStable,
+    /// Close the open storeroom.
+    CloseStoreroom,
     /// Ask NPC `vid` what upgrading the item at bag slot `slot` takes: the
     /// item dropped onto it (in game only; `upgrades.md`). A smith answers
     /// with an offer, in [`World::upgrade`].
@@ -2255,6 +2268,9 @@ impl Session {
                     out,
                 );
             }
+            Command::MoveItem { from, to, .. } if self.storeroom_shut([from.0, to.0]) => {
+                out.push(ignored("MoveItem", "the storeroom is not open"));
+            }
             Command::MoveItem { from, to, count } => {
                 let message = msg::MoveItem {
                     from_window: from.0.to_wire(),
@@ -2406,6 +2422,13 @@ impl Session {
                     out.push(ignored("CloseStable", "no stable is open"));
                 } else {
                     self.close_stable(out);
+                }
+            }
+            Command::CloseStoreroom => {
+                if self.world.storeroom.is_none() {
+                    out.push(ignored("CloseStoreroom", "no storeroom is open"));
+                } else {
+                    self.close_storeroom(out);
                 }
             }
             Command::GiveItem { vid, slot } => {
@@ -3749,6 +3772,8 @@ impl Session {
             ServerMessage::MountState(state) => self.on_mount_state(state, out),
             ServerMessage::RunSpeed(speed) => self.on_run_speed(speed, now, out),
             ServerMessage::StableOpened(opened) => self.on_stable_opened(opened, out),
+            ServerMessage::StoreroomOpened(opened) => self.on_storeroom_opened(&opened, out),
+            ServerMessage::StoreroomClosed(_) => self.on_storeroom_closed(out),
             ServerMessage::Affects(affects) => self.on_affects(now, &affects, out),
             ServerMessage::Fishing(fishing) => self.on_fishing(&fishing, out),
             ServerMessage::ItemBoosts(boosts) => self.on_item_boosts(now, &boosts, out),
@@ -3923,6 +3948,7 @@ impl Session {
             self.world.teacher = None;
             self.world.skill_choice = None;
             self.world.stable = None;
+            self.world.storeroom = None;
             self.world.upgrade = None;
             self.world.sockets = None;
             self.world.mount = None;
@@ -4308,6 +4334,9 @@ impl Session {
             {
                 self.close_stable(out);
             }
+            if self.world.storeroom.is_some_and(|room| room.vid == vid) {
+                self.close_storeroom(out);
+            }
             if self
                 .world
                 .upgrade
@@ -4495,6 +4524,10 @@ impl Session {
     /// An item goes into a slot; vnum or count 0 clears it (`inventory.md`).
     fn on_item_set(&mut self, item: &msg::ItemSet) {
         let key = (Window::from_wire(item.window), item.slot);
+        if self.storeroom_shut([key.0; 2]) {
+            // Sent before the server heard that we closed it.
+            return;
+        }
         if item.vnum == 0 || item.count == 0 {
             self.world.items.remove(&key);
             return;

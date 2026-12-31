@@ -615,6 +615,9 @@ pub enum Window {
     /// 2: equipment; openm2 keeps what is worn in [`Window::Inventory`]
     /// instead.
     Equipment,
+    /// 3: our account's storeroom, while it is open
+    /// ([`World::storeroom`]).
+    Storeroom,
     /// Any other value.
     Other(u8),
 }
@@ -625,6 +628,7 @@ impl Window {
         match value {
             1 => Window::Inventory,
             2 => Window::Equipment,
+            3 => Window::Storeroom,
             other => Window::Other(other),
         }
     }
@@ -634,6 +638,7 @@ impl Window {
         match self {
             Window::Inventory => 1,
             Window::Equipment => 2,
+            Window::Storeroom => 3,
             Window::Other(value) => value,
         }
     }
@@ -645,6 +650,11 @@ pub const BAG_SLOTS: u16 = 90;
 /// The first slot of [`Window::Inventory`] that holds a worn item: the bag's
 /// size. The wear position (`inventory.md`, "Worn items") is added to it.
 pub const WORN_FROM: u16 = BAG_SLOTS;
+/// The most pages a storeroom has (`storerooms.md`), each of
+/// [`STOREROOM_PAGE_SLOTS`].
+pub const STOREROOM_PAGES: u8 = 3;
+/// Slots of a page of [`Window::Storeroom`]: 5 × 9, as the bag's.
+pub const STOREROOM_PAGE_SLOTS: u16 = 45;
 /// How many places there are for what the character wears.
 pub const WORN_SLOTS: u16 = 11;
 
@@ -840,6 +850,20 @@ pub struct Teacher {
     /// The level from which a character chooses its group, as the server
     /// said.
     pub level: u8,
+}
+
+/// Our account's storeroom, open at a keeper
+/// (`docs/specs/protocol/openm2/storerooms.md`). What lies in it is in
+/// [`World::items`], in [`Window::Storeroom`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Storeroom {
+    /// The keeper.
+    pub vid: u32,
+    /// Its pages, 1 to [`STOREROOM_PAGES`].
+    pub pages: u8,
+    /// How many of them, from the first, take items; the others only give
+    /// back what lies there.
+    pub takes: u8,
 }
 
 /// The skills an item we used may train, as the server offered them
@@ -1578,6 +1602,9 @@ pub struct World {
     /// The stable we are looking at, until we close it, its NPC leaves or
     /// a shop or teacher opens.
     pub stable: Option<Stable>,
+    /// Our account's storeroom, until we or the server close it, or its
+    /// keeper leaves.
+    pub storeroom: Option<Storeroom>,
     /// The upgrade offered for an item of our bag, until we upgrade or
     /// close it, the item's or the scroll's slot changes, the smith leaves,
     /// or a shop, teacher or stable opens.

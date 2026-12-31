@@ -45,6 +45,8 @@ pub(crate) const SHOP: &str = include_str!("../ui/shop.ron");
 pub(crate) const TEACHER: &str = include_str!("../ui/teacher.ron");
 /// The window of an item that trains a skill we choose (a soul stone).
 pub(crate) const CHOOSE_SKILL: &str = include_str!("../ui/choose_skill.ron");
+/// Our account's storeroom, open at its keeper.
+pub(crate) const STOREROOM: &str = include_str!("../ui/storeroom.ron");
 /// A stable NPC's window: our mount and the level it trains it to next.
 pub(crate) const STABLE: &str = include_str!("../ui/stable.ron");
 /// An upgrade offered at a smith or with a scroll.
@@ -236,6 +238,13 @@ pub(crate) mod ids {
         "choose_skill.train4",
         "choose_skill.train5",
     ];
+    // storeroom.ron
+    pub const STOREROOM: &str = "storeroom";
+    pub const STOREROOM_CLOSE: &str = "storeroom.close";
+    pub const STOREROOM_EXIT: &str = "storeroom.exit";
+    pub const STOREROOM_PLACES: &str = "storeroom.places";
+    /// The tabs of its pages.
+    pub const STOREROOM_PAGE: [&str; 3] = ["storeroom.page1", "storeroom.page2", "storeroom.page3"];
     // stable.ron
     pub const STABLE: &str = "stable";
     pub const STABLE_TITLE: &str = "stable.title";
@@ -803,7 +812,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 573] = [
+    pub const ALL: [&str; 580] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -917,6 +926,13 @@ pub(crate) mod ids {
         CHOOSE_SKILL_TRAIN[3],
         CHOOSE_SKILL_TRAIN[4],
         CHOOSE_SKILL_TRAIN[5],
+        STOREROOM,
+        STOREROOM_CLOSE,
+        STOREROOM_EXIT,
+        STOREROOM_PLACES,
+        STOREROOM_PAGE[0],
+        STOREROOM_PAGE[1],
+        STOREROOM_PAGE[2],
         STABLE,
         STABLE_TITLE,
         STABLE_CLOSE,

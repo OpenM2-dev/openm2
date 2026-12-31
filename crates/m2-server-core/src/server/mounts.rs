@@ -320,6 +320,10 @@ impl Server {
             self.info(conn, "Close the shop first.");
             return;
         }
+        if player.storeroom.is_open() {
+            self.info(conn, "Close the storeroom first.");
+            return;
+        }
         let stamina = player.character.mount_stamina;
         if stamina == 0 || (mount.tired && stamina < ride_from(level.stamina, rested)) {
             self.info(conn, "Your mount is too tired: let it rest.");

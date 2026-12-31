@@ -317,6 +317,10 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::SkillChoiceClosed => line!("{at} the skill choice closed"),
         Event::StableOpened { vid } => line!("{at} the stable of vid {vid} opened"),
         Event::StableClosed => line!("{at} the stable closed"),
+        Event::StoreroomOpened { vid } => {
+            line!("{at} the storeroom opened at the keeper vid {vid}");
+        }
+        Event::StoreroomClosed => line!("{at} the storeroom closed"),
         Event::UpgradeOffered { slot } => line!("{at} an upgrade of slot {slot} offered"),
         Event::UpgradeClosed => line!("{at} the upgrade offer closed"),
         Event::SocketsOffered { slot } => {

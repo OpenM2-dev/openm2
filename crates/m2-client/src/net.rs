@@ -186,6 +186,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::SkillChoiceClosed
         | Event::StableOpened { .. }
         | Event::StableClosed
+        | Event::StoreroomOpened { .. }
+        | Event::StoreroomClosed
         | Event::UpgradeOffered { .. }
         | Event::UpgradeClosed
         | Event::SocketsOffered { .. }

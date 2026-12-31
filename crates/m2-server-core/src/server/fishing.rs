@@ -188,6 +188,7 @@ impl Server {
         };
         let [least, most] = rules.bite;
         let wait = least + below(&mut self.world_rng, most.saturating_sub(least) + 1);
+        self.close_storeroom(now, conn);
         let Some(player) = self.player_mut(conn) else {
             return;
         };

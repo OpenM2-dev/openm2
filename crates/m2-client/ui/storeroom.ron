@@ -1,0 +1,32 @@
+// Our account's storeroom, open at its keeper in `openm2 play`: left of the
+// inventory, which opens with it. Skins are in skin.ron; the format is in
+// docs/specs/ui.md ("The storeroom"). The ids are what `play` fills in
+// (src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            id: "storeroom",
+            anchor: Right,
+            pos: (192, -90),
+            size: (176, 396),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    // stops short of the X
+                    (id: "storeroom.title", pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "Storeroom", align: Center, size: 11)),
+                    // over the X drawn in the bar's right end
+                    (id: "storeroom.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                // The page that shows: 5 wide and 9 high, as the bag's.
+                (id: "storeroom.places", anchor: Top, pos: (0, 38), size: (160, 288), kind: Slots(skin: "slot", columns: 5, rows: 9)),
+                // Its pages; none shows for a storeroom of one.
+                (id: "storeroom.page1", anchor: Top, pos: (-52, 335), size: (52, 19), hidden: true, kind: Button(skin: "tab_middle", text: "I")),
+                (id: "storeroom.page2", anchor: Top, pos: (0, 335), size: (52, 19), hidden: true, kind: Button(skin: "tab_middle", text: "II")),
+                (id: "storeroom.page3", anchor: Top, pos: (52, 335), size: (52, 19), hidden: true, kind: Button(skin: "tab_middle", text: "III")),
+                (id: "storeroom.exit", anchor: Bottom, pos: (0, 16), size: (88, 21), kind: Button(skin: "large_button", text: "Close")),
+            ],
+        ),
+    ],
+)

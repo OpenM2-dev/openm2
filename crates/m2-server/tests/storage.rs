@@ -10,14 +10,14 @@ use std::thread;
 
 use m2_content::{Start, StartItem};
 use m2_core::{
-    CharacterChoice, CharacterClass, Command, Empire, Event, Millis, NewCharacter, Point, Session,
-    Stage,
+    CharacterChoice, CharacterClass, Command, Empire, EntityKind, Event, Millis, NewCharacter,
+    Point, Session, Stage, Window,
 };
 use m2_net::Controller;
 use m2_server::store::{FileStore, OpenError, PgStore, SaveError, Store, WORLD_FILE};
 use m2_server_core::{
     Account, AccountId, Character, CreateRefusal, Economy, Grown, KeptDrop, KeptGood, Loot,
-    PlaceKind, Placement, QuickSlot, StoreAnswer, StoreRequest, StoredFriend, StoredItem,
+    PlaceKind, Placement, QuickSlot, Save, StoreAnswer, StoreRequest, StoredFriend, StoredItem,
     StoredSkill,
 };
 use sqlx::Row as _;
@@ -136,10 +136,11 @@ fn check_rules(harness: &Harness, store: &Store) {
     assert_eq!(account("bob").empire, None);
 
     // Loading: an account's own characters, by slot.
-    let load = |account| match run(StoreRequest::LoadCharacters { account }) {
+    let load_all = |account| match run(StoreRequest::LoadCharacters { account }) {
         StoreAnswer::Characters(result) => result.unwrap(),
         other => panic!("{other:?}"),
     };
+    let load = |account| load_all(account).characters;
     let names: Vec<(u8, String)> = load(alice).into_iter().map(|c| (c.slot, c.name)).collect();
     assert_eq!(
         names,
@@ -237,10 +238,18 @@ fn check_rules(harness: &Harness, store: &Store) {
         guard: u32::MAX,
         ..mage.clone()
     };
-    let save = |account, character| match run(StoreRequest::SaveCharacter { account, character }) {
-        StoreAnswer::Saved(result) => result,
-        other => panic!("{other:?}"),
+    let save_with = |account, character, storeroom| {
+        let save = Save {
+            account,
+            character,
+            storeroom,
+        };
+        match run(StoreRequest::SaveCharacter { save }) {
+            StoreAnswer::Saved(result) => result,
+            other => panic!("{other:?}"),
+        }
     };
+    let save = |account, character| save_with(account, character, None);
     save(alice, moved.clone()).unwrap();
     assert!(
         save(
@@ -366,11 +375,20 @@ fn check_rules(harness: &Harness, store: &Store) {
     assert_eq!(friends_of(alice, mage.id).len(), 1);
     // Two characters saved together, of two accounts: both or neither, the
     // older of the two skipped as by itself.
-    let together = |characters: [_; 2]| match run(StoreRequest::SaveTogether {
-        characters: characters.into(),
-    }) {
-        StoreAnswer::Saved(result) => result,
-        other => panic!("{other:?}"),
+    let together_with = |saves: [(AccountId, Character, Option<Vec<StoredItem>>); 2]| {
+        let saves = saves.map(|(account, character, storeroom)| Save {
+            account,
+            character,
+            storeroom,
+        });
+        let saves = saves.into();
+        match run(StoreRequest::SaveTogether { saves }) {
+            StoreAnswer::Saved(result) => result,
+            other => panic!("{other:?}"),
+        }
+    };
+    let together = |characters: [(AccountId, Character); 2]| {
+        together_with(characters.map(|(account, character)| (account, character, None)))
     };
     let bobbys = || load(bob).into_iter().find(|c| c.id == bobby.id).unwrap();
     let holding = |c: Character, saves, vnum| Character {
@@ -403,6 +421,49 @@ fn check_rules(harness: &Harness, store: &Store) {
     together([(bob, holding(his, 6, 49)), (alice, older)]).unwrap();
     assert_eq!(has(stored()), (5, 19, Some(19)));
     assert_eq!(has(bobbys()), (6, 49, Some(49)));
+
+    // The storeroom: an account's, loaded with its characters, and written
+    // with whichever of them is saved, only when that save is a newer one,
+    // in place of what lay there, and left as it is by a save without one.
+    let room = |account| load_all(account).storeroom;
+    let lies = |slot, vnum, count| StoredItem {
+        slot,
+        vnum,
+        count,
+        sockets: [0, 1, u32::MAX],
+    };
+    let full = vec![lies(0, 19, 1), lies(134, u32::MAX, 255)];
+    assert_eq!((room(alice), room(bob)), (Vec::new(), Vec::new()));
+    save_with(alice, holding(stored(), 6, 19), Some(full.clone())).unwrap();
+    assert_eq!((room(alice), room(bob)), (full.clone(), Vec::new()));
+    // An older save, or one without a storeroom, changes nothing of it.
+    save_with(alice, holding(stored(), 6, 19), Some(Vec::new())).unwrap();
+    save(alice, holding(stored(), 7, 19)).unwrap();
+    assert_eq!(room(alice), full);
+    // Nobody's save writes another account's.
+    assert!(save_with(bob, holding(stored(), 9, 19), Some(vec![lies(1, 5, 1)])).is_err());
+    assert_eq!((room(alice), room(bob)), (full.clone(), Vec::new()));
+    // Another of its characters', in place of the first's.
+    let first = || load(alice).into_iter().find(|c| c.name == "First").unwrap();
+    let less = vec![lies(7, 19, 3)];
+    save_with(alice, holding(first(), 1, 9), Some(less.clone())).unwrap();
+    assert_eq!(room(alice), less);
+    // Two accounts' at once, both or neither.
+    let his = vec![lies(2, 5, 6)];
+    let two = |saves, bobs_of| {
+        together_with([
+            (alice, holding(stored(), saves, 19), Some(full.clone())),
+            (bobs_of, holding(bobbys(), saves, 49), Some(his.clone())),
+        ])
+    };
+    assert!(two(20, alice).is_err());
+    assert_eq!((room(alice), room(bob)), (less, Vec::new()));
+    two(20, bob).unwrap();
+    assert_eq!((room(alice), room(bob)), (full.clone(), his.clone()));
+    // Emptied.
+    save_with(bob, holding(bobbys(), 21, 49), Some(Vec::new())).unwrap();
+    assert_eq!((room(alice), room(bob)), (full, Vec::new()));
+    let first = first();
 
     end([bobby.id, mage.id]).unwrap();
     assert!(friends_of(alice, mage.id).is_empty());
@@ -565,7 +626,7 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
     assert!(dir.join(WORLD_FILE).is_file());
 
     let text = std::fs::read_to_string(dir.join(WORLD_FILE)).unwrap();
-    assert!(text.contains("\"format\": 3"), "what levels gave one");
+    assert!(text.contains("\"format\": 4"), "a storeroom's");
     let again = FileStore::open(&dir).unwrap();
     assert_eq!(harness.runtime.block_on(again.characters()), characters);
     let placements = harness.runtime.block_on(again.placements());
@@ -605,10 +666,10 @@ fn a_damaged_or_newer_save_is_refused_and_left_as_it_is() {
     assert!(error.to_string().contains(WORLD_FILE), "{error}");
     assert_eq!(std::fs::read_to_string(&world).unwrap(), "not a save");
 
-    std::fs::write(&world, r#"{"format": 4}"#).unwrap();
+    std::fs::write(&world, r#"{"format": 5}"#).unwrap();
     let error = FileStore::open(&dir).unwrap_err();
     assert!(
-        matches!(error, SaveError::Newer { format: 4, .. }),
+        matches!(error, SaveError::Newer { format: 5, .. }),
         "{error}"
     );
 
@@ -643,7 +704,7 @@ fn migrations_run_once_and_refuse_a_newer_database() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         );
         assert!(store.migrate().await.unwrap().is_empty());
         // A server that knows fewer migrations than the database has.
@@ -774,8 +835,8 @@ fn deleting_an_account_ends_its_characters_friendships() {
         assert_eq!(left, 0);
     });
     match run(StoreRequest::LoadCharacters { account: alice }) {
-        StoreAnswer::Characters(Ok(characters)) => {
-            assert!(characters.iter().all(|c| c.friends.is_empty()));
+        StoreAnswer::Characters(Ok(loaded)) => {
+            assert!(loaded.characters.iter().all(|c| c.friends.is_empty()));
         }
         other => panic!("{other:?}"),
     }
@@ -860,7 +921,10 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
         }
 
         let store = PgStore::connect_with(schema.options()).await.unwrap();
-        assert_eq!(store.migrate().await.unwrap(), [6, 7, 8, 9, 10, 11, 12, 13]);
+        assert_eq!(
+            store.migrate().await.unwrap(),
+            [6, 7, 8, 9, 10, 11, 12, 13, 14]
+        );
         let accounts: Vec<String> = sqlx::query_scalar("SELECT name FROM accounts")
             .fetch_all(&mut conn)
             .await
@@ -893,8 +957,9 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
         let store = Store::Postgres(store);
         let account = AccountId(u64::try_from(provider).unwrap());
         match store.handle(StoreRequest::LoadCharacters { account }).await {
-            StoreAnswer::Characters(Ok(characters)) => {
-                let hero = &characters[0];
+            StoreAnswer::Characters(Ok(loaded)) => {
+                assert!(loaded.storeroom.is_empty());
+                let hero = &loaded.characters[0];
                 assert_eq!((hero.grown, hero.quarters, hero.guard), (None, 0, 0));
             }
             other => panic!("{other:?}"),
@@ -1004,6 +1069,157 @@ fn a_character_is_where_it_was_left_after_a_restart_on_a_save() {
     let mut harness = Harness::new();
     let dir = save_folder("restart");
     where_it_was_left(&mut harness, |_| {
+        Store::File(FileStore::open(&dir).unwrap())
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Talks to the first NPC it sees, moves an item once its storeroom opens,
+/// and once the server says that it moved, closes it and logs out. Logging
+/// out drops the connection, and what the server had not read of it by then
+/// may be lost.
+struct Keeps {
+    /// From and to, and how many.
+    moves: ((Window, u16), (Window, u16), u8),
+    /// How many lie there afterwards.
+    then: u8,
+    moved: bool,
+    seen: Vec<&'static str>,
+}
+
+impl Controller for Keeps {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EntityAppeared {
+                vid,
+                kind: EntityKind::Npc,
+                ..
+            } => vec![Command::Talk { vid: *vid }],
+            Event::StoreroomOpened { .. } => {
+                self.seen.push("opened");
+                let (from, to, count) = self.moves;
+                vec![Command::MoveItem { from, to, count }]
+            }
+            Event::StoreroomClosed => {
+                self.seen.push("closed");
+                vec![Command::Logout]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn on_update(&mut self, _now: Millis, session: &Session) {
+        let there = session.world().items.get(&self.moves.1);
+        self.moved = there.is_some_and(|item| item.count == self.then);
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        match self.seen[..] {
+            ["opened"] if self.moved => vec![Command::CloseStoreroom],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Alice's first character puts drops into the storeroom, the server stops,
+/// and on a new one her second takes some of them out.
+fn what_was_kept_comes_out(harness: &mut Harness, store: impl Fn(&Harness) -> Store) {
+    let content = || {
+        let mut sources = m2_content::Sources::new();
+        for (path, text) in [
+            ("content.toml", "format = 1\nname = \"storeroom\"\n"),
+            (
+                "maps.toml",
+                "format = 1\n[[map]]\nname = \"test_map\"\nbase = [9600, 2700]\nsize = [256, 256]\n",
+            ),
+            (
+                "monsters.toml",
+                "format = 1\n[[monster]]\nvnum = 1001\nname = \"Keeper Oda\"\nkind = \"npc\"\n",
+            ),
+            (
+                "items.toml",
+                "format = 1\n[[item]]\nvnum = 3004\nname = \"Red Drop\"\nkind = 3\nflags = 4\n\
+                 values = [100, 0, 0, 0, 0, 0]\n",
+            ),
+            (
+                "start.toml",
+                "format = 1\n[[item]]\nitem = 3004\ncount = 10\n",
+            ),
+            (
+                "storeroom.toml",
+                "format = 1\n[storeroom]\npages = 2\n[[keeper]]\nnpc = 1001\n",
+            ),
+            (
+                "spawns/start.toml",
+                "format = 1\n[[npc]]\nmap = \"test_map\"\nat = [35, 82]\nmonster = 1001\n",
+            ),
+        ] {
+            sources.insert(path, text).unwrap();
+        }
+        m2_content::parse(&sources).unwrap()
+    };
+    let visit = |harness: &Harness, name: &str, moves, then| {
+        let net = harness.net();
+        let name = NewCharacter::new(name, CharacterClass::ShamanFemale, Empire::Jinno).unwrap();
+        thread::spawn(move || {
+            let mut config = support::config();
+            config.character = CharacterChoice::Create(name);
+            let mut session = Session::new(config);
+            let keeps = Keeps {
+                moves,
+                then,
+                moved: false,
+                seen: Vec::new(),
+            };
+            let mut keeps = As::new("alice", keeps);
+            m2_net::run(&mut session, &net, &mut keeps, None).unwrap();
+            assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
+            assert_eq!(keeps.inner.seen, ["opened", "closed"]);
+        })
+        .join()
+        .unwrap();
+    };
+    let of = |slot| (Window::Inventory, slot);
+    let stored = |slot| (Window::Storeroom, slot);
+    let config = m2_server_core::Config::default;
+    harness.start_with(store(harness), content(), config());
+    visit(harness, "Alice", (of(0), stored(50), 7), 7);
+    harness.stop();
+
+    harness.start_with(store(harness), content(), config());
+    visit(harness, "Amy", (stored(50), of(0), 2), 12);
+    harness.stop();
+    // The server closed its store when it stopped: another reads it.
+    let store = store(harness);
+    let account = AccountId(1);
+    let load = store.handle(StoreRequest::LoadCharacters { account });
+    let StoreAnswer::Characters(Ok(loaded)) = harness.runtime.block_on(load) else {
+        panic!("no characters");
+    };
+    let places = |items: &[StoredItem]| -> Vec<(u16, u8)> {
+        items.iter().map(|item| (item.slot, item.count)).collect()
+    };
+    let bags: Vec<_> = loaded.characters.iter().map(|c| places(&c.items)).collect();
+    assert_eq!(bags, [[(0, 3)], [(0, 12)]]);
+    assert_eq!(places(&loaded.storeroom), [(50, 5)]);
+    harness.runtime.block_on(store.close());
+}
+
+#[test]
+fn what_one_character_keeps_another_takes_out_after_a_restart() {
+    let mut harness = Harness::new();
+    let Some(schema) = Schema::create(&harness) else {
+        return;
+    };
+    what_was_kept_comes_out(&mut harness, |harness| harness.postgres(&schema));
+    schema.drop(&harness);
+}
+
+#[test]
+fn what_one_character_keeps_another_takes_out_after_a_restart_on_a_save() {
+    let mut harness = Harness::new();
+    let dir = save_folder("storeroom");
+    what_was_kept_comes_out(&mut harness, |_| {
         Store::File(FileStore::open(&dir).unwrap())
     });
     std::fs::remove_dir_all(&dir).unwrap();

@@ -16,6 +16,7 @@ use super::parties::role;
 use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION, defence};
 use super::skills::{Boost, Buff};
 use super::sockets::shown_sockets;
+use super::storerooms::STOREROOM;
 use super::{Player, Server, Stage};
 use crate::config::Config;
 use crate::store::{Character, QuickSlot, StoredItem};
@@ -26,7 +27,8 @@ pub(super) const INVENTORY: u8 = 1;
 /// The bag's places: two pages of 5 × 9, numbered page by page, row by
 /// row, left to right.
 pub(super) const BAG: u16 = 90;
-const PAGE: u16 = 45;
+/// The places of a page, here and in a storeroom.
+pub(super) const PAGE: u16 = 45;
 const COLUMNS: u16 = 5;
 const ROWS: u16 = 9;
 /// The place of what is worn at position 0; position `n` is at 90 + `n`.
@@ -109,8 +111,38 @@ pub(super) fn size_of(content: &Content, vnum: u32) -> u16 {
 /// The places an item of `size` covers from `slot` down, if they are all
 /// in the bag and on one page.
 fn cells(slot: u16, size: u16) -> Option<impl Iterator<Item = u16>> {
+    cells_in(BAG, slot, size)
+}
+
+/// The places an item of `size` covers from `slot` down, if they are all
+/// among the first `places` and on one page.
+pub(super) fn cells_in(
+    places: u16,
+    slot: u16,
+    size: u16,
+) -> Option<impl Iterator<Item = u16> + use<>> {
     let row = (slot % PAGE) / COLUMNS;
-    (slot < BAG && row + size <= ROWS).then(|| (0..size).map(move |k| slot + k * COLUMNS))
+    (slot < places && row + size <= ROWS).then(|| (0..size).map(move |k| slot + k * COLUMNS))
+}
+
+/// The places among the first `places` that `items` cover, leaving out the
+/// item at `except`.
+pub(super) fn covered<'a>(
+    content: &Content,
+    places: u16,
+    items: impl Iterator<Item = (&'a u16, &'a Held)>,
+    except: Option<u16>,
+) -> BTreeSet<u16> {
+    let mut taken = BTreeSet::new();
+    for (slot, held) in items.filter(|(slot, _)| Some(**slot) != except) {
+        match cells_in(places, *slot, size_of(content, held.vnum)) {
+            Some(covers) => taken.extend(covers),
+            None => {
+                taken.insert(*slot);
+            }
+        }
+    }
+    taken
 }
 
 /// The place of worn position `position`.
@@ -150,11 +182,21 @@ fn part(vnum: u32) -> u16 {
 /// The ItemSet that puts `held` at `slot`, or empties it. Its sockets say
 /// which are free for a stone ([`shown_sockets`]).
 pub(super) fn item_set(content: &Content, slot: u16, held: Option<Held>) -> ServerMessage {
+    item_set_in(content, INVENTORY, slot, held)
+}
+
+/// [`item_set`] for a slot of `window`.
+pub(super) fn item_set_in(
+    content: &Content,
+    window: u8,
+    slot: u16,
+    held: Option<Held>,
+) -> ServerMessage {
     let (vnum, count, sockets) = held.map_or((0, 0, [0; 3]), |held| {
         (held.vnum, held.count, shown_sockets(content, held))
     });
     ServerMessage::ItemSet(ItemSet {
-        window: INVENTORY,
+        window,
         slot,
         vnum,
         count,
@@ -371,19 +413,7 @@ impl Bag {
 
     /// The bag's places that items cover, leaving out the item at `except`.
     fn taken(&self, content: &Content, except: Option<u16>) -> BTreeSet<u16> {
-        let mut taken = BTreeSet::new();
-        for (slot, held) in self.items.range(..BAG) {
-            if Some(*slot) == except {
-                continue;
-            }
-            match cells(*slot, size_of(content, held.vnum)) {
-                Some(covered) => taken.extend(covered),
-                None => {
-                    taken.insert(*slot);
-                }
-            }
-        }
-        taken
+        covered(content, BAG, self.items.range(..BAG), except)
     }
 
     /// Whether an item of `size` fits at `slot`: all its places in the bag,
@@ -1049,7 +1079,12 @@ impl Server {
     /// race and level may wear (QCX); a stackable item onto the same item,
     /// in the bag or worn, adds to that stack (openm2). Anything else is
     /// ignored.
+    /// To or from the storeroom: [`Server::move_stored`].
     pub(super) fn move_item(&mut self, now: Millis, conn: ConnId, moved: MoveItem) {
+        if [moved.from_window, moved.to_window].contains(&STOREROOM) {
+            self.move_stored(now, conn, moved);
+            return;
+        }
         if !self.may_handle_items(now, conn)
             || moved.from_window != INVENTORY
             || moved.to_window != INVENTORY

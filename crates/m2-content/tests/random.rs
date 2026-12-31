@@ -3,15 +3,16 @@
 
 use m2_content::{
     Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, Header, Item, ItemBonus,
-    Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind, MountCost, MountFeed,
-    MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack, PackMember, Parts, Race,
-    Regen, Resists, Skill, SkillJob, SkillKind, SocketRules, Sources, SpawnFile, Start, StartItem,
-    Stats, Swings, Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
+    Keeper, Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind, MountCost,
+    MountFeed, MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack, PackMember,
+    Parts, Race, Regen, Resists, Skill, SkillJob, SkillKind, SocketRules, Sources, SpawnFile,
+    Start, StartItem, Stats, StoreroomRules, Swings, Teacher, UpgradeCost, UpgradeParts,
+    UpgradeScroll, UpgradeSet, parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
-const FILES: [&str; 16] = [
+const FILES: [&str; 17] = [
     "content.toml",
     "maps.toml",
     "monsters.toml",
@@ -25,6 +26,7 @@ const FILES: [&str; 16] = [
     "training.toml",
     "mounts.toml",
     "upgrades.toml",
+    "storeroom.toml",
     "skills.toml",
     "packs.toml",
     "spawns/a.toml",
@@ -639,8 +641,13 @@ fn content() -> impl Strategy<Value = Parts> {
                     parts.items.push(call);
                     parts.items.push(oats);
                 }
-                // A keeper without a shop teaches.
-                if parts.goods.is_empty() {
+                // A keeper without a shop keeps the storerooms or teaches.
+                parts.storerooms.rules = Some(StoreroomRules {
+                    pages: 1 + u8::try_from(vnum % 3).unwrap(),
+                });
+                if parts.goods.is_empty() && vnum % 5 == 0 {
+                    parts.storerooms.keepers.push(Keeper { npc: keeper_vnum });
+                } else if parts.goods.is_empty() {
                     parts.teachers.push(Teacher {
                         npc: keeper_vnum,
                         job: [

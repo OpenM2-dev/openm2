@@ -234,7 +234,7 @@ pub fn summary(content: &Content) -> String {
         n => format!("{n} levels"),
     };
     format!(
-        "content \"{}\": {} maps ({} with a walk mask), {} monsters, {} items, {} skills, {} races, {levels}, {} drops, {} starting items and {} gold from level {}, {} shops ({} goods), {} teachers, {} soul stones and {} help items, {} mount levels, {} smiths, {} upgrade scrolls and {} upgrade sets ({} of {} items that upgrade have one), {} warps that take players somewhere ({} of them to no map), {} maps with water ({} with fish), {} fishing poles, {} baits, {} fish, {} fishers, {} items that open, {} grilled, {} groups ({} monsters in the world), {} NPCs",
+        "content \"{}\": {} maps ({} with a walk mask), {} monsters, {} items, {} skills, {} races, {levels}, {} drops, {} starting items and {} gold from level {}, {} shops ({} goods), {} teachers, {} storekeepers, {} soul stones and {} help items, {} mount levels, {} smiths, {} upgrade scrolls and {} upgrade sets ({} of {} items that upgrade have one), {} warps that take players somewhere ({} of them to no map), {} maps with water ({} with fish), {} fishing poles, {} baits, {} fish, {} fishers, {} items that open, {} grilled, {} groups ({} monsters in the world), {} NPCs",
         content.name(),
         content.maps().count(),
         content
@@ -252,6 +252,7 @@ pub fn summary(content: &Content) -> String {
         content.shops().count(),
         content.shops().map(|(_, goods)| goods.len()).sum::<usize>(),
         content.teachers().count(),
+        content.storerooms().keepers().count(),
         content.training().stones.items.len(),
         content.training().helps.len(),
         content.mounts().map_or(0, |mounts| mounts.levels().len()),

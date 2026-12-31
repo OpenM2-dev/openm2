@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
-    AccountId, Character, CreateRefusal, Grown, QuickSlot, StoreAnswer, StoreError, StoreRequest,
-    StoredFriend, StoredItem, StoredSkill,
+    AccountCharacters, AccountId, Character, CreateRefusal, Grown, QuickSlot, Save, StoreAnswer,
+    StoreError, StoreRequest, StoredFriend, StoredItem, StoredSkill,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 use sqlx::Row as _;
@@ -70,6 +70,11 @@ const MIGRATIONS: &[(i32, &str, &str)] = &[
         include_str!("migrations/0012_item_sockets.sql"),
     ),
     (13, "levels", include_str!("migrations/0013_levels.sql")),
+    (
+        14,
+        "storerooms",
+        include_str!("migrations/0014_storerooms.sql"),
+    ),
 ];
 
 /// The advisory lock that keeps two servers from migrating at once.
@@ -277,12 +282,8 @@ impl PgStore {
             StoreRequest::CreateCharacter { account, character } => {
                 StoreAnswer::CharacterCreated(self.create(account, character).await)
             }
-            StoreRequest::SaveCharacter { account, character } => {
-                StoreAnswer::Saved(self.save(&[(account, character)]).await)
-            }
-            StoreRequest::SaveTogether { characters } => {
-                StoreAnswer::Saved(self.save(&characters).await)
-            }
+            StoreRequest::SaveCharacter { save } => StoreAnswer::Saved(self.save(&[save]).await),
+            StoreRequest::SaveTogether { saves } => StoreAnswer::Saved(self.save(&saves).await),
             StoreRequest::AddFriendship { characters } => {
                 StoreAnswer::FriendshipWritten(self.add_friendship(characters).await)
             }
@@ -412,8 +413,8 @@ impl PgStore {
     }
 
     /// The account's characters with their items, quickslots, skills and
-    /// friends, read in one transaction so they match.
-    async fn load(&self, account: AccountId) -> Result<Vec<Character>, sqlx::Error> {
+    /// friends, and its storeroom, read in one transaction so they match.
+    async fn load(&self, account: AccountId) -> Result<AccountCharacters, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         let rows = sqlx::query(
             "SELECT id, slot, name, class, level, st, ht, dx, iq, x, y, empire, playtime,
@@ -442,16 +443,7 @@ impl PgStore {
         .await?;
         for row in &items {
             let owner: u32 = convert(row.try_get::<i32, _>("character_id")?, "character id")?;
-            let item = StoredItem {
-                slot: convert(row.try_get::<i32, _>("slot")?, "slot")?,
-                vnum: convert(row.try_get::<i64, _>("vnum")?, "vnum")?,
-                count: convert(row.try_get::<i16, _>("count")?, "count")?,
-                sockets: [
-                    convert(row.try_get::<i64, _>("socket0")?, "socket")?,
-                    convert(row.try_get::<i64, _>("socket1")?, "socket")?,
-                    convert(row.try_get::<i64, _>("socket2")?, "socket")?,
-                ],
-            };
+            let item = item_of(row)?;
             if let Some(character) = characters.iter_mut().find(|c| c.id == owner) {
                 character.items.push(item);
             }
@@ -517,8 +509,22 @@ impl PgStore {
                 character.friends.push(friend);
             }
         }
+        let storeroom = sqlx::query(
+            "SELECT slot, vnum, count, socket0, socket1, socket2 FROM storeroom_items
+             WHERE account_id = $1 ORDER BY slot",
+        )
+        .bind(account_id(account)?)
+        .fetch_all(&mut *tx)
+        .await?;
+        let storeroom = storeroom
+            .iter()
+            .map(item_of)
+            .collect::<Result<Vec<_>, _>>()?;
         tx.commit().await?;
-        Ok(characters)
+        Ok(AccountCharacters {
+            characters,
+            storeroom,
+        })
     }
 
     async fn create(
@@ -624,26 +630,24 @@ impl PgStore {
     /// Stores the characters as they are now, all of them in one transaction
     /// or none ([`save_character`]). They are taken by their numbers, so two
     /// saves of the same two never wait for each other.
-    async fn save(&self, characters: &[(AccountId, Character)]) -> Result<(), StoreError> {
-        let mut characters: Vec<&(AccountId, Character)> = characters.iter().collect();
-        characters.sort_by_key(|(_, character)| character.id);
+    async fn save(&self, saves: &[Save]) -> Result<(), StoreError> {
+        let mut saves: Vec<&Save> = saves.iter().collect();
+        saves.sort_by_key(|save| save.character.id);
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        for (account, character) in characters {
+        for save in saves {
             // An error drops the transaction: nothing of it is kept.
-            save_character(&mut tx, *account, character).await?;
+            save_character(&mut tx, save).await?;
         }
         tx.commit().await.map_err(failed)
     }
 }
 
 /// Stores the character as it is now, with its items, quickslots and skills
-/// in place of the stored ones, if its save count is higher than the one
-/// stored, inside the caller's transaction; an older save is skipped.
-async fn save_character(
-    tx: &mut PgConnection,
-    account: AccountId,
-    character: &Character,
-) -> Result<(), StoreError> {
+/// in place of the stored ones, and its account's storeroom if that changed,
+/// if its save count is higher than the one stored, inside the caller's
+/// transaction; an older save is skipped.
+async fn save_character(tx: &mut PgConnection, save: &Save) -> Result<(), StoreError> {
+    let (account, character) = (save.account, &save.character);
     let id = i32::try_from(character.id)
         .map_err(|_| StoreError("a character id past i32".to_owned()))?;
     let owner = account_id(account).map_err(failed)?;
@@ -688,9 +692,15 @@ async fn save_character(
     .await
     .map_err(failed)?;
     if result.rows_affected() > 0 {
-        return write_belongings(&mut *tx, id, character)
+        write_belongings(&mut *tx, id, character)
             .await
-            .map_err(failed);
+            .map_err(failed)?;
+        if let Some(items) = &save.storeroom {
+            write_storeroom(&mut *tx, owner, items)
+                .await
+                .map_err(failed)?;
+        }
+        return Ok(());
     }
     // Nothing changed: an older save, or no such character.
     let exists: Option<i32> =
@@ -707,6 +717,77 @@ async fn save_character(
             character.id, account.0
         ))),
     }
+}
+
+/// The item in a row of `items` or `storeroom_items`.
+fn item_of(row: &PgRow) -> Result<StoredItem, sqlx::Error> {
+    Ok(StoredItem {
+        slot: convert(row.try_get::<i32, _>("slot")?, "slot")?,
+        vnum: convert(row.try_get::<i64, _>("vnum")?, "vnum")?,
+        count: convert(row.try_get::<i16, _>("count")?, "count")?,
+        sockets: [
+            convert(row.try_get::<i64, _>("socket0")?, "socket")?,
+            convert(row.try_get::<i64, _>("socket1")?, "socket")?,
+            convert(row.try_get::<i64, _>("socket2")?, "socket")?,
+        ],
+    })
+}
+
+/// Items as the columns of a statement that writes them all at once.
+struct ItemColumns {
+    slots: Vec<i32>,
+    vnums: Vec<i64>,
+    counts: Vec<i16>,
+    sockets: [Vec<i64>; 3],
+}
+
+impl ItemColumns {
+    fn of(items: &[StoredItem]) -> Self {
+        let socket = |n: usize| items.iter().map(|i| i64::from(i.sockets[n])).collect();
+        Self {
+            slots: items.iter().map(|i| i32::from(i.slot)).collect(),
+            vnums: items.iter().map(|i| i64::from(i.vnum)).collect(),
+            counts: items.iter().map(|i| i16::from(i.count)).collect(),
+            sockets: [socket(0), socket(1), socket(2)],
+        }
+    }
+}
+
+/// Replaces what lies in `account`'s storeroom with `items`, inside the
+/// caller's transaction.
+async fn write_storeroom(
+    tx: &mut PgConnection,
+    account: i64,
+    items: &[StoredItem],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM storeroom_items WHERE account_id = $1")
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    if items.is_empty() {
+        return Ok(());
+    }
+    let ItemColumns {
+        slots,
+        vnums,
+        counts,
+        sockets: [socket0, socket1, socket2],
+    } = ItemColumns::of(items);
+    sqlx::query(
+        "INSERT INTO storeroom_items (account_id, slot, vnum, count, socket0, socket1, socket2)
+         SELECT $1, * FROM UNNEST($2::integer[], $3::bigint[], $4::smallint[],
+                                  $5::bigint[], $6::bigint[], $7::bigint[])",
+    )
+    .bind(account)
+    .bind(slots)
+    .bind(vnums)
+    .bind(counts)
+    .bind(socket0)
+    .bind(socket1)
+    .bind(socket2)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 /// Replaces character `id`'s items, quickslots and skills with
@@ -756,16 +837,12 @@ async fn write_belongings(
         .await?;
     }
     if !character.items.is_empty() {
-        let slots: Vec<i32> = character.items.iter().map(|i| i32::from(i.slot)).collect();
-        let vnums: Vec<i64> = character.items.iter().map(|i| i64::from(i.vnum)).collect();
-        let counts: Vec<i16> = character.items.iter().map(|i| i16::from(i.count)).collect();
-        let socket = |n: usize| -> Vec<i64> {
-            character
-                .items
-                .iter()
-                .map(|i| i64::from(i.sockets[n]))
-                .collect()
-        };
+        let ItemColumns {
+            slots,
+            vnums,
+            counts,
+            sockets: [socket0, socket1, socket2],
+        } = ItemColumns::of(&character.items);
         sqlx::query(
             "INSERT INTO items (character_id, slot, vnum, count, socket0, socket1, socket2)
              SELECT $1, * FROM UNNEST($2::integer[], $3::bigint[], $4::smallint[],
@@ -775,9 +852,9 @@ async fn write_belongings(
         .bind(slots)
         .bind(vnums)
         .bind(counts)
-        .bind(socket(0))
-        .bind(socket(1))
-        .bind(socket(2))
+        .bind(socket0)
+        .bind(socket1)
+        .bind(socket2)
         .execute(&mut *tx)
         .await?;
     }

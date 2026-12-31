@@ -7,7 +7,7 @@ The twelve places of a side, the 10 m, that only what lies in the bag is traded,
 ## Who may trade
 - Two players in the game, of any empire, both alive, in no other trade, within 10 m of each other (`trade_reach`). The one asked must be one the asker sees.
 - **Requests** count towards 5 in 10 s (`trade_ask_burst`, `trade_ask_window`); past it, notice 5. At most 5 wait for one player (`max_trade_asks`), each for 30 s (`trade_ask_time`). Asking again while one waits is no other request.
-- As a trade opens, the shop either has open is forgotten, and every other request of the two ends. While it is open, talking to an NPC gets the line `Finish or close your trade first.`
+- As a trade opens, the shop either has open is forgotten, its storeroom closes, and every other request of the two ends. While it is open, talking to an NPC gets the line `Finish or close your trade first.`
 
 ## What goes in
 - An item of the bag, never one that is worn, at a place of its owner's side where all the places it covers are free. An item whose anti flag says it may not be given (`anti_flags` 8192) gets notice 9.

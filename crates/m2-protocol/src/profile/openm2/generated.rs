@@ -345,6 +345,11 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 69,
         secrets: &[],
     },
+    MessageSpec {
+        name: "CloseStoreroom",
+        id: 70,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -767,6 +772,16 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "EmoteNotice",
         id: 85,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "StoreroomOpened",
+        id: 86,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "StoreroomClosed",
+        id: 87,
         secrets: &[],
     },
 ];
@@ -1891,11 +1906,11 @@ impl Message for UseItem {
 /// Moves an item to another slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveItem {
-    /// Window it is in.
+    /// Window it is in: 1 inventory, 3 storeroom.
     pub from_window: u8,
     /// Slot it is in.
     pub from_slot: u16,
-    /// Window it goes to.
+    /// Window it goes to: 1 inventory, 3 storeroom.
     pub to_window: u8,
     /// Slot it goes to.
     pub to_slot: u16,
@@ -3632,6 +3647,27 @@ impl Message for SetRefusals {
     const NAME: &'static str = "SetRefusals";
 }
 
+/// Closes the open storeroom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseStoreroom;
+
+impl Decode for CloseStoreroom {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for CloseStoreroom {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for CloseStoreroom {
+    const ID: u16 = 70;
+    const NAME: &'static str = "CloseStoreroom";
+}
+
 /// The server speaks the client's protocol: the session goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
@@ -4430,7 +4466,7 @@ impl Message for PointsChanged {
 /// An item is put in one of our slots, or the slot is cleared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemSet {
-    /// 1 inventory: the bag, and from slot 90 what is worn.
+    /// 1 inventory: the bag, and from slot 90 what is worn; 3 storeroom, from slot 0.
     pub window: u8,
     /// Its slot.
     pub slot: u16,
@@ -6462,6 +6498,62 @@ impl Message for EmoteNotice {
     const NAME: &'static str = "EmoteNotice";
 }
 
+/// A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreroomOpened {
+    /// The NPC.
+    pub vid: u32,
+    /// Its pages, 1 to 3, of 45 slots each: 5 across, 9 down.
+    pub pages: u8,
+    /// How many of them, from the first, take items; the others only give back what lies there.
+    pub takes: u8,
+}
+
+impl Decode for StoreroomOpened {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            pages: Decode::decode(r)?,
+            takes: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for StoreroomOpened {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        self.pages.encode(w)?;
+        self.takes.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for StoreroomOpened {
+    const ID: u16 = 86;
+    const NAME: &'static str = "StoreroomOpened";
+}
+
+/// Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreroomClosed;
+
+impl Decode for StoreroomClosed {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for StoreroomClosed {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for StoreroomClosed {
+    const ID: u16 = 87;
+    const NAME: &'static str = "StoreroomClosed";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -6603,6 +6695,8 @@ pub enum ClientMessage {
     AnswerEmote(AnswerEmote),
     /// Which requests of other players the server refuses for us, until we leave the game: none as we enter it.
     SetRefusals(SetRefusals),
+    /// Closes the open storeroom.
+    CloseStoreroom(CloseStoreroom),
 }
 
 impl ClientMessage {
@@ -6678,6 +6772,7 @@ impl ClientMessage {
             67 => Emote::from_bytes(bytes).map(Self::Emote),
             68 => AnswerEmote::from_bytes(bytes).map(Self::AnswerEmote),
             69 => SetRefusals::from_bytes(bytes).map(Self::SetRefusals),
+            70 => CloseStoreroom::from_bytes(bytes).map(Self::CloseStoreroom),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -6753,6 +6848,7 @@ impl ClientMessage {
             Self::Emote(m) => m.to_bytes(),
             Self::AnswerEmote(m) => m.to_bytes(),
             Self::SetRefusals(m) => m.to_bytes(),
+            Self::CloseStoreroom(m) => m.to_bytes(),
         }
     }
 
@@ -6827,6 +6923,7 @@ impl ClientMessage {
             Self::Emote(_) => Emote::ID,
             Self::AnswerEmote(_) => AnswerEmote::ID,
             Self::SetRefusals(_) => SetRefusals::ID,
+            Self::CloseStoreroom(_) => CloseStoreroom::ID,
         }
     }
 
@@ -6901,6 +6998,7 @@ impl ClientMessage {
             Self::Emote(_) => Emote::NAME,
             Self::AnswerEmote(_) => AnswerEmote::NAME,
             Self::SetRefusals(_) => SetRefusals::NAME,
+            Self::CloseStoreroom(_) => CloseStoreroom::NAME,
         }
     }
 
@@ -6975,6 +7073,7 @@ impl ClientMessage {
             Self::Emote(m) => Self::Emote(m.clone()),
             Self::AnswerEmote(m) => Self::AnswerEmote(m.clone()),
             Self::SetRefusals(m) => Self::SetRefusals(m.clone()),
+            Self::CloseStoreroom(m) => Self::CloseStoreroom(m.clone()),
         }
     }
 }
@@ -7152,6 +7251,10 @@ pub enum ServerMessage {
     EmoteAsked(EmoteAsked),
     /// What became of a request to do an emote together, ours or one to us, or why we do none.
     EmoteNotice(EmoteNotice),
+    /// A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it.
+    StoreroomOpened(StoreroomOpened),
+    /// Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
+    StoreroomClosed(StoreroomClosed),
 }
 
 impl ServerMessage {
@@ -7243,6 +7346,8 @@ impl ServerMessage {
             83 => EntityEmote::from_bytes(bytes).map(Self::EntityEmote),
             84 => EmoteAsked::from_bytes(bytes).map(Self::EmoteAsked),
             85 => EmoteNotice::from_bytes(bytes).map(Self::EmoteNotice),
+            86 => StoreroomOpened::from_bytes(bytes).map(Self::StoreroomOpened),
+            87 => StoreroomClosed::from_bytes(bytes).map(Self::StoreroomClosed),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7334,6 +7439,8 @@ impl ServerMessage {
             Self::EntityEmote(m) => m.to_bytes(),
             Self::EmoteAsked(m) => m.to_bytes(),
             Self::EmoteNotice(m) => m.to_bytes(),
+            Self::StoreroomOpened(m) => m.to_bytes(),
+            Self::StoreroomClosed(m) => m.to_bytes(),
         }
     }
 
@@ -7424,6 +7531,8 @@ impl ServerMessage {
             Self::EntityEmote(_) => EntityEmote::ID,
             Self::EmoteAsked(_) => EmoteAsked::ID,
             Self::EmoteNotice(_) => EmoteNotice::ID,
+            Self::StoreroomOpened(_) => StoreroomOpened::ID,
+            Self::StoreroomClosed(_) => StoreroomClosed::ID,
         }
     }
 
@@ -7514,6 +7623,8 @@ impl ServerMessage {
             Self::EntityEmote(_) => EntityEmote::NAME,
             Self::EmoteAsked(_) => EmoteAsked::NAME,
             Self::EmoteNotice(_) => EmoteNotice::NAME,
+            Self::StoreroomOpened(_) => StoreroomOpened::NAME,
+            Self::StoreroomClosed(_) => StoreroomClosed::NAME,
         }
     }
 
@@ -7604,6 +7715,8 @@ impl ServerMessage {
             Self::EntityEmote(m) => Self::EntityEmote(m.clone()),
             Self::EmoteAsked(m) => Self::EmoteAsked(m.clone()),
             Self::EmoteNotice(m) => Self::EmoteNotice(m.clone()),
+            Self::StoreroomOpened(m) => Self::StoreroomOpened(m.clone()),
+            Self::StoreroomClosed(m) => Self::StoreroomClosed(m.clone()),
         }
     }
 }

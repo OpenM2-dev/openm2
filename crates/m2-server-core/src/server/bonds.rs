@@ -6,16 +6,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Event, Server, Stage, Waiter};
-use crate::store::{AccountId, Character, RequestId, StoreError, StoreRequest};
+use crate::store::{AccountId, RequestId, Save, StoreError, StoreRequest};
 use crate::time::{ConnId, Millis};
 
 /// Players bound by trades that aren't in storage yet: two, or more when
 /// one of them traded again meanwhile.
 #[derive(Debug, Default)]
 pub(super) struct Bond {
-    /// Each account's character as the last save of them had it, which is
-    /// its last word once it left the game.
-    characters: BTreeMap<AccountId, Option<Character>>,
+    /// Each account's last save with them all, which is its last word once
+    /// its character left the game.
+    saves: BTreeMap<AccountId, Option<Save>>,
     /// The first save with all their trades in it: once it or a later one
     /// is stored, they are bound no more.
     whole: RequestId,
@@ -38,10 +38,10 @@ impl Server {
         for account in accounts.into_iter().flatten() {
             let before = self.bonded.get(&account);
             if let Some(before) = before.and_then(|before| self.bonds.remove(before)) {
-                bond.characters.extend(before.characters);
+                bond.saves.extend(before.saves);
             }
-            bond.characters.entry(account).or_default();
-            for bound in bond.characters.keys() {
+            bond.saves.entry(account).or_default();
+            for bound in bond.saves.keys() {
                 self.bonded.insert(*bound, id);
             }
         }
@@ -58,30 +58,28 @@ impl Server {
         let bound: Vec<AccountId> = self
             .bonds
             .get(&id)
-            .map(|bond| bond.characters.keys().copied().collect())
+            .map(|bond| bond.saves.keys().copied().collect())
             .unwrap_or_default();
         for account in &bound {
             let playing = self.online.get(account).copied();
             let playing = playing.filter(|conn| self.stage(*conn) == Some(Stage::Game));
             let saved = playing.and_then(|conn| self.save_of(now, conn));
-            if let (Some((_, character)), Some(bond)) = (saved, self.bonds.get_mut(&id)) {
-                bond.characters.insert(*account, Some(character));
+            if let (Some(save), Some(bond)) = (saved, self.bonds.get_mut(&id)) {
+                bond.saves.insert(*account, Some(save));
             }
         }
-        let characters: Vec<(AccountId, Character)> = self
+        let saves: Vec<Save> = self
             .bonds
             .get_mut(&id)
             .map(|bond| {
                 bond.again = None;
-                let all = bond.characters.iter();
-                all.filter_map(|(account, c)| Some((*account, c.clone()?)))
-                    .collect()
+                bond.saves.values().flatten().cloned().collect()
             })
             .unwrap_or_default();
         for account in &bound {
             *self.saving.entry(*account).or_default() += 1;
         }
-        let what = StoreRequest::SaveTogether { characters };
+        let what = StoreRequest::SaveTogether { saves };
         let request = self.store(Waiter::SaveTogether, what);
         self.joint.insert(request, bound);
         request
@@ -106,7 +104,7 @@ impl Server {
                 for id in bonds {
                     let whole = self.bonds.get(&id).is_some_and(|b| b.whole <= request);
                     if whole && let Some(bond) = self.bonds.remove(&id) {
-                        for account in bond.characters.keys() {
+                        for account in bond.saves.keys() {
                             self.bonded.remove(account);
                         }
                     }

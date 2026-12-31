@@ -7,7 +7,7 @@ use m2_core::ShopGood;
 use m2_ui::Ui;
 
 use crate::interface::ids;
-use crate::inventory::grouped;
+use crate::inventory::{Spot, grouped};
 
 /// Space between the pointer and the window over it, in layout pixels.
 const OVER_POINTER: f32 = 20.0;
@@ -15,11 +15,10 @@ const OVER_POINTER: f32 = 20.0;
 /// What is counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Counted {
-    /// Pieces of the item in a slot of the inventory window, to take onto
-    /// the pointer.
+    /// Pieces of an item, to take onto the pointer.
     Stack {
-        /// Its slot, in the bag or worn.
-        slot: u16,
+        /// Its slot, in the bag, worn, or in our storeroom.
+        spot: Spot,
         /// What lay there when asked.
         vnum: u32,
     },
@@ -133,7 +132,7 @@ mod tests {
     use m2_ui::{Fonts, Layout, Rect, Skins};
 
     const STACK: Counted = Counted::Stack {
-        slot: 7,
+        spot: (m2_core::Window::Inventory, 7),
         vnum: 27_001,
     };
 

@@ -72,6 +72,7 @@ mod sockets;
 pub mod source;
 mod stable;
 mod steer;
+mod storeroom;
 pub mod surface;
 mod target;
 mod teacher;
