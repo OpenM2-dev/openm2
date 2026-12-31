@@ -274,6 +274,21 @@ pub struct Config {
     pub trade_ask_time: u64,
     /// The most of them waiting for one player's answer at once.
     pub max_trade_asks: usize,
+    /// How long after an emote alone a player's next is not shown yet, in
+    /// milliseconds.
+    pub emote_wait: u64,
+    /// How far apart two players may do an emote together, in world units
+    /// (`docs/specs/server/emotes.md`).
+    pub emote_reach: i32,
+    /// Requests for one that one player may make in
+    /// [`Config::emote_ask_window`]; more are refused.
+    pub emote_ask_burst: usize,
+    /// See [`Config::emote_ask_burst`], in milliseconds.
+    pub emote_ask_window: u64,
+    /// How long such a request waits for its answer, in milliseconds.
+    pub emote_ask_time: u64,
+    /// The most of them waiting for one player's answer at once.
+    pub max_emote_asks: usize,
     /// The percent of experience more a party's kills give for each member
     /// near its leader but one.
     pub party_experience: u8,
@@ -513,6 +528,12 @@ impl Default for Config {
             trade_ask_window: 10_000,
             trade_ask_time: 30_000,
             max_trade_asks: 5,
+            emote_wait: 1_000,
+            emote_reach: 500,
+            emote_ask_burst: 5,
+            emote_ask_window: 10_000,
+            emote_ask_time: 30_000,
+            max_emote_asks: 5,
             party_experience: 12,
             party_long_time: 3_600_000,
             party_long_experience: 5,

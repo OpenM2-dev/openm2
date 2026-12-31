@@ -10,6 +10,7 @@ use m2_protocol::profile::openm2::{
     QuickSlotsSwapped, ServerMessage, SetQuickSlot, SwapQuickSlots, UseItem,
 };
 
+use super::emotes::is_emote;
 use super::mobs::slower;
 use super::parties::role;
 use super::points::{EFFECT_HEALTH_POTION, EFFECT_MANA_POTION, defence};
@@ -39,6 +40,7 @@ const ON_WEAPON: &str = "on_weapon";
 pub(super) const QUICKSLOTS: usize = 32;
 const QUICK_ITEM: u8 = 1;
 pub(super) const QUICK_SKILL: u8 = 2;
+const QUICK_EMOTE: u8 = 3;
 
 /// An item in a place: its number, how many, and its sockets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -653,12 +655,13 @@ pub(super) fn stored_quickslots(slots: &[Quick; QUICKSLOTS]) -> Vec<QuickSlot> {
         .collect()
 }
 
-/// Whether a quickslot may hold `kind` at `position`: an item of the bag
-/// or a skill (openm2: QCX stores anything).
+/// Whether a quickslot may hold `kind` at `position`: an item of the bag, a
+/// skill or an emote there is (openm2: QCX stores anything).
 fn valid_quick(kind: u8, position: u8) -> bool {
     match kind {
         QUICK_ITEM => u16::from(position) < BAG,
         QUICK_SKILL => true,
+        QUICK_EMOTE => is_emote(position),
         _ => false,
     }
 }
@@ -1153,7 +1156,7 @@ impl Server {
         self.send(conn, item_set(&self.content, to, Some(onto)));
     }
 
-    /// SetQuickSlot: quickslot 0 to 31 holds an item of the bag or a skill,
+    /// SetQuickSlot: quickslot 0 to 31 holds an item of the bag, a skill or an emote,
     /// echoed by QuickSlotSet (QCX); anything else is ignored.
     pub(super) fn set_quickslot(&mut self, now: Millis, conn: ConnId, set: SetQuickSlot) {
         if !self.quickslot_stage(now, conn) || !valid_quick(set.kind, set.position) {
@@ -1414,7 +1417,7 @@ mod tests {
     }
 
     #[test]
-    fn quickslots_hold_bag_items_and_skills() {
+    fn quickslots_hold_bag_items_skills_and_emotes() {
         let stored = [
             QuickSlot {
                 index: 0,
@@ -1436,6 +1439,17 @@ mod tests {
                 kind: 7,
                 position: 1,
             },
+            // A slap, and no emote.
+            QuickSlot {
+                index: 4,
+                kind: 3,
+                position: 53,
+            },
+            QuickSlot {
+                index: 5,
+                kind: 3,
+                position: 19,
+            },
             // The last page's last slot, and one past it.
             QuickSlot {
                 index: 31,
@@ -1452,7 +1466,8 @@ mod tests {
         assert_eq!(slots[0], Some((1, 4)));
         assert_eq!(slots[2], Some((2, 200)));
         assert_eq!(slots[31], Some((1, 1)));
-        assert_eq!(slots.iter().flatten().count(), 3);
-        assert_eq!(stored_quickslots(&slots).len(), 3);
+        assert_eq!(slots[4], Some((3, 53)));
+        assert_eq!(slots.iter().flatten().count(), 4);
+        assert_eq!(stored_quickslots(&slots).len(), 4);
     }
 }

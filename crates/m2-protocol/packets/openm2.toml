@@ -376,11 +376,11 @@ fields = [
 name = "SetQuickSlot"
 dir = "c2s"
 id = 12
-doc = "Puts an item or a skill on a quickslot."
+doc = "Puts an item, a skill or an emote on a quickslot."
 fields = [
   { name = "index", type = "u8", doc = "The quickslot, 0 to 31: four pages of eight." },
-  { name = "kind", type = "u8", doc = "1 an item, 2 a skill." },
-  { name = "position", type = "u8", doc = "The item's slot in the bag, or the skill's number." },
+  { name = "kind", type = "u8", doc = "1 an item, 2 a skill, 3 an emote." },
+  { name = "position", type = "u8", doc = "The item's slot in the bag, or the skill's or emote's number." },
 ]
 
 [[message]]
@@ -883,6 +883,36 @@ dir = "c2s"
 id = 66
 doc = "Closes the open trade; nothing changes hands."
 
+[[message]]
+name = "Emote"
+dir = "c2s"
+id = 67
+doc = "Does an emote alone, or asks a player near us to do one with us. EntityEmote shows it, and EmoteNotice says what became of a request."
+fields = [
+  { name = "emote", type = "u8", doc = "Its number, as the client's files count them: 1 to 18 alone, 51 to 53 with another player." },
+  { name = "vid", type = "u32", doc = "The other player; 0 for one alone." },
+]
+
+[[message]]
+name = "AnswerEmote"
+dir = "c2s"
+id = 68
+doc = "Answers a player that asked us to do an emote with it (EmoteAsked)."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name." },
+  { name = "emote", type = "u8", doc = "The emote it asked for: another one it asks for since is not answered by this." },
+  { name = "accept", type = "bool", doc = "True to do it." },
+]
+
+[[message]]
+name = "SetRefusals"
+dir = "c2s"
+id = 69
+doc = "Which requests of other players the server refuses for us, until we leave the game: none as we enter it."
+fields = [
+  { name = "refusals", type = "u8", doc = "1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined." },
+]
+
 # ---------------------------------------------------------------------------
 # Server → client
 
@@ -1332,7 +1362,7 @@ id = 43
 doc = "Our whisper did not go out."
 fields = [
   { name = "name", type = "string<24>", doc = "The name we whispered to, as we wrote it." },
-  { name = "reason", type = "u8", doc = "1 nobody of that name is in the game, 2 too many whispers in a short time." },
+  { name = "reason", type = "u8", doc = "1 nobody of that name is in the game, 2 too many whispers in a short time, 3 they take no whispers, 4 we take none ourselves." },
 ]
 
 [[message]]
@@ -1370,7 +1400,7 @@ id = 47
 doc = "What became of a friend request, ours or one to us."
 fields = [
   { name = "name", type = "string<24>", doc = "The other player's name: as it was created, or as we wrote it when nobody has it." },
-  { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody of that name is in the game, 3 already friends, 4 our list is full, 5 theirs is full, 6 too many requests, 7 they declined, 8 our request ended unanswered, 9 their request to us ended." },
+  { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody of that name is in the game, 3 already friends, 4 our list is full, 5 theirs is full, 6 too many requests, 7 they declined, 8 our request ended unanswered, 9 their request to us ended, 10 they take no friend requests." },
 ]
 
 [[message]]
@@ -1632,7 +1662,7 @@ id = 71
 doc = "What became of an invitation or a request to join, ours or one to us, or of a role we gave."
 fields = [
   { name = "name", type = "string<24>", doc = "The other player's name; empty when there is none to name." },
-  { name = "notice", type = "u8", doc = "1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken." },
+  { name = "notice", type = "u8", doc = "1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken, 16 they take no invitations, or no requests to join." },
 ]
 
 [[message]]
@@ -1717,7 +1747,7 @@ id = 80
 doc = "What became of a request to trade, ours or one to us, or why something of the open trade was not done."
 fields = [
   { name = "name", type = "string<24>", doc = "The other player's name; empty when there is none to name." },
-  { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs." },
+  { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs, 16 they take no requests to trade." },
 ]
 
 [[message]]
@@ -1740,4 +1770,38 @@ id = 82
 doc = "The trade is over; after what changed hands, if it did."
 fields = [
   { name = "reason", type = "u8", doc = "0 it was done, 1 we closed it, 2 they closed it or left the game, 3 we were too far apart, 4 one of us died." },
+]
+
+[[message]]
+name = "EntityEmote"
+dir = "s2c"
+id = 83
+doc = "A player does an emote, once; our own character too. It ends when the player moves or does something else."
+fields = [
+  { name = "vid", type = "u32", doc = "The player; of two, the one that asked." },
+  { name = "emote", type = "u8", doc = "As in Emote." },
+  { name = "other", type = "u32", doc = "The player it does it with; 0 alone." },
+  { name = "x", type = "i32", doc = "Where the player stands for it, in centimetres." },
+  { name = "y", type = "i32", doc = "As x." },
+  { name = "walk", type = "u32", doc = "Milliseconds it walks there first, from now; both then face each other and start. 0 when it stands there." },
+]
+
+[[message]]
+name = "EmoteAsked"
+dir = "s2c"
+id = 84
+doc = "A player asks us to do an emote with it: answer with AnswerEmote."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name." },
+  { name = "emote", type = "u8", doc = "As in Emote, 51 to 53." },
+]
+
+[[message]]
+name = "EmoteNotice"
+dir = "s2c"
+id = 85
+doc = "What became of a request to do an emote together, ours or one to us, or why we do none."
+fields = [
+  { name = "name", type = "string<24>", doc = "The other player's name; empty when there is none to name." },
+  { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they can't now, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 they take no such requests, 10 not while we ride, 11 something is in the way." },
 ]

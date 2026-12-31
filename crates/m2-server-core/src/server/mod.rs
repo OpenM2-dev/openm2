@@ -20,6 +20,7 @@ mod build;
 mod combat;
 mod economy;
 mod effects;
+mod emotes;
 mod fishing;
 mod friends;
 mod grid;
@@ -64,6 +65,7 @@ pub use world::MAX_CHAT;
 
 use self::bonds::Bond;
 use self::effects::Toggle;
+use self::emotes::EmoteAsk;
 use self::friends::FriendAsk;
 use self::grid::{Grid, GroupId};
 use self::ground::GroundItem;
@@ -808,6 +810,11 @@ struct Player {
     /// [`masters::MAX_SPEED`]), over what its items, skills and mount give;
     /// not saved.
     speed: Option<u16>,
+    /// The requests of other players it refuses, a bit each (SetRefusals);
+    /// its client says so as it enters, not saved.
+    refusals: u8,
+    /// When it last did an emote alone.
+    emoted: Option<Millis>,
 }
 
 impl Player {
@@ -858,6 +865,9 @@ struct Conn {
     /// When it asked someone to trade, within the last
     /// [`Config::trade_ask_window`].
     trade_asked_at: Vec<Millis>,
+    /// When it asked someone for an emote together, within the last
+    /// [`Config::emote_ask_window`].
+    emote_asked_at: Vec<Millis>,
 }
 
 /// Who waits for a store request's answer.
@@ -943,6 +953,9 @@ pub struct Server {
     /// The requests to trade waiting for their answers, by the asked
     /// character's number and the asker's.
     trade_asks: BTreeMap<(u32, u32), TradeAsk>,
+    /// The requests for an emote together waiting for their answers, by the
+    /// asked character's and the asker's numbers.
+    emote_asks: BTreeMap<(u32, u32), EmoteAsk>,
     /// Failed sign-ins and tickets, by where they came from.
     failures: BTreeMap<IpAddr, Vec<Millis>>,
     next_save: Millis,
@@ -1054,6 +1067,7 @@ impl Server {
             trading: BTreeMap::new(),
             last_trade: 0,
             trade_asks: BTreeMap::new(),
+            emote_asks: BTreeMap::new(),
             failures: BTreeMap::new(),
             next_save,
             vids: BTreeMap::new(),
@@ -1187,6 +1201,7 @@ impl Server {
                 asked_at: Vec::new(),
                 party_asked_at: Vec::new(),
                 trade_asked_at: Vec::new(),
+                emote_asked_at: Vec::new(),
             },
         );
         self.event(Event::Accepted { conn, listener });
@@ -1239,6 +1254,9 @@ impl Server {
             ClientMessage::OfferGold(offer) => self.offer_gold(now, conn, offer.gold),
             ClientMessage::AcceptTrade(accept) => self.accept_trade(now, conn, accept.turn),
             ClientMessage::CloseTrade(_) => self.close_trade(now, conn),
+            ClientMessage::Emote(emote) => self.emote(now, conn, emote),
+            ClientMessage::AnswerEmote(answer) => self.answer_emote(now, conn, answer),
+            ClientMessage::SetRefusals(set) => self.set_refusals(now, conn, set.refusals),
             ClientMessage::Pong(_) => {}
             ClientMessage::SetTarget(target) => self.set_target(now, conn, target),
             ClientMessage::Hit(hit) => self.hit(now, conn, hit),
@@ -1394,6 +1412,7 @@ impl Server {
         self.expire_friend_asks(now);
         self.party_tick(now);
         self.trade_tick(now);
+        self.emote_tick(now);
         self.regenerate(now);
         self.mount_tick(now);
         self.end_buffs(now);
@@ -1444,6 +1463,7 @@ impl Server {
         self.friends_left(conn);
         self.party_left_game(now, conn);
         self.trade_left_game(conn);
+        self.emotes_left_game(conn);
         if let Some(name) = self
             .player(conn)
             .map(|p| p.character.name.to_ascii_lowercase())

@@ -41,6 +41,7 @@ mod choose_skill;
 pub mod cli;
 mod clipboard;
 pub mod config;
+mod emotes;
 mod fight;
 mod glows;
 mod ground;

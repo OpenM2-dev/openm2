@@ -8,14 +8,14 @@
 use std::fmt::Write as _;
 
 use m2_core::{
-    Affect, CharacterChoice, CharacterClass, ChatKind, Command, ConnId, Effect, EntityEffectKind,
-    EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind, GOLD_POINT, GOLD_VNUM,
-    GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind, NewCharacter, Pace,
-    PartyRole, PartyShare, PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal, ServerKind,
-    Session, SessionConfig, SessionError, ShopGood, ShopRefusal, Skill, SkillChoice, SocketOffer,
-    SocketWork, Stage, Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer,
-    WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills, skill_motion,
-    skill_of_motion, walk_duration, walk_time_percent,
+    Affect, CharacterChoice, CharacterClass, ChatKind, Command, ConnId, Effect, Emote,
+    EntityEffectKind, EntityKind, EntityState, Event, FishingLine, FishingStep, FlightKind,
+    GOLD_POINT, GOLD_VNUM, GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind,
+    NewCharacter, Pace, PartyRole, PartyShare, PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal,
+    Refusals, ServerKind, Session, SessionConfig, SessionError, ShopGood, ShopRefusal, Skill,
+    SkillChoice, SocketOffer, SocketWork, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
+    UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills,
+    skill_motion, skill_of_motion, walk_duration, walk_time_percent,
 };
 use m2_protocol::profile::openm2::{
     self as msg, Affects, Channel, Character, CharacterCreateFailed, CharacterCreated,
@@ -3800,6 +3800,267 @@ fn a_trade_asked_for_filled_accepted_and_ended() {
     assert_eq!(s.session.world().trade, None);
     assert!(s.session.world().trade_asks.is_empty());
     insta::assert_snapshot!("a_trade", s.log);
+}
+
+/// An emote as the server tells of it: by `vid`, with `other`, which `vid`
+/// walks up to in `walk`.
+fn emote(vid: u32, emote: u8, other: u32, at: Point, walk: u32) -> ServerMessage {
+    ServerMessage::EntityEmote(msg::EntityEmote {
+        vid,
+        emote,
+        other,
+        x: at.x,
+        y: at.y,
+        walk,
+    })
+}
+
+/// The emote `vid` does at `at`, and whom with.
+fn emoting(s: &Script, vid: u32, at: u64) -> Option<(Emote, Option<u32>)> {
+    let emoting = s.session.world().emoting(vid, Millis(at))?;
+    Some((emoting.emote, emoting.with))
+}
+
+#[test]
+fn emotes_alone_last_until_something_else_is_done() {
+    let mut s = in_game();
+    let bob = Point::new(START.x + 400, START.y);
+    s.message(100, GAME, spawn(900, 6, 1, bob, 150));
+    // Ours stops our walk first; nothing shows until the server says so.
+    move_to(&mut s, 200, Point::new(START.x, START.y + 900));
+    let dance = Command::Emote {
+        emote: Emote::Dance1,
+        vid: Some(900),
+    };
+    let out = sent(&command(&mut s, 1_200, dance.clone()));
+    let here = Point::new(START.x, START.y + 450);
+    assert_eq!(
+        out,
+        [
+            our_move(0, 0, here, 11_069),
+            ClientMessage::Emote(msg::Emote { emote: 13, vid: 0 }),
+        ]
+    );
+    assert_eq!(emoting(&s, MY_VID, 1_200), None);
+    s.message(1_250, GAME, emote(MY_VID, 13, 0, here, 0));
+    assert_eq!(emoting(&s, MY_VID, 1_250), Some((Emote::Dance1, None)));
+    assert_eq!(emoting(&s, MY_VID, 9_000), Some((Emote::Dance1, None)));
+    // Another in its place, then a walk, which ends it for good.
+    s.message(9_100, GAME, emote(MY_VID, 1, 0, here, 0));
+    assert_eq!(emoting(&s, MY_VID, 9_100), Some((Emote::Clap, None)));
+    move_to(&mut s, 9_200, Point::new(here.x + 90, here.y));
+    assert_eq!(emoting(&s, MY_VID, 9_300), None);
+    move_to(&mut s, 9_500, here);
+    assert_eq!(emoting(&s, MY_VID, 12_000), None);
+    // A walk that ended by itself is no longer in the way of one.
+    s.message(12_000, GAME, emote(MY_VID, 1, 0, here, 0));
+    assert_eq!(emoting(&s, MY_VID, 12_000), Some((Emote::Clap, None)));
+
+    // Another player's: a stop where it stands changes nothing, an attack, a
+    // hit that pushes it and its death end it.
+    let moves = |kind| {
+        ServerMessage::EntityMove(msg::EntityMove {
+            vid: 900,
+            kind,
+            argument: 0,
+            angle: 90,
+            x: bob.x,
+            y: bob.y,
+            duration: 0,
+        })
+    };
+    let pushed = ServerMessage::EntityPushed(msg::EntityPushed {
+        vid: 900,
+        x: bob.x,
+        y: bob.y,
+        slide: 0,
+        fall: 1,
+        lies: 500,
+    });
+    let died = ServerMessage::EntityDied(msg::EntityDied { vid: 900 });
+    for (ends, message) in [
+        (false, moves(0)),
+        (true, moves(2)),
+        (true, pushed),
+        (true, died),
+    ] {
+        s.message(13_000, GAME, emote(900, 10, 0, bob, 0));
+        assert_eq!(emoting(&s, 900, 13_000), Some((Emote::Joy, None)));
+        s.message(13_100, GAME, message);
+        // Up again and still, it doesn't take it up again.
+        s.message(14_000, GAME, moves(0));
+        assert_eq!(emoting(&s, 900, 14_100).is_none(), ends);
+    }
+    // Nor is another's.
+    s.message(14_100, GAME, spawn(903, 6, 1, bob, 150));
+    let walks = msg::EntityMove {
+        vid: 903,
+        kind: 1,
+        argument: 0,
+        angle: 0,
+        x: bob.x,
+        y: bob.y + 300,
+        duration: 400,
+    };
+    s.message(14_100, GAME, ServerMessage::EntityMove(walks));
+    let there = Point::new(bob.x, bob.y + 300);
+    s.message(14_900, GAME, emote(903, 10, 0, there, 0));
+    assert_eq!(emoting(&s, 903, 14_900), Some((Emote::Joy, None)));
+    // One we don't know, of nobody we see, or for two done alone: ignored.
+    for message in [
+        emote(900, 19, 0, bob, 0),
+        emote(901, 1, 0, bob, 0),
+        emote(900, 51, 0, bob, 0),
+        emote(900, 1, MY_VID, bob, 0),
+    ] {
+        let out = s.message(15_000, GAME, message);
+        assert!(matches!(
+            out.as_slice(),
+            [Effect::Event(Event::Ignored { .. })]
+        ));
+    }
+    // The dead do none.
+    s.message(
+        15_100,
+        GAME,
+        ServerMessage::EntityDied(msg::EntityDied { vid: MY_VID }),
+    );
+    assert!(sent(&command(&mut s, 15_200, dance)).is_empty());
+}
+
+#[test]
+fn emotes_together_are_asked_for_and_start_once_both_stand() {
+    let mut s = in_game();
+    let bob = Point::new(START.x + 400, START.y);
+    s.message(100, GAME, spawn(900, 6, 1, bob, 150));
+    s.message(100, GAME, spawn(901, 0, 101, bob, 100));
+    // Only another player we see is asked.
+    let ask = |emote, vid| Command::Emote { emote, vid };
+    assert_eq!(
+        sent(&command(&mut s, 200, ask(Emote::Kiss, Some(900)))),
+        [ClientMessage::Emote(msg::Emote {
+            emote: 51,
+            vid: 900
+        })]
+    );
+    for vid in [None, Some(901), Some(902), Some(MY_VID)] {
+        assert!(sent(&command(&mut s, 210, ask(Emote::Kiss, vid))).is_empty());
+    }
+    // It said yes: we walk up to it, face it and it us, and it starts once
+    // we are there. The server hears that our walk ends there.
+    let spot = Point::new(START.x + 300, START.y);
+    let out = s.message(1_000, GAME, emote(MY_VID, 51, 900, spot, 600));
+    assert_eq!(sent(&out), [our_move(0, 90, spot, 10_869)]);
+    let angle = |s: &Script, vid| s.session.world().entities[&vid].angle;
+    assert_eq!((angle(&s, MY_VID), angle(&s, 900)), (90, 270));
+    assert_eq!(my_point(&s, 1_300), Point::new(START.x + 150, START.y));
+    for vid in [MY_VID, 900] {
+        assert_eq!(emoting(&s, vid, 1_599), None);
+    }
+    let with = |other| Some((Emote::Kiss, Some(other)));
+    assert_eq!(emoting(&s, MY_VID, 1_600), with(900));
+    assert_eq!(emoting(&s, 900, 1_600), with(MY_VID));
+    // It ends for both once either does something else.
+    move_to(&mut s, 2_000, START);
+    assert_eq!(emoting(&s, MY_VID, 2_100), None);
+    assert_eq!(emoting(&s, 900, 2_100), None);
+
+    // It asks us: another emote takes the first one's place, and saying yes
+    // stops us and names what we were asked for.
+    let asked = |name: &str, emote| {
+        ServerMessage::EmoteAsked(msg::EmoteAsked {
+            name: name.to_owned(),
+            emote,
+        })
+    };
+    s.message(3_000, GAME, asked("Bob", 51));
+    s.message(3_000, GAME, asked("Cid", 53));
+    s.message(3_000, GAME, asked("Bob", 53));
+    s.message(3_000, GAME, asked("Dee", 1));
+    let asks = |s: &Script| {
+        let asks = &s.session.world().emote_asks;
+        let shown = |ask: &m2_core::EmoteAsk| (ask.name.clone(), ask.emote);
+        asks.iter().map(shown).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        asks(&s),
+        [
+            ("Cid".to_owned(), Emote::Slap),
+            ("Bob".to_owned(), Emote::Slap)
+        ]
+    );
+    let ended = msg::EmoteNotice {
+        name: "Cid".to_owned(),
+        notice: 8,
+    };
+    s.message(3_100, GAME, ServerMessage::EmoteNotice(ended));
+    move_to(&mut s, 3_200, Point::new(START.x, START.y + 900));
+    let yes = Command::AnswerEmote {
+        name: "bob".to_owned(),
+        emote: Emote::Slap,
+        accept: true,
+    };
+    let out = sent(&command(&mut s, 3_600, yes));
+    assert!(matches!(
+        out.as_slice(),
+        [ClientMessage::CharacterMove(stop), ClientMessage::AnswerEmote(_)] if stop.kind == 0
+    ));
+    assert!(asks(&s).is_empty());
+    // As the one asked, we stand and face who asked. Were we walking off
+    // again already, neither does it.
+    let me = my_point(&s, 3_700);
+    let spot = Point::new(me.x, me.y - 100);
+    s.message(3_700, GAME, emote(900, 53, MY_VID, spot, 0));
+    assert_eq!(emoting(&s, MY_VID, 3_700), Some((Emote::Slap, Some(900))));
+    assert_eq!(angle(&s, MY_VID), 180);
+    move_to(&mut s, 4_000, Point::new(me.x + 900, me.y));
+    s.message(4_050, GAME, emote(900, 53, MY_VID, spot, 0));
+    assert_eq!(angle(&s, MY_VID), 90, "the way we walk");
+    assert_eq!(emoting(&s, 900, 4_100), None);
+    assert_eq!(emoting(&s, MY_VID, 4_100), None);
+    // Two others: it goes on for the one we still see once the other is out
+    // of our view. One we don't see does nothing.
+    s.message(5_000, GAME, spawn(902, 6, 1, spot, 150));
+    s.message(5_000, GAME, emote(902, 52, 900, spot, 150));
+    let gone = msg::EntityRemove { vid: 902 };
+    s.message(5_100, GAME, ServerMessage::EntityRemove(gone));
+    let french = Some((Emote::FrenchKiss, Some(902)));
+    assert_eq!(emoting(&s, 900, 5_140), None, "no sooner than told");
+    assert_eq!(emoting(&s, 900, 5_200), french);
+    let out = s.message(5_300, GAME, emote(902, 51, 900, spot, 0));
+    assert!(matches!(
+        out.as_slice(),
+        [Effect::Event(Event::Ignored { .. })]
+    ));
+    assert_eq!(emoting(&s, 900, 5_300), french);
+
+    // The rest of a path of ours is over as the server walks us to it.
+    let me = my_point(&s, 5_400);
+    let corner = Point::new(me.x + 450, me.y);
+    let end = Point::new(me.x + 450, me.y + 450);
+    walk_path(&mut s, 5_400, &[corner, end]);
+    let bob = s.session.world().entities[&900].track.to;
+    let spot = Point::new(bob.x, bob.y + 100);
+    s.message(5_500, GAME, emote(MY_VID, 51, 900, spot, 300));
+    assert!(sent(&s.input(6_900, Input::Tick)).is_empty());
+    assert_eq!(emoting(&s, MY_VID, 6_900), with(900));
+
+    // What we refuse, and leaving the game forgets who asks.
+    let refusals = Refusals {
+        trades: true,
+        whispers: true,
+        ..Refusals::default()
+    };
+    assert_eq!(
+        sent(&command(&mut s, 7_000, Command::SetRefusals(refusals))),
+        [ClientMessage::SetRefusals(msg::SetRefusals {
+            refusals: 17
+        })]
+    );
+    s.message(7_100, GAME, asked("Cid", 53));
+    s.message(7_200, GAME, ServerMessage::Phase(msg::Phase { phase: 1 }));
+    assert!(asks(&s).is_empty());
+    insta::assert_snapshot!("emotes_together", s.log);
 }
 
 #[test]

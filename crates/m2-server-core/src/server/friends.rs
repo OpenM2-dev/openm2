@@ -9,6 +9,7 @@ use m2_protocol::profile::openm2::{
     RemoveFriend, ServerMessage,
 };
 
+use super::emotes::refusals;
 use super::{Effect, Event, Server, Stage, Waiter, valid_character_name};
 use crate::store::{AccountId, RequestId, StoreRequest, StoredFriend};
 use crate::time::{ConnId, Millis};
@@ -37,6 +38,8 @@ mod notice {
     pub const UNANSWERED: u8 = 8;
     /// Their request to us ended: it expired or they left.
     pub const ENDED: u8 = 9;
+    /// They take no friend requests.
+    pub const REFUSED: u8 = 10;
 }
 
 /// FriendChanged's statuses.
@@ -73,7 +76,8 @@ impl Server {
     /// AskFriend: checked in turn (too many requests, nobody of that name
     /// in the game, friends already, a list full); a request from them to
     /// us waiting counts as accepting it, and a request of ours waiting
-    /// gets `SENT` again without asking them twice. Otherwise they get
+    /// gets `SENT` again without asking them twice. One that takes no
+    /// friend requests is not asked (`REFUSED`). Otherwise they get
     /// FriendAsked, we get `SENT`, and the request waits
     /// [`crate::Config::friend_ask_time`]. A name that is no character's,
     /// or our own, is ignored.
@@ -127,6 +131,10 @@ impl Server {
         }
         if self.friend_asks.contains_key(&(them.id, me.id)) {
             self.friend_notice(conn, them.name, notice::SENT);
+            return;
+        }
+        if self.refuses(other, refusals::FRIENDS) {
+            self.friend_notice(conn, them.name, notice::REFUSED);
             return;
         }
         let waiting = self

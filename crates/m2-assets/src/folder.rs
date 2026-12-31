@@ -560,6 +560,9 @@ pub struct FolderFile {
     /// The interface's sounds; it makes none without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sounds: Option<InterfaceSoundsFile>,
+    /// The pictures of the emotes, by number; one without shows no picture.
+    #[serde(default, rename = "emote", skip_serializing_if = "Vec::is_empty")]
+    pub emotes: Vec<EmoteIcon>,
     /// The effects `play` shows on a hit and over items on the ground.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<GameEffectsFile>,
@@ -579,6 +582,16 @@ pub struct FolderFile {
     /// The maps, and where the world has them.
     #[serde(default, rename = "map", skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<MapEntry>,
+}
+
+/// The picture of an emote.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmoteIcon {
+    /// The emote's number: 1 to 18 alone, 51 to 53 with another player.
+    pub number: u8,
+    /// Its picture, whole or a region of one.
+    pub icon: String,
 }
 
 /// A player race's actor.

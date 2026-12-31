@@ -13,10 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Content, FREE_SOCKET, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToJoinParty, ChangeSockets, ClientMessage,
-    CreateCharacter, InviteToParty, LayItem, LeaveGame, LeaveParty, Loot, LootDrop, PROTOCOL,
-    PartyMember, Place, Placement, RemoveFriend, RemoveFromParty, SendWhisper, ServerMessage,
-    SetLoot, SetPartyRole, SetPartyShare, SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
+    AnswerEmote, AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToJoinParty, ChangeSockets,
+    ClientMessage, CreateCharacter, Emote, InviteToParty, LayItem, LeaveGame, LeaveParty, Loot,
+    LootDrop, PROTOCOL, PartyMember, Place, Placement, RemoveFriend, RemoveFromParty, SendWhisper,
+    ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetRefusals, SetShop, SetStart, ShopOffer,
+    Start, StartItem, Unplace,
 };
 use m2_server_core::{
     AccountId, Config, ConnId, Event, Input, Listener, PartyRoleRule, SignInRefusal,
@@ -149,6 +150,11 @@ enum Action {
     /// The same, and the other user's connection says yes to it.
     JoinUp(usize, usize, bool),
     AnswerParty(usize, usize, bool),
+    /// Emote: alone, or with the character of another connection.
+    Emote(usize, Option<usize>, u8),
+    AnswerEmote(usize, usize, u8, bool),
+    /// SetRefusals.
+    Refuse(usize, u8),
     /// LeaveParty, or RemoveFromParty with a member's number.
     LeaveParty(usize, Option<u16>),
     /// SetPartyRole.
@@ -339,6 +345,16 @@ fn action() -> impl Strategy<Value = Action> {
         (0..6usize, 0..OTHERS.len(), Just(true)).prop_map(|(c, n, y)| Action::AnswerParty(c, n, y)),
         (0..6usize, 0..OTHERS.len(), any::<bool>())
             .prop_map(|(c, n, y)| Action::AnswerParty(c, n, y)),
+        (0..6usize, 0..20u8).prop_map(|(c, e)| Action::Emote(c, None, e)),
+        (0..6usize, 0..6usize, 51..53u8).prop_map(|(c, o, e)| Action::Emote(c, Some(o), e)),
+        (
+            0..6usize,
+            0..OTHERS.len(),
+            51..53u8,
+            prop::bool::weighted(0.8)
+        )
+            .prop_map(|(c, n, e, yes)| Action::AnswerEmote(c, n, e, yes)),
+        (0..6usize, 0..64u8).prop_map(|(c, bits)| Action::Refuse(c, bits & (bits >> 1))),
         (0..6usize, proptest::option::of(0..5u16)).prop_map(|(c, m)| Action::LeaveParty(c, m)),
         (0..6usize, 0..5u16, 0..9u8).prop_map(|(c, m, r)| Action::PartyRole(c, m, r)),
         (0..6usize, 0..3u8).prop_map(|(c, s)| Action::PartyShare(c, s)),
@@ -436,6 +452,14 @@ fn check_views(h: &Harness) {
                     shown.contains(&m.vid),
                     "{conn} saw vid {} move unseen",
                     m.vid
+                );
+            }
+            ServerMessage::EntityEmote(e) => {
+                assert!(
+                    shown.contains(&e.vid) && (e.other == 0 || shown.contains(&e.other)),
+                    "{conn} saw vid {} and {} do an emote, one unseen",
+                    e.vid,
+                    e.other
                 );
             }
             ServerMessage::EntityInfo(i) => {
@@ -1471,6 +1495,9 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::AnswerFriend(c, ..)
         | Action::RemoveFriend(c, _)
         | Action::AskParty(c, ..)
+        | Action::Emote(c, ..)
+        | Action::AnswerEmote(c, ..)
+        | Action::Refuse(c, ..)
         | Action::JoinUp(c, ..)
         | Action::AnswerParty(c, ..)
         | Action::LeaveParty(c, _)
@@ -1636,6 +1663,24 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
                     h.send(other, ClientMessage::AnswerParty(answer));
                 }
             }
+        }
+        Action::Emote(_, other, emote) => {
+            let vid = other
+                .and_then(pick)
+                .and_then(|other| h.clients.get(&other)?.vid);
+            let vid = vid.unwrap_or(0);
+            h.send(conn, ClientMessage::Emote(Emote { emote, vid }));
+        }
+        Action::AnswerEmote(_, name, emote, accept) => {
+            let answer = AnswerEmote {
+                name: OTHERS[name].to_owned(),
+                emote,
+                accept,
+            };
+            h.send(conn, ClientMessage::AnswerEmote(answer));
+        }
+        Action::Refuse(_, refusals) => {
+            h.send(conn, ClientMessage::SetRefusals(SetRefusals { refusals }));
         }
         Action::AnswerParty(_, name, accept) => {
             let name = OTHERS[name].to_owned();

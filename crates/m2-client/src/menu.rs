@@ -8,9 +8,10 @@
 //!   Back to the game close it. Escape, the X or the gears close the
 //!   Settings window too, and its Back goes back to the menu.
 //! - The volumes are sliders (whole percents); the interface's size goes a
-//!   tenth down or up with − and +; Mute holds down while on.
+//!   tenth down or up with − and +; Mute holds down while on, and so does
+//!   each kind of request refused from other players.
 
-use m2_core::Command;
+use m2_core::{Command, Refusals};
 use m2_ui::Ui;
 
 use crate::interface::ids;
@@ -109,7 +110,14 @@ impl GameMenu {
                 let up = id == ids::SETTINGS_SIZE_UP;
                 self.change(ui, |s| s.interface = step(s.interface, up, SIZES))
             }
-            _ => return None,
+            _ => {
+                let index = ids::SETTINGS_REFUSE.iter().position(|b| *b == id)?;
+                self.change(ui, |s| {
+                    if let Some((_, refused)) = refusals(&mut s.refusals).into_iter().nth(index) {
+                        *refused = !*refused;
+                    }
+                })
+            }
         };
         Some(action)
     }
@@ -145,5 +153,22 @@ impl GameMenu {
         ui.set_text(ids::SETTINGS_SIZE_VALUE, &percent(s.interface));
         ui.set_text(ids::SETTINGS_NAMES, if s.names { "On" } else { "Off" });
         ui.set_latched(ids::SETTINGS_NAMES, s.names);
+        let mut refused = s.refusals;
+        for (id, refused) in refusals(&mut refused) {
+            ui.set_latched(id, *refused);
+        }
     }
+}
+
+/// Each refusal's button in the Settings window, and whether it is on.
+fn refusals(of: &mut Refusals) -> [(&'static str, &mut bool); 6] {
+    let [trades, invitations, joining, friends, whispers, emotes] = ids::SETTINGS_REFUSE;
+    [
+        (trades, &mut of.trades),
+        (invitations, &mut of.invitations),
+        (joining, &mut of.joining),
+        (friends, &mut of.friends),
+        (whispers, &mut of.whispers),
+        (emotes, &mut of.emotes),
+    ]
 }

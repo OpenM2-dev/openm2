@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::emote::{EmoteAsk, Emoting};
 use crate::party::{Party, PartyAsk};
 use crate::session::walk_duration;
 use crate::time::Millis;
@@ -484,6 +485,9 @@ pub struct Entity {
     pub fall: Option<Fall>,
     /// When it attacked, if a push slides it all the while.
     pub attacked: Option<Millis>,
+    /// Players: the emote it was last told to do, until it moves or does
+    /// something else ([`World::emoting`] says whether it does it now).
+    pub emote: Option<Emoting>,
 }
 
 /// An entity thrown down by a hit (`combat.md`, "Hits that push and throw
@@ -732,6 +736,8 @@ pub enum QuickSlotKind {
     Item,
     /// 2: a skill; the position is its number.
     Skill,
+    /// 3: an emote; the position is its number ([`crate::Emote`]).
+    Emote,
     /// Any other value.
     Other(u8),
 }
@@ -742,6 +748,7 @@ impl QuickSlotKind {
         match value {
             1 => QuickSlotKind::Item,
             2 => QuickSlotKind::Skill,
+            3 => QuickSlotKind::Emote,
             other => QuickSlotKind::Other(other),
         }
     }
@@ -751,6 +758,7 @@ impl QuickSlotKind {
         match self {
             QuickSlotKind::Item => 1,
             QuickSlotKind::Skill => 2,
+            QuickSlotKind::Emote => 3,
             QuickSlotKind::Other(value) => value,
         }
     }
@@ -759,9 +767,9 @@ impl QuickSlotKind {
 /// What one quickslot holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuickSlot {
-    /// An item or a skill.
+    /// An item, a skill or an emote.
     pub kind: QuickSlotKind,
-    /// The item's slot in the bag, or the skill's number.
+    /// The item's slot in the bag, or the skill's or the emote's number.
     pub position: u8,
 }
 
@@ -1432,6 +1440,10 @@ pub enum WhisperRefusal {
     NotOnline,
     /// 2: too many whispers in a short time.
     TooMany,
+    /// 3: they take no whispers.
+    Refused,
+    /// 4: we take none ourselves.
+    RefusedByUs,
     /// Any other value.
     Other(u8),
 }
@@ -1442,6 +1454,8 @@ impl WhisperRefusal {
         match value {
             1 => WhisperRefusal::NotOnline,
             2 => WhisperRefusal::TooMany,
+            3 => WhisperRefusal::Refused,
+            4 => WhisperRefusal::RefusedByUs,
             other => WhisperRefusal::Other(other),
         }
     }
@@ -1477,6 +1491,8 @@ pub enum FriendNotice {
     Unanswered,
     /// 9: their request to us ended.
     Ended,
+    /// 10: they take no friend requests.
+    Refused,
     /// Any other value.
     Other(u8),
 }
@@ -1494,6 +1510,7 @@ impl FriendNotice {
             7 => FriendNotice::Declined,
             8 => FriendNotice::Unanswered,
             9 => FriendNotice::Ended,
+            10 => FriendNotice::Refused,
             other => FriendNotice::Other(other),
         }
     }
@@ -1605,6 +1622,9 @@ pub struct World {
     /// The players asking us to trade, by name, oldest first; at most
     /// [`crate::TRADE_ASKS`].
     pub trade_asks: Vec<String>,
+    /// The players asking us to do an emote with them, oldest first; at most
+    /// [`crate::EMOTE_ASKS`].
+    pub emote_asks: Vec<EmoteAsk>,
     /// The rest of our walk while our character walks a path of more than
     /// one leg.
     pub path: Option<Path>,

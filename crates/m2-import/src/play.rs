@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Context as _;
 use m2_assets::folder::{
-    FOLDER_FILE, FliesFile, FolderFile, GameEffect, GameEffectsFile, InterfaceSound,
+    EmoteIcon, FOLDER_FILE, FliesFile, FolderFile, GameEffect, GameEffectsFile, InterfaceSound,
     InterfaceSoundsFile, MonsterEntry, Music, MusicFile, NumbersFile, ShineFile, UpgradeGlowFile,
     reference,
 };
@@ -71,6 +71,32 @@ fn client_sound(sound: InterfaceSound) -> &'static [u8] {
         InterfaceSound::SignInFailed => b"sound/ui/loginfail.wav",
     }
 }
+
+/// The client's pictures of the emotes, by number, as its scripts register
+/// them (`emotion.py`).
+const CLIENT_EMOTES: [(u8, &str); 21] = [
+    (1, "d:/ymir work/ui/game/windows/emotion_clap.sub"),
+    (2, "icon/action/congratulation.tga"),
+    (3, "icon/action/forgive.tga"),
+    (4, "icon/action/angry.tga"),
+    (5, "icon/action/attractive.tga"),
+    (6, "icon/action/sad.tga"),
+    (7, "icon/action/shy.tga"),
+    (8, "icon/action/cheerup.tga"),
+    (9, "icon/action/banter.tga"),
+    (10, "icon/action/joy.tga"),
+    (11, "d:/ymir work/ui/game/windows/emotion_cheers_1.sub"),
+    (12, "d:/ymir work/ui/game/windows/emotion_cheers_2.sub"),
+    (13, "icon/action/dance1.tga"),
+    (14, "icon/action/dance2.tga"),
+    (15, "icon/action/dance3.tga"),
+    (16, "icon/action/dance4.tga"),
+    (17, "icon/action/dance5.tga"),
+    (18, "icon/action/dance6.tga"),
+    (51, "d:/ymir work/ui/game/windows/emotion_kiss.sub"),
+    (52, "d:/ymir work/ui/game/windows/emotion_french_kiss.sub"),
+    (53, "d:/ymir work/ui/game/windows/emotion_slap.sub"),
+];
 
 /// The client's file of a screen's music (openm2's choice, by the files'
 /// names).
@@ -286,6 +312,8 @@ pub(super) struct PendingPlay {
     potion_sound: String,
     /// The interface's sounds.
     sounds: Vec<(InterfaceSound, String)>,
+    /// The emotes' pictures.
+    emotes: Vec<EmoteIcon>,
     /// The client's effects `play` shows of itself, by what for.
     effects: Vec<(GameEffect, String)>,
     /// The client's glows of upgraded items.
@@ -451,6 +479,14 @@ impl Import<'_> {
             .iter()
             .map(|sound| (*sound, self.refer(FOLDER_FILE, client_sound(*sound))))
             .collect();
+        let emotes = CLIENT_EMOTES
+            .iter()
+            .filter_map(|(number, name)| {
+                let icon = self.image(FOLDER_FILE, name)?;
+                let number = *number;
+                Some(EmoteIcon { number, icon })
+            })
+            .collect();
         let effects = GameEffect::ALL
             .iter()
             .map(|effect| (*effect, self.refer(FOLDER_FILE, client_effect(*effect))))
@@ -494,6 +530,7 @@ impl Import<'_> {
             hit_sounds,
             potion_sound,
             sounds,
+            emotes,
             effects,
             glows,
             shine,
@@ -977,6 +1014,15 @@ impl Import<'_> {
             }
         }
         folder.sounds = (tally.sounds > 0).then_some(sounds);
+        for emote in pending.emotes {
+            let file = ImageRef::parse(&emote.icon).map(|image| image.file);
+            if file.is_ok_and(|file| self.there(FOLDER_FILE, &file)) {
+                tally.icons += 1;
+                folder.emotes.push(emote);
+            } else {
+                tally.left_out += 1;
+            }
+        }
         let mut effects = GameEffectsFile::default();
         for (effect, file) in pending.effects {
             if !self.there(FOLDER_FILE, &file) {

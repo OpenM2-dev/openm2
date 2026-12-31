@@ -25,6 +25,7 @@ Two players giving each other items and gold: asking, what each side puts in, ac
 | 13 | they can't |
 | 14 | we no longer have all we put in |
 | 15 | they no longer have all of theirs |
+| 16 | they take no requests to trade ([`emotes.md`](emotes.md), "Refusing requests") |
 
 After notices 10 to 15 the trade stays open, and nobody has accepted it.
 

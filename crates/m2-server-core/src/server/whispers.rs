@@ -4,6 +4,7 @@
 
 use m2_protocol::profile::openm2::{SendWhisper, ServerMessage, Whisper, WhisperRefused};
 
+use super::emotes::refusals;
 use super::{Event, MAX_CHAT, Server, Stage, valid_character_name};
 use crate::time::{ConnId, Millis};
 
@@ -13,6 +14,10 @@ mod reason {
     pub const NOT_ONLINE: u8 = 1;
     /// Too many whispers in a short time.
     pub const TOO_MANY: u8 = 2;
+    /// They take no whispers.
+    pub const REFUSED: u8 = 3;
+    /// We take none ourselves.
+    pub const REFUSED_BY_US: u8 = 4;
 }
 
 impl Server {
@@ -23,7 +28,9 @@ impl Server {
     /// ignored. Each whisper counts towards [`crate::Config::whisper_burst`]
     /// in [`crate::Config::whisper_window`] whether or not it arrives;
     /// past it, and for a name nobody in the game has (whether or not a
-    /// character has it), the sender gets WhisperRefused.
+    /// character has it), the sender gets WhisperRefused. So it does when
+    /// the player takes no whispers, or it takes none itself: nobody could
+    /// answer it.
     pub(super) fn whisper(&mut self, now: Millis, conn: ConnId, whisper: SendWhisper) {
         if self.stage(conn) != Some(Stage::Game) {
             self.close(now, conn, "a whisper outside the game");
@@ -41,6 +48,10 @@ impl Server {
                 conn,
                 message: "SendWhisper",
             });
+            return;
+        }
+        if self.refuses(conn, refusals::WHISPERS) {
+            self.refuse_whisper(conn, name, reason::REFUSED_BY_US);
             return;
         }
         let (burst, window) = (self.config.whisper_burst, self.config.whisper_window);
@@ -61,6 +72,10 @@ impl Server {
             self.refuse_whisper(conn, name, reason::NOT_ONLINE);
             return;
         };
+        if self.refuses(target, refusals::WHISPERS) {
+            self.refuse_whisper(conn, name, reason::REFUSED);
+            return;
+        }
         self.send(
             target,
             ServerMessage::Whisper(Whisper {

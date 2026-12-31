@@ -64,9 +64,9 @@ use m2_assets::{AssetFolder, AssetStore, LateOnce};
 use m2_audio::Audio;
 use m2_content::Formula;
 use m2_core::{
-    CharacterChoice, ChatKind, Command, Entity, EntityEffectKind, EntityKind, EntityState, Event,
-    FishingStep, FlightKind, Millis, MoveKind, Point, SessionConfig, Stage, WORN_FROM, Window,
-    World, skill_motion, skill_of_motion,
+    CharacterChoice, ChatKind, Command, Emote, Emoting, Entity, EntityEffectKind, EntityKind,
+    EntityState, Event, FishingStep, FlightKind, Millis, MoveKind, Point, Refusals, SessionConfig,
+    Stage, WORN_FROM, Window, World, skill_motion, skill_of_motion,
 };
 use m2_formats::RawStr;
 use m2_render::renderer::{Attachments, OFFSCREEN_FORMAT};
@@ -93,6 +93,7 @@ use crate::actors::{self, ActorModel, FightMotions, FishingMotion, Look, Once, S
 use crate::character::Tab;
 use crate::cli::{parse_walk, shown};
 use crate::clipboard::{Clipboard, Shortcut};
+use crate::emotes::emote_motion;
 use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight, step_forward};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
@@ -515,6 +516,8 @@ struct DrawnEntity {
     /// A motion to play once the one playing ends: a bite during the
     /// throw.
     then: Option<Once>,
+    /// When the last emote it was shown doing started: each plays once.
+    emote_seen: Option<Millis>,
     /// Seconds a hit still shakes it for.
     shaken: f32,
     /// The step forward of its last swing, for another player's.
@@ -1101,6 +1104,7 @@ pub(crate) fn preview_entity(look: u32, angle: u16, at: Point, now: Millis) -> m
         line: None,
         fall: None,
         attacked: None,
+        emote: None,
     }
 }
 
@@ -1323,6 +1327,17 @@ impl Game {
         if let Event::Fishing { vid, step, float } = *event {
             self.fishing_steps.push((vid, step, float));
         }
+        // An emote together begins where the server walks us to: what we
+        // were after is over.
+        if let Event::Emote {
+            vid,
+            with: Some(other),
+            ..
+        } = *event
+            && (me == Some(vid) || me == Some(other))
+        {
+            self.stand();
+        }
         // A push shows as a hit does, to those who don't hear of its
         // damage too.
         if let Event::Pushed { vid, .. } = *event {
@@ -1344,6 +1359,16 @@ impl Game {
             }
             self.numbers_due.push((vid, amount, flags));
         }
+    }
+
+    /// Our character leaves what it was after: a fight, a pick-up, a talk,
+    /// a charge.
+    fn stand(&mut self) {
+        self.walking_to = None;
+        self.fighter.stop();
+        self.gatherer.stop();
+        self.talker.stop();
+        self.charging = None;
     }
 
     /// Plays what the interface sounded like, and reads one of its sounds
@@ -1564,6 +1589,33 @@ impl Game {
             }
         }
         self.source.folder.late() == late
+    }
+
+    /// Reads the motions of the emotes done now that weren't read yet, for
+    /// the models of who does them. One whose file comes late is read again
+    /// the next time.
+    fn read_emotes(&mut self, drawn: &Drawn, world: &World, now: Millis) {
+        for (vid, entity) in &world.entities {
+            // Only where one was told: most entities do none.
+            let Some(emoting) = entity.emote.and_then(|_| world.emoting(*vid, now)) else {
+                continue;
+            };
+            let index = drawn.entities.get(vid).and_then(|view| view.model);
+            let Some((index, model)) = index.and_then(|i| Some((i, self.models.get(i)?))) else {
+                continue;
+            };
+            let name = motion_of(&emoting, world);
+            if model.fight.emote_for(&name).is_some() {
+                continue;
+            }
+            let late = self.source.folder.late();
+            let motion = actors::load_emote(&self.source, entity.race, model, &name);
+            if self.source.folder.late() == late
+                && let Some(model) = self.models.get_mut(index)
+            {
+                model.fight.emotes.push((name, motion));
+            }
+        }
     }
 
     /// The model for a key, read the first time it is needed; none while
@@ -1804,7 +1856,10 @@ impl Game {
         for (vid, entity) in &world.entities {
             let key = ActorKey::of(entity);
             let look = (entity.mount != 0).then_some(entity.mount);
-            let (clock, once, attack_seen, shown, clock_seen) = match drawn.entities.get(vid) {
+            let (clock, once, attack_seen, shown, clock_seen, emote_seen) = match drawn
+                .entities
+                .get(vid)
+            {
                 Some(view) if view.key == key && view.mount.as_ref().map(|m| m.look) == look => {
                     continue;
                 }
@@ -1815,11 +1870,13 @@ impl Game {
                     view.attack_seen,
                     view.shown,
                     view.clock_seen,
+                    view.emote_seen,
                 ),
                 // Met dead: already lying.
                 None => (
                     0.0,
                     entity.dead.then_some((Once::Dead, f32::INFINITY)),
+                    None,
                     None,
                     None,
                     None,
@@ -1881,6 +1938,7 @@ impl Game {
                     hidden: false,
                     float: None,
                     then: None,
+                    emote_seen,
                     shaken: 0.0,
                     step: None,
                 },
@@ -1889,6 +1947,7 @@ impl Game {
         let hit = std::mem::take(&mut self.hit);
         let shown = std::mem::take(&mut self.shown);
         let fishing_steps = std::mem::take(&mut self.fishing_steps);
+        self.read_emotes(drawn, world, now);
         // How high our character sits on a mount, for the camera.
         let mut my_seat = 0.0;
         for (vid, view) in &mut drawn.entities {
@@ -2015,6 +2074,18 @@ impl Game {
                     view.then = None;
                 }
             }
+            let emoting = world.emoting(*vid, now);
+            let emote =
+                emoting.filter(|emoting| !moving && view.emote_seen != Some(emoting.starts));
+            let read = emote.and_then(|emoting| {
+                let once = model.fight.emote_for(&motion_of(&emoting, world))?;
+                Some((once, emoting.starts))
+            });
+            if let Some((_, starts)) = read {
+                view.emote_seen = Some(starts);
+                view.then = None;
+            }
+            view.once = next_emote(view.once, emoting.is_some(), read, now);
             let once = view.once.and_then(|(once, time)| {
                 let motion = model.fight.get(once)?;
                 Some((once, motion, time))
@@ -3150,6 +3221,13 @@ fn attack_rate(kind: EntityKind, speed: u8) -> f32 {
     }
 }
 
+/// The motion of the emote `emoting` for who does it.
+fn motion_of(emoting: &Emoting, world: &World) -> String {
+    let partner = emoting.with.and_then(|other| world.entities.get(&other));
+    let race = partner.map_or(0, |partner| partner.race);
+    emote_motion(emoting.emote, emoting.asked, race)
+}
+
 /// What starts or ends an entity's one-shot motion this frame.
 #[derive(Debug, Clone, Copy)]
 struct OnceInput {
@@ -3178,6 +3256,22 @@ struct OnceInput {
     attack_seed: u64,
     /// For picking a flinch.
     flinch_seed: u64,
+}
+
+/// The one-shot motion an entity plays from now, `current` until then: an
+/// emote that ended (it does no `emoting` any more) stops, and one that
+/// begins (`begins`: its motion, if the actor has one, and when it started)
+/// takes the place of what played, as far in as it is old.
+fn next_emote(
+    current: Option<(Once, f32)>,
+    emoting: bool,
+    begins: Option<(Option<Once>, Millis)>,
+    now: Millis,
+) -> Option<(Once, f32)> {
+    if let Some((Some(once), starts)) = begins {
+        return Some((once, now.0.saturating_sub(starts.0) as f32 / 1000.0));
+    }
+    current.filter(|(once, _)| emoting || !matches!(once, Once::Emote(_)))
 }
 
 /// The one-shot motion an entity plays from now (`docs/specs/render.md`,
@@ -3455,6 +3549,7 @@ impl<'a> Client<'a> {
         }
         let settings = player_settings(args, player.settings.as_deref());
         interface.set_settings(settings);
+        interface.set_emotes(&game.source.emote_icons());
         interface
             .ui
             .set_scale(args.scale.scale(None) * settings.interface);
@@ -3552,6 +3647,13 @@ impl<'a> Client<'a> {
     /// The player changed the settings in the game: they apply at once and
     /// are written to the player's file soon ([`Client::save_settings`]).
     fn change_settings(&mut self, settings: Settings) {
+        if settings.refusals != self.settings.refusals
+            && self.in_game()
+            && let Some(connection) = &self.connection
+        {
+            let refusals = Command::SetRefusals(settings.refusals);
+            connection.remote.send(refusals);
+        }
         self.settings = settings;
         self.game.sounds.set_volumes(settings.volumes());
         self.game.names = settings.names;
@@ -3966,6 +4068,32 @@ impl<'a> Client<'a> {
         Ok(())
     }
 
+    /// Does `emote`: one for two with the player we have chosen, who is
+    /// asked first.
+    fn do_emote(&mut self, emote: Emote, world: &World) {
+        let me = world.me.as_ref().map(|me| me.vid);
+        let chosen = world.target.filter(|vid| {
+            let player = |entity: &Entity| {
+                matches!(
+                    entity.kind,
+                    EntityKind::Player | EntityKind::TransformedPlayer
+                )
+            };
+            Some(*vid) != me && world.entities.get(vid).is_some_and(player)
+        });
+        if emote.together() && chosen.is_none() {
+            self.interface.notice("Choose another player first.");
+            return;
+        }
+        if !emote.together() {
+            self.game.stand();
+        }
+        if let Some(connection) = &self.connection {
+            let vid = chosen.filter(|_| emote.together());
+            connection.remote.send(Command::Emote { emote, vid });
+        }
+    }
+
     fn reset_world(&mut self) {
         self.game.reset();
         self.drawn.map = None;
@@ -3998,6 +4126,13 @@ impl<'a> Client<'a> {
                 for event in &snapshot.events {
                     self.interface.on_event(event);
                     self.game.on_event(event, me);
+                    // A new game refuses nothing until we say so.
+                    if let (Event::EnteredGame(_), Some(connection)) = (event, &self.connection)
+                        && self.settings.refusals != Refusals::default()
+                    {
+                        let refusals = self.settings.refusals;
+                        connection.remote.send(Command::SetRefusals(refusals));
+                    }
                     if *event == Event::LeftGame {
                         // Changing character: the next one's map comes
                         // as after a login.
@@ -4123,6 +4258,7 @@ impl<'a> Client<'a> {
                         }
                     }
                 }
+                Action::Emote(emote) => self.do_emote(emote, &world),
                 Action::ToggleRide => {
                     if let Some(connection) = &self.connection {
                         let ride = !world.riding();
@@ -5107,6 +5243,7 @@ fn once_key(once: Once) -> u32 {
         Once::Dead => 0x400,
         Once::Skill(n) => 0x500 + index(n),
         Once::Fishing(motion) => 0x600 + motion as u32,
+        Once::Emote(n) => 0x900 + index(n),
         Once::Thrown(behind) => 0x700 + u32::from(behind),
         Once::Rising(behind) => 0x800 + u32::from(behind),
     }
@@ -5141,6 +5278,43 @@ mod tests {
             attack_seed: 0,
             flinch_seed: 0,
         }
+    }
+
+    #[test]
+    fn an_emote_plays_from_its_start_until_it_ends() {
+        let mut fight = fight();
+        assert_eq!(fight.emote_for("clap"), None, "not read yet");
+        fight.emotes.push(("clap".to_owned(), Some(motion(2.0, 1))));
+        fight.emotes.push(("joy".to_owned(), None));
+        let clap = fight.emote_for("clap").unwrap();
+        assert_eq!(clap, Some(Once::Emote(0)));
+        assert!(fight.get(Once::Emote(0)).is_some());
+        assert_eq!(fight.emote_for("joy"), Some(None), "it has none");
+        // It takes the place of a flinch, as far in as it is old.
+        let now = Millis(1_500);
+        let flinch = Some((Once::Damage(0), 0.1));
+        let begins = |once| Some((once, Millis(1_000)));
+        let playing = next_emote(flinch, true, begins(clap), now);
+        assert_eq!(playing, Some((Once::Emote(0), 0.5)));
+        assert_eq!(next_emote(flinch, true, begins(None), now), flinch);
+        // It plays on while it is done, a hit makes who does it flinch, and
+        // it stops when something else is done.
+        assert_eq!(next_emote(playing, true, None, now), playing);
+        let hit = OnceInput {
+            hit: true,
+            ..input()
+        };
+        assert_eq!(
+            next_once(playing, &fight, hit),
+            Some((Once::Damage(0), 0.0))
+        );
+        assert_eq!(next_emote(playing, false, None, now), None);
+        assert_eq!(next_emote(flinch, false, None, now), flinch);
+        let walks = OnceInput {
+            moving: true,
+            ..input()
+        };
+        assert_eq!(next_once(playing, &fight, walks), None);
     }
 
     #[test]
@@ -5234,6 +5408,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         };
         let mut world = World::default();
         for entity in [

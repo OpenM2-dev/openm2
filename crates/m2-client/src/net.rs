@@ -163,7 +163,9 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::TradeNotice { .. }
         | Event::TradeOpened { .. }
         | Event::TradeChanged { .. }
-        | Event::TradeEnded { .. } => true,
+        | Event::TradeEnded { .. }
+        | Event::Emote { .. }
+        | Event::EmoteNotice { .. } => true,
         Event::Welcomed { .. }
         | Event::Phase { .. }
         | Event::SignInOptions(_)
@@ -205,6 +207,7 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::FriendAsked { .. }
         | Event::PartyAsked { .. }
         | Event::TradeAsked { .. }
+        | Event::EmoteAsked { .. }
         | Event::LoggedOut
         | Event::Failed(_)
         | Event::Ignored { .. } => false,

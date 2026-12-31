@@ -36,8 +36,8 @@ use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
 use m2_content::wear_position;
 use m2_core::{
-    BAG_SLOTS, Command, GOLD_POINT, GOLD_VNUM, Item, QUICK_PAGE_SLOTS, QUICK_PAGES, QuickSlot,
-    QuickSlotKind, WORN_FROM, Window, World,
+    BAG_SLOTS, Command, Emote, GOLD_POINT, GOLD_VNUM, Item, QUICK_PAGE_SLOTS, QUICK_PAGES,
+    QuickSlot, QuickSlotKind, WORN_FROM, Window, World,
 };
 use m2_ui::{Colour, Cooldown, PointerButton, SlotItem, Ui, UiEvent};
 
@@ -52,7 +52,7 @@ pub(crate) const PAGE_CELLS: u16 = 45;
 /// Limit type of a level limit in the item table.
 const LEVEL_LIMIT: u8 = 1;
 /// Colour of an item's name in its tooltip.
-const NAME_COLOUR: Colour = [255, 225, 150, 255];
+pub(crate) const NAME_COLOUR: Colour = [255, 225, 150, 255];
 /// Colour of the other tooltip lines.
 const DETAIL_COLOUR: Colour = [220, 220, 220, 255];
 
@@ -84,6 +84,8 @@ enum Held {
     Quick(u8),
     /// This skill, from the skills window.
     Skill(u8),
+    /// This emote, from the Emotes tab.
+    Emote(Emote),
 }
 
 /// What the pointer carried, for a window it was put onto.
@@ -96,7 +98,8 @@ pub(crate) enum Carried {
     Gold(u32),
 }
 
-/// How a skill shows on a quickslot: its icon at our grade, and its name.
+/// How a skill or an emote shows on a quickslot: its icon (a skill's at our
+/// grade), and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillShown {
     pub icon: String,
@@ -167,6 +170,10 @@ pub(crate) struct Inventory {
     cooldowns: BTreeMap<u8, Cooldown>,
     /// Skills a quickslot was used for, not taken yet.
     used_skills: Vec<u8>,
+    /// How each emote shows.
+    emotes: BTreeMap<Emote, SkillShown>,
+    /// The emotes quickslots were used for, not taken yet.
+    used_emotes: Vec<Emote>,
     /// What was heard, not taken yet.
     sounds: Vec<InterfaceSound>,
 }
@@ -189,6 +196,8 @@ impl Inventory {
             skills: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
             used_skills: Vec::new(),
+            emotes: BTreeMap::new(),
+            used_emotes: Vec::new(),
             sounds: Vec::new(),
         }
     }
@@ -260,6 +269,37 @@ impl Inventory {
         self.held_at = Some((id.to_owned(), cell));
     }
 
+    /// How the emotes show on quickslots.
+    pub fn set_emotes(&mut self, emotes: BTreeMap<Emote, SkillShown>) {
+        self.emotes = emotes;
+    }
+
+    /// Puts `emote` on the pointer, picked up at cell `cell` of the slot
+    /// grid `id` (the Emotes tab): a quickslot takes it.
+    pub fn hold_emote(&mut self, emote: Emote, id: &str, cell: usize) {
+        self.held = Some(Held::Emote(emote));
+        self.held_at = Some((id.to_owned(), cell));
+    }
+
+    /// The emote on the pointer let go where it was picked up, cell `cell`
+    /// of the slot grid `id`: a click, not a drag. It is off the pointer.
+    pub fn click_emote(&mut self, id: &str, cell: usize) -> Option<Emote> {
+        let Some(Held::Emote(emote)) = self.held else {
+            return None;
+        };
+        let from = self.held_at.as_ref()?;
+        if (from.0.as_str(), from.1) != (id, cell) {
+            return None;
+        }
+        self.drop_held();
+        Some(emote)
+    }
+
+    /// The emotes quickslots were used for since the last call.
+    pub fn take_emotes(&mut self) -> Vec<Emote> {
+        std::mem::take(&mut self.used_emotes)
+    }
+
     /// The skills quickslots were used for since the last call.
     pub fn take_skills(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.used_skills)
@@ -285,6 +325,7 @@ impl Inventory {
         self.gold = 0;
         self.offered.clear();
         self.used_skills.clear();
+        self.used_emotes.clear();
         ui.set_held(None);
         ui.set_tooltip(Vec::new());
         ui.set_visible(ids::INVENTORY, false);
@@ -342,7 +383,9 @@ impl Inventory {
     pub fn held_bag_item(&self) -> Option<u16> {
         match self.held? {
             Held::Item(slot, _) if slot < BAG_SLOTS => Some(slot),
-            Held::Item(..) | Held::Gold(_) | Held::Quick(_) | Held::Skill(_) => None,
+            Held::Item(..) | Held::Gold(_) | Held::Quick(_) | Held::Skill(_) | Held::Emote(_) => {
+                None
+            }
         }
     }
 
@@ -383,7 +426,7 @@ impl Inventory {
                 let there = self.item_at(slot)?.count;
                 Some((slot, count.unwrap_or(there).min(there)))
             }
-            Held::Gold(_) | Held::Quick(_) | Held::Skill(_) => None,
+            Held::Gold(_) | Held::Quick(_) | Held::Skill(_) | Held::Emote(_) => None,
         }
     }
 
@@ -422,7 +465,7 @@ impl Inventory {
                 self.forgetting = None;
                 None
             }
-            Held::Item(..) | Held::Skill(_) => None,
+            Held::Item(..) | Held::Skill(_) | Held::Emote(_) => None,
         }
     }
 
@@ -518,13 +561,17 @@ impl Inventory {
 
     /// What quickslot `index` (0 to 31) is used for: its item, if it holds
     /// one that is still there. A skill on it is noted for
-    /// [`Inventory::take_skills`].
+    /// [`Inventory::take_skills`], an emote for [`Inventory::take_emotes`].
     pub fn use_quick(&mut self, index: u8) -> Option<Command> {
         let quick = self.quick.get(&index)?;
         match quick.kind {
             QuickSlotKind::Item => self.use_slot(u16::from(quick.position)),
             QuickSlotKind::Skill => {
                 self.used_skills.push(quick.position);
+                None
+            }
+            QuickSlotKind::Emote => {
+                self.used_emotes.extend(Emote::from_wire(quick.position));
                 None
             }
             QuickSlotKind::Other(_) => None,
@@ -684,6 +731,13 @@ impl Inventory {
                 };
                 Some(Command::SetQuickSlot { index, slot })
             }
+            (Held::Emote(emote), Place::Quick(index)) => {
+                let slot = QuickSlot {
+                    kind: QuickSlotKind::Emote,
+                    position: emote.to_wire(),
+                };
+                Some(Command::SetQuickSlot { index, slot })
+            }
             // Put back where it was, a worn item on the quickslot bar, a
             // quickslot or our gold in the bag: nothing.
             _ => None,
@@ -775,7 +829,7 @@ impl Inventory {
             Some(Held::Item(slot, _)) => self.item_at(slot).is_some(),
             Some(Held::Gold(amount)) => amount <= self.gold,
             Some(Held::Quick(index)) => self.quick.contains_key(&index),
-            Some(Held::Skill(_)) | None => true,
+            Some(Held::Skill(_) | Held::Emote(_)) | None => true,
         };
         if !still_there {
             self.drop_held();
@@ -848,6 +902,7 @@ impl Inventory {
                         .map(|shown| skill_item(shown, false))
                 }),
             Some(Held::Skill(skill)) => self.skills.get(&skill).map(|s| skill_item(s, false)),
+            Some(Held::Emote(emote)) => self.emotes.get(&emote).map(|s| skill_item(s, false)),
             None => None,
         };
         ui.set_held(held);
@@ -887,13 +942,14 @@ impl Inventory {
         ui.set_tooltip(tooltip);
     }
 
-    /// How the skill quickslot `index` stands for shows.
+    /// How the skill or the emote quickslot `index` stands for shows.
     fn quick_skill(&self, index: u8) -> Option<&SkillShown> {
         let quick = self.quick.get(&index)?;
-        if quick.kind != QuickSlotKind::Skill {
-            return None;
+        match quick.kind {
+            QuickSlotKind::Skill => self.skills.get(&quick.position),
+            QuickSlotKind::Emote => self.emotes.get(&Emote::from_wire(quick.position)?),
+            QuickSlotKind::Item | QuickSlotKind::Other(_) => None,
         }
-        self.skills.get(&quick.position)
     }
 
     /// The cooldown of the skill quickslot `index` stands for, if it is

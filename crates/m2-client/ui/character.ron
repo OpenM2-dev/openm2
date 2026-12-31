@@ -1,6 +1,6 @@
 // The character window of `openm2 play`: our character, its stats and the
-// status points to spend on them on one tab, the skills of its group on the
-// other. Skins are in skin.ron; the format is in docs/specs/ui.md ("The
+// status points to spend on them on one tab, the skills of its group on
+// another, the emotes on the last. Skins are in skin.ron; the format is in docs/specs/ui.md ("The
 // character window", "Skills"). The ids are what `play` fills in
 // (crates/m2-cli/src/interface.rs, `ids`).
 (
@@ -158,10 +158,22 @@
                     (pos: (166, 281), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
                     (pos: (203, 281), size: (32, 32), kind: Slots(skin: "slot", columns: 1, rows: 1)),
                 ]),
-                // The tabs, at the bottom as in the original; the open one's
+                // The Emotes tab: those done alone, then those another player
+                // does with us; more cells than there are, as the client's.
+                (id: "emotes", size: (Fill(0), Fill(0)), hidden: true, kind: Group, children: [
+                    (pos: (15, 41), size: (223, 32), kind: Panel(skin: "horizontal_bar")),
+                    (pos: (22, 41), size: (200, 17), kind: Text(text: "Emotes", colour: (255, 227, 173, 255))),
+                    (id: "emotes.alone", pos: (30, 64), size: (192, 96), kind: Slots(skin: "slot", columns: 6, rows: 3)),
+                    (pos: (15, 176), size: (223, 32), kind: Panel(skin: "horizontal_bar")),
+                    (pos: (22, 176), size: (200, 17), kind: Text(text: "With another player", colour: (255, 227, 173, 255))),
+                    (id: "emotes.together", pos: (30, 199), size: (192, 32), kind: Slots(skin: "slot", columns: 6, rows: 1)),
+                    (pos: (30, 238), size: (Fill(16), 16), kind: Text(text: "Choose the player first.", colour: (200, 190, 160, 255), size: 11)),
+                ]),
+                // The tabs, at the bottom as in the client; the open one's
                 // is held down.
-                (id: "character.tab_status", anchor: BottomLeft, pos: (16, 12), size: (78, 19), kind: Button(skin: "tab_large", text: "Character")),
-                (id: "character.tab_skills", anchor: BottomLeft, pos: (96, 12), size: (78, 19), kind: Button(skin: "tab_large", text: "Skills")),
+                (id: "character.tab_status", anchor: BottomLeft, pos: (15, 12), size: (73, 19), kind: Button(skin: "tab_large", text: "Character")),
+                (id: "character.tab_skills", anchor: BottomLeft, pos: (90, 12), size: (73, 19), kind: Button(skin: "tab_large", text: "Skills")),
+                (id: "character.tab_emotes", anchor: BottomLeft, pos: (165, 12), size: (73, 19), kind: Button(skin: "tab_large", text: "Emotes")),
             ],
         ),
     ],

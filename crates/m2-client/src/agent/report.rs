@@ -12,14 +12,15 @@ use std::fmt::Write as _;
 use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_core::{
-    BAG_SLOTS, ChatKind, Entity, EntityKind, EntityState, Event, FriendChange, GOLD_POINT, Millis,
-    PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, SocketWork, WORN_FROM,
-    WhisperKind, WhisperRefusal, Window, World,
+    BAG_SLOTS, ChatKind, Emote, Entity, EntityKind, EntityState, Event, FriendChange, GOLD_POINT,
+    Millis, PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, SocketWork,
+    WORN_FROM, WhisperKind, WhisperRefusal, Window, World,
 };
 use m2_ui::{Shown, Shows, SlotItem};
 
 use crate::character::point::STAT_POINTS;
 use crate::cli::skill_level_text;
+use crate::emotes::{emote_line, emote_name, question};
 use crate::ground;
 use crate::interface::{EXPERIENCE, HEALTH, LEVEL, MANA, ids, printable, text};
 use crate::party::{bonus_line, party_line, role_name};
@@ -136,6 +137,8 @@ enum Of {
     Party,
     /// What each side gives in our trade, or who asks for one.
     Trade,
+    /// Who asks us for an emote together.
+    Emote,
     Near,
     Ground,
     Bag,
@@ -341,6 +344,9 @@ impl Report {
             let what = match quick.kind {
                 QuickSlotKind::Item => format!("slot {}", quick.position),
                 QuickSlotKind::Skill => names.skill(quick.position),
+                QuickSlotKind::Emote => Emote::from_wire(quick.position)
+                    .map_or("an unknown emote", emote_name)
+                    .to_owned(),
                 QuickSlotKind::Other(kind) => format!("{kind}/{}", quick.position),
             };
             self.add(Of::Quick, &index.to_string(), format!("{index} {what}"));
@@ -431,6 +437,9 @@ impl Report {
                 let line = format!("{who} {}{accepted}", gives.join(", "));
                 self.add(Of::Trade, who, line);
             }
+        }
+        for ask in &world.emote_asks {
+            self.add(Of::Emote, &ask.name, question(ask, quoted));
         }
         for name in &world.trade_asks {
             let line = format!("{} asks to trade", quoted(name));
@@ -543,6 +552,7 @@ impl Report {
         }
         self.joined(&mut out, Of::Party, "party: ");
         self.joined(&mut out, Of::Trade, "trade: ");
+        self.joined(&mut out, Of::Emote, "emote: ");
         if self.of_kind(Of::You).next().is_some() {
             let count = |of| self.of_kind(of).count();
             push(
@@ -696,6 +706,7 @@ impl Line {
         match self.of {
             Of::Party => format!("party: {}", self.text),
             Of::Trade => format!("trade: {}", self.text),
+            Of::Emote => format!("emote: {}", self.text),
             Of::Near => format!("near: {}", self.text),
             Of::Ground => format!("on the ground: {}", self.text),
             Of::Bag => format!("bag: {}", self.text),
@@ -1006,6 +1017,8 @@ impl News {
                 let why = match reason {
                     WhisperRefusal::NotOnline => "not in the game",
                     WhisperRefusal::TooMany => "too many whispers",
+                    WhisperRefusal::Refused => "they take no whispers",
+                    WhisperRefusal::RefusedByUs => "you take no whispers yourself",
                     WhisperRefusal::Other(_) => "refused",
                 };
                 format!("the whisper to {} did not go out: {why}", quoted(name))
@@ -1032,6 +1045,22 @@ impl News {
             | Event::PartyMember { .. }
             | Event::PartyEnded(_)
             | Event::PartyShare(_) => match party_line(event, quoted) {
+                Some(words) => words,
+                None => return,
+            },
+            Event::Emote { vid, emote, with } => {
+                let emote = emote_name(*emote);
+                match with {
+                    Some(other) => format!("{} and {}: {emote}", who(*vid), who(*other)),
+                    None => format!("{} did an emote: {emote}", who(*vid)),
+                }
+            }
+            Event::EmoteAsked { name, emote } => {
+                let name = name.clone();
+                let emote = *emote;
+                question(&m2_core::EmoteAsk { name, emote }, quoted)
+            }
+            Event::EmoteNotice { .. } => match emote_line(event, quoted) {
                 Some(words) => words,
                 None => return,
             },
@@ -1211,6 +1240,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         }
     }
 
@@ -1454,6 +1484,21 @@ mod tests {
         };
         let lines = trade_line(&ended, quoted).unwrap();
         assert_eq!(lines, "Your trade with \"Ben' is dead\" is done.");
+    }
+
+    #[test]
+    fn who_asks_for_an_emote_together_is_told() {
+        let mut world = world();
+        let mut told = Told::default();
+        report_of(&world, &[]).whole(&mut told);
+        world.emote_asks.push(m2_core::EmoteAsk {
+            name: "Ben".to_owned(),
+            emote: Emote::Slap,
+        });
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "emote: \"Ben\" wants to slap you."
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ use m2_protocol::profile::openm2::{
     TradeNotice,
 };
 
+use super::emotes::refusals;
 use super::grid::within;
 use super::items::{BAG, Bag, Held, INVENTORY, item_set, size_of};
 use super::sockets::shown_sockets;
@@ -55,6 +56,8 @@ mod notice {
     pub const GONE: u8 = 14;
     /// They no longer have theirs.
     pub const GONE_THERE: u8 = 15;
+    /// They take no requests to trade.
+    pub const REFUSED: u8 = 16;
 }
 
 /// TradeEnded's reasons.
@@ -311,6 +314,10 @@ impl Server {
         if self.trade_asks.remove(&(me, them)).is_some() {
             // They asked us first: asking them back accepts.
             self.open_trade([conn, other]);
+            return;
+        }
+        if self.refuses(other, refusals::TRADES) {
+            self.trade_notice(conn, &name, notice::REFUSED);
             return;
         }
         let waiting = self.trade_asks.keys().filter(|(asked, _)| *asked == them);

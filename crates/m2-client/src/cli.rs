@@ -13,6 +13,7 @@ use m2_net::{Capture, NetConfig, Trust};
 use m2_protocol::tls::KeyPin;
 
 use crate::config::ClientConfig;
+use crate::emotes::emote_name;
 
 /// Largest screenshot side, in pixels.
 pub const MAX_SIDE: u32 = 4096;
@@ -390,6 +391,8 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
             let why = match reason {
                 WhisperRefusal::NotOnline => "nobody of that name is in the game".to_owned(),
                 WhisperRefusal::TooMany => "too many whispers".to_owned(),
+                WhisperRefusal::Refused => "they take no whispers".to_owned(),
+                WhisperRefusal::RefusedByUs => "we take no whispers ourselves".to_owned(),
                 WhisperRefusal::Other(reason) => format!("reason {reason}"),
             };
             line!("{at} the whisper to {} did not go out: {why}", shown(name));
@@ -425,6 +428,23 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::TradeChanged { .. } => line!("{at} the trade changed"),
         Event::TradeEnded { name, end } => {
             line!("{at} the trade with {} is over: {end:?}", shown(name));
+        }
+        Event::Emote { vid, emote, with } => match with {
+            Some(other) => line!(
+                "{at} {vid} does an emote with {other}: {}",
+                emote_name(*emote)
+            ),
+            None => line!("{at} {vid} does an emote: {}", emote_name(*emote)),
+        },
+        Event::EmoteAsked { name, emote } => {
+            line!(
+                "{at} {} asks for an emote: {}",
+                shown(name),
+                emote_name(*emote)
+            );
+        }
+        Event::EmoteNotice { name, notice } => {
+            line!("{at} emote, {}: {notice:?}", shown(name));
         }
         Event::LoggedOut => line!("{at} logged out"),
         // Printed once at the end from `Session::error`.

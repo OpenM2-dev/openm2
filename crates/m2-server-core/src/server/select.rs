@@ -341,6 +341,8 @@ impl Server {
                 line: None,
                 boosts_told: false,
                 speed: None,
+                refusals: 0,
+                emoted: None,
             });
         }
         self.send_phase(conn, phase::LOADING);

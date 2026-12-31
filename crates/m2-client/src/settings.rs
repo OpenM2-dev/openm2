@@ -1,6 +1,6 @@
 //! The player's own settings (`docs/specs/client.md`, "The player's
-//! settings"): the volumes, muting, the interface's size and the names over
-//! characters, chosen in the
+//! settings"): the volumes, muting, the interface's size, the names over
+//! characters and what is refused from other players, chosen in the
 //! game's Settings window (`menu.rs`) and kept in a file of the player's
 //! ([`PlayerFile`]): on disk, `--settings FILE` or `OPENM2_SETTINGS` (the
 //! launcher's install folder's `settings.toml`). Unlike `openm2.toml`, the
@@ -10,6 +10,7 @@
 
 use anyhow::{Result, bail};
 use m2_audio::Volumes;
+use m2_core::Refusals;
 use serde::{Deserialize, Serialize};
 
 use crate::player_file::PlayerFile;
@@ -37,6 +38,8 @@ pub struct Settings {
     pub interface: f32,
     /// Names show over characters' heads (`nametags.rs`).
     pub names: bool,
+    /// The requests of other players the server refuses for us.
+    pub refusals: Refusals,
 }
 
 impl Default for Settings {
@@ -47,6 +50,7 @@ impl Default for Settings {
             mute: false,
             interface: 1.0,
             names: true,
+            refusals: Refusals::default(),
         }
     }
 }
@@ -60,6 +64,12 @@ struct SettingsFile {
     mute: Option<bool>,
     interface_size: Option<f32>,
     names: Option<bool>,
+    refuse_trades: Option<bool>,
+    refuse_party_invitations: Option<bool>,
+    refuse_party_requests: Option<bool>,
+    refuse_friend_requests: Option<bool>,
+    refuse_whispers: Option<bool>,
+    refuse_emotes: Option<bool>,
 }
 
 impl Settings {
@@ -99,6 +109,14 @@ impl Settings {
             mute: file.mute.unwrap_or(default.mute),
             interface: fit(file.interface_size, SIZES, default.interface),
             names: file.names.unwrap_or(default.names),
+            refusals: Refusals {
+                trades: file.refuse_trades.unwrap_or_default(),
+                invitations: file.refuse_party_invitations.unwrap_or_default(),
+                joining: file.refuse_party_requests.unwrap_or_default(),
+                friends: file.refuse_friend_requests.unwrap_or_default(),
+                whispers: file.refuse_whispers.unwrap_or_default(),
+                emotes: file.refuse_emotes.unwrap_or_default(),
+            },
         })
     }
 
@@ -111,6 +129,12 @@ impl Settings {
             mute: Some(self.mute),
             interface_size: Some(self.interface),
             names: Some(self.names),
+            refuse_trades: Some(self.refusals.trades),
+            refuse_party_invitations: Some(self.refusals.invitations),
+            refuse_party_requests: Some(self.refusals.joining),
+            refuse_friend_requests: Some(self.refusals.friends),
+            refuse_whispers: Some(self.refusals.whispers),
+            refuse_emotes: Some(self.refusals.emotes),
         };
         toml::to_string(&file).unwrap_or_default()
     }
@@ -161,7 +185,8 @@ mod tests {
     #[test]
     fn every_setting_is_read_and_written_back() {
         let text = "format = 1\nmusic_volume = 0.3\nsound_volume = 0.8\nmute = true\n\
-                    interface_size = 1.5\nnames = false\n";
+                    interface_size = 1.5\nnames = false\nrefuse_trades = true\n\
+                    refuse_party_requests = true\nrefuse_emotes = true\n";
         let settings = Settings::parse(text).unwrap();
         assert_eq!(
             settings,
@@ -171,6 +196,12 @@ mod tests {
                 mute: true,
                 interface: 1.5,
                 names: false,
+                refusals: Refusals {
+                    trades: true,
+                    joining: true,
+                    emotes: true,
+                    ..Refusals::default()
+                },
             }
         );
         assert_eq!(Settings::parse(&settings.to_text()).unwrap(), settings);

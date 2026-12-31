@@ -302,6 +302,7 @@ pub(crate) fn friend_line(
         (Some(FriendNotice::Unanswered), _) => {
             format!("{name} did not answer your friend request.")
         }
+        (Some(FriendNotice::Refused), _) => format!("{name} takes no friend requests."),
         (Some(FriendNotice::Other(notice)), _) => format!("Friend request, {name}: {notice}."),
         (Some(FriendNotice::Ended), _) | (None, None) => return None,
         (None, Some(FriendChange::Added { .. })) => format!("{name} is now your friend."),

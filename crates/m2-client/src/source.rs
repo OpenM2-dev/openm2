@@ -7,19 +7,20 @@
 //! [`Assets`]. The folder is on disk for the desktop's client, or in any
 //! other [`AssetStore`].
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use m2_assets::folder::{FOLDER_FILE, FolderFile, MapEntry, resolve};
+use m2_assets::folder::{EmoteIcon, FOLDER_FILE, FolderFile, MapEntry, resolve};
 pub use m2_assets::folder::{GameEffect, InterfaceSound, Music};
 use m2_assets::items::{Items, MonsterInfo, Monsters};
 use m2_assets::items_file::ItemsFile;
 use m2_assets::map_file::MapFile;
 use m2_assets::skills::Skills;
 use m2_assets::skills_file::SkillsFile;
-use m2_assets::skin_file::SkinFile;
+use m2_assets::skin_file::{ImageRef, SkinFile};
 use m2_assets::{AssetFolder, AssetStore};
-use m2_core::FlightKind;
+use m2_core::{Emote, FlightKind};
 use m2_formats::RawStr;
 use m2_formats::map::AREA_CELLS;
 use m2_render::TextureData;
@@ -349,6 +350,28 @@ impl Source {
                 None
             }
         }
+    }
+
+    /// The pictures of the emotes the folder has; one that can't be named is
+    /// left out (a note says why).
+    pub fn emote_icons(&self) -> BTreeMap<Emote, String> {
+        let icon = |entry: &EmoteIcon| {
+            let emote = Emote::from_wire(entry.number)?;
+            let named = ImageRef::parse(&entry.icon)
+                .map_err(anyhow::Error::msg)
+                .and_then(|image| {
+                    let file = Self::named(&image.file)?;
+                    Ok(ImageRef { file, ..image }.to_text())
+                });
+            match named {
+                Ok(icon) => Some((emote, icon)),
+                Err(error) => {
+                    say!("note: {FOLDER_FILE}: emote {}: {error}", entry.number);
+                    None
+                }
+            }
+        };
+        self.index.emotes.iter().filter_map(icon).collect()
     }
 
     /// The interface's sounds the folder has, each with its file; one that

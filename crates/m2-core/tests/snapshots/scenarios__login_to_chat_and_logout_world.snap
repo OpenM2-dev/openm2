@@ -107,6 +107,7 @@ World {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         },
     },
     target: None,
@@ -160,6 +161,7 @@ World {
     party_asks: [],
     trade: None,
     trade_asks: [],
+    emote_asks: [],
     path: None,
     build: None,
 }
