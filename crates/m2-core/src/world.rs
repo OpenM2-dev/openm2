@@ -861,6 +861,9 @@ pub struct Storeroom {
     pub vid: u32,
     /// Its pages, 1 to [`STOREROOM_PAGES`].
     pub pages: u8,
+    /// How many of them, from the first, take items; the others only give
+    /// back what lies there.
+    pub takes: u8,
 }
 
 /// The skills an item we used may train, as the server offered them

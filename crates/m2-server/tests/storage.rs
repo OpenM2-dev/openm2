@@ -1171,10 +1171,11 @@ fn what_was_kept_comes_out(harness: &mut Harness, store: impl Fn(&Harness) -> St
     visit(harness, "Alice", (of(0), stored(50), 7));
     harness.stop();
 
-    let store = store(harness);
-    harness.start_with(store.clone(), content(), config());
+    harness.start_with(store(harness), content(), config());
     visit(harness, "Amy", (stored(50), of(0), 2));
     harness.stop();
+    // The server closed its store when it stopped: another reads it.
+    let store = store(harness);
     let account = AccountId(1);
     let load = store.handle(StoreRequest::LoadCharacters { account });
     let StoreAnswer::Characters(Ok(loaded)) = harness.runtime.block_on(load) else {

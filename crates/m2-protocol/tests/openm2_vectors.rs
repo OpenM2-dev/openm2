@@ -3107,8 +3107,8 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
             }),
             (text(24), any::<u8>())
                 .prop_map(|(name, emote)| ServerMessage::EmoteAsked(EmoteAsked { name, emote })),
-            any::<(u32, u8)>().prop_map(|(vid, pages)| {
-                ServerMessage::StoreroomOpened(StoreroomOpened { vid, pages })
+            any::<(u32, u8, u8)>().prop_map(|(vid, pages, takes)| {
+                ServerMessage::StoreroomOpened(StoreroomOpened { vid, pages, takes })
             }),
             Just(ServerMessage::StoreroomClosed(StoreroomClosed)),
             (text(24), any::<u8>()).prop_map(|(name, notice)| ServerMessage::EmoteNotice(
@@ -3872,12 +3872,17 @@ fn closing_the_storeroom() {
 #[test]
 fn a_storeroom_opened_and_closed() {
     let wire = [
-        0x06, // frame length = 6
+        0x07, // frame length = 7
         0x56, // id = 86
         0x2A, 0x00, 0x00, 0x00, // vid = 42
         0x03, // pages = 3
+        0x02, // takes = 2
     ];
-    let opened = StoreroomOpened { vid: 42, pages: 3 };
+    let opened = StoreroomOpened {
+        vid: 42,
+        pages: 3,
+        takes: 2,
+    };
     check_s2c(ServerMessage::StoreroomOpened(opened), &wire);
     let wire = [
         0x01, // frame length = 1

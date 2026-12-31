@@ -1066,7 +1066,7 @@ mod tests {
             ),
             (
                 "two of an account",
-                with_storerooms(&format!("[{twice}]}}, {twice}]}}]")),
+                with_storerooms(&format!("[{twice}, {twice}]")),
             ),
         ] {
             assert!(

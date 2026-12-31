@@ -3745,7 +3745,11 @@ mod tests {
         let of = |slot| (m2_core::Window::Inventory, slot);
         interface.follow(Progress::Playing, &world);
         assert!(!interface.ui.is_visible(ids::STOREROOM));
-        world.storeroom = Some(m2_core::Storeroom { vid: 9, pages: 3 });
+        world.storeroom = Some(m2_core::Storeroom {
+            vid: 9,
+            pages: 3,
+            takes: 3,
+        });
         let potions = world.items[&of(6)].clone();
         world.items.insert(stored(3), potions);
         interface.follow(Progress::Playing, &world);

@@ -32,6 +32,7 @@ const WORN: u16 = 90;
 const BLADE: u32 = 3001;
 const DROP: u32 = 3004;
 const PEBBLE: u32 = 3005;
+const SHAFT: u32 = 3006;
 const TOKEN: u32 = 3008;
 
 const MONSTERS: &str = r#"format = 1
@@ -84,6 +85,14 @@ vnum = 3005
 name = "Pebble"
 flags = 4
 sell_price = 1
+
+[[item]]
+vnum = 3006
+name = "Pine Shaft"
+kind = 1
+subtype = 6
+flags = 4
+wear_flags = 512
 
 [[item]]
 vnum = 3008
@@ -310,7 +319,9 @@ fn what_stays_out() {
             item(1, BLADE, 1),
             item(2, PEBBLE, 10),
             item(3, DROP, 5),
+            item(4, SHAFT, 20),
             item(WORN + 4, BLADE, 1),
+            item(WORN + 9, SHAFT, 30),
         ],
     );
     h.talk(ann, KEEPER);
@@ -353,6 +364,18 @@ fn what_stays_out() {
     h.move_between(ann, (ROOM, 0), (BAG, WORN), 0);
     h.move_between(ann, (ROOM, 0), (BAG, 85), 0);
     assert_eq!(told(&h, ann, ROOM), blade);
+    // Nor onto the same item worn there, though the stack has room.
+    h.move_between(ann, (BAG, 4), (ROOM, 40), 5);
+    let shafts = |h: &Harness| -> Vec<_> {
+        let all = told(h, ann, BAG).into_iter().chain(told(h, ann, ROOM));
+        all.filter(|(_, vnum, _)| *vnum == SHAFT).collect()
+    };
+    let apart = [(4, SHAFT, 15), (WORN + 9, SHAFT, 30), (40, SHAFT, 5)];
+    assert_eq!(shafts(&h), apart);
+    h.move_between(ann, (ROOM, 40), (BAG, WORN + 9), 0);
+    assert_eq!(shafts(&h), apart);
+    h.move_between(ann, (ROOM, 40), (BAG, 4), 0);
+    assert_eq!(shafts(&h), [(4, SHAFT, 20), (WORN + 9, SHAFT, 30)]);
     // One place down, though it covers that place itself.
     h.move_between(ann, (ROOM, 0), (ROOM, 5), 0);
     assert_eq!(told(&h, ann, ROOM), [(5, BLADE, 1)]);
@@ -438,6 +461,14 @@ fn what_lies_on_pages_the_operator_took_away_still_comes_out() {
     h.enter(ann);
     h.talk(ann, KEEPER);
     assert_eq!(open(&h, ann), Some(2));
+    let takes = |h: &Harness| {
+        let opened = h.sent.iter().rev().find_map(|(_, message)| match message {
+            ServerMessage::StoreroomOpened(opened) => Some(opened.takes),
+            _ => None,
+        });
+        opened.unwrap()
+    };
+    assert_eq!(takes(&h), 1);
     // Nothing more goes there, not even onto what lies there.
     h.move_between(ann, (BAG, 0), (ROOM, 51), 0);
     h.move_between(ann, (ROOM, 0), (ROOM, 51), 0);
@@ -452,6 +483,23 @@ fn what_lies_on_pages_the_operator_took_away_still_comes_out() {
 
 #[test]
 fn what_closes_it() {
+    // The player does: told once, and nothing when none is open.
+    let mut h = harness(3);
+    let closes = ann(&mut h, &[]);
+    let told_closed = |h: &Harness| {
+        let closed = |(_, message): &&(ConnId, ServerMessage)| {
+            matches!(message, ServerMessage::StoreroomClosed(_))
+        };
+        h.sent.iter().filter(closed).count()
+    };
+    close(&mut h, closes);
+    assert_eq!(told_closed(&h), 0);
+    h.talk(closes, KEEPER);
+    close(&mut h, closes);
+    assert_eq!((open(&h, closes), told_closed(&h)), (None, 1));
+    close(&mut h, closes);
+    assert_eq!(told_closed(&h), 1);
+
     // Too far from the keeper.
     let mut h = harness(3);
     let far = ann(&mut h, &[item(0, PEBBLE, 9)]);

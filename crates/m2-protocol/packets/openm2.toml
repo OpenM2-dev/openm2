@@ -1820,10 +1820,11 @@ doc = "A keeper NPC we talked to opens our account's storeroom, in place of what
 fields = [
   { name = "vid", type = "u32", doc = "The NPC." },
   { name = "pages", type = "u8", doc = "Its pages, 1 to 3, of 45 slots each: 5 across, 9 down." },
+  { name = "takes", type = "u8", doc = "How many of them, from the first, take items; the others only give back what lies there." },
 ]
 
 [[message]]
 name = "StoreroomClosed"
 dir = "s2c"
 id = 87
-doc = "The server closed our storeroom: we were too far from its keeper, died, or did something else that closes it."
+doc = "Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it."

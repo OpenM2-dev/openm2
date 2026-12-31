@@ -169,7 +169,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 84 | EmoteAsked | A player asks us to do an emote with it: answer with AnswerEmote. |
 | 85 | EmoteNotice | What became of a request to do an emote together, ours or one to us, or why we do none. |
 | 86 | StoreroomOpened | A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it. |
-| 87 | StoreroomClosed | The server closed our storeroom: we were too far from its keeper, died, or did something else that closes it. |
+| 87 | StoreroomClosed | Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it. |
 
 ## Message layouts
 
@@ -1575,10 +1575,11 @@ A keeper NPC we talked to opens our account's storeroom, in place of what we kne
 |---|---|---|
 | `vid` | `u32` | The NPC. |
 | `pages` | `u8` | Its pages, 1 to 3, of 45 slots each: 5 across, 9 down. |
+| `takes` | `u8` | How many of them, from the first, take items; the others only give back what lies there. |
 
 ### StoreroomClosed (id 87, server → client)
 
-The server closed our storeroom: we were too far from its keeper, died, or did something else that closes it.
+Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
 
 No fields.
 

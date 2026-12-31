@@ -331,6 +331,7 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
     world.storeroom = args.storeroom.map(|pages| m2_core::Storeroom {
         vid: 0,
         pages: pages.clamp(1, m2_core::STOREROOM_PAGES),
+        takes: pages.clamp(1, m2_core::STOREROOM_PAGES),
     });
     let bag = args.item.iter().map(|text| (Window::Inventory, text));
     let stored = args.stored.iter().map(|text| (Window::Storeroom, text));

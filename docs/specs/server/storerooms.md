@@ -8,11 +8,11 @@ One storeroom an account, for all its characters, up to three pages of 5 × 9, o
 
 ## Opening it
 - **At a keeper**, an NPC of `storeroom.toml`, seen and within 5 m (`Config::talk_reach`), alive and not trading (`Finish or close your trade first.`). A shop open is forgotten.
-- **Its pages** are the content's (`[storeroom]`' `pages`). When the operator gave more once and something still lies there, those pages show too: it comes out, and nothing goes in.
+- **Its pages** are the content's (`[storeroom]`' `pages`). When the operator gave more once and something still lies there, those pages show too: it comes out, and nothing goes in. The client is told how many take items.
 - **It stays open** until the player closes it, dies, casts a line, opens another NPC's shop, stable or teacher, or trades; and when it next moves an item, only with the keeper there and within 12 m (`Config::shop_reach`). While it is open no warp takes the player and it doesn't get on its mount (`Close the storeroom first.`).
 
 ## What goes in and comes out
-- From the bag, never straight off the body (`Take it off first.`), and into the bag, never straight onto the body.
+- From the bag, never straight off the body (`Take it off first.`), and into the bag, never straight onto the body, not even onto a stack of the same item worn there.
 - Not an item whose anti flag 131,072 says it may not be stored (`You cannot keep that in the storeroom.`).
 - As within the bag ([`world.md`](world.md), "Items"): a `count` of 0, or no less than there are, moves all of it, a smaller one parts the stack; a stack whose sockets hold something moves as a whole; a stackable item onto the same item tops it up to its stack.
 - The log says what went in and what came out, and whose it is.

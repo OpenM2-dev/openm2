@@ -186,7 +186,8 @@ impl Server {
             .iter()
             .map(|(slot, held)| (*slot, *held))
             .collect();
-        let opened = StoreroomOpened { vid, pages };
+        let takes = rules;
+        let opened = StoreroomOpened { vid, pages, takes };
         self.send(conn, ServerMessage::StoreroomOpened(opened));
         for (slot, held) in items {
             let told = Spot::Storeroom(slot).told(&self.content, Some(held));
@@ -194,25 +195,20 @@ impl Server {
         }
     }
 
-    /// CloseStoreroom. Outside the game it closes the connection, as every
-    /// game message does.
+    /// CloseStoreroom, answered as any close is: an answer to a Talk that was
+    /// under way opens it for the client once more, and this closes it again.
+    /// Outside the game it closes the connection, as every game message does.
     pub(super) fn storeroom_closed(&mut self, now: Millis, conn: ConnId) {
         if self.stage(conn) != Some(Stage::Game) {
             self.close(now, conn, "a game message outside the game");
             return;
         }
-        self.shut_storeroom(now, conn, false);
+        self.close_storeroom(now, conn);
     }
 
-    /// The server closes the storeroom of the player on `conn`, if it is
-    /// open, and tells it.
+    /// Closes the storeroom of the player on `conn`, if it is open, and tells
+    /// it; saves it if anything went in or came out.
     pub(super) fn close_storeroom(&mut self, now: Millis, conn: ConnId) {
-        self.shut_storeroom(now, conn, true);
-    }
-
-    /// Closes an open storeroom, saving the player if anything went in or
-    /// came out of it.
-    fn shut_storeroom(&mut self, now: Millis, conn: ConnId, tell: bool) {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
@@ -220,9 +216,7 @@ impl Server {
             return;
         }
         let unsaved = std::mem::take(&mut player.storeroom.unsaved);
-        if tell {
-            self.send(conn, ServerMessage::StoreroomClosed(StoreroomClosed));
-        }
+        self.send(conn, ServerMessage::StoreroomClosed(StoreroomClosed));
         if unsaved {
             self.save(now, conn);
         }
@@ -287,8 +281,13 @@ impl Server {
             return;
         }
         // A storeroom from when the operator gave more pages: what lies on
-        // those comes out, and nothing goes in.
-        if matches!(to, Spot::Storeroom(slot) if slot >= places) {
+        // those comes out, and nothing goes in. Nor does anything go straight
+        // onto the body, not even onto a stack worn there.
+        let past = match to {
+            Spot::Bag(slot) => slot >= BAG,
+            Spot::Storeroom(slot) => slot >= places,
+        };
+        if past {
             return;
         }
         let moving = match moved.count {

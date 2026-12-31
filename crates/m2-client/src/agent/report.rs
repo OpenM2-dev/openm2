@@ -685,6 +685,11 @@ impl Report {
                 Of::You if name == "target" => "no target".to_owned(),
                 Of::Offer => format!("the {name}'s offer closed"),
                 Of::Pointer if name == "carried" => "the pointer carries nothing".to_owned(),
+                // Its pages' line goes with it, and so does what lies in it:
+                // nothing of it was emptied then.
+                Of::Storeroom if !name.is_empty() && here.contains(&(Of::Storeroom, "")) => {
+                    format!("storeroom slot {name} is empty")
+                }
                 // The window says it, and the others come and go with the
                 // screen.
                 _ => String::new(),
@@ -1359,6 +1364,29 @@ mod tests {
             report_of(&world, &[]).changes(&mut told),
             "worn: 94 Item 19\nslot 3 is empty"
         );
+    }
+
+    #[test]
+    fn an_emptied_place_of_the_storeroom_is_told_but_not_when_it_closes() {
+        let mut told = Told::default();
+        let mut world = world();
+        let (vid, pages, takes) = (8, 2, 2);
+        world.storeroom = Some(m2_core::Storeroom { vid, pages, takes });
+        let stored = |slot| (Window::Storeroom, slot);
+        world.items.insert(stored(0), item(27_001, 5));
+        world.items.insert(stored(1), item(19, 1));
+        report_of(&world, &[]).whole(&mut told);
+        // From one page to the other.
+        let moved = world.items.remove(&stored(0)).unwrap();
+        world.items.insert(stored(45), moved);
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "in the storeroom: 45 Item 27001 x5\nstoreroom slot 0 is empty"
+        );
+        // Closed: what lies in it goes out of sight, and still lies there.
+        world.storeroom = None;
+        world.items.clear();
+        assert_eq!(report_of(&world, &[]).changes(&mut told), "");
     }
 
     #[test]

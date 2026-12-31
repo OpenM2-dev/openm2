@@ -2373,8 +2373,8 @@ fn a_storeroom_opens_takes_items_and_closes() {
     };
     s.message(210, GAME, ServerMessage::ShopOpened(shop));
     let opened = |pages| {
-        let vid = KEEPER;
-        ServerMessage::StoreroomOpened(msg::StoreroomOpened { vid, pages })
+        let (vid, takes) = (KEEPER, 2);
+        ServerMessage::StoreroomOpened(msg::StoreroomOpened { vid, pages, takes })
     };
     assert_eq!(
         s.message(220, GAME, opened(2)),
@@ -2383,7 +2383,10 @@ fn a_storeroom_opens_takes_items_and_closes() {
             Effect::Event(Event::StoreroomOpened { vid: KEEPER }),
         ]
     );
-    let room = |pages| Some(Storeroom { vid: KEEPER, pages });
+    let room = |pages| {
+        let (vid, takes) = (KEEPER, 2);
+        Some(Storeroom { vid, pages, takes })
+    };
     assert_eq!(s.session.world().storeroom, room(2));
     assert_eq!(s.session.world().shop, None);
     s.message(220, GAME, set(3, 4, 19, 1));
@@ -2427,10 +2430,24 @@ fn a_storeroom_opens_takes_items_and_closes() {
         vec![Effect::Event(Event::StoreroomClosed)]
     );
     assert_eq!(lies(&s), [(Window::Inventory, 4, 20)]);
-    assert_eq!(
-        s.message(511, GAME, closed()),
-        ignored("StoreroomClosed", "no storeroom is open")
-    );
+    assert_eq!(s.message(511, GAME, closed()), vec![]);
+    // Talking again and closing before the answer: the server opened it, then
+    // closed it, and so do we. Talking once more after that, it stays open.
+    s.message(520, GAME, opened(3));
+    command(&mut s, 530, Command::Talk { vid: KEEPER });
+    command(&mut s, 531, Command::CloseStoreroom);
+    s.message(540, GAME, opened(3));
+    s.message(540, GAME, closed());
+    assert_eq!(s.session.world().storeroom, None);
+    command(&mut s, 550, Command::Talk { vid: KEEPER });
+    command(&mut s, 551, Command::Talk { vid: KEEPER });
+    s.message(560, GAME, opened(3));
+    command(&mut s, 561, Command::CloseStoreroom);
+    command(&mut s, 562, Command::Talk { vid: KEEPER });
+    s.message(570, GAME, opened(3));
+    s.message(570, GAME, closed());
+    s.message(570, GAME, opened(3));
+    assert_eq!(s.session.world().storeroom, room(3));
     // Its keeper leaves.
     s.message(600, GAME, opened(3));
     let left = ServerMessage::EntityRemove(EntityRemove { vid: KEEPER });

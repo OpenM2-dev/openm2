@@ -167,9 +167,10 @@ pub(crate) struct Inventory {
     gold: u32,
     /// The slots whose items are in our trade: they lie there, dimmed.
     offered: BTreeSet<u16>,
-    /// The pages of our storeroom while it is open, else 0, and the one that
-    /// shows.
+    /// The pages of our storeroom while it is open, else 0, how many of them
+    /// take items, and the one that shows.
     store_pages: u16,
+    store_takes: u16,
     store_page: u16,
     /// Why an item stayed where it was, not taken yet.
     notice: Option<&'static str>,
@@ -205,6 +206,7 @@ impl Inventory {
             gold: 0,
             offered: BTreeSet::new(),
             store_pages: 0,
+            store_takes: 0,
             store_page: 0,
             notice: None,
             quick_page: 0,
@@ -348,6 +350,7 @@ impl Inventory {
         self.gold = 0;
         self.offered.clear();
         self.store_pages = 0;
+        self.store_takes = 0;
         self.store_page = 0;
         self.notice = None;
         self.used_skills.clear();
@@ -447,9 +450,11 @@ impl Inventory {
     /// shows on.
     fn room_for(&self, item: &Item, window: Window) -> Option<u16> {
         let (pages, shown) = match window {
-            Window::Storeroom => (self.store_pages, self.store_page),
+            Window::Storeroom => (self.store_takes, self.store_page),
             _ => (BAG_SLOTS / PAGE_CELLS, self.page),
         };
+        // From the first, when the one that shows takes nothing.
+        let shown = if shown < pages { shown } else { 0 };
         let info = self.items.get(item.vnum);
         if info.is_some_and(|info| m2_content::stacks(info.record.kind, info.record.flags)) {
             let onto = self.bag.iter().find(|((there, slot), other)| {
@@ -798,6 +803,10 @@ impl Inventory {
                 if [from.0, to.0].contains(&Window::Storeroom) =>
             {
                 let vnum = self.item_at(from)?.vnum;
+                if to.0 == Window::Storeroom && to.1 / PAGE_CELLS >= self.store_takes {
+                    self.notice = Some("This page only gives back what lies there.");
+                    return None;
+                }
                 let onto = self.covering(to).map(|slot| (to.0, slot));
                 let free = match onto {
                     Some(onto) => onto != from && self.item_at(onto)?.vnum == vnum,
@@ -950,6 +959,7 @@ impl Inventory {
         let ours = world.trade.iter().flat_map(|t| t.ours.items.values());
         self.offered = ours.map(|item| item.slot).collect();
         self.store_pages = world.storeroom.map_or(0, |room| u16::from(room.pages));
+        self.store_takes = world.storeroom.map_or(0, |room| u16::from(room.takes));
         if self.store_page >= self.store_pages {
             // Closed, or smaller: it opens on its first page.
             self.store_page = 0;
@@ -1360,6 +1370,46 @@ mod tests {
         assert_eq!(bag(&ui, 5).map(|i| i.count), Some(1));
     }
 
+    /// A storeroom of so many pages, so many of which take items.
+    fn open_with(pages: u8, takes: u8) -> m2_core::Storeroom {
+        let vid = 9;
+        m2_core::Storeroom { vid, pages, takes }
+    }
+
+    #[test]
+    fn a_page_that_takes_nothing_only_gives_back() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let mut world = at_the_keeper();
+        world.storeroom = Some(open_with(2, 1));
+        inventory.update(&mut ui, &world);
+        inventory.clicked(&mut ui, ids::STOREROOM_PAGE[1]);
+        inventory.update(&mut ui, &world);
+        let (bag, room) = (ids::INVENTORY_BAG, ids::STOREROOM_PLACES);
+        let main = PointerButton::Main;
+        // Put there, it goes back, and a line says why: from the bag, and
+        // within the page.
+        for (from, cell) in [(bag, 7), (room, 0)] {
+            inventory.on_event(&press(from, cell, main));
+            assert_eq!(inventory.on_event(&release(room, 3)), None);
+            assert!(!inventory.holding());
+            assert_eq!(
+                inventory.take_notice(),
+                Some("This page only gives back what lies there.")
+            );
+        }
+        // A right click finds a place on the page that takes items; what
+        // lies here comes out.
+        let right = |id, cell| press(id, cell, PointerButton::Secondary);
+        let to = |command| match command {
+            Some(Command::MoveItem { to, .. }) => to,
+            other => panic!("{other:?}"),
+        };
+        let sent = inventory.on_event(&right(bag, 7));
+        assert_eq!(to(sent), (Window::Storeroom, 1));
+        let sent = inventory.on_event(&right(room, 0));
+        assert_eq!(to(sent), (Window::Inventory, 1));
+    }
+
     #[test]
     fn a_right_click_sends_a_stack_onto_one_that_takes_it_all() {
         let (mut ui, mut inventory) = (ui(), inventory());
@@ -1374,7 +1424,7 @@ mod tests {
         let stored = |slot| (Window::Storeroom, slot);
         let sent_to = |inventory: &mut Inventory, ui: &mut Ui, count, there: Item| {
             let mut world = World {
-                storeroom: Some(m2_core::Storeroom { vid: 9, pages: 2 }),
+                storeroom: Some(open_with(2, 2)),
                 ..World::default()
             };
             let from = (Window::Inventory, 3);
@@ -1403,7 +1453,7 @@ mod tests {
     /// 0, potions in 7 and, on the second page, 45.
     fn at_the_keeper() -> World {
         let mut world = world();
-        world.storeroom = Some(m2_core::Storeroom { vid: 9, pages: 2 });
+        world.storeroom = Some(open_with(2, 2));
         for (slot, vnum, count) in [(0, 10, 1), (7, 27_001, 9), (45, 27_001, 3)] {
             let spot = (Window::Storeroom, slot);
             world.items.insert(spot, item(vnum, count));
@@ -1439,7 +1489,7 @@ mod tests {
         // has no tab.
         inventory.update(&mut ui, &self::world());
         let mut one = world;
-        one.storeroom = Some(m2_core::Storeroom { vid: 9, pages: 1 });
+        one.storeroom = Some(open_with(1, 1));
         inventory.update(&mut ui, &one);
         assert_eq!(there(&ui, 7), Some(9));
         assert_eq!(tabs(&ui), [false; 3]);

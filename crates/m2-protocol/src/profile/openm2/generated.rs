@@ -6505,6 +6505,8 @@ pub struct StoreroomOpened {
     pub vid: u32,
     /// Its pages, 1 to 3, of 45 slots each: 5 across, 9 down.
     pub pages: u8,
+    /// How many of them, from the first, take items; the others only give back what lies there.
+    pub takes: u8,
 }
 
 impl Decode for StoreroomOpened {
@@ -6512,6 +6514,7 @@ impl Decode for StoreroomOpened {
         Ok(Self {
             vid: Decode::decode(r)?,
             pages: Decode::decode(r)?,
+            takes: Decode::decode(r)?,
         })
     }
 }
@@ -6520,6 +6523,7 @@ impl Encode for StoreroomOpened {
     fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
         self.vid.encode(w)?;
         self.pages.encode(w)?;
+        self.takes.encode(w)?;
         Ok(())
     }
 }
@@ -6529,7 +6533,7 @@ impl Message for StoreroomOpened {
     const NAME: &'static str = "StoreroomOpened";
 }
 
-/// The server closed our storeroom: we were too far from its keeper, died, or did something else that closes it.
+/// Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreroomClosed;
 
@@ -7249,7 +7253,7 @@ pub enum ServerMessage {
     EmoteNotice(EmoteNotice),
     /// A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it.
     StoreroomOpened(StoreroomOpened),
-    /// The server closed our storeroom: we were too far from its keeper, died, or did something else that closes it.
+    /// Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
     StoreroomClosed(StoreroomClosed),
 }
 

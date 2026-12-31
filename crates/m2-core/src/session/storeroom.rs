@@ -5,7 +5,7 @@
 use m2_protocol::profile::openm2 as msg;
 use m2_protocol::profile::openm2::ClientMessage;
 
-use super::{Effect, Event, Session, Stage, ignored};
+use super::{Effect, Event, Session, Stage};
 use crate::world::{STOREROOM_PAGES, Storeroom, Window};
 
 impl Session {
@@ -35,21 +35,22 @@ impl Session {
         self.empty_storeroom();
         let vid = opened.vid;
         let pages = opened.pages.clamp(1, STOREROOM_PAGES);
-        self.world.storeroom = Some(Storeroom { vid, pages });
+        let takes = opened.takes.min(pages);
+        self.world.storeroom = Some(Storeroom { vid, pages, takes });
         out.push(Effect::Event(Event::StoreroomOpened { vid }));
     }
 
-    /// The server closed our storeroom.
+    /// Our storeroom is closed. When we closed it, it is forgotten already,
+    /// unless an answer to a Talk from before came in between: that one opened
+    /// it, and this closes it as the server has it.
     pub(super) fn on_storeroom_closed(&mut self, out: &mut Vec<Effect>) {
-        if self.world.storeroom.is_none() {
-            out.push(ignored("StoreroomClosed", "no storeroom is open"));
-            return;
+        if self.world.storeroom.is_some() {
+            self.empty_storeroom();
+            out.push(Effect::Event(Event::StoreroomClosed));
         }
-        self.empty_storeroom();
-        out.push(Effect::Event(Event::StoreroomClosed));
     }
 
-    /// Tells the server we closed the storeroom, and forgets it.
+    /// Tells the server we closed the storeroom, and forgets it at once.
     pub(super) fn close_storeroom(&mut self, out: &mut Vec<Effect>) {
         self.empty_storeroom();
         if self.stage == Stage::InGame {
