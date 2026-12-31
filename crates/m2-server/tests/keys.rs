@@ -97,7 +97,8 @@ impl Controller for Says {
     }
 
     fn on_tick(&mut self, now: Millis) -> Vec<Command> {
-        self.deadline.at(now, "who says the lines")
+        self.deadline.at(now, "who says the lines");
+        Vec::new()
     }
 }
 

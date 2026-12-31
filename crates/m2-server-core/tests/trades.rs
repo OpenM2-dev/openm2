@@ -13,7 +13,7 @@ use m2_protocol::profile::openm2::{
     AcceptTrade, AnswerTrade, AskToTrade, ClientMessage, CloseTrade, LeaveGame, OfferGold,
     OfferItem, ServerMessage, TakeBackItem, Trade,
 };
-use m2_server_core::{Character, Config, ConnId, Event, StoredItem};
+use m2_server_core::{Character, Config, ConnId, Event, Input, StoreRequest, StoredItem};
 use proptest::prelude::*;
 use support::Harness;
 
@@ -651,6 +651,150 @@ fn a_death_ends_a_trade() {
         h.tick();
     }
     assert_eq!((ended(&h, ann), ended(&h, bob)), (Some(DIED), Some(DIED)));
+    // With the death itself, not at a later look: a restart that comes at
+    // once finds no trade.
+    let told: Vec<&ServerMessage> = h.sent.iter().map(|(_, message)| message).collect();
+    let end = told
+        .iter()
+        .position(|m| matches!(m, ServerMessage::TradeEnded(_)));
+    let died = told
+        .iter()
+        .position(|m| matches!(m, ServerMessage::EntityDied(_)));
+    assert!(end.unwrap() < died.unwrap());
+}
+
+/// Gives `a`'s pebbles from place 0 to `b`, for nothing.
+fn give(h: &mut Harness, (a, a_name): (ConnId, &str), b: ConnId) {
+    ask(h, a, b);
+    answer(h, b, a_name, true);
+    offer(h, a, 0, 9, 0);
+    accept(h, a);
+    accept(h, b);
+    assert_eq!(ended(h, a), Some(DONE));
+}
+
+/// How each player's save under way that is held writes it, by name.
+fn held(h: &Harness) -> Vec<Vec<&str>> {
+    h.held
+        .iter()
+        .map(|(_, what)| match what {
+            StoreRequest::SaveTogether { characters } => {
+                characters.iter().map(|(_, c)| c.name.as_str()).collect()
+            }
+            StoreRequest::SaveCharacter { character, .. } => vec![character.name.as_str()],
+            other => panic!("held {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn players_are_saved_together_until_their_trade_is_stored() {
+    let mut h = harness(|_| {});
+    let (ann, bob) = two(&mut h, &[item(0, PEBBLE, 9)], &[]);
+    close_trade(&mut h, ann);
+    h.hold_saves = true;
+    give(&mut h, (ann, "Ann"), bob);
+    // Bob leaves before that save lands: his own would have the pebbles
+    // twice in storage, were it alone and the first to land.
+    h.send(bob, ClientMessage::LeaveGame(LeaveGame));
+    assert_eq!(held(&h), [["Ann", "Bob"], ["Ann", "Bob"]]);
+    // The later one lands: both have what they have, and the earlier one is
+    // nothing new. Only then is he told his characters.
+    h.land(1, true);
+    assert_eq!(stored(&h, "Ann").0, []);
+    assert_eq!(stored(&h, "Bob").0, [(0, PEBBLE, 9)]);
+    h.land(0, true);
+    assert_eq!(stored(&h, "Bob").0, [(0, PEBBLE, 9)]);
+    h.select(bob, 0);
+    h.enter(bob);
+    assert_eq!(bag(&h, bob), [(0, PEBBLE, 9)]);
+    // From then on each is saved alone.
+    h.send(ann, ClientMessage::LeaveGame(LeaveGame));
+    assert_eq!(held(&h), [["Ann"]]);
+}
+
+#[test]
+fn a_trade_that_could_not_be_saved_is_saved_again() {
+    let mut h = harness(|_| {});
+    let (ann, bob) = two(&mut h, &[item(0, PEBBLE, 9)], &[]);
+    let cid = player(&mut h, "Cid", &[], 0);
+    close_trade(&mut h, ann);
+    h.fail_saves = true;
+    give(&mut h, (ann, "Ann"), bob);
+    // Ann goes, and Bob gives them on: all three belong together, she as
+    // she left.
+    h.close(ann);
+    give(&mut h, (bob, "Bob"), cid);
+    let kept = |h: &Harness| ["Ann", "Bob", "Cid"].map(|name| stored(h, name).0.len());
+    assert_eq!(kept(&h), [1, 0, 0]);
+    // Not at once, and all in one write.
+    h.fail_saves = false;
+    h.hold_saves = true;
+    h.wait(4_900);
+    h.tick();
+    assert_eq!(held(&h), Vec::<Vec<&str>>::new());
+    h.wait(200);
+    h.tick();
+    assert_eq!(held(&h), [["Ann", "Bob", "Cid"]]);
+    // Once, while it is under way.
+    h.wait(10_000);
+    h.tick();
+    assert_eq!(h.held.len(), 1);
+    h.land(0, true);
+    assert_eq!(kept(&h), [0, 0, 1]);
+    h.wait(10_000);
+    h.tick();
+    assert_eq!(h.held.len(), 0);
+}
+
+#[test]
+fn a_player_comes_back_to_what_the_trade_left_it() {
+    // To the character list, or signing in again.
+    for leaves in [true, false] {
+        let mut h = harness(|_| {});
+        let (mut ann, bob) = two(&mut h, &[item(0, PEBBLE, 9)], &[]);
+        close_trade(&mut h, ann);
+        h.fail_saves = true;
+        give(&mut h, (ann, "Ann"), bob);
+        let lists = |h: &Harness, conn| {
+            h.sent
+                .iter()
+                .filter(|(to, m)| *to == conn && matches!(m, ServerMessage::CharacterList(_)))
+                .count()
+        };
+        let before = if leaves { lists(&h, ann) } else { 0 };
+        if leaves {
+            h.send(ann, ClientMessage::LeaveGame(LeaveGame));
+        } else {
+            h.close(ann);
+            ann = h.join("Ann");
+        }
+        h.fail_saves = false;
+        // Storage still has the pebbles as hers: she waits until it doesn't.
+        assert_eq!(lists(&h, ann), before);
+        h.wait(5_000);
+        h.tick();
+        assert_eq!(lists(&h, ann), before + 1);
+        h.select(ann, 0);
+        h.enter(ann);
+        assert_eq!((bag(&h, ann), bag(&h, bob)), (vec![], vec![(0, PEBBLE, 9)]));
+    }
+}
+
+#[test]
+fn a_server_that_stops_saves_a_trade_that_could_not_be() {
+    let mut h = harness(|_| {});
+    let (ann, bob) = two(&mut h, &[item(0, PEBBLE, 9)], &[]);
+    close_trade(&mut h, ann);
+    h.fail_saves = true;
+    give(&mut h, (ann, "Ann"), bob);
+    h.close(ann);
+    h.close(bob);
+    assert_eq!(stored(&h, "Ann").0, [(0, PEBBLE, 9)]);
+    h.fail_saves = false;
+    h.step(Input::Shutdown);
+    assert_eq!(stored(&h, "Ann").0, []);
+    assert_eq!(stored(&h, "Bob").0, [(0, PEBBLE, 9)]);
 }
 
 #[test]
@@ -803,6 +947,10 @@ enum Act {
     MoveItem(usize, u16, u16, u8),
     /// The player goes to the character list and comes back.
     Rejoin(usize),
+    /// Saves are held from now on, or answered at once again.
+    HoldSaves(bool),
+    /// One of the saves held lands, or fails.
+    Land(usize, bool),
     Wait(u16),
 }
 
@@ -823,6 +971,8 @@ fn act() -> impl Strategy<Value = Act> {
         6 => (who.clone(), slot.clone(), slot, 0..12u8)
             .prop_map(|(a, f, t, c)| Act::MoveItem(a, f, t, c)),
         1 => who.prop_map(Act::Rejoin),
+        2 => any::<bool>().prop_map(Act::HoldSaves),
+        5 => (0..8usize, any::<bool>()).prop_map(|(n, well)| Act::Land(n, well)),
         1 => (0..20_000u16).prop_map(Act::Wait),
     ]
 }
@@ -901,8 +1051,22 @@ proptest! {
                 Act::MoveItem(a, from, to, count) => h.move_some(conns[a], from, to, count),
                 Act::Rejoin(a) => {
                     h.send(conns[a], ClientMessage::LeaveGame(LeaveGame));
+                    // It gets its characters once its trades are stored.
+                    h.hold_saves = false;
+                    while !h.held.is_empty() {
+                        h.land(h.held.len() - 1, true);
+                        prop_assert_eq!(&kept(&h), &start);
+                    }
+                    h.wait(5_000);
+                    h.tick();
                     h.select(conns[a], 0);
                     h.enter(conns[a]);
+                }
+                Act::HoldSaves(hold) => h.hold_saves = hold,
+                Act::Land(n, well) => {
+                    if !h.held.is_empty() {
+                        h.land(n % h.held.len(), well);
+                    }
                 }
                 Act::Wait(ms) => {
                     h.wait(u64::from(ms));

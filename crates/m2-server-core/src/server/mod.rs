@@ -15,6 +15,7 @@
 mod abilities;
 mod auth;
 mod blows;
+mod bonds;
 mod build;
 mod combat;
 mod economy;
@@ -61,6 +62,7 @@ pub use select::{MAX_CHARACTERS, valid_character_name};
 pub use walk::{walk_duration, walk_time_percent};
 pub use world::MAX_CHAT;
 
+use self::bonds::Bond;
 use self::effects::Toggle;
 use self::friends::FriendAsk;
 use self::grid::{Grid, GroupId};
@@ -865,8 +867,9 @@ enum Waiter {
     Conn(ConnId),
     /// Nobody: a save of a character of this account.
     Save(AccountId),
-    /// Nobody: a save of two characters at once, of these two accounts.
-    SaveTogether([AccountId; 2]),
+    /// Nobody: a save of players bound by a trade ([`Server::joint`] has
+    /// their accounts).
+    SaveTogether,
     /// Nobody: a friendship between characters of these two accounts
     /// written; a login of either waits for it as for a save.
     Friendship([AccountId; 2]),
@@ -897,6 +900,14 @@ pub struct Server {
     requests: BTreeMap<RequestId, Waiter>,
     /// The saves under way, by account.
     saving: BTreeMap<AccountId, u32>,
+    /// Players whose trades aren't in storage yet (`bonds.rs`), by a number,
+    /// and the one each account is in.
+    bonds: BTreeMap<u32, Bond>,
+    bonded: BTreeMap<AccountId, u32>,
+    /// The last such number given.
+    last_bond: u32,
+    /// The accounts of each save of several players under way.
+    joint: BTreeMap<RequestId, Vec<AccountId>>,
     /// Connections waiting for their account's saves to land before its
     /// characters are loaded.
     deferred: BTreeMap<AccountId, Vec<ConnId>>,
@@ -1023,6 +1034,10 @@ impl Server {
             conns: BTreeMap::new(),
             requests: BTreeMap::new(),
             saving: BTreeMap::new(),
+            bonds: BTreeMap::new(),
+            bonded: BTreeMap::new(),
+            last_bond: 0,
+            joint: BTreeMap::new(),
             deferred: BTreeMap::new(),
             next_request: 0,
             next_vid: 0,
@@ -1117,6 +1132,7 @@ impl Server {
                 for conn in conns {
                     self.close(now, conn, "the server is stopping");
                 }
+                self.last_bonds(now);
             }
         }
         std::mem::take(&mut self.out)
@@ -1281,16 +1297,9 @@ impl Server {
                 self.saved(account);
                 return;
             }
-            Waiter::SaveTogether([first, second]) => {
-                if let StoreAnswer::Saved(Err(error)) = answer {
-                    self.event(Event::StoreFailed {
-                        what: "save two characters that traded",
-                        error: error.0,
-                    });
-                }
-                self.saved(first);
-                if second != first {
-                    self.saved(second);
+            Waiter::SaveTogether => {
+                if let StoreAnswer::Saved(result) = answer {
+                    self.bond_saved(now, request, result);
                 }
                 return;
             }
@@ -1381,6 +1390,7 @@ impl Server {
                 self.save(now, conn);
             }
         }
+        self.bonds_tick(now);
         self.expire_friend_asks(now);
         self.party_tick(now);
         self.trade_tick(now);
@@ -1493,8 +1503,15 @@ impl Server {
     }
 
     /// Saves a player in game: where it stands, how long it has played,
-    /// its points, items and quickslots; each save counts one more.
+    /// its points, items and quickslots; each save counts one more. One
+    /// whose trade isn't in storage yet is saved with whom it traded
+    /// (`bonds.rs`).
     pub(super) fn save(&mut self, now: Millis, conn: ConnId) {
+        let account = self.conns.get(&conn).and_then(|c| c.account.as_ref());
+        if let Some(bond) = account.and_then(|a| self.bonded.get(&a.id)).copied() {
+            self.save_bond(now, bond);
+            return;
+        }
         let Some((account, character)) = self.save_of(now, conn) else {
             return;
         };
@@ -1503,28 +1520,13 @@ impl Server {
         self.store(Waiter::Save(account), what);
     }
 
-    /// Saves two players in game at once, both or neither: what one just
-    /// gave the other is in storage once.
-    pub(super) fn save_together(&mut self, now: Millis, [a, b]: [ConnId; 2]) {
-        let (Some(first), Some(second)) = (self.save_of(now, a), self.save_of(now, b)) else {
-            return;
-        };
-        let accounts = [first.0, second.0];
-        *self.saving.entry(first.0).or_default() += 1;
-        if second.0 != first.0 {
-            *self.saving.entry(second.0).or_default() += 1;
-        }
-        let characters = Box::new([first, second]);
-        let what = StoreRequest::SaveTogether { characters };
-        self.store(Waiter::SaveTogether(accounts), what);
-    }
-
     /// Asks storage for something no connection waits for.
-    fn store(&mut self, waiter: Waiter, what: StoreRequest) {
+    fn store(&mut self, waiter: Waiter, what: StoreRequest) -> RequestId {
         self.next_request += 1;
         let request = RequestId(self.next_request);
         self.requests.insert(request, waiter);
         self.out.push(Effect::Store { request, what });
+        request
     }
 
     /// The character of the player on `conn` as a save writes it now, and
@@ -1550,8 +1552,8 @@ impl Server {
         Some((account.id, character))
     }
 
-    /// A save of `account` landed: once none is under way, the connections
-    /// waiting for its characters get them.
+    /// A save of `account` landed: once none is under way, and its trades
+    /// are in storage, the connections waiting for its characters get them.
     fn saved(&mut self, account: AccountId) {
         let Some(count) = self.saving.get_mut(&account) else {
             return;
@@ -1561,6 +1563,9 @@ impl Server {
             return;
         }
         self.saving.remove(&account);
+        if self.bonded.contains_key(&account) {
+            return;
+        }
         for conn in self.deferred.remove(&account).unwrap_or_default() {
             let joining = self.conns.get(&conn).is_some_and(|state| {
                 state.stage == Stage::Joining
@@ -1574,9 +1579,10 @@ impl Server {
     }
 
     /// Loads `account`'s characters for `conn`, after any save of that
-    /// account under way: the last session's save lands first.
+    /// account under way: the last session's save lands first, and a trade
+    /// that isn't in storage yet.
     fn load_characters(&mut self, conn: ConnId, account: AccountId) {
-        if self.saving.contains_key(&account) {
+        if self.saving.contains_key(&account) || self.bonded.contains_key(&account) {
             self.deferred.entry(account).or_default().push(conn);
             return;
         }

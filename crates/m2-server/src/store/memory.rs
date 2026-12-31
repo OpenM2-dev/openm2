@@ -66,7 +66,7 @@ impl MemoryData {
                 let mut both = characters.iter();
                 let saved = both.try_for_each(|(account, c)| self.has(*account, c));
                 StoreAnswer::Saved(saved.map(|()| {
-                    for (_, character) in *characters {
+                    for (_, character) in characters {
                         self.save(character);
                     }
                 }))

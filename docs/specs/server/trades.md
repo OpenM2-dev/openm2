@@ -21,11 +21,11 @@ Once both accepted the same state, the server checks it all again, for both, bef
 - Each bag has room for what comes, counting the places of what goes: a full bag swaps one for one. Stackable items go onto stacks first, and the tallest are put away first.
 - Neither purse would hold more than `max_gold`.
 
-When all of that is so, both bags and purses change at once, and both characters are saved together, both or neither ([`storage.md`](storage.md), "Requests"): what one gave the other is never stored twice. When not, nothing moves and the trade stays open, accepted by nobody.
+When all of that is so, both bags and purses change at once, and both characters are saved together, both or neither, until that is stored ([`storage.md`](storage.md), "Saved together"): what one gave the other is never stored twice. When not, nothing moves and the trade stays open, accepted by nobody.
 
 The log says who traded and what each gave.
 
 ## The end
-A trade ends when it is done, when either closes it or leaves the game, and, looked at every tick and at each of their messages, when they are more than 10 m apart or one of them is dead. What was in it is its owner's to use again.
+A trade ends when it is done, when either closes it, leaves the game or dies, and, looked at every tick and at each of their messages, when they are more than 10 m apart. What was in it is its owner's to use again.
 
-`tests/trades.rs` plays random trades of three players, with their bags moved about and players coming and going, and finds every item and all the gold there after each step, in the bags and in storage.
+`tests/trades.rs` plays random trades of three players, with their bags moved about and players coming and going, whose saves land late, out of order or not at all, and finds every item and all the gold there after each step, in the bags and in storage.

@@ -366,8 +366,8 @@ fn check_rules(harness: &Harness, store: &Store) {
     assert_eq!(friends_of(alice, mage.id).len(), 1);
     // Two characters saved together, of two accounts: both or neither, the
     // older of the two skipped as by itself.
-    let together = |characters| match run(StoreRequest::SaveTogether {
-        characters: Box::new(characters),
+    let together = |characters: [_; 2]| match run(StoreRequest::SaveTogether {
+        characters: characters.into(),
     }) {
         StoreAnswer::Saved(result) => result,
         other => panic!("{other:?}"),

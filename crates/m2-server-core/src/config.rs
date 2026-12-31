@@ -132,6 +132,10 @@ pub struct Config {
     pub max_per_address: usize,
     /// Milliseconds between saves of the characters in game.
     pub save_every: u64,
+    /// How long after a save of players that traded failed they are saved
+    /// again, in milliseconds (`docs/specs/server/storage.md`, "Saved
+    /// together").
+    pub save_again: u64,
     /// Milliseconds between a monster's strolls, least and most.
     pub wander_every: [u64; 2],
     /// How far a monster strolls, least and most, in world units.
@@ -453,6 +457,7 @@ impl Default for Config {
             max_connections: 1_000,
             max_per_address: 16,
             save_every: 300_000,
+            save_again: 5_000,
             wander_every: [10_000, 20_000],
             wander_step: [300, 700],
             attack_reach: 500,

@@ -159,20 +159,21 @@ pub fn config() -> SessionConfig {
 /// takes.
 const TOO_LONG: u64 = 40_000;
 
-/// Ends a player's session that goes on [`TOO_LONG`], as what its test waits
-/// for never came: the test fails then, instead of waiting on.
+/// Fails the test of a player whose session goes on [`TOO_LONG`], as what it
+/// waits for never came, instead of waiting on.
 #[derive(Default)]
 pub struct Deadline(Option<Millis>);
 
 impl Deadline {
-    /// A tick at `now`, `who` playing: what to send when it is up.
-    pub fn at(&mut self, now: Millis, who: &str) -> Vec<Command> {
+    /// A tick at `now`, `who` playing. It panics when the time is up:
+    /// logging out would end the session as a player's own logout does, and
+    /// a test that looks for nothing else would pass.
+    pub fn at(&mut self, now: Millis, who: &str) {
         let started = *self.0.get_or_insert(now);
-        if now.since(started) <= TOO_LONG {
-            return Vec::new();
-        }
-        eprintln!("{who} still played after {TOO_LONG} ms: logged out");
-        vec![Command::Logout]
+        assert!(
+            now.since(started) <= TOO_LONG,
+            "{who} still played after {TOO_LONG} ms"
+        );
     }
 }
 
@@ -201,9 +202,8 @@ impl<C: Controller> Controller for As<C> {
     }
 
     fn on_tick(&mut self, now: Millis) -> Vec<Command> {
-        let mut commands = self.inner.on_tick(now);
-        commands.extend(self.deadline.at(now, &self.subject));
-        commands
+        self.deadline.at(now, &self.subject);
+        self.inner.on_tick(now)
     }
 
     fn on_update(&mut self, now: Millis, session: &Session) {

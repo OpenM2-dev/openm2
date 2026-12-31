@@ -372,11 +372,11 @@ Under the name of another player we have chosen (`target`, `target.rs`; `ui/game
 
 ## Trading
 Giving items and gold to another player and getting theirs (`crates/m2-client/src/trading.rs`, `ui/trading.ron`; the messages: [`protocol/openm2/trades.md`](protocol/openm2/trades.md); the rules: [`server/trades.md`](server/trades.md)). The window's parts and pictures are the client's, as its scripts lay them out; the names over the sides, the wider gold fields, the word beside their light, and every way of putting in and taking back but carrying an item over are openm2's.
-- **Asking:** `Trade` in the target window, or an item of the bag or some of our gold let go over a player in the world, which goes in by itself as the trade opens. The one asked gets the question (`trading_question`, centre): `Bob asks to trade with you.`, Yes and No (`Command::AnswerTrade`); Escape answers No.
+- **Asking:** `Trade` in the target window, or an item of the bag or some of our gold let go over a player in the world, which goes in by itself as the trade opens, if that very item still lies in its slot. The one asked gets the question (`trading_question`, centre): `Bob asks to trade with you.`, Yes and No (`Command::AnswerTrade`); Escape answers No.
 - **The window** (`trading`, centre) opens with the trade, the inventory beside it: `Trade with Bob`, theirs at the left, ours at the right, each with 12 places (4 × 3), its gold with commas, and a light (`accept_button_on`, `_off`) for who accepted.
   - **Putting in:** an item of the bag, or part of a stack ([how many](#how-many)), put onto our side goes to that place, or to the first with room when it has none; a right click on it in the bag puts it at the first. What is in the trade lies dimmed in its slot.
   - **Taking back:** a click on it on our side, or a right click on it in the bag.
-  - **Gold:** a click on ours asks [how much](#how-many), starting at what we give; 0 takes it back. Gold on the pointer goes in when put onto our side.
+  - **Gold:** a click on ours asks [how much](#how-many), starting at what we give; 0 takes it back, with an empty purse too. Gold on the pointer goes in when put onto our side.
   - Over an item of either side, its tooltip as in the bag.
 - **Accept** (`Command::AcceptTrade`) accepts the trade the window shows and stays pressed. Any change of either side takes it back; when it was theirs, the chat says so: `They changed the trade: accept it again if you agree.` A click whose trade changed between the press and the release is none.
 - **Closing:** the X or Escape (`Command::CloseTrade`). The server ends it when we walk more than 10 m apart, when one dies or leaves.

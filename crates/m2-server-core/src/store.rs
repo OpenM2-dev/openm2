@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use m2_content::Start;
 
 /// Numbers one store request and its answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestId(pub u64);
 
 /// An account's number in storage.
@@ -208,12 +208,12 @@ pub enum StoreRequest {
         /// The character as it is now.
         character: Character,
     },
-    /// Store two characters as they are now, as [`StoreRequest::SaveCharacter`]
-    /// does each, both or neither: what one gave the other (a trade) is
-    /// never kept twice, nor lost.
+    /// Store several characters as they are now, as
+    /// [`StoreRequest::SaveCharacter`] does each, all or none: what one gave
+    /// another (a trade) is never kept twice, nor lost.
     SaveTogether {
         /// Each with its account.
-        characters: Box<[(AccountId, Character); 2]>,
+        characters: Vec<(AccountId, Character)>,
     },
     /// Two characters become friends, both ways at once. The order does
     /// not matter, and a friendship that is stored already stays as it is.

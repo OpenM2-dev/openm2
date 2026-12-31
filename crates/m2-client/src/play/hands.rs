@@ -256,7 +256,10 @@ impl Client<'_> {
             return false;
         };
         if let Some(vid) = self.player_at(at) {
-            return self.interface.drop_on_player(vid);
+            let Some((world, _)) = self.world_now() else {
+                return false;
+            };
+            return self.interface.drop_on_player(&world, vid);
         }
         let Some(vid) = self.npc_at(at) else {
             return false;

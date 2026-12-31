@@ -1017,12 +1017,12 @@ impl PlayInterface {
         let bag = self.ui.is_visible(ids::INVENTORY);
         let most = match what {
             Counted::Stack { slot, vnum } if bag && self.inventory.may_split(slot) => {
-                u32::from(self.inventory.count_at(slot, vnum))
+                Some(u32::from(self.inventory.count_at(slot, vnum)))
             }
-            Counted::Gold if bag => self.inventory.gold(),
-            Counted::Offer if self.trading.is_open() => self.inventory.gold(),
-            Counted::Stack { .. } | Counted::Gold | Counted::Offer => 0,
-            Counted::Buy { position, good } => self.shop.most_times(position, good),
+            Counted::Gold if bag => Some(self.inventory.gold()),
+            Counted::Offer if self.trading.is_open() => Some(self.inventory.gold()),
+            Counted::Stack { .. } | Counted::Gold | Counted::Offer => None,
+            Counted::Buy { position, good } => Some(self.shop.most_times(position, good)),
         };
         self.amount.follow(&mut self.ui, most);
     }
@@ -1445,12 +1445,12 @@ impl PlayInterface {
     /// `vid` in the world: it goes back to its place, and we ask that player
     /// to trade, or put it into the trade with it. False when it carries
     /// neither.
-    pub fn drop_on_player(&mut self, vid: u32) -> bool {
+    pub fn drop_on_player(&mut self, world: &World, vid: u32) -> bool {
         if self.screen != Screen::Game || !self.inventory.holds_a_gift() {
             return false;
         }
         if let Some(what) = self.inventory.take_carried() {
-            let command = self.trading.drop_on(&mut self.ui, vid, what);
+            let command = self.trading.drop_on(&mut self.ui, world, vid, what);
             self.actions.extend(command.map(Action::Command));
         }
         true
@@ -3330,9 +3330,9 @@ mod tests {
         let mut world = World::default();
         world.points.insert(m2_core::GOLD_POINT, 500);
         interface.follow(Progress::Playing, &world);
-        assert!(!interface.drop_on_player(5));
+        assert!(!interface.drop_on_player(&world, 5));
         interface.inventory.hold_gold(40);
-        assert!(interface.drop_on_player(5));
+        assert!(interface.drop_on_player(&world, 5));
         assert!(!interface.inventory.holding());
         let sent = commands(interface.take_actions());
         assert_eq!(sent, [Command::AskToTrade { vid: 5 }]);

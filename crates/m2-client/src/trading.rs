@@ -16,8 +16,8 @@
 use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
 use m2_core::{
-    BAG_SLOTS, Command, Event, Item, TRADE_COLUMNS, TRADE_PLACES, Trade, TradeEnd, TradeItem,
-    TradeNotice, TradeSide, World,
+    BAG_SLOTS, Command, Event, GOLD_POINT, Item, TRADE_COLUMNS, TRADE_PLACES, Trade, TradeEnd,
+    TradeItem, TradeNotice, TradeSide, Window, World,
 };
 use m2_ui::{Colour, SlotItem, Ui};
 
@@ -28,10 +28,36 @@ use crate::item_sounds;
 
 /// What was let go over a player in the world: it goes in once the trade
 /// with that player opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct First {
+    /// The player, and its name, which the notices about our request say.
     vid: u32,
+    name: String,
     what: Carried,
+    /// The item as it lay in its slot then: `None` for gold.
+    item: Option<Item>,
+}
+
+impl First {
+    /// Whether we still have it: that very item, not another like it that
+    /// lies there by now.
+    fn is_there(&self, world: &World) -> bool {
+        match self.what {
+            Carried::Item { slot, vnum, count } => {
+                let now = world.items.get(&(Window::Inventory, slot));
+                now.zip(self.item.as_ref()).is_some_and(|(now, then)| {
+                    now.vnum == vnum
+                        && now.count >= count
+                        && now.sockets == then.sockets
+                        && now.bonuses == then.bonuses
+                })
+            }
+            Carried::Gold(gold) => {
+                let has = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
+                gold <= has
+            }
+        }
+    }
 }
 
 /// The trade window's state between frames.
@@ -180,7 +206,13 @@ impl TradingWindow {
 
     /// `what` was let go over player `vid` in the world: into the trade with
     /// it, if there is one, else we ask it to trade.
-    pub fn drop_on(&mut self, ui: &mut Ui, vid: u32, what: Carried) -> Option<Command> {
+    pub fn drop_on(
+        &mut self,
+        ui: &mut Ui,
+        world: &World,
+        vid: u32,
+        what: Carried,
+    ) -> Option<Command> {
         if self.trade.as_ref().is_some_and(|trade| trade.vid == vid) {
             return self.put(ui, what, None);
         }
@@ -191,17 +223,30 @@ impl TradingWindow {
             notice(ui, "Take it off before trading it.");
             return None;
         }
-        self.first = Some(First { vid, what });
+        let item = match what {
+            Carried::Item { slot, .. } => world.items.get(&(Window::Inventory, slot)).cloned(),
+            Carried::Gold(_) => None,
+        };
+        let info = world.entities.get(&vid).and_then(|e| e.info.as_ref());
+        let name = info.map(|info| info.name.clone());
+        self.first = Some(First {
+            vid,
+            name: name.unwrap_or_default(),
+            what,
+            item,
+        });
         Some(Command::AskToTrade { vid })
     }
 
     /// A request that came to nothing: what was let go over that player
-    /// stays in the bag.
+    /// stays in the bag. A notice about another player's changes nothing;
+    /// one that names nobody is about the last request we made.
     pub fn on_event(&mut self, event: &Event) {
-        if let Event::TradeNotice { notice, .. } = event
+        if let Event::TradeNotice { name, notice } = event
             && !matches!(notice, TradeNotice::Sent | TradeNotice::Ended)
         {
-            self.first = None;
+            self.first
+                .take_if(|first| name.is_empty() || first.name == *name);
         }
     }
 
@@ -332,7 +377,7 @@ impl TradingWindow {
         let first = self.first.take_if(|_| opened);
         let command = first
             .filter(|first| first.vid == trade.vid)
-            .filter(|first| first.what.is_there(world))
+            .filter(|first| first.is_there(world))
             .and_then(|first| self.put(ui, first.what, None));
         Opened { opened, command }
     }
@@ -416,7 +461,7 @@ fn notice_line(name: &str, notice: TradeNotice) -> String {
 
 #[cfg(test)]
 mod tests {
-    use m2_core::{GOLD_POINT, Window};
+    use m2_core::{Empire, Entity, EntityInfo, EntityKind, Millis, MoveKind, Point, Track};
     use m2_formats::ItemRecord;
     use m2_ui::{Fonts, Layout, Skins, UiEvent};
 
@@ -497,7 +542,39 @@ mod tests {
             world.items.insert((Window::Inventory, slot), item);
         }
         world.points.insert(GOLD_POINT, 500);
+        world.entities.insert(9, player(9, "Bob"));
         world
+    }
+
+    fn player(vid: u32, name: &str) -> Entity {
+        Entity {
+            vid,
+            kind: EntityKind::Player,
+            race: 0,
+            track: Track::still(Point::new(0, 0), Millis(0)),
+            angle: 0,
+            z: 0,
+            action: MoveKind::Wait,
+            argument: 0,
+            move_speed: 100,
+            attack_speed: 100,
+            state: 0,
+            affects: 0,
+            parts: [0; 4],
+            dead: false,
+            health: None,
+            info: Some(EntityInfo {
+                name: name.to_owned(),
+                empire: Empire::Shinsoo,
+                level: 20,
+                guild: 0,
+            }),
+            mount: 0,
+            skills: Vec::new(),
+            line: None,
+            fall: None,
+            attacked: None,
+        }
     }
 
     fn carried(slot: u16, vnum: u32, count: u8) -> Carried {
@@ -670,32 +747,71 @@ mod tests {
         let ask = Some(Command::AskToTrade { vid: 9 });
         let none = || side(0, false, &[]);
         let open = || world(Some(trade(1, none(), none())));
-        assert_eq!(window.drop_on(&mut ui, 9, potions), ask);
-        let sent = |notice| Event::TradeNotice {
-            name: "Bob".to_owned(),
+        let closed = || world(None);
+        assert_eq!(window.drop_on(&mut ui, &closed(), 9, potions), ask);
+        let of = |name: &str, notice| Event::TradeNotice {
+            name: name.to_owned(),
             notice,
         };
-        window.on_event(&sent(TradeNotice::Sent));
+        window.on_event(&of("Bob", TradeNotice::Sent));
         assert_eq!(window.update(&mut ui, &open()).command, offer(1, 5, 0));
         // Once, and not in a trade with another.
         assert_eq!(window.update(&mut ui, &open()).command, None);
-        assert_eq!(window.drop_on(&mut ui, 8, potions), None);
+        assert_eq!(window.drop_on(&mut ui, &open(), 8, potions), None);
         // Into the trade with that player, straight.
-        assert_eq!(window.drop_on(&mut ui, 9, potions), offer(1, 5, 0));
+        assert_eq!(window.drop_on(&mut ui, &open(), 9, potions), offer(1, 5, 0));
         // Not once it said no, nor when it is used up by then.
-        window.update(&mut ui, &World::default());
-        assert_eq!(window.drop_on(&mut ui, 9, Carried::Gold(100)), ask);
-        window.on_event(&sent(TradeNotice::Declined));
-        assert_eq!(window.update(&mut ui, &open()).command, None);
-        window.update(&mut ui, &World::default());
-        assert_eq!(window.drop_on(&mut ui, 9, Carried::Gold(501)), ask);
-        assert_eq!(window.update(&mut ui, &open()).command, None);
-        window.update(&mut ui, &World::default());
-        assert_eq!(window.drop_on(&mut ui, 9, Carried::Gold(500)), ask);
+        let mut opens = |window: &mut TradingWindow, now: &World, what, then: &World| {
+            window.update(&mut ui, &closed());
+            assert_eq!(window.drop_on(&mut ui, now, 9, what), ask);
+            window.update(&mut ui, then).command
+        };
+        let gold = |gold| Some(Command::OfferGold { gold });
+        let all = Carried::Gold(500);
+        assert_eq!(opens(&mut window, &closed(), all, &open()), gold(500));
+        let more = Carried::Gold(501);
+        assert_eq!(opens(&mut window, &closed(), more, &open()), None);
+        // Nor another item like it that lies there by then.
+        let blade = carried(0, BLADE, 1);
+        let mut better = open();
+        let there = better.items.get_mut(&(Window::Inventory, 0)).unwrap();
+        there.sockets[0] = 1;
+        assert_eq!(opens(&mut window, &closed(), blade, &better), None);
+        let mut better = open();
+        let there = better.items.get_mut(&(Window::Inventory, 0)).unwrap();
+        there.bonuses.push((1, 500));
+        assert_eq!(opens(&mut window, &closed(), blade, &better), None);
         assert_eq!(
-            window.update(&mut ui, &open()).command,
-            Some(Command::OfferGold { gold: 500 })
+            opens(&mut window, &closed(), blade, &open()),
+            offer(0, 1, 0)
         );
+    }
+
+    #[test]
+    fn only_a_notice_about_that_player_forgets_what_was_let_go() {
+        let mut ui = ui();
+        let mut after = |name: &str, notice| {
+            let mut window = window();
+            let ask = window.drop_on(&mut ui, &world(None), 9, Carried::Gold(100));
+            assert_eq!(ask, Some(Command::AskToTrade { vid: 9 }));
+            window.on_event(&Event::TradeNotice {
+                name: name.to_owned(),
+                notice,
+            });
+            let none = || side(0, false, &[]);
+            let open = world(Some(trade(1, none(), none())));
+            window.update(&mut ui, &open).command
+        };
+        let goes_in = Some(Command::OfferGold { gold: 100 });
+        // Another we asked before says no, or is asked in vain.
+        assert_eq!(after("Cid", TradeNotice::Declined), goes_in);
+        assert_eq!(after("Cid", TradeNotice::Unanswered), goes_in);
+        assert_eq!(after("Bob", TradeNotice::Sent), goes_in);
+        assert_eq!(after("Bob", TradeNotice::Declined), None);
+        assert_eq!(after("Bob", TradeNotice::TooFar), None);
+        // Ours that went to nobody.
+        assert_eq!(after("", TradeNotice::NotFound), None);
+        assert_eq!(after("", TradeNotice::TooMany), None);
     }
 
     #[test]

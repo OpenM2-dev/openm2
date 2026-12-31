@@ -45,9 +45,10 @@ pub(crate) struct AmountWindow {
 
 impl AmountWindow {
     /// Asks how many of `what`, one to `most`, over the pointer. Nothing is
-    /// asked when there is none.
+    /// asked when there is none, but of gold to give: none of it is an
+    /// answer.
     pub fn ask(&mut self, ui: &mut Ui, what: Counted, most: u32) {
-        if most == 0 {
+        if most == 0 && what != Counted::Offer {
             return;
         }
         self.asked = Some((what, most));
@@ -81,17 +82,21 @@ impl AmountWindow {
         self.asked.map(|(what, _)| what)
     }
 
-    /// The most there may be now: the window says so, and goes when there is
-    /// none any more.
-    pub fn follow(&mut self, ui: &mut Ui, most: u32) {
-        let Some((_, before)) = &mut self.asked else {
+    /// The most there may be now, `None` when what it asks about is gone:
+    /// the window says so, and goes when there is nothing to answer any more.
+    pub fn follow(&mut self, ui: &mut Ui, most: Option<u32>) {
+        let Some((what, before)) = &mut self.asked else {
             return;
         };
-        if most == 0 {
-            self.close(ui);
-        } else if *before != most {
-            *before = most;
-            show_most(ui, most);
+        match most.filter(|most| *most > 0 || *what == Counted::Offer) {
+            None => {
+                self.close(ui);
+            }
+            Some(most) if *before != most => {
+                *before = most;
+                show_most(ui, most);
+            }
+            Some(_) => {}
         }
     }
 
@@ -182,14 +187,25 @@ mod tests {
         window.ask(&mut ui, Counted::Gold, 2_000_000);
         assert_eq!(ui.text(ids::AMOUNT_TITLE), Some("How much gold?"));
         assert_eq!(ui.text(ids::AMOUNT_MOST), Some("/ 2,000,000"));
-        window.follow(&mut ui, 30);
+        window.follow(&mut ui, Some(30));
         assert_eq!(ui.text(ids::AMOUNT_MOST), Some("/ 30"));
         ui.text_input("50");
         assert_eq!(window.answer(&mut ui), Some((Counted::Gold, 30)));
         window.ask(&mut ui, Counted::Gold, 30);
-        window.follow(&mut ui, 0);
+        window.follow(&mut ui, Some(0));
         assert!(!ui.is_visible(ids::AMOUNT));
         assert!(!window.close(&mut ui));
+        // Gold in a trade is taken back with an empty purse too; the
+        // question goes with the trade.
+        window.ask(&mut ui, Counted::Offer, 30);
+        window.follow(&mut ui, Some(0));
+        assert_eq!(ui.text(ids::AMOUNT_MOST), Some("/ 0"));
+        ui.text_input("5");
+        assert_eq!(window.answer(&mut ui), Some((Counted::Offer, 0)));
+        window.ask(&mut ui, Counted::Offer, 0);
+        assert!(ui.is_visible(ids::AMOUNT));
+        window.follow(&mut ui, None);
+        assert!(!ui.is_visible(ids::AMOUNT));
         // Closed: nothing is answered.
         window.ask(&mut ui, Counted::Gold, 30);
         assert!(window.close(&mut ui));

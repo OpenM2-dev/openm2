@@ -163,7 +163,7 @@ impl Store {
                 StoreAnswer::Saved(Ok(()))
             }
             StoreRequest::SaveTogether { characters } => {
-                for (account, character) in *characters {
+                for (account, character) in characters {
                     self.save(account, character);
                 }
                 StoreAnswer::Saved(Ok(()))
@@ -255,6 +255,8 @@ pub struct Harness {
     /// Keep saves unanswered until [`Harness::release_saves`], as a slow
     /// database would.
     pub hold_saves: bool,
+    /// Fail every save, as a database that is away would.
+    pub fail_saves: bool,
     /// Keep friendships' writes unanswered likewise.
     pub hold_friendships: bool,
     /// Keep loads of characters unanswered likewise.
@@ -315,6 +317,7 @@ impl Harness {
             events: Vec::new(),
             detailed,
             hold_saves: false,
+            fail_saves: false,
             hold_friendships: false,
             hold_loads: false,
             held: Vec::new(),
@@ -413,7 +416,16 @@ impl Harness {
                     self.held.push((*request, what));
                     continue;
                 }
-                answers.push((*request, self.store.answer(what)));
+                let save = matches!(
+                    what,
+                    StoreRequest::SaveCharacter { .. } | StoreRequest::SaveTogether { .. }
+                );
+                let answer = if save && self.fail_saves {
+                    StoreAnswer::Saved(Err(StoreError("away".to_owned())))
+                } else {
+                    self.store.answer(what)
+                };
+                answers.push((*request, answer));
             }
         }
         for (request, answer) in answers {
@@ -895,6 +907,17 @@ impl Harness {
         sign_in
     }
 
+    /// The held save at `index` lands, or fails.
+    pub fn land(&mut self, index: usize, well: bool) {
+        let (request, what) = self.held.remove(index);
+        let answer = if well {
+            self.store.answer(what)
+        } else {
+            StoreAnswer::Saved(Err(StoreError("away".to_owned())))
+        };
+        self.step(Input::Stored { request, answer });
+    }
+
     /// Answers the saves held so far, in order.
     pub fn release_saves(&mut self) {
         for (request, what) in std::mem::take(&mut self.held) {
@@ -1080,8 +1103,8 @@ fn show_request(what: &StoreRequest) -> String {
         ),
         StoreRequest::SaveCharacter { character, .. } => saved_as(character),
         StoreRequest::SaveTogether { characters } => {
-            let [(_, first), (_, second)] = &**characters;
-            format!("together: {}; {}", saved_as(first), saved_as(second))
+            let all: Vec<String> = characters.iter().map(|(_, c)| saved_as(c)).collect();
+            format!("together: {}", all.join("; "))
         }
         StoreRequest::AddFriendship { characters: [a, b] } => {
             format!("make #{a} and #{b} friends")

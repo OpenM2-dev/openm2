@@ -98,10 +98,14 @@ impl TargetButtons {
         if of(&was) != of(&self.shown) {
             ui.unpress(ids::TARGET_PARTY);
         }
-        if of(&was).map(|(vid, _)| vid) != of(&self.shown).map(|(vid, _)| vid) {
+        let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| (shown.vid, shown.trade));
+        if of(&was) != of(&self.shown) {
+            ui.unpress(ids::TARGET_TRADE);
+        }
+        let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| shown.vid);
+        if of(&was) != of(&self.shown) {
             ui.unpress(ids::TARGET_WHISPER);
             ui.unpress(ids::TARGET_FRIEND);
-            ui.unpress(ids::TARGET_TRADE);
         }
         let shown = self.shown.as_ref();
         let party = shown.and_then(|shown| shown.party);
@@ -482,6 +486,7 @@ mod tests {
     fn the_trade_button_asks_once_and_waits() {
         let (mut ui, mut buttons) = (ui(), TargetButtons::default());
         let mut world = world(0);
+        ui.set_visible(ids::TARGET, true);
         buttons.update(&mut ui, &world);
         let ask = Some(Command::AskToTrade { vid: BOB });
         assert_eq!(command(&mut buttons, ids::TARGET_TRADE), ask);
@@ -493,8 +498,16 @@ mod tests {
         buttons.update(&mut ui, &world);
         assert_eq!(ui.text(ids::TARGET_TRADE), Some("Waiting\u{2026}"));
         assert_eq!(command(&mut buttons, ids::TARGET_TRADE), None);
+        // Held on Waiting while he says no: he is not asked again.
+        ui.layout(1280.0, 800.0);
+        let button = ui.rect(ids::TARGET_TRADE).unwrap();
+        ui.pointer_moved(button.x + button.w / 2.0, button.y + button.h / 2.0);
+        ui.press();
+        assert!(ui.is_pressed(ids::TARGET_TRADE));
         buttons.on_event(&notice(TradeNotice::Declined));
         buttons.update(&mut ui, &world);
+        ui.release();
+        assert_eq!(ui.take_events(), []);
         assert_eq!(ui.text(ids::TARGET_TRADE), Some("Trade"));
         assert_eq!(command(&mut buttons, ids::TARGET_TRADE), ask);
         // While we trade there is nobody to ask, and after it there is.

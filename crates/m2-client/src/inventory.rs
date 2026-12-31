@@ -96,22 +96,6 @@ pub(crate) enum Carried {
     Gold(u32),
 }
 
-impl Carried {
-    /// Whether we still have it.
-    pub fn is_there(&self, world: &World) -> bool {
-        match *self {
-            Carried::Item { slot, vnum, count } => world
-                .items
-                .get(&(Window::Inventory, slot))
-                .is_some_and(|item| item.vnum == vnum && item.count >= count),
-            Carried::Gold(gold) => {
-                let has = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
-                gold <= has
-            }
-        }
-    }
-}
-
 /// How a skill shows on a quickslot: its icon at our grade, and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SkillShown {

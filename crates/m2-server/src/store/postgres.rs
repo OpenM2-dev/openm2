@@ -281,7 +281,7 @@ impl PgStore {
                 StoreAnswer::Saved(self.save(&[(account, character)]).await)
             }
             StoreRequest::SaveTogether { characters } => {
-                StoreAnswer::Saved(self.save(&*characters).await)
+                StoreAnswer::Saved(self.save(&characters).await)
             }
             StoreRequest::AddFriendship { characters } => {
                 StoreAnswer::FriendshipWritten(self.add_friendship(characters).await)

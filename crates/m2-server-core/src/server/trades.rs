@@ -763,30 +763,30 @@ impl Server {
         }
     }
 
-    /// Whether a trade may go on: both alive and near enough. One that may
-    /// not is over.
+    /// The player on `conn` died: its trade is over.
+    pub(super) fn trade_died(&mut self, conn: ConnId) {
+        if let Some((id, _)) = self.trade_of(conn) {
+            self.end_trade(id, [end::DIED; 2], None);
+        }
+    }
+
+    /// Whether a trade may go on: both near enough. One that may not is
+    /// over.
     fn trade_goes_on(&mut self, now: Millis, id: TradeId) -> bool {
         let Some(trade) = self.trades.get(&id) else {
             return false;
         };
         let [first, second] = &trade.sides;
         let players = [first.conn, second.conn];
-        let alive = players
-            .iter()
-            .all(|conn| self.player(*conn).is_some_and(Player::alive));
-        let reason = if !alive {
-            end::DIED
-        } else if !self.near_enough(now, players) {
-            end::APART
-        } else {
-            return true;
-        };
-        self.end_trade(id, [reason; 2], None);
-        false
+        let near = self.near_enough(now, players);
+        if !near {
+            self.end_trade(id, [end::APART; 2], None);
+        }
+        near
     }
 
-    /// Requests whose time is up end, and so do trades of players that died
-    /// or walked apart.
+    /// Requests whose time is up end, and so do trades of players that
+    /// walked apart.
     pub(super) fn trade_tick(&mut self, now: Millis) {
         self.end_trade_asks(None, |ask| now >= ask.expires);
         let open: Vec<TradeId> = self.trades.keys().copied().collect();
