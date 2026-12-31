@@ -301,6 +301,26 @@ fn client(folder: &Folder) {
                 size: 0,
                 ..ItemRecord::default()
             },
+            // The last of Leadership's books, known by its number, and an
+            // item after it with the same values.
+            ItemRecord {
+                vnum: 50_303,
+                locale_name: RawStr::from("Last Lessons"),
+                kind: 3,
+                subtype: 10,
+                size: 1,
+                values: [30, 40, 0, 0, 0, 0],
+                ..ItemRecord::default()
+            },
+            ItemRecord {
+                vnum: 50_304,
+                locale_name: RawStr::from("Other Lessons"),
+                kind: 3,
+                subtype: 10,
+                size: 1,
+                values: [30, 40, 0, 0, 0, 0],
+                ..ItemRecord::default()
+            },
             ItemRecord::default(),
         ],
     };
@@ -704,7 +724,7 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     );
     assert!(
         stdout.contains(
-            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 2 items, 5 skills, 1 races"
+            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 4 items, 5 skills, 1 races"
         ),
         "{stdout}"
     );
@@ -882,6 +902,9 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     assert_eq!(stick.limits.len(), 1);
     assert_eq!(stick.values, [0, 0, 0, 5, 9, 1]);
     assert_eq!(content.item(2002).unwrap().size, 1);
+    let lessons = content.item(50_303).unwrap().manual().unwrap();
+    assert_eq!((lessons.skill, lessons.from, lessons.to), (121, 30, 40));
+    assert_eq!(content.item(50_304).unwrap().manual(), None);
 
     let warrior = content.race(0).unwrap();
     assert_eq!(warrior.run_speed, 4.5);

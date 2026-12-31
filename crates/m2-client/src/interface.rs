@@ -60,6 +60,8 @@ pub(crate) const MENU: &str = include_str!("../ui/menu.ron");
 pub(crate) const WHISPER: &str = include_str!("../ui/whisper.ron");
 /// The friends list and the question about a friend.
 pub(crate) const MESSENGER: &str = include_str!("../ui/messenger.ron");
+/// Our party, and the question about it.
+pub(crate) const PARTY: &str = include_str!("../ui/party.ron");
 /// Build mode: what we may place and what is placed.
 pub(crate) const BUILD: &str = include_str!("../ui/build.ron");
 /// An agent that plays, as whoever watches sees it.
@@ -83,6 +85,9 @@ pub(crate) mod ids {
     pub const TARGET: &str = "target";
     pub const TARGET_NAME: &str = "target.name";
     pub const TARGET_HEALTH: &str = "target.health";
+    pub const TARGET_WHISPER: &str = "target.whisper";
+    pub const TARGET_FRIEND: &str = "target.friend";
+    pub const TARGET_PARTY: &str = "target.party";
     pub const RESTART: &str = "restart";
     pub const RESTART_HERE: &str = "restart.here";
     pub const RESTART_TOWN: &str = "restart.town";
@@ -440,6 +445,106 @@ pub(crate) mod ids {
     pub const FRIEND_QUESTION_TEXT: &str = "friend_question.text";
     pub const FRIEND_QUESTION_YES: &str = "friend_question.yes";
     pub const FRIEND_QUESTION_NO: &str = "friend_question.no";
+    /// The first of the support skills' places: Leadership.
+    pub const SKILLS_SUPPORT: &str = "skills.support";
+    pub const SKILLS_SUPPORT_MARK: &str = "skills.support_mark";
+    pub const SKILLS_SUPPORT_COVER: &str = "skills.support_cover";
+    // party.ron
+    pub const PARTY: &str = "party";
+    pub const PARTY_ORDERS: &str = "party.orders";
+    pub const PARTY_EXPEL: &str = "party.expel";
+    pub const PARTY_MENU: &str = "party.menu";
+    pub const PARTY_BOARD: &str = "party.board";
+    pub const PARTY_BY_LEVEL: &str = "party.by_level";
+    pub const PARTY_EVENLY: &str = "party.evenly";
+    pub const PARTY_LEAVE: &str = "party.leave";
+    pub const PARTY_DISBAND: &str = "party.disband";
+    pub const PARTY_LEAVING: &str = "party.leaving";
+    pub const PARTY_QUESTION: &str = "party_question";
+    pub const PARTY_QUESTION_TEXT: &str = "party_question.text";
+    pub const PARTY_QUESTION_YES: &str = "party_question.yes";
+    pub const PARTY_QUESTION_NO: &str = "party_question.no";
+    /// A member a row: its role, name, health, the button over its name,
+    /// and what it has more of.
+    pub const PARTY_ROWS: [&str; 8] = [
+        "party.row0",
+        "party.row1",
+        "party.row2",
+        "party.row3",
+        "party.row4",
+        "party.row5",
+        "party.row6",
+        "party.row7",
+    ];
+    pub const PARTY_STATES: [&str; 8] = [
+        "party.state0",
+        "party.state1",
+        "party.state2",
+        "party.state3",
+        "party.state4",
+        "party.state5",
+        "party.state6",
+        "party.state7",
+    ];
+    pub const PARTY_NAMES: [&str; 8] = [
+        "party.name0",
+        "party.name1",
+        "party.name2",
+        "party.name3",
+        "party.name4",
+        "party.name5",
+        "party.name6",
+        "party.name7",
+    ];
+    pub const PARTY_HEALTH: [&str; 8] = [
+        "party.health0",
+        "party.health1",
+        "party.health2",
+        "party.health3",
+        "party.health4",
+        "party.health5",
+        "party.health6",
+        "party.health7",
+    ];
+    pub const PARTY_PICKS: [&str; 8] = [
+        "party.pick0",
+        "party.pick1",
+        "party.pick2",
+        "party.pick3",
+        "party.pick4",
+        "party.pick5",
+        "party.pick6",
+        "party.pick7",
+    ];
+    pub const PARTY_EXPERIENCE: [&str; 8] = [
+        "party.experience0",
+        "party.experience1",
+        "party.experience2",
+        "party.experience3",
+        "party.experience4",
+        "party.experience5",
+        "party.experience6",
+        "party.experience7",
+    ];
+    pub const PARTY_BONUS: [&str; 8] = [
+        "party.bonus0",
+        "party.bonus1",
+        "party.bonus2",
+        "party.bonus3",
+        "party.bonus4",
+        "party.bonus5",
+        "party.bonus6",
+        "party.bonus7",
+    ];
+    /// The roles its leader may give the member picked.
+    pub const PARTY_GIVES: [&str; 6] = [
+        "party.give0",
+        "party.give1",
+        "party.give2",
+        "party.give3",
+        "party.give4",
+        "party.give5",
+    ];
     // build.ron
     pub const BUILD: &str = "build";
     pub const BUILD_CLOSE: &str = "build.close";
@@ -656,7 +761,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 459] = [
+    pub const ALL: [&str; 541] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -1056,6 +1161,88 @@ pub(crate) mod ids {
         BUILD_LIST_APPLY,
         BUILD_LIST_REMOVE,
         BUILD_LIST_DEFAULT,
+        PARTY,
+        PARTY_ORDERS,
+        PARTY_EXPEL,
+        PARTY_MENU,
+        PARTY_BOARD,
+        PARTY_BY_LEVEL,
+        PARTY_EVENLY,
+        PARTY_LEAVE,
+        PARTY_DISBAND,
+        PARTY_LEAVING,
+        PARTY_QUESTION,
+        PARTY_QUESTION_TEXT,
+        PARTY_QUESTION_YES,
+        PARTY_QUESTION_NO,
+        PARTY_ROWS[0],
+        PARTY_ROWS[1],
+        PARTY_ROWS[2],
+        PARTY_ROWS[3],
+        PARTY_ROWS[4],
+        PARTY_ROWS[5],
+        PARTY_ROWS[6],
+        PARTY_ROWS[7],
+        PARTY_STATES[0],
+        PARTY_STATES[1],
+        PARTY_STATES[2],
+        PARTY_STATES[3],
+        PARTY_STATES[4],
+        PARTY_STATES[5],
+        PARTY_STATES[6],
+        PARTY_STATES[7],
+        PARTY_NAMES[0],
+        PARTY_NAMES[1],
+        PARTY_NAMES[2],
+        PARTY_NAMES[3],
+        PARTY_NAMES[4],
+        PARTY_NAMES[5],
+        PARTY_NAMES[6],
+        PARTY_NAMES[7],
+        PARTY_HEALTH[0],
+        PARTY_HEALTH[1],
+        PARTY_HEALTH[2],
+        PARTY_HEALTH[3],
+        PARTY_HEALTH[4],
+        PARTY_HEALTH[5],
+        PARTY_HEALTH[6],
+        PARTY_HEALTH[7],
+        PARTY_PICKS[0],
+        PARTY_PICKS[1],
+        PARTY_PICKS[2],
+        PARTY_PICKS[3],
+        PARTY_PICKS[4],
+        PARTY_PICKS[5],
+        PARTY_PICKS[6],
+        PARTY_PICKS[7],
+        PARTY_EXPERIENCE[0],
+        PARTY_EXPERIENCE[1],
+        PARTY_EXPERIENCE[2],
+        PARTY_EXPERIENCE[3],
+        PARTY_EXPERIENCE[4],
+        PARTY_EXPERIENCE[5],
+        PARTY_EXPERIENCE[6],
+        PARTY_EXPERIENCE[7],
+        PARTY_BONUS[0],
+        PARTY_BONUS[1],
+        PARTY_BONUS[2],
+        PARTY_BONUS[3],
+        PARTY_BONUS[4],
+        PARTY_BONUS[5],
+        PARTY_BONUS[6],
+        PARTY_BONUS[7],
+        PARTY_GIVES[0],
+        PARTY_GIVES[1],
+        PARTY_GIVES[2],
+        PARTY_GIVES[3],
+        PARTY_GIVES[4],
+        PARTY_GIVES[5],
+        TARGET_WHISPER,
+        TARGET_FRIEND,
+        TARGET_PARTY,
+        SKILLS_SUPPORT,
+        SKILLS_SUPPORT_MARK,
+        SKILLS_SUPPORT_COVER,
         SERVERS,
         SERVERS_CLOSE,
         SERVER_ROWS[0],
@@ -1603,7 +1790,7 @@ pub(crate) fn chat_colour(kind: ChatKind) -> Colour {
         ChatKind::Talk | ChatKind::Other(_) => [232, 228, 214, 255],
         ChatKind::Info => [255, 230, 150, 255],
         ChatKind::Notice | ChatKind::BigNotice => [255, 200, 80, 255],
-        ChatKind::Party => [130, 220, 255, 255],
+        ChatKind::Party => [0, 255, 228, 255],
         ChatKind::Guild => [180, 255, 150, 255],
         ChatKind::Command => [200, 200, 200, 255],
         ChatKind::Shout => [255, 160, 120, 255],

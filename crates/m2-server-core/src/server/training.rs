@@ -2,7 +2,7 @@
 //! "Training"): skill books, soul stones, the items that
 //! help, and forgetting.
 
-use m2_content::Help;
+use m2_content::{Help, Manual};
 use m2_protocol::profile::openm2::{
     ChooseSkill, QuickSlotCleared, ServerMessage, SkillGroup, UseItemOnSkill,
 };
@@ -12,6 +12,7 @@ use super::mobs::below;
 use super::points::SKILL_POINTS_PER_LEVEL;
 use super::skills::{GRAND_MASTER, MASTER, PERFECT, group_skills, job_of};
 use super::{Event, Server};
+use crate::store::StoredSkill;
 use crate::time::{ConnId, Millis};
 
 /// What trains a skill.
@@ -236,6 +237,75 @@ impl Server {
             skill,
             held.vnum,
             books.chance,
+            books.wait,
+            Practice::Book,
+        );
+    }
+
+    /// UseItem on a book that teaches one of every job's skills
+    /// (Leadership's) at bag `slot`: at the levels it teaches, with the
+    /// books' chance and wait (`training.toml`); the first always teaches
+    /// (a skill is kept from level 1). One is used. A refusal uses nothing
+    /// and says why.
+    pub(super) fn read_manual(
+        &mut self,
+        now: Millis,
+        conn: ConnId,
+        slot: u16,
+        held: Held,
+        manual: Manual,
+    ) {
+        if self.content.skill(u32::from(manual.skill)).is_none() {
+            self.info(conn, "This book teaches no skill.");
+            return;
+        }
+        let at = self.unix(now);
+        let Some(player) = self.player(conn) else {
+            return;
+        };
+        let known = player
+            .character
+            .skills
+            .iter()
+            .find(|learned| learned.skill == manual.skill);
+        let (level, next) = known.map_or((0, 0), |k| (k.level, k.next_read));
+        let refusal = if level >= PERFECT {
+            Some("This skill is perfect already.".to_owned())
+        } else if level < manual.from {
+            Some("This book is too hard for you yet.".to_owned())
+        } else if level >= manual.to {
+            Some("This book teaches you nothing new.".to_owned())
+        } else {
+            let left = next.saturating_sub(at);
+            (left > 0).then(|| {
+                let wait = wait_words(left);
+                format!("You can read about this skill again in {wait}.")
+            })
+        };
+        if let Some(line) = refusal {
+            self.info(conn, &line);
+            return;
+        }
+        let books = self.content.training().books;
+        let mut chance = books.chance;
+        if known.is_none()
+            && let Some(player) = self.player_mut(conn)
+        {
+            chance = 100;
+            player.character.skills.push(StoredSkill {
+                skill: manual.skill,
+                level: 0,
+                next_read: 0,
+            });
+            player.character.skills.sort();
+        }
+        self.use_one(conn, slot, held);
+        self.train(
+            now,
+            conn,
+            manual.skill,
+            held.vnum,
+            chance,
             books.wait,
             Practice::Book,
         );

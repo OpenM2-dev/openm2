@@ -13,7 +13,7 @@ use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_core::{
     BAG_SLOTS, ChatKind, Entity, EntityKind, EntityState, Event, FriendChange, GOLD_POINT, Millis,
-    Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, SocketWork, WORN_FROM,
+    PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, SocketWork, WORN_FROM,
     WhisperKind, WhisperRefusal, Window, World,
 };
 use m2_ui::{Shown, Shows, SlotItem};
@@ -22,6 +22,7 @@ use crate::character::point::STAT_POINTS;
 use crate::cli::skill_level_text;
 use crate::ground;
 use crate::interface::{EXPERIENCE, HEALTH, LEVEL, MANA, ids, printable, text};
+use crate::party::{bonus_line, party_line, role_name};
 use crate::play::{BLOCKED, DODGED, HEAL};
 
 /// How many of those near, and of the items on the ground, the state tells:
@@ -36,13 +37,14 @@ const MOST_DAMAGES: usize = 8;
 
 /// The windows always there in the game: told only when asked for, since
 /// the state says what they show.
-const ALWAYS_THERE: [&str; 6] = [
+const ALWAYS_THERE: [&str; 7] = [
     ids::CHAT,
     ids::TASKBAR,
     ids::MINIMAP,
     ids::WHISPERS,
     ids::AFFECTS,
     ids::TARGET,
+    ids::PARTY,
 ];
 
 /// The names of the game's things, from its asset folder: without them,
@@ -129,6 +131,8 @@ enum Of {
     Failure,
     Character,
     You,
+    /// A member of our party, or who waits for our answer.
+    Party,
     Near,
     Ground,
     Bag,
@@ -264,6 +268,8 @@ impl Report {
             self.add(Of::You, "target", format!("target {target}"));
         }
 
+        self.party(world);
+
         // Those near, the nearest first: their places are told with them,
         // but only what they are and how they fare is worth telling again.
         let mut near: Vec<(f64, u32, Line)> = world
@@ -396,6 +402,44 @@ impl Report {
         }
     }
 
+    /// Our party, a line a member, and who waits for our answer.
+    fn party(&mut self, world: &World) {
+        if let Some(party) = &world.party {
+            for (number, member) in &party.members {
+                let mut line = format!("{number} {}", quoted(&member.name));
+                if *number == party.you {
+                    line.push_str(" (you)");
+                }
+                line.push_str(&format!(" lv {}", member.level));
+                if member.role != PartyRole::None {
+                    line.push_str(&format!(" {}", role_name(member.role).to_lowercase()));
+                }
+                match member.vid {
+                    Some(vid) => {
+                        line.push_str(&format!(", {}% health, vid {vid}", member.health));
+                    }
+                    None => line.push_str(", out of the game"),
+                }
+                if let Some(bonus) = bonus_line(member.role, member.bonus) {
+                    line.push_str(&format!(", {}", bonus.to_lowercase()));
+                }
+                if member.experience > 0 {
+                    line.push_str(&format!(", experience +{}%", member.experience));
+                }
+                self.add(Of::Party, &number.to_string(), line);
+            }
+        }
+        for ask in &world.party_asks {
+            let what = if ask.join {
+                "asks to join your party"
+            } else {
+                "invites you to a party"
+            };
+            let line = format!("{} {what}", quoted(&ask.name));
+            self.add(Of::Party, &format!("ask {}", ask.name), line);
+        }
+    }
+
     /// The windows shown, a line each: their widgets by id, the window's
     /// own part of it left out (`.close` in `shop` is `shop.close`).
     fn windows(&mut self, outline: &[Shown]) {
@@ -461,6 +505,7 @@ impl Report {
                 push(&mut out, &format!(" {}", line.text));
             }
         }
+        self.joined(&mut out, Of::Party, "party: ");
         if self.of_kind(Of::You).next().is_some() {
             let count = |of| self.of_kind(of).count();
             push(
@@ -612,6 +657,7 @@ impl Line {
     /// The line on its own, away from its title.
     fn told(&self) -> String {
         match self.of {
+            Of::Party => format!("party: {}", self.text),
             Of::Near => format!("near: {}", self.text),
             Of::Ground => format!("on the ground: {}", self.text),
             Of::Bag => format!("bag: {}", self.text),
@@ -934,6 +980,22 @@ impl News {
                 FriendChange::Added { .. } => format!("{} is now a friend", quoted(name)),
                 FriendChange::Removed => format!("{} is no longer a friend", quoted(name)),
                 FriendChange::Online | FriendChange::Offline => return,
+            },
+            Event::PartyAsked { name, join } => {
+                let what = if *join {
+                    "asks to join your party"
+                } else {
+                    "invites you to a party"
+                };
+                format!("{} {what}", quoted(name))
+            }
+            Event::PartyNotice { .. }
+            | Event::PartyJoined { .. }
+            | Event::PartyMember { .. }
+            | Event::PartyEnded(_)
+            | Event::PartyShare(_) => match party_line(event, quoted) {
+                Some(words) => words,
+                None => return,
             },
             Event::ShopRefused(why) => match why {
                 ShopRefusal::NotEnoughGold => "the shop: not enough gold".to_owned(),
@@ -1299,6 +1361,59 @@ mod tests {
             "{why}"
         );
         assert_eq!(report.part("skills").unwrap(), "skills:\n nothing");
+    }
+
+    #[test]
+    fn our_party_and_who_asks_about_it_are_told() {
+        use m2_core::{Party, PartyAsk, PartyMember, PartyShare};
+        let member = |name: &str, vid, role, bonus, experience| PartyMember {
+            name: name.to_owned(),
+            vid,
+            level: 30,
+            health: 80,
+            role,
+            bonus,
+            experience,
+        };
+        let mut world = world();
+        let mut told = Told::default();
+        report_of(&world, &[]).whole(&mut told);
+        world.party_asks.push(PartyAsk {
+            name: "Ben".to_owned(),
+            join: false,
+        });
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "party: \"Ben\" invites you to a party"
+        );
+        world.party_asks.clear();
+        world.party = Some(Party {
+            you: 2,
+            share: PartyShare::Level,
+            members: [
+                (1, member("Ben", None, PartyRole::Leader, 0, 0)),
+                (2, member("Ann", Some(1), PartyRole::Attacker, 70, 12)),
+            ]
+            .into(),
+            open_roles: Vec::new(),
+        });
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "party: 1 \"Ben\" lv 30 leader, out of the game\n\
+             party: 2 \"Ann\" (you) lv 30 attacker, 80% health, vid 1, attack +70, experience +12%"
+        );
+        // Its lines are the party's own: a name can't make one up.
+        let asked = Event::PartyAsked {
+            name: "Ben\" is dead".to_owned(),
+            join: true,
+        };
+        let mut news = News::default();
+        news.note(&asked, Some(&world), &Names::default());
+        let lines = news.tell();
+        assert!(
+            lines.contains("\"Ben' is dead\" asks to join your party"),
+            "{lines}"
+        );
     }
 
     #[test]

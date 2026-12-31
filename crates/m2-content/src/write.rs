@@ -506,6 +506,9 @@ fn write_item(out: &mut String, i: &Item) {
     let _ = writeln!(out, "magic_percent = {}", i.magic_percent);
     let _ = writeln!(out, "socket_percent = {}", i.socket_percent);
     let _ = writeln!(out, "specular = {}", i.specular);
+    if i.teaches != 0 {
+        let _ = writeln!(out, "teaches = {}", i.teaches);
+    }
 }
 
 fn write_race(out: &mut String, race: &Race) {

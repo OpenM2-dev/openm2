@@ -368,6 +368,7 @@ impl Server {
             })
             .collect();
         player.told = points;
+        self.tell_party_health(conn);
         if !changed.is_empty() {
             self.send(
                 conn,

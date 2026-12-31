@@ -1,0 +1,108 @@
+---
+source: crates/m2-core/tests/scenarios.rs
+expression: s.log
+---
+@0ms Start
+    -> Connect { conn: ConnId(1), server: Auth }
+@5ms Connected(ConnId(1))
+    -> Send { conn: ConnId(1), message: Hello(Hello { protocol: 4, build: "openm2 test" }) }
+@6ms Message(ConnId(1), Welcome(Welcome { protocol: 4, server: "openm2-server test" }))
+    -> Event(Welcomed { server: Auth, protocol: 4, name: "openm2-server test" })
+    -> Send { conn: ConnId(1), message: StartSignIn(StartSignIn) }
+@7ms Message(ConnId(1), SignInOptions(SignInOptions { providers: [Provider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }], nonce: "n0nce", key_sign_in: false }))
+    -> Event(SignInOptions(SignInOffer { providers: [SignInProvider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }], key: false }))
+    -> SignIn { provider: SignInProvider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }, nonce: "n0nce" }
+@8ms SignInCode(SignInCode { redirect: "http://127.0.0.1:50000/callback", .. })
+    -> Send { conn: ConnId(1), message: ProviderLogin(ProviderLogin { provider: "example", code: <redacted>, verifier: <redacted>, redirect: "http://127.0.0.1:50000/callback" }) }
+@20ms Message(ConnId(1), SignedIn(SignedIn { account: "example:admin", ticket: <redacted> }))
+    -> Event(LoggedIn)
+    -> Disconnect { conn: ConnId(1) }
+    -> Connect { conn: ConnId(2), server: Game }
+@25ms Connected(ConnId(2))
+    -> Send { conn: ConnId(2), message: Hello(Hello { protocol: 4, build: "openm2 test" }) }
+@26ms Message(ConnId(2), Welcome(Welcome { protocol: 4, server: "openm2-server test" }))
+    -> Event(Welcomed { server: Game, protocol: 4, name: "openm2-server test" })
+    -> Send { conn: ConnId(2), message: TicketLogin(TicketLogin { username: "example:admin", ticket: <redacted> }) }
+@110ms Message(ConnId(2), Empire(Empire { empire: 2 }))
+@110ms Message(ConnId(2), Phase(Phase { phase: 1 }))
+    -> Event(Phase { server: Game, phase: Select })
+@110ms Message(ConnId(2), CharacterList(CharacterList { characters: [Character { slot: 0, id: 1, name: "Alice", class: 3, level: 10, playtime: 0, st: 0, ht: 0, dx: 0, iq: 0, body_part: 0, hair_part: 0, guild: "" }] }))
+    -> Event(CharacterList([CharacterSummary { slot: 0, id: 1, name: "Alice", class: 3, level: 10, playtime: 0, st: 0, ht: 0, dx: 0, iq: 0, body_part: 0, hair_part: 0, guild: "" }]))
+    -> Event(Selected { slot: 0, name: "Alice" })
+    -> Send { conn: ConnId(2), message: SelectCharacter(SelectCharacter { slot: 0 }) }
+@120ms Message(ConnId(2), Phase(Phase { phase: 2 }))
+    -> Event(Phase { server: Game, phase: Loading })
+@121ms Message(ConnId(2), MainCharacter(MainCharacter { vid: 4660, class: 3, name: "Alice", x: 958400, y: 272800, z: 0, empire: 2, skill_group: 0, run_speed: 450 }))
+    -> Send { conn: ConnId(2), message: EnterGame(EnterGame) }
+@130ms Message(ConnId(2), Phase(Phase { phase: 3 }))
+    -> Event(Phase { server: Game, phase: Game })
+    -> Event(EnteredGame(Some(Me { vid: 4660, name: "Alice", class: 3, empire: Chunjo, position: (958400, 272800, 0) })))
+@131ms Message(ConnId(2), GameTime(GameTime { time: 10000 }))
+@100ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 900, angle: 90, x: 0, y: 0, z: 0, kind: 6, race: 1, move_speed: 150, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 900, kind: Player, race: 1, at: Point { x: 0, y: 0 } })
+@100ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 901, angle: 90, x: 0, y: 0, z: 0, kind: 0, race: 101, move_speed: 100, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 901, kind: Monster, race: 101, at: Point { x: 0, y: 0 } })
+@200ms Command(InviteToParty { vid: 900 })
+    -> Send { conn: ConnId(2), message: InviteToParty(InviteToParty { vid: 900 }) }
+@200ms Command(InviteToParty { vid: 901 })
+    -> Event(Ignored { what: "InviteToParty", why: "no other player we see has that vid" })
+@200ms Command(InviteToParty { vid: 902 })
+    -> Event(Ignored { what: "InviteToParty", why: "no other player we see has that vid" })
+@200ms Command(InviteToParty { vid: 4660 })
+    -> Event(Ignored { what: "InviteToParty", why: "no other player we see has that vid" })
+@200ms Command(LeaveParty)
+    -> Event(Ignored { what: "LeaveParty", why: "we are in no party" })
+@210ms Command(AskToJoinParty { vid: 900 })
+    -> Send { conn: ConnId(2), message: AskToJoinParty(AskToJoinParty { vid: 900 }) }
+@300ms Message(ConnId(2), PartyAsked(PartyAsked { name: "Cid", join: false }))
+    -> Event(PartyAsked { name: "Cid", join: false })
+@300ms Message(ConnId(2), PartyAsked(PartyAsked { name: "Bob", join: false }))
+    -> Event(PartyAsked { name: "Bob", join: false })
+@310ms Message(ConnId(2), PartyNotice(PartyNotice { name: "Cid", notice: 13 }))
+    -> Event(PartyNotice { name: "Cid", notice: Ended })
+@320ms Command(AnswerParty { name: "bob", accept: true })
+    -> Send { conn: ConnId(2), message: AnswerParty(AnswerParty { name: "bob", accept: true }) }
+@330ms Message(ConnId(2), Party(Party { you: 2, share: 0, members: [PartyMember { member: 1, name: "Bob", vid: 900, level: 30, health: 100, role: 1, bonus: 0, experience: 0 }, PartyMember { member: 2, name: "Alice", vid: 4660, level: 30, health: 100, role: 0, bonus: 0, experience: 0 }] }))
+    -> Event(PartyJoined { members: ["Bob", "Alice"] })
+@340ms Command(RemoveFromParty { member: 1 })
+    -> Event(Ignored { what: "RemoveFromParty", why: "only the party's leader may" })
+@400ms Message(ConnId(2), PartyMemberChanged(PartyMemberChanged { member: PartyMember { member: 3, name: "Dee", vid: 903, level: 30, health: 100, role: 0, bonus: 0, experience: 0 } }))
+    -> Event(PartyMember { name: "Dee", change: Joined })
+@410ms Message(ConnId(2), PartyMemberChanged(PartyMemberChanged { member: PartyMember { member: 3, name: "Dee", vid: 903, level: 30, health: 100, role: 2, bonus: 25, experience: 24 } }))
+    -> Event(PartyMember { name: "Dee", change: Role(Attacker) })
+@420ms Message(ConnId(2), PartyMemberHealth(PartyMemberHealth { member: 3, health: 40 }))
+@420ms Message(ConnId(2), PartyMemberHealth(PartyMemberHealth { member: 9, health: 40 }))
+    -> Event(Ignored { what: "PartyMemberHealth", why: "no such member" })
+@430ms Message(ConnId(2), PartyMemberChanged(PartyMemberChanged { member: PartyMember { member: 3, name: "Dee", vid: 0, level: 30, health: 100, role: 2, bonus: 0, experience: 0 } }))
+    -> Event(PartyMember { name: "Dee", change: Offline })
+@440ms Message(ConnId(2), PartyMemberLeft(PartyMemberLeft { member: 3 }))
+    -> Event(PartyMember { name: "Dee", change: Left })
+@440ms Message(ConnId(2), PartyMemberLeft(PartyMemberLeft { member: 3 }))
+    -> Event(Ignored { what: "PartyMemberLeft", why: "no such member" })
+@450ms Message(ConnId(2), PartyShare(PartyShare { share: 1 }))
+    -> Event(PartyShare(Even))
+@460ms Message(ConnId(2), PartyEnded(PartyEnded { reason: 2 }))
+    -> Event(PartyEnded(SentAway))
+@470ms Message(ConnId(2), PartyShare(PartyShare { share: 1 }))
+    -> Event(Ignored { what: "PartyShare", why: "we are in no party" })
+@500ms Message(ConnId(2), Party(Party { you: 1, share: 0, members: [PartyMember { member: 1, name: "Alice", vid: 4660, level: 30, health: 100, role: 1, bonus: 0, experience: 0 }, PartyMember { member: 2, name: "Bob", vid: 900, level: 30, health: 100, role: 0, bonus: 0, experience: 0 }] }))
+    -> Event(PartyJoined { members: ["Alice", "Bob"] })
+@510ms Message(ConnId(2), PartyRoles(PartyRoles { roles: [2, 6] }))
+@520ms Command(SetPartyRole { member: 2, role: Berserker })
+    -> Send { conn: ConnId(2), message: SetPartyRole(SetPartyRole { member: 2, role: 6 }) }
+@520ms Command(SetPartyShare { share: Even })
+    -> Send { conn: ConnId(2), message: SetPartyShare(SetPartyShare { share: 1 }) }
+@520ms Command(RemoveFromParty { member: 2 })
+    -> Send { conn: ConnId(2), message: RemoveFromParty(RemoveFromParty { member: 2 }) }
+@520ms Command(Chat { kind: Party, text: "over here" })
+    -> Send { conn: ConnId(2), message: SendChat(SendChat { kind: 3, text: "over here" }) }
+@520ms Command(LeaveParty)
+    -> Send { conn: ConnId(2), message: LeaveParty(LeaveParty) }
+@530ms Message(ConnId(2), PartyAsked(PartyAsked { name: "Eve", join: true }))
+    -> Event(PartyAsked { name: "Eve", join: true })
+@530ms Message(ConnId(2), PartyAsked(PartyAsked { name: "Fay", join: false }))
+    -> Event(PartyAsked { name: "Fay", join: false })
+@540ms Message(ConnId(2), PartyEnded(PartyEnded { reason: 1 }))
+    -> Event(PartyEnded(Left))
+@700ms Message(ConnId(2), Phase(Phase { phase: 1 }))
+    -> Event(Phase { server: Game, phase: Select })

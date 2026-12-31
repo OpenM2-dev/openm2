@@ -133,25 +133,77 @@ fn snapshot(shared: &Mutex<Shared>) -> Result<Snapshot> {
 }
 
 /// Whether the driver hands `event` on to the window, which reacts to it;
-/// the others are only printed.
+/// the others are only printed: what they change is in the world the window
+/// draws. Every event is named, so that a new one is not left out unseen.
 pub(crate) fn handed_on(event: &Event) -> bool {
-    matches!(
-        event,
+    match event {
         Event::Created(_)
-            | Event::CreateRefused { .. }
-            | Event::LeftGame
-            | Event::Damaged { .. }
-            | Event::ShopRefused(_)
-            | Event::MoveRefused(_)
-            | Event::Pushed { .. }
-            | Event::Shot { .. }
-            | Event::Flight { .. }
-            | Event::EntityEffect { .. }
-            | Event::Fishing { .. }
-            | Event::WhisperRefused { .. }
-            | Event::FriendNotice { .. }
-            | Event::FriendChanged { .. }
-    )
+        | Event::CreateRefused { .. }
+        | Event::EnteredGame(_)
+        | Event::LeftGame
+        | Event::MoveRefused(_)
+        | Event::Damaged { .. }
+        | Event::Pushed { .. }
+        | Event::Shot { .. }
+        | Event::Flight { .. }
+        | Event::Fishing { .. }
+        | Event::EntityEffect { .. }
+        | Event::GroundItemAppeared { .. }
+        | Event::ShopRefused(_)
+        | Event::UpgradeDone { .. }
+        | Event::SkillGroupChanged { .. }
+        | Event::WhisperRefused { .. }
+        | Event::FriendNotice { .. }
+        | Event::FriendChanged { .. }
+        | Event::PartyJoined { .. }
+        | Event::PartyMember { .. }
+        | Event::PartyEnded(_)
+        | Event::PartyShare(_)
+        | Event::PartyNotice { .. } => true,
+        Event::Welcomed { .. }
+        | Event::Phase { .. }
+        | Event::SignInOptions(_)
+        | Event::LoggedIn
+        | Event::CharacterList(_)
+        | Event::Creating { .. }
+        | Event::Selected { .. }
+        | Event::EntityAppeared { .. }
+        | Event::EntityLeft { .. }
+        | Event::Arrived(_)
+        | Event::Died { .. }
+        | Event::GroundItemLeft { .. }
+        | Event::ShopOpened { .. }
+        | Event::ShopClosed
+        | Event::TeacherOpened { .. }
+        | Event::TeacherClosed
+        | Event::SkillChoiceOpened { .. }
+        | Event::SkillChoiceClosed
+        | Event::StableOpened { .. }
+        | Event::StableClosed
+        | Event::UpgradeOffered { .. }
+        | Event::UpgradeClosed
+        | Event::SocketsOffered { .. }
+        | Event::SocketsClosed
+        | Event::MountChanged { .. }
+        | Event::MountStateChanged
+        | Event::RunSpeedChanged { .. }
+        | Event::AffectsChanged
+        | Event::CanBuild
+        | Event::Placeables
+        | Event::Wearables
+        | Event::Placed { .. }
+        | Event::Unplaced { .. }
+        | Event::Economy(_)
+        | Event::SkillChanged { .. }
+        | Event::Chat(_)
+        | Event::Whisper { .. }
+        | Event::Friends
+        | Event::FriendAsked { .. }
+        | Event::PartyAsked { .. }
+        | Event::LoggedOut
+        | Event::Failed(_)
+        | Event::Ignored { .. } => false,
+    }
 }
 
 /// The session's controller: prints events, publishes the world, and on
@@ -182,8 +234,8 @@ impl Controller for Publisher {
         } else {
             print_event(now, event);
         }
-        // The screens react to these (whispers refused and friends' news
-        // become chat lines), the world's actors flinch at damage, walks end
+        // The screens react to these (whispers refused, friends' news and the
+        // party's become chat lines), the world's actors flinch at damage, walks end
         // where the server put us back, monsters' shots and the experience
         // of kills fly.
         if handed_on(event)
@@ -349,6 +401,44 @@ mod tests {
         };
         assert!(handed_on(&flight) && handed_on(&shot) && handed_on(&levelled));
         assert!(!handed_on(&Event::Died { vid: 7 }));
+    }
+
+    #[test]
+    fn what_the_screens_say_and_play_is_handed_on_to_them() {
+        let named = |notice| Event::PartyNotice {
+            name: "Bob".to_owned(),
+            notice,
+        };
+        for event in [
+            named(m2_core::PartyNotice::Invited),
+            Event::PartyJoined {
+                members: vec!["Ann".to_owned(), "Bob".to_owned()],
+            },
+            Event::PartyMember {
+                name: "Bob".to_owned(),
+                change: m2_core::PartyChange::Joined,
+            },
+            Event::PartyShare(m2_core::PartyShare::Even),
+            Event::PartyEnded(m2_core::PartyEnd::Ended),
+            Event::FriendNotice {
+                name: "Bob".to_owned(),
+                notice: m2_core::FriendNotice::Sent,
+            },
+            // A sound, a window opened, and items that land.
+            Event::UpgradeDone {
+                slot: 1,
+                worked: true,
+            },
+            Event::SkillGroupChanged { group: 1 },
+            Event::EnteredGame(None),
+            Event::GroundItemAppeared {
+                vid: 9,
+                vnum: 1,
+                at: Point::new(0, 0),
+            },
+        ] {
+            assert!(handed_on(&event), "{event:?}");
+        }
     }
 
     #[test]

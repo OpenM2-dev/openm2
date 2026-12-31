@@ -469,7 +469,7 @@ fn a_gauge_from_the_bottom_fills_upwards() {
 }
 
 #[test]
-fn panels_and_gauges_take_other_looks_of_their_kind() {
+fn panels_gauges_and_buttons_take_other_looks_of_their_kind() {
     let mut ui = orbs();
     assert_eq!(ui.look("bar"), Some("dark"));
     assert!(ui.set_look("bar", "board"), "a panel takes a board");
@@ -485,6 +485,14 @@ fn panels_and_gauges_take_other_looks_of_their_kind() {
     assert!(!ui.set_look("bar.orb", "dark"), "a gauge no panel");
     assert!(!ui.set_look("bar", "button") && !ui.set_look("bar", "nope"));
     assert!(!ui.set_look("nothing", "dark"));
+    // A button another button's look, and nothing else's.
+    let layout = Layout::parse(
+        r#"(windows: [(id: "act", size: (20, 20), kind: Button(skin: "button", text: ""))])"#,
+    )
+    .unwrap();
+    ui.add(&layout).unwrap();
+    assert_eq!(ui.look("act"), Some("button"));
+    assert!(ui.set_look("act", "button") && !ui.set_look("act", "dark"));
 }
 
 #[test]

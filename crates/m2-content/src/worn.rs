@@ -126,6 +126,13 @@ impl Bonuses {
         }
     }
 
+    /// Adds `value` to bonus `kind`, from something that isn't worn.
+    pub fn add(&mut self, kind: u8, value: i64) {
+        if let Some(sum) = self.0.get_mut(usize::from(kind)) {
+            *sum = sum.saturating_add(value);
+        }
+    }
+
     /// The sum of bonus `kind` (one of [`bonus`]'s numbers), at most what
     /// one bonus may be.
     pub fn of(&self, kind: u8) -> i64 {

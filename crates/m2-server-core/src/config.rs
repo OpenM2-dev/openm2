@@ -52,6 +52,21 @@ pub struct StateRule {
     pub amount: u32,
 }
 
+/// A role a party's leader may give, and what it gives
+/// (`docs/specs/server/parties.md`, "Roles").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartyRoleRule {
+    /// The role: PartyMember's `role`, 2 to 7.
+    pub role: u8,
+    /// The leader's level of Leadership that opens it. The same role twice
+    /// is for two members.
+    pub from: u8,
+    /// What it gives without any skill power of Leadership.
+    pub least: u16,
+    /// What it gives more at a perfect master's.
+    pub more: u16,
+}
+
 /// An OpenID Connect provider players may sign in with, as the edge found
 /// it at start (`docs/specs/server/session.md`, "Signing in with a
 /// provider").
@@ -220,6 +235,39 @@ pub struct Config {
     pub friend_ask_time: u64,
     /// The most friend requests waiting for one player's answer at once.
     pub max_friend_asks: usize,
+    /// The most members a party has; at most 8, what Party carries
+    /// (`docs/specs/server/parties.md`).
+    pub max_party: usize,
+    /// How many levels apart a party's leader and who joins it may be.
+    pub party_levels: u8,
+    /// How near its leader a party's members count as together, and how
+    /// near each other they share gold, in world units.
+    pub party_reach: i32,
+    /// How near a monster's death a party's members take turns with its
+    /// loot, in world units.
+    pub party_loot_reach: i32,
+    /// Milliseconds between two looks at who is near a party's leader.
+    pub party_every: u64,
+    /// Invitations and requests to join one player may make in
+    /// [`Config::party_ask_window`]; more are refused.
+    pub party_ask_burst: usize,
+    /// See [`Config::party_ask_burst`], in milliseconds.
+    pub party_ask_window: u64,
+    /// How long an invitation or a request to join waits for its answer, in
+    /// milliseconds.
+    pub party_ask_time: u64,
+    /// The most of them waiting for one player's answer at once.
+    pub max_party_asks: usize,
+    /// The percent of experience more a party's kills give for each member
+    /// near its leader but one.
+    pub party_experience: u8,
+    /// Milliseconds after which a party is together long enough for more
+    /// experience still.
+    pub party_long_time: u64,
+    /// How much more, in percent.
+    pub party_long_experience: u8,
+    /// The roles a leader may give, in the order its leadership opens them.
+    pub party_roles: [PartyRoleRule; 7],
     /// How far from its rider a called mount may stand to be got on, in
     /// world units (`world.md`, "Mounts").
     pub mount_reach: i32,
@@ -434,6 +482,35 @@ impl Default for Config {
             friend_ask_window: 60_000,
             friend_ask_time: 60_000,
             max_friend_asks: 5,
+            max_party: 8,
+            party_levels: 30,
+            party_reach: 5_000,
+            party_loot_reach: 3_000,
+            party_every: 3_000,
+            party_ask_burst: 5,
+            party_ask_window: 10_000,
+            party_ask_time: 30_000,
+            max_party_asks: 5,
+            party_experience: 12,
+            party_long_time: 3_600_000,
+            party_long_experience: 5,
+            // Attacker, berserker, tank, buffer, skill master, defender,
+            // and a second attacker.
+            party_roles: [
+                (2, 10, 10, 60),
+                (6, 20, 1, 5),
+                (3, 20, 50, 1_450),
+                (4, 25, 5, 45),
+                (5, 35, 25, 600),
+                (7, 40, 5, 30),
+                (2, 40, 10, 60),
+            ]
+            .map(|(role, from, least, more)| PartyRoleRule {
+                role,
+                from,
+                least,
+                more,
+            }),
             mount_reach: 500,
             mount_leash: 3_000,
             mount_follow_gap: 300,

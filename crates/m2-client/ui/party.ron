@@ -1,0 +1,129 @@
+// Our party in `openm2 play`: its members under the affects bar, what its
+// leader may do about one, its menu, and the question for an invitation or
+// a request to join. Skins are in skin.ron; the format is in docs/specs/ui.md
+// ("The party"). The ids are what `play` fills in (src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            id: "party",
+            anchor: TopLeft,
+            pos: (10, 52),
+            size: (272, 420),
+            hidden: true,
+            click_through: true,
+            kind: Group,
+            children: [
+                // A member a row: its role, its name, its health, and what
+                // it has more of now.
+                (id: "party.row0", pos: (0, 0), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state0", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name0", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health0", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick0", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience0", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus0", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row1", pos: (0, 38), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state1", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name1", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health1", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick1", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience1", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus1", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row2", pos: (0, 76), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state2", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name2", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health2", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick2", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience2", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus2", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row3", pos: (0, 114), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state3", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name3", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health3", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick3", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience3", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus3", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row4", pos: (0, 152), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state4", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name4", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health4", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick4", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience4", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus4", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row5", pos: (0, 190), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state5", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name5", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health5", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick5", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience5", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus5", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row6", pos: (0, 228), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state6", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name6", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health6", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick6", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience6", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus6", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                (id: "party.row7", pos: (0, 266), size: (106, 36), hidden: true, kind: Group, children: [
+                    (id: "party.state7", size: (22, 36), kind: Button(skin: "party_none", text: "")),
+                    (pos: (22, 0), size: (84, 17), kind: Panel(skin: "party_name")),
+                    (id: "party.name7", pos: (25, 1), size: (80, 15), kind: Text(text: "")),
+                    (id: "party.health7", pos: (22, 17), size: (84, 7), kind: Gauge(skin: "health", value: 1.0)),
+                    (id: "party.pick7", pos: (22, 0), size: (84, 24), kind: Button(skin: "picture_button", text: "")),
+                    (id: "party.experience7", pos: (22, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_experience")),
+                    (id: "party.bonus7", pos: (34, 24), size: (12, 12), hidden: true, kind: Panel(skin: "party_attack")),
+                ]),
+                // A click on a member's role, for the leader: the roles free to
+                // give, and sending it away. Beside that member's row.
+                (id: "party.orders", pos: (110, 0), size: (161, 36), hidden: true, kind: Group, children: [
+                    (id: "party.give0", pos: (0, 0), size: (22, 36), hidden: true, kind: Button(skin: "party_none", text: "")),
+                    (id: "party.give1", pos: (23, 0), size: (22, 36), hidden: true, kind: Button(skin: "party_none", text: "")),
+                    (id: "party.give2", pos: (46, 0), size: (22, 36), hidden: true, kind: Button(skin: "party_none", text: "")),
+                    (id: "party.give3", pos: (69, 0), size: (22, 36), hidden: true, kind: Button(skin: "party_none", text: "")),
+                    (id: "party.give4", pos: (92, 0), size: (22, 36), hidden: true, kind: Button(skin: "party_none", text: "")),
+                    (id: "party.give5", pos: (115, 0), size: (22, 36), hidden: true, kind: Button(skin: "party_none", text: "")),
+                    (id: "party.expel", pos: (138, 0), size: (22, 36), kind: Button(skin: "party_expel", text: "")),
+                ]),
+                // Under the last row: how experience is shared, and leaving.
+                (id: "party.menu", pos: (0, 304), size: (111, 20), kind: Button(skin: "party_menu", text: "")),
+                (id: "party.board", pos: (0, 326), size: (150, 94), hidden: true, kind: Panel(skin: "thin_board"), children: [
+                    (pos: (10, 8), size: (130, 15), kind: Text(text: "Experience shared")),
+                    (id: "party.by_level", pos: (10, 26), size: (61, 21), kind: Button(skin: "button", text: "By level")),
+                    (id: "party.evenly", pos: (78, 26), size: (61, 21), kind: Button(skin: "button", text: "Evenly")),
+                    (id: "party.leave", pos: (10, 54), size: (32, 32), kind: Button(skin: "party_leave", text: "")),
+                    (id: "party.disband", pos: (10, 54), size: (32, 32), hidden: true, kind: Button(skin: "party_disband", text: "")),
+                    (id: "party.leaving", pos: (48, 62), size: (96, 15), kind: Text(text: "")),
+                ]),
+            ],
+        ),
+        (
+            // A player invites us to its party, or asks to join ours.
+            id: "party_question",
+            anchor: Center,
+            pos: (0, -40),
+            size: (300, 88),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (id: "party_question.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "", align: Center)),
+                (id: "party_question.yes", anchor: Bottom, pos: (-50, 16), size: (88, 21), kind: Button(skin: "large_button", text: "Yes")),
+                (id: "party_question.no", anchor: Bottom, pos: (50, 16), size: (88, 21), kind: Button(skin: "large_button", text: "No")),
+            ],
+        ),
+    ],
+)

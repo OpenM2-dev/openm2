@@ -3,8 +3,8 @@
 //! told to, fights a monster if told to, picks up what lies at its feet if
 //! told to, buys and sells in an NPC's shop if told to, learns a teacher's
 //! skill group if told to, levels and uses skills if told to, whispers and
-//! makes or ends friendships if told to, walks where it is told, stays a
-//! while and logs out.
+//! makes or ends friendships if told to, makes or joins a party if told to,
+//! walks where it is told, stays a while and logs out.
 //! Used as an end-to-end test of protocol, core and net together, against
 //! openm2's own server.
 
@@ -77,6 +77,10 @@ const SKILL_HIT_MS: u64 = 160;
 /// another bot started at the same time may still be on its way in.
 const SOCIAL_RETRY_MS: u64 = 1_000;
 const SOCIAL_WAIT_MS: u64 = 10_000;
+
+/// `--invite` leaves this long between two invitations: the server takes
+/// five in ten seconds.
+const INVITE_EVERY_MS: u64 = 2_100;
 
 /// Arguments of `openm2 bot`.
 #[derive(Debug, Args)]
@@ -196,6 +200,12 @@ pub struct BotArgs {
     /// (repeatable)
     #[arg(long = "unfriend", value_name = "NAME", value_parser = parse_name)]
     unfriends: Vec<String>,
+    /// Invite the character NAME to our party once we see it (repeatable)
+    #[arg(long = "invite", value_name = "NAME", value_parser = parse_name)]
+    invites: Vec<String>,
+    /// Accept every invitation to a party, and every request to join ours
+    #[arg(long)]
+    accept_party: bool,
     /// After entering, walk this many metres east and south: DX,DY
     /// (repeatable; each walk starts where the last one ended)
     #[arg(long, value_name = "DX,DY", value_parser = parse_walk, allow_hyphen_values = true)]
@@ -421,6 +431,13 @@ struct Bot {
     accept_friends: bool,
     /// `--unfriend`, until entering.
     unfriends: Vec<String>,
+    /// `--invite`, until each is invited, those of them we see now, and
+    /// when the next may be invited.
+    invites: Vec<String>,
+    to_invite: Vec<(String, u32)>,
+    next_invite: Millis,
+    /// `--accept-party`.
+    accept_party: bool,
 }
 
 impl Bot {
@@ -736,6 +753,13 @@ impl Controller for Bot {
                     accept: true,
                 }]
             }
+            Event::PartyAsked { name, .. } if self.accept_party => {
+                println!("{} accepting {}", stamp(now), shown(name));
+                vec![Command::AnswerParty {
+                    name: name.clone(),
+                    accept: true,
+                }]
+            }
             // Our own character: the server has placed us, walks can start.
             Event::EntityAppeared { vid, at, .. }
                 if self.entered.is_some_and(|(me, _)| me == *vid) && !self.walking =>
@@ -854,6 +878,23 @@ impl Controller for Bot {
             .map(|((_, slot), item)| (*slot, item.count))
             .collect();
         self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
+        let me = world.me.as_ref().map(|me| me.vid);
+        let named = |name: &String| {
+            let player = world.entities.values().find(|entity| {
+                // An NPC may have a player's name.
+                let player = matches!(
+                    entity.kind,
+                    EntityKind::Player | EntityKind::TransformedPlayer
+                );
+                let info = entity.info.as_ref();
+                player
+                    && Some(entity.vid) != me
+                    && info.is_some_and(|info| info.name.eq_ignore_ascii_case(name))
+            })?;
+            Some((name.clone(), player.vid))
+        };
+        // The first named is the last here, taken from the end.
+        self.to_invite = self.invites.iter().rev().filter_map(named).collect();
         if self.shopping == (Shopping::Open { printed: false })
             && let Some(shop) = &world.shop
         {
@@ -874,6 +915,13 @@ impl Controller for Bot {
         let retries = self.social_retries(now);
         if !retries.is_empty() {
             return retries;
+        }
+        if now >= self.next_invite
+            && let Some((name, vid)) = self.to_invite.pop()
+        {
+            self.invites.retain(|other| *other != name);
+            self.next_invite = now.plus(INVITE_EVERY_MS);
+            return vec![Command::InviteToParty { vid }];
         }
         if self.restart
             && let Some(died) = self.dead_since
@@ -939,7 +987,10 @@ impl Controller for Bot {
             return self.next_walk(now);
         }
         match self.staying_since {
-            Some(at) if !self.leaving && now.since(at) >= self.stay_ms => {
+            // Those we see are all invited first.
+            Some(at)
+                if !self.leaving && now.since(at) >= self.stay_ms && self.to_invite.is_empty() =>
+            {
                 if std::mem::take(&mut self.change_character) {
                     // Entering again starts the stay over.
                     println!("{} changing character", stamp(now));
@@ -1066,6 +1117,10 @@ pub fn run(mut args: BotArgs) -> Result<ExitCode> {
             .collect(),
         accept_friends: args.accept_friends,
         unfriends: args.unfriends.clone(),
+        invites: args.invites.clone(),
+        to_invite: Vec::new(),
+        next_invite: Millis(0),
+        accept_party: args.accept_party,
     };
     let traffic = m2_net::run(&mut session, &net, &mut bot, capture.as_mut())?;
     println!(

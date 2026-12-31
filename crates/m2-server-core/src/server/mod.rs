@@ -29,6 +29,7 @@ mod kills;
 mod masters;
 mod mobs;
 mod mounts;
+mod parties;
 mod points;
 mod select;
 mod shops;
@@ -66,6 +67,7 @@ use self::ground::GroundItem;
 use self::items::{Bag, QUICKSLOTS, Quick};
 use self::mobs::{Group, Mob};
 use self::mounts::Mount;
+use self::parties::{Party, PartyAsk, PartyId};
 use self::shops::OpenShop;
 use self::skills::{Buff, Cast};
 use self::walk::Walk;
@@ -338,6 +340,20 @@ pub enum Event {
         /// The other.
         b: u32,
     },
+    /// A character is in a party now.
+    PartyJoined {
+        /// The party's number.
+        party: u32,
+        /// The character's number.
+        character: u32,
+    },
+    /// A character is in its party no more.
+    PartyLeft {
+        /// The party's number.
+        party: u32,
+        /// The character's number.
+        character: u32,
+    },
     /// A player spent a skill point.
     SkillRaised {
         /// Its connection.
@@ -541,6 +557,12 @@ impl fmt::Display for Event {
             Event::FriendsMade { a, b } => write!(f, "characters {a} and {b} became friends"),
             Event::FriendsParted { a, b } => {
                 write!(f, "character {a} is no longer friends with character {b}")
+            }
+            Event::PartyJoined { party, character } => {
+                write!(f, "character {character} joined party {party}")
+            }
+            Event::PartyLeft { party, character } => {
+                write!(f, "character {character} left party {party}")
             }
             Event::SkillRaised {
                 conn,
@@ -792,6 +814,9 @@ struct Conn {
     /// When it asked someone to be its friend, within the last
     /// [`Config::friend_ask_window`].
     asked_at: Vec<Millis>,
+    /// When it asked someone about a party, within the last
+    /// [`Config::party_ask_window`].
+    party_asked_at: Vec<Millis>,
 }
 
 /// Who waits for a store request's answer.
@@ -845,6 +870,18 @@ pub struct Server {
     /// The friend requests waiting for their answers, by the asked
     /// character's number and the asker's.
     friend_asks: BTreeMap<(u32, u32), FriendAsk>,
+    /// The parties, by their numbers.
+    parties: BTreeMap<PartyId, Party>,
+    /// The party of each character in one, in the game or not, and its
+    /// number there.
+    party_members: BTreeMap<u32, (PartyId, u16)>,
+    /// The last party number given.
+    last_party: PartyId,
+    /// When the parties are settled next.
+    next_parties: Millis,
+    /// The invitations and requests to join waiting for their answers, by
+    /// the asked character's number and the asker's.
+    party_asks: BTreeMap<(u32, u32), PartyAsk>,
     /// Failed sign-ins and tickets, by where they came from.
     failures: BTreeMap<IpAddr, Vec<Millis>>,
     next_save: Millis,
@@ -943,6 +980,11 @@ impl Server {
             online: BTreeMap::new(),
             names: BTreeMap::new(),
             friend_asks: BTreeMap::new(),
+            parties: BTreeMap::new(),
+            party_members: BTreeMap::new(),
+            last_party: 0,
+            next_parties: Millis(0),
+            party_asks: BTreeMap::new(),
             failures: BTreeMap::new(),
             next_save,
             vids: BTreeMap::new(),
@@ -1073,6 +1115,7 @@ impl Server {
                 player: None,
                 whispered_at: Vec::new(),
                 asked_at: Vec::new(),
+                party_asked_at: Vec::new(),
             },
         );
         self.event(Event::Accepted { conn, listener });
@@ -1103,6 +1146,17 @@ impl Server {
             ClientMessage::AskFriend(ask) => self.ask_friend(now, conn, ask),
             ClientMessage::AnswerFriend(answer) => self.answer_friend(now, conn, answer),
             ClientMessage::RemoveFriend(remove) => self.remove_friend(now, conn, remove),
+            ClientMessage::InviteToParty(invite) => self.invite_to_party(now, conn, invite.vid),
+            ClientMessage::AskToJoinParty(ask) => self.ask_to_join_party(now, conn, ask.vid),
+            ClientMessage::AnswerParty(answer) => self.answer_party(now, conn, answer),
+            ClientMessage::LeaveParty(_) => self.leave_party(now, conn),
+            ClientMessage::RemoveFromParty(remove) => {
+                self.remove_from_party(now, conn, remove.member);
+            }
+            ClientMessage::SetPartyRole(set) => {
+                self.set_party_role(now, conn, set.member, set.role);
+            }
+            ClientMessage::SetPartyShare(set) => self.set_party_share(now, conn, set.share),
             ClientMessage::Pong(_) => {}
             ClientMessage::SetTarget(target) => self.set_target(now, conn, target),
             ClientMessage::Hit(hit) => self.hit(now, conn, hit),
@@ -1249,6 +1303,7 @@ impl Server {
             }
         }
         self.expire_friend_asks(now);
+        self.party_tick(now);
         self.regenerate(now);
         self.mount_tick(now);
         self.end_buffs(now);
@@ -1297,6 +1352,7 @@ impl Server {
     fn leave_world(&mut self, conn: ConnId, now: Millis) {
         self.mount_left(conn);
         self.friends_left(conn);
+        self.party_left_game(now, conn);
         if let Some(name) = self
             .player(conn)
             .map(|p| p.character.name.to_ascii_lowercase())

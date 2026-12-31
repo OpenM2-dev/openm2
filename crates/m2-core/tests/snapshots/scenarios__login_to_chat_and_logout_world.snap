@@ -156,6 +156,8 @@ World {
     whispers: [],
     friends: {},
     friend_requests: [],
+    party: None,
+    party_asks: [],
     path: None,
     build: None,
 }

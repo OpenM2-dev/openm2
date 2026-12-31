@@ -1836,7 +1836,13 @@ impl Server {
         }
         if let Some(monster) = content.monster(vnum) {
             let left = self.experience_left(vid, monster.experience);
-            self.share_experience(vid, monster.level, left, &killers);
+            // What kills give back by what a player wears goes to who did
+            // the most.
+            if let Some((most, _)) = killers.first() {
+                self.kill_gives_back(*most);
+            }
+            let claims = self.claims(&killers, killer);
+            self.share_experience(vid, monster.level, left, &claims, here, now);
         }
         if !risen {
             self.drop_loot(vnum, here, &loot_owners(&killers, killer), now);

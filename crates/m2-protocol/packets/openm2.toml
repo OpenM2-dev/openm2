@@ -237,6 +237,20 @@ fields = [
 # ---------------------------------------------------------------------------
 # Client → server
 
+[[struct]]
+name = "PartyMember"
+doc = "A member of our party."
+fields = [
+  { name = "member", type = "u16", doc = "Its number in the party, given as it joined and to nobody after it." },
+  { name = "name", type = "string<24>", doc = "Its character's name." },
+  { name = "vid", type = "u32", doc = "Its character; 0 while it is out of the game." },
+  { name = "level", type = "u8", doc = "Its level." },
+  { name = "health", type = "u8", doc = "Its health in percent, 0 to 100; 0 for the dead." },
+  { name = "role", type = "u8", doc = "0 none, 1 the leader, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender." },
+  { name = "bonus", type = "u16", doc = "What its role gives it now: attack, health, seconds of its skills, mana, percent of attack speed or defence; 0 without one, or away from the leader." },
+  { name = "experience", type = "u8", doc = "The percent of experience more it gets from the party's kills now; 0 away from the leader." },
+]
+
 [[message]]
 name = "Hello"
 dir = "c2s"
@@ -721,6 +735,68 @@ fields = [
   { name = "used", type = "u32", doc = "The item the offer showed there: nothing happens if another lies there now." },
   { name = "onto", type = "u16", doc = "The place in the bag of the item with the sockets." },
   { name = "vnum", type = "u32", doc = "The item the offer showed there, as used." },
+]
+
+[[message]]
+name = "InviteToParty"
+dir = "c2s"
+id = 53
+doc = "Invite a player we see to our party, or to one with us when we have none."
+fields = [
+  { name = "vid", type = "u32", doc = "The player." },
+]
+
+[[message]]
+name = "AskToJoinParty"
+dir = "c2s"
+id = 54
+doc = "Ask to join the party of a player we see: its leader is asked."
+fields = [
+  { name = "vid", type = "u32", doc = "The player, any of its members." },
+]
+
+[[message]]
+name = "AnswerParty"
+dir = "c2s"
+id = 55
+doc = "Answer the player that invited us, or that asked to join our party."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name, as PartyAsked gave it." },
+  { name = "accept", type = "bool", doc = "True for yes." },
+]
+
+[[message]]
+name = "LeaveParty"
+dir = "c2s"
+id = 56
+doc = "Leave our party; the leader ends it."
+
+[[message]]
+name = "RemoveFromParty"
+dir = "c2s"
+id = 57
+doc = "Send a member of our party away (the leader only); it need not be in the game."
+fields = [
+  { name = "member", type = "u16", doc = "Its number." },
+]
+
+[[message]]
+name = "SetPartyRole"
+dir = "c2s"
+id = 58
+doc = "Give a member of our party a role, or none (the leader only)."
+fields = [
+  { name = "member", type = "u16", doc = "Its number." },
+  { name = "role", type = "u8", doc = "0 none, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender." },
+]
+
+[[message]]
+name = "SetPartyShare"
+dir = "c2s"
+id = 59
+doc = "How our party's experience is shared (the leader only)."
+fields = [
+  { name = "share", type = "u8", doc = "0 by level, 1 evenly." },
 ]
 
 # ---------------------------------------------------------------------------
@@ -1453,4 +1529,90 @@ fields = [
   { name = "vnum", type = "u32", doc = "That item." },
   { name = "sockets", type = "[u32; 3]", doc = "Its sockets when it works, as in ItemSet." },
   { name = "chance", type = "u8", doc = "The percent chance it works; a stone that doesn't go in breaks." },
+]
+
+[[message]]
+name = "PartyAsked"
+dir = "s2c"
+id = 70
+doc = "A player invites us to its party, or asks to join ours: answer with AnswerParty."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name." },
+  { name = "join", type = "bool", doc = "True when it asks to join ours." },
+]
+
+[[message]]
+name = "PartyNotice"
+dir = "s2c"
+id = 71
+doc = "What became of an invitation or a request to join, ours or one to us, or of a role we gave."
+fields = [
+  { name = "name", type = "string<24>", doc = "The other player's name; empty when there is none to name." },
+  { name = "notice", type = "u8", doc = "1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken." },
+]
+
+[[message]]
+name = "Party"
+dir = "s2c"
+id = 72
+doc = "The party we are in, whole: as we join it, and as we enter the game in one."
+fields = [
+  { name = "you", type = "u16", doc = "Our own number in it." },
+  { name = "share", type = "u8", doc = "How its experience is shared: 0 by level, 1 evenly." },
+  { name = "members", type = "list<PartyMember; 8>", doc = "Its members, by number, us among them." },
+]
+
+[[message]]
+name = "PartyMemberChanged"
+dir = "s2c"
+id = 73
+doc = "A member joined our party, or something of one changed but its health alone."
+fields = [
+  { name = "member", type = "PartyMember", doc = "The member as it is now." },
+]
+
+[[message]]
+name = "PartyMemberHealth"
+dir = "s2c"
+id = 74
+doc = "A member's health changed."
+fields = [
+  { name = "member", type = "u16", doc = "Its number." },
+  { name = "health", type = "u8", doc = "Its health in percent, 0 to 100." },
+]
+
+[[message]]
+name = "PartyMemberLeft"
+dir = "s2c"
+id = 75
+doc = "A member left our party or was sent away."
+fields = [
+  { name = "member", type = "u16", doc = "Its number." },
+]
+
+[[message]]
+name = "PartyEnded"
+dir = "s2c"
+id = 76
+doc = "We are in no party any more."
+fields = [
+  { name = "reason", type = "u8", doc = "0 the party ended, 1 we left it, 2 the leader sent us away." },
+]
+
+[[message]]
+name = "PartyShare"
+dir = "s2c"
+id = 77
+doc = "How our party's experience is shared changed."
+fields = [
+  { name = "share", type = "u8", doc = "0 by level, 1 evenly." },
+]
+
+[[message]]
+name = "PartyRoles"
+dir = "s2c"
+id = 78
+doc = "The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change."
+fields = [
+  { name = "roles", type = "list<u8; 8>", doc = "Their numbers, as PartyMember's, in the order they open; a role twice when two may have it." },
 ]

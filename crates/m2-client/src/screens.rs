@@ -30,20 +30,22 @@ use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud,
-    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, SELECT, SERVERS, SHOP, SOCKETS, STABLE, TEACHER,
-    UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
+    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
+    SOCKETS, STABLE, TEACHER, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
 };
 use crate::inventory::Inventory;
 use crate::menu::GameMenu;
 use crate::messenger::{FriendAction, FriendsWindow, friend_line};
 use crate::minimap::{START_ZOOM, ZOOMS};
 use crate::parts::Files;
+use crate::party::{PartyWindow, party_line};
 use crate::server_list::{ServerAction, ServerList, ServerRow};
 use crate::settings::Settings;
 use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
 use crate::sockets::SocketWindow;
 use crate::stable::StableWindow;
+use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
 use crate::upgrade::UpgradeWindow;
 use crate::whisper::{ChatWhisper, WhisperWindows, parse_whisper, refusal};
@@ -181,6 +183,8 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::WHISPER,
         ids::MESSENGER,
         ids::FRIEND_QUESTION,
+        ids::PARTY,
+        ids::PARTY_QUESTION,
         ids::BUILD,
         ids::BUILD_LIST,
     ]) {
@@ -216,6 +220,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             MENU,
             WHISPER,
             MESSENGER,
+            PARTY_WINDOW,
             BUILD,
             AGENT,
         ],
@@ -434,6 +439,8 @@ pub(crate) struct PlayInterface {
     sockets: SocketWindow,
     whispers: WhisperWindows,
     friends: FriendsWindow,
+    party: PartyWindow,
+    target: TargetButtons,
     build: BuildWindow,
     character: CharacterWindow,
     skills: SkillWindow,
@@ -511,6 +518,8 @@ impl PlayInterface {
             sockets: SocketWindow::new(),
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
+            party: PartyWindow::new(),
+            target: TargetButtons::default(),
             build: BuildWindow::new(),
             character: CharacterWindow::new(),
             skills: SkillWindow::new(),
@@ -799,6 +808,8 @@ impl PlayInterface {
             self.sockets.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
+            self.party.reset(&mut self.ui);
+            self.target.reset();
             self.build.reset(&mut self.ui);
             self.character.reset(&mut self.ui);
             self.skills.reset();
@@ -968,6 +979,7 @@ impl PlayInterface {
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
+                    self.party.update(&mut self.ui, world);
                     let here = world
                         .my_entity()
                         .map(|me| me.track.point(self.hud.now))
@@ -975,6 +987,7 @@ impl PlayInterface {
                     self.build.update(&mut self.ui, world, here);
                     self.hud.update_taskbar(&mut self.ui, world);
                     self.hud.update_fight(&mut self.ui, world);
+                    self.target.update(&mut self.ui, world);
                 }
             }
         }
@@ -1033,6 +1046,7 @@ impl PlayInterface {
     /// shop's refusals and a group learned at a teacher (the Skills tab
     /// opens to show it).
     pub fn on_event(&mut self, event: &Event) {
+        self.target.on_event(event);
         match event {
             Event::ShopRefused(refusal) if self.screen == Screen::Game => {
                 ShopWindow::refused(&mut self.ui, *refusal);
@@ -1051,6 +1065,17 @@ impl PlayInterface {
             }
             Event::FriendChanged { name, change } if self.screen == Screen::Game => {
                 if let Some(line) = friend_line(name, None, Some(*change)) {
+                    self.notice(&line);
+                }
+            }
+            Event::PartyJoined { .. }
+            | Event::PartyMember { .. }
+            | Event::PartyEnded(_)
+            | Event::PartyShare(_)
+            | Event::PartyNotice { .. }
+                if self.screen == Screen::Game =>
+            {
+                if let Some(line) = party_line(event, printable) {
                     self.notice(&line);
                 }
             }
@@ -1471,6 +1496,10 @@ impl PlayInterface {
                     self.actions.extend(command.map(Action::Command));
                     return true;
                 }
+                if let Some(command) = self.party.cancel_question(&mut self.ui) {
+                    self.actions.push(Action::Command(command));
+                    return true;
+                }
                 if self.inventory.busy() {
                     return self.inventory.cancel(&mut self.ui);
                 }
@@ -1499,7 +1528,10 @@ impl PlayInterface {
                     self.actions.push(Action::Command(Command::CloseSockets));
                     return true;
                 }
-                if self.whispers.cancel(&mut self.ui) || self.friends.cancel(&mut self.ui) {
+                if self.party.cancel()
+                    || self.whispers.cancel(&mut self.ui)
+                    || self.friends.cancel(&mut self.ui)
+                {
                     return true;
                 }
                 if self.inventory.cancel(&mut self.ui) || self.character.cancel(&mut self.ui) {
@@ -1643,16 +1675,15 @@ impl PlayInterface {
                     } else if self.screen == Screen::Game
                         && let Some(actions) = self.friends.clicked(&mut self.ui, &id)
                     {
-                        for action in actions {
-                            match action {
-                                FriendAction::Command(command) => {
-                                    self.actions.push(Action::Command(command));
-                                }
-                                FriendAction::Whisper(name) => {
-                                    self.whispers.open(&mut self.ui, &name)
-                                }
-                            }
-                        }
+                        self.friend_actions(actions);
+                    } else if self.screen == Screen::Game
+                        && let Some(action) = self.target.clicked(&id)
+                    {
+                        self.friend_actions(action);
+                    } else if self.screen == Screen::Game
+                        && let Some(command) = self.party.clicked(&mut self.ui, &id)
+                    {
+                        self.actions.extend(command.map(Action::Command));
                     } else if !(self.screen == Screen::Game
                         && self.inventory.clicked(&mut self.ui, &id))
                     {
@@ -1901,6 +1932,15 @@ impl PlayInterface {
         }
     }
 
+    fn friend_actions(&mut self, actions: impl IntoIterator<Item = FriendAction>) {
+        for action in actions {
+            match action {
+                FriendAction::Command(command) => self.actions.push(Action::Command(command)),
+                FriendAction::Whisper(name) => self.whispers.open(&mut self.ui, &name),
+            }
+        }
+    }
+
     fn submitted(&mut self, id: &str, text: &str) {
         match id {
             ids::SERVER_EDIT_NAME | ids::SERVER_EDIT_ADDRESS => {
@@ -1922,10 +1962,16 @@ impl PlayInterface {
                         self.notice("Whisper to whom? /w NAME TEXT");
                     }
                     None if !text.trim().is_empty() => {
-                        let kind = m2_core::ChatKind::Talk;
-                        let text = text.to_owned();
-                        self.actions
-                            .push(Action::Command(Command::Chat { kind, text }));
+                        // To the party after a `#`, as the client has it.
+                        let (kind, text) = match text.trim().strip_prefix('#') {
+                            Some(text) => (ChatKind::Party, text.trim()),
+                            None => (ChatKind::Talk, text),
+                        };
+                        if !text.is_empty() {
+                            let text = text.to_owned();
+                            self.actions
+                                .push(Action::Command(Command::Chat { kind, text }));
+                        }
                     }
                     None => {}
                 }
@@ -2236,6 +2282,7 @@ mod tests {
             MENU,
             WHISPER,
             MESSENGER,
+            PARTY_WINDOW,
             BUILD,
             AGENT,
         ] {
@@ -3019,6 +3066,95 @@ mod tests {
         interface.on_event(&notice);
         let lines = interface.ui.lines(ids::CHAT_LOG);
         assert_eq!(lines.last(), Some(&"Cid declined your friend request."));
+    }
+
+    #[test]
+    fn a_party_from_the_chat_line_the_question_and_the_board() {
+        use m2_core::{Party, PartyAsk, PartyMember, PartyRole, PartyShare};
+        let commands = |actions: Vec<Action>| -> Vec<Command> {
+            let command = |action| match action {
+                Action::Command(command) => command,
+                other => panic!("{other:?}"),
+            };
+            actions.into_iter().map(command).collect()
+        };
+        let mut interface = interface();
+        let mut world = World::default();
+        interface.follow(Progress::Playing, &world);
+        // What starts with # goes to the party; # alone nowhere.
+        let enter = NamedKey::Enter;
+        for (typed, said) in [
+            ("#over here", Some((ChatKind::Party, "over here"))),
+            ("over #here", Some((ChatKind::Talk, "over #here"))),
+            ("# ", None),
+        ] {
+            press(&mut interface, enter);
+            type_text(&mut interface, typed);
+            press(&mut interface, enter);
+            let sent = commands(interface.take_actions());
+            let expected = said.map(|(kind, text)| Command::Chat {
+                kind,
+                text: text.to_owned(),
+            });
+            assert_eq!(sent, Vec::from_iter(expected), "{typed}");
+        }
+        // An invitation gets the question; Escape is a no, and opens no
+        // menu.
+        world.party_asks.push(PartyAsk {
+            name: "Cid".to_owned(),
+            join: false,
+        });
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::PARTY_QUESTION));
+        assert!(press(&mut interface, NamedKey::Escape));
+        let name = "Cid".to_owned();
+        let accept = false;
+        assert_eq!(
+            commands(interface.take_actions()),
+            [Command::AnswerParty { name, accept }]
+        );
+        assert!(!interface.ui.is_visible(ids::MENU));
+        // In a party: the board, its menu, and Escape shuts that first.
+        world.party_asks.clear();
+        let member = |name: &str, vid, role| PartyMember {
+            name: name.to_owned(),
+            vid: Some(vid),
+            level: 1,
+            health: 100,
+            role,
+            bonus: 0,
+            experience: 12,
+        };
+        world.party = Some(Party {
+            you: 2,
+            share: PartyShare::Level,
+            members: [
+                (1, member("Cid", 5, PartyRole::Leader)),
+                (2, member("Admin", 1, PartyRole::None)),
+            ]
+            .into(),
+            open_roles: Vec::new(),
+        });
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::PARTY));
+        click(&mut interface, ids::PARTY_MENU);
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::PARTY_BOARD));
+        assert!(press(&mut interface, NamedKey::Escape));
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::PARTY_BOARD));
+        assert!(!interface.ui.is_visible(ids::MENU));
+        click(&mut interface, ids::PARTY_MENU);
+        interface.follow(Progress::Playing, &world);
+        let sent = commands(click(&mut interface, ids::PARTY_LEAVE));
+        assert_eq!(sent, [Command::LeaveParty]);
+        // What happens to it is a line in the chat.
+        interface.on_event(&Event::PartyEnded(m2_core::PartyEnd::Ended));
+        let lines = interface.ui.lines(ids::CHAT_LOG);
+        assert_eq!(lines.last(), Some(&"Your party ended."));
+        // Leaving the game takes the board away.
+        interface.follow(Progress::Choosing, &World::default());
+        assert!(!interface.ui.is_visible(ids::PARTY));
     }
 
     /// Clicks the middle of a node, as the pointer would.

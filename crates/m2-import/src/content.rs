@@ -16,6 +16,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 use anyhow::{Context as _, Result};
 use m2_assets::Vfs;
@@ -34,11 +35,11 @@ use m2_assets::skills::{read_skills, skill_motion_paths};
 use m2_client::walls::walk_and_water;
 use m2_content::{
     Blow, Content, Falls, Formula, Group, Header, IMPORTED_FILES, IMPORTED_SPAWNS, Item, ItemBonus,
-    MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE, MAX_MONSTER_VNUM,
-    MAX_NAME, MAX_PUSH, MAX_RADIUS, MAX_REACH, MAX_RESPAWN, MAX_RUN_SPEED, MAX_SKILL_VNUM,
-    MAX_SPLASH_DAMAGE, MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc, Pack, Parts, Race,
-    Regen, Resists, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats, Swings, WALK_DIR,
-    WalkMap,
+    LEADERSHIP, MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE,
+    MAX_MONSTER_VNUM, MAX_NAME, MAX_PUSH, MAX_RADIUS, MAX_REACH, MAX_RESPAWN, MAX_RUN_SPEED,
+    MAX_SKILL_VNUM, MAX_SPLASH_DAMAGE, MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc,
+    Pack, Parts, Race, Regen, Resists, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats,
+    Swings, WALK_DIR, WalkMap,
 };
 use m2_formats::map::AREA_CELLS;
 use m2_formats::proto::TypeValue;
@@ -54,7 +55,11 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 5;
+pub const IMPORT: u32 = 6;
+
+/// The items that teach Leadership. The item table gives them the levels
+/// they teach, but not the skill: only their numbers say it.
+const LEADERSHIP_BOOKS: RangeInclusive<u32> = 50_301..=50_303;
 
 /// The AI flags of a monster's abilities, and openm2's own numbers for a
 /// table that marks an ability and gives no number: clients' tables don't.
@@ -1492,6 +1497,11 @@ fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
         magic_percent: record.magic_item_percent,
         socket_percent: record.socket_percent,
         specular: record.specular,
+        teaches: if LEADERSHIP_BOOKS.contains(&record.vnum) {
+            LEADERSHIP
+        } else {
+            0
+        },
     }
 }
 

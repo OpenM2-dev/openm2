@@ -4,7 +4,8 @@
 //! characters of the account it joined with and hear only of what it sees,
 //! no bag ever holds two items in one place, gold stays within its most,
 //! friendships are between two characters and within their lists' limit,
-//! and no whisper's text is ever logged.
+//! a party's members all know the same party, and no whisper's text is ever
+//! logged.
 
 mod support;
 
@@ -12,11 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Content, FREE_SOCKET, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerFriend, AskEconomy, AskFriend, ChangeSockets, ClientMessage, CreateCharacter, LayItem,
-    LeaveGame, Loot, LootDrop, PROTOCOL, Place, Placement, RemoveFriend, SendWhisper,
-    ServerMessage, SetLoot, SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
+    AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToJoinParty, ChangeSockets, ClientMessage,
+    CreateCharacter, InviteToParty, LayItem, LeaveGame, LeaveParty, Loot, LootDrop, PROTOCOL,
+    PartyMember, Place, Placement, RemoveFriend, RemoveFromParty, SendWhisper, ServerMessage,
+    SetLoot, SetPartyRole, SetPartyShare, SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
 };
-use m2_server_core::{AccountId, Config, ConnId, Event, Input, Listener, SignInRefusal};
+use m2_server_core::{
+    AccountId, Config, ConnId, Event, Input, Listener, PartyRoleRule, SignInRefusal,
+};
 use proptest::prelude::*;
 use support::{Harness, PROVIDER, account_of, identity, key_identity};
 
@@ -139,6 +143,17 @@ enum Action {
     AskFriend(usize, usize),
     AnswerFriend(usize, usize, bool),
     RemoveFriend(usize, usize),
+    /// InviteToParty or, with true, AskToJoinParty, about the character of
+    /// another connection.
+    AskParty(usize, usize, bool),
+    /// The same, and the other user's connection says yes to it.
+    JoinUp(usize, usize, bool),
+    AnswerParty(usize, usize, bool),
+    /// LeaveParty, or RemoveFromParty with a member's number.
+    LeaveParty(usize, Option<u16>),
+    /// SetPartyRole.
+    PartyRole(usize, u16, u8),
+    PartyShare(usize, u8),
     Pong(usize),
     Close(usize),
     Wait(u16),
@@ -319,6 +334,14 @@ fn action() -> impl Strategy<Value = Action> {
         (0..6usize, 0..OTHERS.len(), Just(true))
             .prop_map(|(c, n, yes)| Action::AnswerFriend(c, n, yes)),
         (0..6usize, 0..OTHERS.len()).prop_map(|(c, n)| Action::RemoveFriend(c, n)),
+        (0..6usize, 0..6usize, Just(false)).prop_map(|(c, o, j)| Action::AskParty(c, o, j)),
+        (0..6usize, 0..6usize, any::<bool>()).prop_map(|(c, o, j)| Action::AskParty(c, o, j)),
+        (0..6usize, 0..OTHERS.len(), Just(true)).prop_map(|(c, n, y)| Action::AnswerParty(c, n, y)),
+        (0..6usize, 0..OTHERS.len(), any::<bool>())
+            .prop_map(|(c, n, y)| Action::AnswerParty(c, n, y)),
+        (0..6usize, proptest::option::of(0..5u16)).prop_map(|(c, m)| Action::LeaveParty(c, m)),
+        (0..6usize, 0..5u16, 0..9u8).prop_map(|(c, m, r)| Action::PartyRole(c, m, r)),
+        (0..6usize, 0..3u8).prop_map(|(c, s)| Action::PartyShare(c, s)),
         (0..6usize).prop_map(Action::Pong),
         (0..6usize).prop_map(Action::Close),
         (0..20_000u16).prop_map(Action::Wait),
@@ -367,6 +390,12 @@ fn check_views(h: &Harness) {
         let shown = shown.entry(*conn).or_default();
         let ground = ground.entry(*conn).or_default();
         match packet {
+            // A new phase forgets the world: who goes back to the character
+            // list is told of it anew.
+            ServerMessage::Phase(_) => {
+                shown.clear();
+                ground.clear();
+            }
             ServerMessage::GroundItemAdd(g) => {
                 assert!(
                     !shown.contains(&g.vid) && ground.insert(g.vid),
@@ -1027,6 +1056,87 @@ fn check_friends(h: &Harness) {
     }
 }
 
+/// What a connection knows of its party.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KnownParty {
+    you: u16,
+    share: u8,
+    members: BTreeMap<u16, PartyMember>,
+}
+
+/// Checks that what a party's members were told adds up to the same party
+/// for all of them: one leader, no more members than it may have, each once
+/// and with its own character's vid, and that nothing is told of a party to
+/// who is in none.
+fn check_parties(h: &Harness) {
+    let mut known: BTreeMap<ConnId, KnownParty> = BTreeMap::new();
+    for (conn, message) in &h.sent {
+        if let ServerMessage::Party(party) = message {
+            let all = party.members.iter().map(|m| (m.member, m.clone()));
+            let party = KnownParty {
+                you: party.you,
+                share: party.share,
+                members: all.collect(),
+            };
+            assert!(party.members.contains_key(&party.you), "{conn}: {party:?}");
+            known.insert(*conn, party);
+            continue;
+        }
+        let of = known.get_mut(conn);
+        match message {
+            ServerMessage::Phase(_) => {
+                known.remove(conn);
+            }
+            ServerMessage::PartyMemberChanged(changed) => {
+                let member = changed.member.clone();
+                of.expect("a party").members.insert(member.member, member);
+            }
+            ServerMessage::PartyMemberHealth(told) => {
+                let member = of.expect("a party").members.get_mut(&told.member);
+                member.expect("a member").health = told.health;
+            }
+            ServerMessage::PartyMemberLeft(left) => {
+                let gone = of.expect("a party").members.remove(&left.member);
+                assert!(gone.is_some(), "{conn}: member {} left twice", left.member);
+            }
+            ServerMessage::PartyShare(told) => of.expect("a party").share = told.share,
+            ServerMessage::PartyRoles(_) => assert!(of.is_some(), "{conn}: roles of no party"),
+            ServerMessage::PartyEnded(_) => assert!(known.remove(conn).is_some(), "{conn}"),
+            _ => {}
+        }
+    }
+    let gone: BTreeSet<ConnId> = h
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Closed { conn, .. } => Some(*conn),
+            _ => None,
+        })
+        .collect();
+    let open = |conn: &ConnId| h.clients.get(conn).filter(|_| !gone.contains(conn));
+    known.retain(|conn, _| open(conn).is_some());
+    for (conn, party) in &known {
+        let leaders = party.members.values().filter(|m| m.role == 1).count();
+        assert_eq!(leaders, 1, "{conn}: {party:?}");
+        assert!((2..=8).contains(&party.members.len()), "{conn}: {party:?}");
+        let own = party.members.get(&party.you).map(|m| m.vid);
+        assert_eq!(own, open(conn).and_then(|client| client.vid), "{conn}");
+        for (number, member) in party.members.iter().filter(|(_, m)| m.vid != 0) {
+            let theirs = known.iter().find(|(other, of)| {
+                of.you == *number && open(other).and_then(|client| client.vid) == Some(member.vid)
+            });
+            let Some((other, theirs)) = theirs else {
+                panic!("{conn} has {member:?}, which is in no such party");
+            };
+            assert_eq!(
+                (party.share, &party.members),
+                (theirs.share, &theirs.members),
+                "{conn} and {other}"
+            );
+        }
+    }
+}
+
 fn session(mut h: Harness, content: &Content, actions: Vec<Action>) -> Result<(), TestCaseError> {
     let mut conns: Vec<ConnId> = Vec::new();
     for action in actions {
@@ -1039,6 +1149,7 @@ fn session(mut h: Harness, content: &Content, actions: Vec<Action>) -> Result<()
     check_skills(&h);
     check_builders(&h);
     check_friends(&h);
+    check_parties(&h);
     prop_assert!(h.server.connections() <= conns.len());
     Ok(())
 }
@@ -1182,6 +1293,51 @@ proptest! {
         let content = monsters();
         session(Harness::with_content(config, content.clone()), &content, actions)?;
     }
+
+    /// Everyone in one party from the start, and hardly anything but parties:
+    /// the other sessions rarely make one.
+    #[test]
+    fn random_parties_are_the_same_for_all_their_members(actions in proptest::collection::vec(party_action(), 1..100)) {
+        let defaults = Config::default();
+        let config = Config {
+            party_reach: 1_000,
+            party_ask_burst: 100,
+            // Every role is open, as nobody here leads.
+            party_roles: defaults.party_roles.map(|rule| PartyRoleRule { from: 0, ..rule }),
+            ..defaults
+        };
+        let everyone = (0..USERS.len()).map(Action::Play);
+        let together = (1..USERS.len()).map(|other| Action::JoinUp(0, other, false));
+        let content = monsters();
+        let actions = everyone.chain(together).chain(actions).collect();
+        session(Harness::with_content(config, content.clone()), &content, actions)?;
+    }
+}
+
+/// What a player does about its party, now and then something that changes
+/// who is in the game, near the leader or whole.
+fn party_action() -> impl Strategy<Value = Action> {
+    let who = 0..USERS.len();
+    let near = -2_000..2_000i32;
+    prop_oneof![
+        8 => (who.clone(), who.clone(), prop::bool::weighted(0.3))
+            .prop_map(|(c, o, j)| Action::JoinUp(c, o, j)),
+        6 => (who.clone(), who.clone(), any::<bool>()).prop_map(|(c, o, j)| Action::AskParty(c, o, j)),
+        8 => (who.clone(), 0..3usize, Just(true)).prop_map(|(c, n, y)| Action::AnswerParty(c, n, y)),
+        1 => (who.clone(), 0..3usize, Just(false)).prop_map(|(c, n, y)| Action::AnswerParty(c, n, y)),
+        1 => (who.clone(), proptest::option::of(0..5u16)).prop_map(|(c, m)| Action::LeaveParty(c, m)),
+        3 => (who.clone(), 0..5u16, 0..9u8).prop_map(|(c, m, r)| Action::PartyRole(c, m, r)),
+        1 => (who.clone(), 0..3u8).prop_map(|(c, s)| Action::PartyShare(c, s)),
+        1 => who.clone().prop_map(Action::Leave),
+        2 => who.clone().prop_map(|c| Action::Select(c, 0)),
+        2 => who.clone().prop_map(Action::Enter),
+        1 => who.clone().prop_map(Action::Close),
+        1 => who.clone().prop_map(Action::Play),
+        2 => (who.clone(), near).prop_map(|(c, x)| Action::Move(c, 1, x, 0)),
+        1 => (who, 1..12u32).prop_map(|(c, v)| Action::Attack(c, v, 0)),
+        2 => (0..20_000u16).prop_map(Action::Wait),
+        4 => Just(Action::Tick),
+    ]
 }
 
 fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
@@ -1314,6 +1470,12 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::AskFriend(c, _)
         | Action::AnswerFriend(c, ..)
         | Action::RemoveFriend(c, _)
+        | Action::AskParty(c, ..)
+        | Action::JoinUp(c, ..)
+        | Action::AnswerParty(c, ..)
+        | Action::LeaveParty(c, _)
+        | Action::PartyRole(c, ..)
+        | Action::PartyShare(c, _)
         | Action::Pong(c)
         | Action::Close(c) => pick(*c),
     };
@@ -1452,6 +1614,50 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         Action::RemoveFriend(_, name) => {
             let name = OTHERS[name].to_owned();
             h.send(conn, ClientMessage::RemoveFriend(RemoveFriend { name }));
+        }
+        Action::AskParty(_, other, join) | Action::JoinUp(_, other, join) => {
+            let other = pick(other);
+            let vid = other
+                .and_then(|other| h.clients.get(&other)?.vid)
+                .unwrap_or(0);
+            h.send(
+                conn,
+                if join {
+                    ClientMessage::AskToJoinParty(AskToJoinParty { vid })
+                } else {
+                    ClientMessage::InviteToParty(InviteToParty { vid })
+                },
+            );
+            if let (Action::JoinUp(..), Some(other)) = (&action, other) {
+                // Whoever asked last, of all of them.
+                for name in HEROES {
+                    let name = name.to_owned();
+                    let answer = AnswerParty { name, accept: true };
+                    h.send(other, ClientMessage::AnswerParty(answer));
+                }
+            }
+        }
+        Action::AnswerParty(_, name, accept) => {
+            let name = OTHERS[name].to_owned();
+            let answer = AnswerParty { name, accept };
+            h.send(conn, ClientMessage::AnswerParty(answer));
+        }
+        Action::LeaveParty(_, member) => {
+            h.send(
+                conn,
+                match member {
+                    Some(member) => ClientMessage::RemoveFromParty(RemoveFromParty { member }),
+                    None => ClientMessage::LeaveParty(LeaveParty),
+                },
+            );
+        }
+        Action::PartyRole(_, member, role) => {
+            let set = SetPartyRole { member, role };
+            h.send(conn, ClientMessage::SetPartyRole(set));
+        }
+        Action::PartyShare(_, share) => {
+            let set = SetPartyShare { share };
+            h.send(conn, ClientMessage::SetPartyShare(set));
         }
         Action::Pong(_) => h.pong(conn),
         Action::Close(_) => h.close(conn),

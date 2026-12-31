@@ -260,6 +260,41 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 52,
         secrets: &[],
     },
+    MessageSpec {
+        name: "InviteToParty",
+        id: 53,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AskToJoinParty",
+        id: 54,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AnswerParty",
+        id: 55,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "LeaveParty",
+        id: 56,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "RemoveFromParty",
+        id: 57,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetPartyRole",
+        id: 58,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetPartyShare",
+        id: 59,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -602,6 +637,51 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "SocketOffer",
         id: 69,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyAsked",
+        id: 70,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyNotice",
+        id: 71,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Party",
+        id: 72,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyMemberChanged",
+        id: 73,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyMemberHealth",
+        id: 74,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyMemberLeft",
+        id: 75,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyEnded",
+        id: 76,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyShare",
+        id: 77,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PartyRoles",
+        id: 78,
         secrets: &[],
     },
 ];
@@ -1298,6 +1378,56 @@ impl Encode for Start {
         self.level.encode(w)?;
         self.gold.encode(w)?;
         w.list(&self.items, 90, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+/// A member of our party.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyMember {
+    /// Its number in the party, given as it joined and to nobody after it.
+    pub member: u16,
+    /// Its character's name.
+    pub name: String,
+    /// Its character; 0 while it is out of the game.
+    pub vid: u32,
+    /// Its level.
+    pub level: u8,
+    /// Its health in percent, 0 to 100; 0 for the dead.
+    pub health: u8,
+    /// 0 none, 1 the leader, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender.
+    pub role: u8,
+    /// What its role gives it now: attack, health, seconds of its skills, mana, percent of attack speed or defence; 0 without one, or away from the leader.
+    pub bonus: u16,
+    /// The percent of experience more it gets from the party's kills now; 0 away from the leader.
+    pub experience: u8,
+}
+
+impl Decode for PartyMember {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+            name: r.string(24)?,
+            vid: Decode::decode(r)?,
+            level: Decode::decode(r)?,
+            health: Decode::decode(r)?,
+            role: Decode::decode(r)?,
+            bonus: Decode::decode(r)?,
+            experience: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyMember {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        w.string(&self.name, 24)?;
+        self.vid.encode(w)?;
+        self.level.encode(w)?;
+        self.health.encode(w)?;
+        self.role.encode(w)?;
+        self.bonus.encode(w)?;
+        self.experience.encode(w)?;
         Ok(())
     }
 }
@@ -2864,6 +2994,197 @@ impl Encode for ChangeSockets {
 impl Message for ChangeSockets {
     const ID: u16 = 52;
     const NAME: &'static str = "ChangeSockets";
+}
+
+/// Invite a player we see to our party, or to one with us when we have none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteToParty {
+    /// The player.
+    pub vid: u32,
+}
+
+impl Decode for InviteToParty {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for InviteToParty {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for InviteToParty {
+    const ID: u16 = 53;
+    const NAME: &'static str = "InviteToParty";
+}
+
+/// Ask to join the party of a player we see: its leader is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskToJoinParty {
+    /// The player, any of its members.
+    pub vid: u32,
+}
+
+impl Decode for AskToJoinParty {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AskToJoinParty {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AskToJoinParty {
+    const ID: u16 = 54;
+    const NAME: &'static str = "AskToJoinParty";
+}
+
+/// Answer the player that invited us, or that asked to join our party.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerParty {
+    /// The player's name, as PartyAsked gave it.
+    pub name: String,
+    /// True for yes.
+    pub accept: bool,
+}
+
+impl Decode for AnswerParty {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            accept: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AnswerParty {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.accept.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AnswerParty {
+    const ID: u16 = 55;
+    const NAME: &'static str = "AnswerParty";
+}
+
+/// Leave our party; the leader ends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveParty;
+
+impl Decode for LeaveParty {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for LeaveParty {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for LeaveParty {
+    const ID: u16 = 56;
+    const NAME: &'static str = "LeaveParty";
+}
+
+/// Send a member of our party away (the leader only); it need not be in the game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveFromParty {
+    /// Its number.
+    pub member: u16,
+}
+
+impl Decode for RemoveFromParty {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for RemoveFromParty {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for RemoveFromParty {
+    const ID: u16 = 57;
+    const NAME: &'static str = "RemoveFromParty";
+}
+
+/// Give a member of our party a role, or none (the leader only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetPartyRole {
+    /// Its number.
+    pub member: u16,
+    /// 0 none, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender.
+    pub role: u8,
+}
+
+impl Decode for SetPartyRole {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+            role: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for SetPartyRole {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        self.role.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for SetPartyRole {
+    const ID: u16 = 58;
+    const NAME: &'static str = "SetPartyRole";
+}
+
+/// How our party's experience is shared (the leader only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetPartyShare {
+    /// 0 by level, 1 evenly.
+    pub share: u8,
+}
+
+impl Decode for SetPartyShare {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            share: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for SetPartyShare {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.share.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for SetPartyShare {
+    const ID: u16 = 59;
+    const NAME: &'static str = "SetPartyShare";
 }
 
 /// The server speaks the client's protocol: the session goes on.
@@ -5196,6 +5517,269 @@ impl Message for SocketOffer {
     const NAME: &'static str = "SocketOffer";
 }
 
+/// A player invites us to its party, or asks to join ours: answer with AnswerParty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyAsked {
+    /// The player's name.
+    pub name: String,
+    /// True when it asks to join ours.
+    pub join: bool,
+}
+
+impl Decode for PartyAsked {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            join: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyAsked {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.join.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyAsked {
+    const ID: u16 = 70;
+    const NAME: &'static str = "PartyAsked";
+}
+
+/// What became of an invitation or a request to join, ours or one to us, or of a role we gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyNotice {
+    /// The other player's name; empty when there is none to name.
+    pub name: String,
+    /// 1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken.
+    pub notice: u8,
+}
+
+impl Decode for PartyNotice {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            notice: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyNotice {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.notice.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyNotice {
+    const ID: u16 = 71;
+    const NAME: &'static str = "PartyNotice";
+}
+
+/// The party we are in, whole: as we join it, and as we enter the game in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Party {
+    /// Our own number in it.
+    pub you: u16,
+    /// How its experience is shared: 0 by level, 1 evenly.
+    pub share: u8,
+    /// Its members, by number, us among them.
+    pub members: Vec<PartyMember>,
+}
+
+impl Decode for Party {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            you: Decode::decode(r)?,
+            share: Decode::decode(r)?,
+            members: r.list(8, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Party {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.you.encode(w)?;
+        self.share.encode(w)?;
+        w.list(&self.members, 8, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for Party {
+    const ID: u16 = 72;
+    const NAME: &'static str = "Party";
+}
+
+/// A member joined our party, or something of one changed but its health alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyMemberChanged {
+    /// The member as it is now.
+    pub member: PartyMember,
+}
+
+impl Decode for PartyMemberChanged {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyMemberChanged {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyMemberChanged {
+    const ID: u16 = 73;
+    const NAME: &'static str = "PartyMemberChanged";
+}
+
+/// A member's health changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyMemberHealth {
+    /// Its number.
+    pub member: u16,
+    /// Its health in percent, 0 to 100.
+    pub health: u8,
+}
+
+impl Decode for PartyMemberHealth {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+            health: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyMemberHealth {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        self.health.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyMemberHealth {
+    const ID: u16 = 74;
+    const NAME: &'static str = "PartyMemberHealth";
+}
+
+/// A member left our party or was sent away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyMemberLeft {
+    /// Its number.
+    pub member: u16,
+}
+
+impl Decode for PartyMemberLeft {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyMemberLeft {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyMemberLeft {
+    const ID: u16 = 75;
+    const NAME: &'static str = "PartyMemberLeft";
+}
+
+/// We are in no party any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyEnded {
+    /// 0 the party ended, 1 we left it, 2 the leader sent us away.
+    pub reason: u8,
+}
+
+impl Decode for PartyEnded {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            reason: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyEnded {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.reason.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyEnded {
+    const ID: u16 = 76;
+    const NAME: &'static str = "PartyEnded";
+}
+
+/// How our party's experience is shared changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyShare {
+    /// 0 by level, 1 evenly.
+    pub share: u8,
+}
+
+impl Decode for PartyShare {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            share: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PartyShare {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.share.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PartyShare {
+    const ID: u16 = 77;
+    const NAME: &'static str = "PartyShare";
+}
+
+/// The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyRoles {
+    /// Their numbers, as PartyMember's, in the order they open; a role twice when two may have it.
+    pub roles: Vec<u8>,
+}
+
+impl Decode for PartyRoles {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            roles: r.list(8, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for PartyRoles {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.list(&self.roles, 8, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for PartyRoles {
+    const ID: u16 = 78;
+    const NAME: &'static str = "PartyRoles";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -5303,6 +5887,20 @@ pub enum ClientMessage {
     SetStart(SetStart),
     /// Does what a SocketOffer showed: the item put onto another changes its sockets, and one of it is used up.
     ChangeSockets(ChangeSockets),
+    /// Invite a player we see to our party, or to one with us when we have none.
+    InviteToParty(InviteToParty),
+    /// Ask to join the party of a player we see: its leader is asked.
+    AskToJoinParty(AskToJoinParty),
+    /// Answer the player that invited us, or that asked to join our party.
+    AnswerParty(AnswerParty),
+    /// Leave our party; the leader ends it.
+    LeaveParty(LeaveParty),
+    /// Send a member of our party away (the leader only); it need not be in the game.
+    RemoveFromParty(RemoveFromParty),
+    /// Give a member of our party a role, or none (the leader only).
+    SetPartyRole(SetPartyRole),
+    /// How our party's experience is shared (the leader only).
+    SetPartyShare(SetPartyShare),
 }
 
 impl ClientMessage {
@@ -5361,6 +5959,13 @@ impl ClientMessage {
             50 => SetLoot::from_bytes(bytes).map(Self::SetLoot),
             51 => SetStart::from_bytes(bytes).map(Self::SetStart),
             52 => ChangeSockets::from_bytes(bytes).map(Self::ChangeSockets),
+            53 => InviteToParty::from_bytes(bytes).map(Self::InviteToParty),
+            54 => AskToJoinParty::from_bytes(bytes).map(Self::AskToJoinParty),
+            55 => AnswerParty::from_bytes(bytes).map(Self::AnswerParty),
+            56 => LeaveParty::from_bytes(bytes).map(Self::LeaveParty),
+            57 => RemoveFromParty::from_bytes(bytes).map(Self::RemoveFromParty),
+            58 => SetPartyRole::from_bytes(bytes).map(Self::SetPartyRole),
+            59 => SetPartyShare::from_bytes(bytes).map(Self::SetPartyShare),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -5419,6 +6024,13 @@ impl ClientMessage {
             Self::SetLoot(m) => m.to_bytes(),
             Self::SetStart(m) => m.to_bytes(),
             Self::ChangeSockets(m) => m.to_bytes(),
+            Self::InviteToParty(m) => m.to_bytes(),
+            Self::AskToJoinParty(m) => m.to_bytes(),
+            Self::AnswerParty(m) => m.to_bytes(),
+            Self::LeaveParty(m) => m.to_bytes(),
+            Self::RemoveFromParty(m) => m.to_bytes(),
+            Self::SetPartyRole(m) => m.to_bytes(),
+            Self::SetPartyShare(m) => m.to_bytes(),
         }
     }
 
@@ -5476,6 +6088,13 @@ impl ClientMessage {
             Self::SetLoot(_) => SetLoot::ID,
             Self::SetStart(_) => SetStart::ID,
             Self::ChangeSockets(_) => ChangeSockets::ID,
+            Self::InviteToParty(_) => InviteToParty::ID,
+            Self::AskToJoinParty(_) => AskToJoinParty::ID,
+            Self::AnswerParty(_) => AnswerParty::ID,
+            Self::LeaveParty(_) => LeaveParty::ID,
+            Self::RemoveFromParty(_) => RemoveFromParty::ID,
+            Self::SetPartyRole(_) => SetPartyRole::ID,
+            Self::SetPartyShare(_) => SetPartyShare::ID,
         }
     }
 
@@ -5533,6 +6152,13 @@ impl ClientMessage {
             Self::SetLoot(_) => SetLoot::NAME,
             Self::SetStart(_) => SetStart::NAME,
             Self::ChangeSockets(_) => ChangeSockets::NAME,
+            Self::InviteToParty(_) => InviteToParty::NAME,
+            Self::AskToJoinParty(_) => AskToJoinParty::NAME,
+            Self::AnswerParty(_) => AnswerParty::NAME,
+            Self::LeaveParty(_) => LeaveParty::NAME,
+            Self::RemoveFromParty(_) => RemoveFromParty::NAME,
+            Self::SetPartyRole(_) => SetPartyRole::NAME,
+            Self::SetPartyShare(_) => SetPartyShare::NAME,
         }
     }
 
@@ -5590,6 +6216,13 @@ impl ClientMessage {
             Self::SetLoot(m) => Self::SetLoot(m.clone()),
             Self::SetStart(m) => Self::SetStart(m.clone()),
             Self::ChangeSockets(m) => Self::ChangeSockets(m.clone()),
+            Self::InviteToParty(m) => Self::InviteToParty(m.clone()),
+            Self::AskToJoinParty(m) => Self::AskToJoinParty(m.clone()),
+            Self::AnswerParty(m) => Self::AnswerParty(m.clone()),
+            Self::LeaveParty(m) => Self::LeaveParty(m.clone()),
+            Self::RemoveFromParty(m) => Self::RemoveFromParty(m.clone()),
+            Self::SetPartyRole(m) => Self::SetPartyRole(m.clone()),
+            Self::SetPartyShare(m) => Self::SetPartyShare(m.clone()),
         }
     }
 }
@@ -5735,6 +6368,24 @@ pub enum ServerMessage {
     UpgradeResult(UpgradeResult),
     /// What the item we put onto another of our bag would do to its sockets: a spirit stone put in, stones taken out, or broken ones cleared away. Nothing is done before ChangeSockets.
     SocketOffer(SocketOffer),
+    /// A player invites us to its party, or asks to join ours: answer with AnswerParty.
+    PartyAsked(PartyAsked),
+    /// What became of an invitation or a request to join, ours or one to us, or of a role we gave.
+    PartyNotice(PartyNotice),
+    /// The party we are in, whole: as we join it, and as we enter the game in one.
+    Party(Party),
+    /// A member joined our party, or something of one changed but its health alone.
+    PartyMemberChanged(PartyMemberChanged),
+    /// A member's health changed.
+    PartyMemberHealth(PartyMemberHealth),
+    /// A member left our party or was sent away.
+    PartyMemberLeft(PartyMemberLeft),
+    /// We are in no party any more.
+    PartyEnded(PartyEnded),
+    /// How our party's experience is shared changed.
+    PartyShare(PartyShare),
+    /// The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change.
+    PartyRoles(PartyRoles),
 }
 
 impl ServerMessage {
@@ -5810,6 +6461,15 @@ impl ServerMessage {
             67 => EntityPushed::from_bytes(bytes).map(Self::EntityPushed),
             68 => UpgradeResult::from_bytes(bytes).map(Self::UpgradeResult),
             69 => SocketOffer::from_bytes(bytes).map(Self::SocketOffer),
+            70 => PartyAsked::from_bytes(bytes).map(Self::PartyAsked),
+            71 => PartyNotice::from_bytes(bytes).map(Self::PartyNotice),
+            72 => Party::from_bytes(bytes).map(Self::Party),
+            73 => PartyMemberChanged::from_bytes(bytes).map(Self::PartyMemberChanged),
+            74 => PartyMemberHealth::from_bytes(bytes).map(Self::PartyMemberHealth),
+            75 => PartyMemberLeft::from_bytes(bytes).map(Self::PartyMemberLeft),
+            76 => PartyEnded::from_bytes(bytes).map(Self::PartyEnded),
+            77 => PartyShare::from_bytes(bytes).map(Self::PartyShare),
+            78 => PartyRoles::from_bytes(bytes).map(Self::PartyRoles),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -5885,6 +6545,15 @@ impl ServerMessage {
             Self::EntityPushed(m) => m.to_bytes(),
             Self::UpgradeResult(m) => m.to_bytes(),
             Self::SocketOffer(m) => m.to_bytes(),
+            Self::PartyAsked(m) => m.to_bytes(),
+            Self::PartyNotice(m) => m.to_bytes(),
+            Self::Party(m) => m.to_bytes(),
+            Self::PartyMemberChanged(m) => m.to_bytes(),
+            Self::PartyMemberHealth(m) => m.to_bytes(),
+            Self::PartyMemberLeft(m) => m.to_bytes(),
+            Self::PartyEnded(m) => m.to_bytes(),
+            Self::PartyShare(m) => m.to_bytes(),
+            Self::PartyRoles(m) => m.to_bytes(),
         }
     }
 
@@ -5959,6 +6628,15 @@ impl ServerMessage {
             Self::EntityPushed(_) => EntityPushed::ID,
             Self::UpgradeResult(_) => UpgradeResult::ID,
             Self::SocketOffer(_) => SocketOffer::ID,
+            Self::PartyAsked(_) => PartyAsked::ID,
+            Self::PartyNotice(_) => PartyNotice::ID,
+            Self::Party(_) => Party::ID,
+            Self::PartyMemberChanged(_) => PartyMemberChanged::ID,
+            Self::PartyMemberHealth(_) => PartyMemberHealth::ID,
+            Self::PartyMemberLeft(_) => PartyMemberLeft::ID,
+            Self::PartyEnded(_) => PartyEnded::ID,
+            Self::PartyShare(_) => PartyShare::ID,
+            Self::PartyRoles(_) => PartyRoles::ID,
         }
     }
 
@@ -6033,6 +6711,15 @@ impl ServerMessage {
             Self::EntityPushed(_) => EntityPushed::NAME,
             Self::UpgradeResult(_) => UpgradeResult::NAME,
             Self::SocketOffer(_) => SocketOffer::NAME,
+            Self::PartyAsked(_) => PartyAsked::NAME,
+            Self::PartyNotice(_) => PartyNotice::NAME,
+            Self::Party(_) => Party::NAME,
+            Self::PartyMemberChanged(_) => PartyMemberChanged::NAME,
+            Self::PartyMemberHealth(_) => PartyMemberHealth::NAME,
+            Self::PartyMemberLeft(_) => PartyMemberLeft::NAME,
+            Self::PartyEnded(_) => PartyEnded::NAME,
+            Self::PartyShare(_) => PartyShare::NAME,
+            Self::PartyRoles(_) => PartyRoles::NAME,
         }
     }
 
@@ -6107,6 +6794,15 @@ impl ServerMessage {
             Self::EntityPushed(m) => Self::EntityPushed(m.clone()),
             Self::UpgradeResult(m) => Self::UpgradeResult(m.clone()),
             Self::SocketOffer(m) => Self::SocketOffer(m.clone()),
+            Self::PartyAsked(m) => Self::PartyAsked(m.clone()),
+            Self::PartyNotice(m) => Self::PartyNotice(m.clone()),
+            Self::Party(m) => Self::Party(m.clone()),
+            Self::PartyMemberChanged(m) => Self::PartyMemberChanged(m.clone()),
+            Self::PartyMemberHealth(m) => Self::PartyMemberHealth(m.clone()),
+            Self::PartyMemberLeft(m) => Self::PartyMemberLeft(m.clone()),
+            Self::PartyEnded(m) => Self::PartyEnded(m.clone()),
+            Self::PartyShare(m) => Self::PartyShare(m.clone()),
+            Self::PartyRoles(m) => Self::PartyRoles(m.clone()),
         }
     }
 }

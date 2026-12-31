@@ -9,6 +9,7 @@ use m2_protocol::profile::openm2::{Flight, ServerMessage};
 use super::grid::within;
 use super::items::Held;
 use super::mobs::below;
+use super::parties::Claim;
 use super::{Server, Stage};
 use crate::time::{ConnId, Millis};
 
@@ -115,31 +116,41 @@ impl Server {
         killers
     }
 
-    /// The `experience` of monster `vid`, of `level`, shared by `killers`:
-    /// each part by its player's level, more by what the player wears, at
-    /// most a tenth of what its level needs. It flies to each of them, for
-    /// the players that see the monster, however much it was: none at all,
-    /// a high level's 1 % rounded down, or at the highest level. What
-    /// kills give back by what a player wears goes to the first.
+    /// The `experience` of monster `vid`, of `level`, dead at `at`, shared
+    /// by the `claims` on it ([`Self::claims`]): a party's part is shared
+    /// again by its members near enough ([`Self::party_parts`]). Each part by its
+    /// player's level, more by what the player wears, at most a tenth of
+    /// what its level needs. It flies to each of them, for the players that
+    /// see the monster, however much it was: none at all, a high level's
+    /// 1 % rounded down, or at the highest level.
     pub(super) fn share_experience(
         &mut self,
         vid: u32,
         level: u8,
         experience: u64,
-        killers: &Killers,
+        claims: &[(Claim, u64)],
+        at: (i32, i32),
+        now: Millis,
     ) {
-        if let Some((most, _)) = killers.first() {
-            self.kill_gives_back(*most);
-        }
-        let damage: Vec<u64> = killers.iter().map(|(_, damage)| *damage).collect();
-        for ((conn, _), part) in killers.iter().zip(split(experience, &damage)) {
-            let own_level = self.player(*conn).map_or(1, |p| p.character.level);
-            let gained = self.more_experience(*conn, worth(part, level, own_level));
+        let damage: Vec<u64> = claims.iter().map(|(_, damage)| *damage).collect();
+        // Everyone's part before anyone gets it: a level gained changes no
+        // other's.
+        let parts: Vec<(ConnId, u64)> = claims
+            .iter()
+            .zip(split(experience, &damage))
+            .flat_map(|((claim, _), part)| match claim {
+                Claim::Player(conn) => vec![(*conn, part)],
+                Claim::Party(id) => self.party_parts(*id, part, at, now),
+            })
+            .collect();
+        for (conn, part) in parts {
+            let own_level = self.player(conn).map_or(1, |p| p.character.level);
+            let gained = self.more_experience(conn, worth(part, level, own_level));
             let most = self
                 .experience_needed(own_level)
                 .map_or(0, |needed| (needed / LEVEL_PART).max(1));
-            self.gain_experience(*conn, gained.min(most));
-            self.experience_flies(vid, *conn);
+            self.gain_experience(conn, gained.min(most));
+            self.experience_flies(vid, conn);
         }
     }
 

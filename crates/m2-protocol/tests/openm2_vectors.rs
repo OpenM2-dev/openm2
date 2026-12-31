@@ -9,26 +9,28 @@
 
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
-    Affect, Affects, AnswerFriend, AskEconomy, AskFriend, CLIENT_MESSAGES, CanBuild, Cast,
-    ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated, CharacterList,
-    CharacterMove, CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage,
-    CreateCharacter, Damage, DropGold, DropItem, Empire, EnterGame, EntityDied, EntityEffect,
-    EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn,
-    EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged, FriendNotice, Friends,
-    GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit, ItemBonus, ItemBoost,
-    ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame,
-    LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot,
-    MountCost, MountOffer, MountState, MoveItem, MoveRefused, Phase, PickUp, Ping, Place,
-    Placeable, Placeables, Placed, Placement, PointValue, Points, PointsChanged, Pong, Projectile,
-    Provider, ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill,
-    RaiseStatus, ReelIn, Refused, RemoveFriend, Restart, RideMount, RunSpeed, SERVER_MESSAGES,
-    SelectCharacter, SendChat, SendWhisper, ServerMessage, SetLoot, SetQuickSlot, SetShop,
-    SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
-    ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
-    StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots, Talk, TargetHealth, TeacherOpened,
-    TicketLogin, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult,
-    UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable, Wearables, Welcome, Whisper,
-    WhisperRefused,
+    Affect, Affects, AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToJoinParty,
+    CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel, Character, CharacterCreateFailed,
+    CharacterCreated, CharacterList, CharacterMove, CharacterStart, Chat, ChooseSkill,
+    ClearQuickSlot, ClientMessage, CreateCharacter, Damage, DropGold, DropItem, Empire, EnterGame,
+    EntityDied, EntityEffect, EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove,
+    EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged,
+    FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit,
+    InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem,
+    LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME,
+    MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem,
+    MoveRefused, Party, PartyAsked, PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth,
+    PartyMemberLeft, PartyNotice, PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable,
+    Placeables, Placed, Placement, PointValue, Points, PointsChanged, Pong, Projectile, Provider,
+    ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus,
+    ReelIn, Refused, RemoveFriend, RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES,
+    SelectCharacter, SendChat, SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare,
+    SetQuickSlot, SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer,
+    ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState,
+    Skills, SocketOffer, StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots, Talk,
+    TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost,
+    UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
+    Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -2340,11 +2342,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=52).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=59).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=69).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=78).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -2568,6 +2570,191 @@ fn frames_split_join_and_refuse() {
         frame(&[0; 101], 100),
         Err(WireError::MessageTooLarge { len: 101, max: 100 })
     );
+}
+
+#[test]
+fn party_requests() {
+    let wire = concat(&[
+        &[0x05],                   // frame length = 5
+        &[0x35],                   // id = 53
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+    ]);
+    let invite = InviteToParty { vid: 10_000 };
+    check_c2s(ClientMessage::InviteToParty(invite), &wire);
+    let wire = concat(&[
+        &[0x05],                   // frame length = 5
+        &[0x36],                   // id = 54
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+    ]);
+    let ask = AskToJoinParty { vid: 10_000 };
+    check_c2s(ClientMessage::AskToJoinParty(ask), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x37],       // id = 55
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x01], // accept = true
+    ]);
+    let answer = AnswerParty {
+        name: "Ann".into(),
+        accept: true,
+    };
+    check_c2s(ClientMessage::AnswerParty(answer), &wire);
+}
+
+#[test]
+fn party_orders() {
+    let wire = concat(&[
+        &[0x01], // frame length = 1
+        &[0x38], // id = 56
+    ]);
+    check_c2s(ClientMessage::LeaveParty(LeaveParty), &wire);
+    let wire = concat(&[
+        &[0x03],       // frame length = 3
+        &[0x39],       // id = 57
+        &[0x02, 0x01], // member = 258
+    ]);
+    let remove = RemoveFromParty { member: 258 };
+    check_c2s(ClientMessage::RemoveFromParty(remove), &wire);
+    let wire = concat(&[
+        &[0x04],       // frame length = 4
+        &[0x3A],       // id = 58
+        &[0x02, 0x00], // member = 2
+        &[0x06],       // role = 6 (berserker)
+    ]);
+    let role = SetPartyRole { member: 2, role: 6 };
+    check_c2s(ClientMessage::SetPartyRole(role), &wire);
+    let wire = concat(&[
+        &[0x02], // frame length = 2
+        &[0x3B], // id = 59
+        &[0x01], // share = 1 (evenly)
+    ]);
+    let share = SetPartyShare { share: 1 };
+    check_c2s(ClientMessage::SetPartyShare(share), &wire);
+}
+
+#[test]
+fn party_asked_and_notice() {
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x46],       // id = 70
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x00], // join = false: it invites us
+    ]);
+    let asked = PartyAsked {
+        name: "Ann".into(),
+        join: false,
+    };
+    check_s2c(ServerMessage::PartyAsked(asked), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x47],       // id = 71
+        &[0x03, 0x00], // name: 3 bytes
+        b"Bob",
+        &[0x0B], // notice = 11 (declined)
+    ]);
+    let notice = PartyNotice {
+        name: "Bob".into(),
+        notice: 11,
+    };
+    check_s2c(ServerMessage::PartyNotice(notice), &wire);
+}
+
+/// A member of a party, and its bytes.
+fn party_member() -> (PartyMember, Vec<u8>) {
+    let bytes = concat(&[
+        &[0x02, 0x00], // member = 2
+        &[0x03, 0x00], // name: 3 bytes
+        b"Bob",
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+        &[0x1E],                   // level = 30
+        &[0x4B],                   // health = 75
+        &[0x02],                   // role = 2 (attacker)
+        &[0x19, 0x00],             // bonus = 25
+        &[0x0C],                   // experience = 12
+    ]);
+    let member = PartyMember {
+        member: 2,
+        name: "Bob".into(),
+        vid: 10_000,
+        level: 30,
+        health: 75,
+        role: 2,
+        bonus: 25,
+        experience: 12,
+    };
+    (member, bytes)
+}
+
+#[test]
+fn party_and_its_members() {
+    let (member, bytes) = party_member();
+    let wire = concat(&[
+        &[0x17],       // frame length = 23
+        &[0x48],       // id = 72
+        &[0x02, 0x00], // you = 2
+        &[0x01],       // share = 1 (evenly)
+        &[0x01, 0x00], // members: 1
+        &bytes,
+    ]);
+    let party = Party {
+        you: 2,
+        share: 1,
+        members: vec![member.clone()],
+    };
+    check_s2c(ServerMessage::Party(party), &wire);
+    let wire = concat(&[
+        &[0x12], // frame length = 18
+        &[0x49], // id = 73
+        &bytes,
+    ]);
+    let changed = PartyMemberChanged { member };
+    check_s2c(ServerMessage::PartyMemberChanged(changed), &wire);
+}
+
+#[test]
+fn party_changes() {
+    let wire = concat(&[
+        &[0x04],       // frame length = 4
+        &[0x4A],       // id = 74
+        &[0x02, 0x00], // member = 2
+        &[0x32],       // health = 50
+    ]);
+    let health = PartyMemberHealth {
+        member: 2,
+        health: 50,
+    };
+    check_s2c(ServerMessage::PartyMemberHealth(health), &wire);
+    let wire = concat(&[
+        &[0x03],       // frame length = 3
+        &[0x4B],       // id = 75
+        &[0x02, 0x00], // member = 2
+    ]);
+    let left = PartyMemberLeft { member: 2 };
+    check_s2c(ServerMessage::PartyMemberLeft(left), &wire);
+    let wire = concat(&[
+        &[0x02], // frame length = 2
+        &[0x4C], // id = 76
+        &[0x02], // reason = 2 (sent away)
+    ]);
+    let ended = PartyEnded { reason: 2 };
+    check_s2c(ServerMessage::PartyEnded(ended), &wire);
+    let wire = concat(&[
+        &[0x02], // frame length = 2
+        &[0x4D], // id = 77
+        &[0x01], // share = 1 (evenly)
+    ]);
+    let share = PartyShare { share: 1 };
+    check_s2c(ServerMessage::PartyShare(share), &wire);
+    let wire = concat(&[
+        &[0x05],       // frame length = 5
+        &[0x4E],       // id = 78
+        &[0x02, 0x00], // roles: 2
+        &[0x02, 0x06], // attacker, berserker
+    ]);
+    let roles = PartyRoles { roles: vec![2, 6] };
+    check_s2c(ServerMessage::PartyRoles(roles), &wire);
 }
 
 #[test]
@@ -2896,6 +3083,7 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
         (text(24), any::<u8>()).prop_map(|(name, status)| ServerMessage::FriendChanged(
             FriendChanged { name, status }
         )),
+        party_message(),
         text(24).prop_map(|name| ServerMessage::FriendAsked(FriendAsked { name })),
         (text(24), any::<u8>())
             .prop_map(|(name, notice)| ServerMessage::FriendNotice(FriendNotice { name, notice })),
@@ -3008,6 +3196,51 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
             0..=400
         )
         .prop_map(|entries| ServerMessage::Wearables(Wearables { entries })),
+    ]
+}
+
+fn party_message() -> impl Strategy<Value = ServerMessage> {
+    let member = (
+        (any::<u16>(), text(24), any::<u32>(), any::<u8>()),
+        (any::<u8>(), any::<u8>(), any::<u16>(), any::<u8>()),
+    )
+        .prop_map(
+            |((member, name, vid, level), (health, role, bonus, experience))| PartyMember {
+                member,
+                name,
+                vid,
+                level,
+                health,
+                role,
+                bonus,
+                experience,
+            },
+        )
+        .boxed();
+    prop_oneof![
+        (text(24), any::<bool>())
+            .prop_map(|(name, join)| ServerMessage::PartyAsked(PartyAsked { name, join })),
+        (text(24), any::<u8>())
+            .prop_map(|(name, notice)| ServerMessage::PartyNotice(PartyNotice { name, notice })),
+        (
+            any::<u16>(),
+            any::<u8>(),
+            proptest::collection::vec(member.clone(), 0..=8)
+        )
+            .prop_map(|(you, share, members)| ServerMessage::Party(Party {
+                you,
+                share,
+                members
+            })),
+        member.prop_map(|member| ServerMessage::PartyMemberChanged(PartyMemberChanged { member })),
+        (any::<u16>(), any::<u8>()).prop_map(|(member, health)| ServerMessage::PartyMemberHealth(
+            PartyMemberHealth { member, health }
+        )),
+        any::<u16>().prop_map(|member| ServerMessage::PartyMemberLeft(PartyMemberLeft { member })),
+        any::<u8>().prop_map(|reason| ServerMessage::PartyEnded(PartyEnded { reason })),
+        any::<u8>().prop_map(|share| ServerMessage::PartyShare(PartyShare { share })),
+        proptest::collection::vec(any::<u8>(), 0..=8)
+            .prop_map(|roles| ServerMessage::PartyRoles(PartyRoles { roles })),
     ]
 }
 
@@ -3169,6 +3402,20 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
         )),
         (text(24), text(512))
             .prop_map(|(name, text)| ClientMessage::SendWhisper(SendWhisper { name, text })),
+        prop_oneof![
+            any::<u32>().prop_map(|vid| ClientMessage::InviteToParty(InviteToParty { vid })),
+            any::<u32>().prop_map(|vid| ClientMessage::AskToJoinParty(AskToJoinParty { vid })),
+            (text(24), any::<bool>()).prop_map(|(name, accept)| ClientMessage::AnswerParty(
+                AnswerParty { name, accept }
+            )),
+            Just(ClientMessage::LeaveParty(LeaveParty)),
+            any::<u16>()
+                .prop_map(|member| ClientMessage::RemoveFromParty(RemoveFromParty { member })),
+            (any::<u16>(), any::<u8>()).prop_map(|(member, role)| ClientMessage::SetPartyRole(
+                SetPartyRole { member, role }
+            )),
+            any::<u8>().prop_map(|share| ClientMessage::SetPartyShare(SetPartyShare { share })),
+        ],
         text(24).prop_map(|name| ClientMessage::AskFriend(AskFriend { name })),
         (text(24), any::<bool>())
             .prop_map(|(name, accept)| ClientMessage::AnswerFriend(AnswerFriend { name, accept })),

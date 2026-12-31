@@ -291,6 +291,106 @@
             text_colour: (255, 255, 255, 255),
             fallback: (60, 110, 60, 255),
         ),
+        // What a member of our party is (22 × 36 each): its leader's button.
+        "party_none": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_normal_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_normal_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_normal_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (70, 70, 70, 255),
+        ),
+        "party_leader": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_leader_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_leader_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_leader_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (210, 170, 60, 255),
+        ),
+        "party_attacker": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_attacker_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_attacker_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_attacker_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (190, 60, 40, 255),
+        ),
+        "party_tank": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_tanker_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_tanker_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_tanker_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (60, 100, 180, 255),
+        ),
+        "party_buffer": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_buffer_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_buffer_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_buffer_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (80, 160, 90, 255),
+        ),
+        "party_skill_master": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_skill_master_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_skill_master_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_skill_master_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (130, 80, 190, 255),
+        ),
+        "party_berserker": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_berserker_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_berserker_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_berserker_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (210, 110, 40, 255),
+        ),
+        "party_defender": Button(
+            normal: "d:/ymir work/ui/game/windows/party_state_defender_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_state_defender_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_state_defender_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (60, 140, 160, 255),
+        ),
+        // Sending a member away (22 × 36); leaving the party and ending it
+        // (32 × 32); its menu's button, the menu shut and open (111 × 20).
+        "party_expel": Button(
+            normal: "d:/ymir work/ui/game/windows/party_expel_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_expel_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_expel_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (120, 40, 30, 255),
+        ),
+        "party_leave": Button(
+            normal: "d:/ymir work/ui/game/windows/party_exit_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_exit_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_exit_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (120, 40, 30, 255),
+        ),
+        "party_disband": Button(
+            normal: "d:/ymir work/ui/game/windows/party_disband_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_disband_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_disband_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (120, 40, 30, 255),
+        ),
+        "party_menu": Button(
+            normal: "d:/ymir work/ui/game/windows/party_menu_open_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_menu_open_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_menu_open_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (96, 72, 48, 255),
+        ),
+        "party_menu_open": Button(
+            normal: "d:/ymir work/ui/game/windows/party_menu_close_01.sub",
+            hover: "d:/ymir work/ui/game/windows/party_menu_close_02.sub",
+            down: "d:/ymir work/ui/game/windows/party_menu_close_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (60, 44, 30, 255),
+        ),
+        // Behind a member's name, and what it has more of now (12 × 12):
+        // experience, or what its role gives.
+        "party_name": Colour((0, 0, 0, 153)),
+        "party_experience": Image(image: "d:/ymir work/ui/game/windows/party_affect_experience.sub", fallback: (230, 180, 60, 255)),
+        "party_attack": Image(image: "d:/ymir work/ui/game/windows/party_affect_attackgrade.sub", fallback: (190, 60, 40, 255)),
+        "party_defence": Image(image: "d:/ymir work/ui/game/windows/party_affect_defencegrade.sub", fallback: (60, 100, 180, 255)),
         // A slider's bar (175 × 12, spear tips at its ends) and its knob
         // (53 × 12), drawn at its own size: the Settings window's volumes.
         "slider_bar": Image(image: "d:/ymir work/ui/game/windows/sliderbar.sub", fallback: (24, 24, 24, 255)),
