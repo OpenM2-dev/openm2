@@ -226,9 +226,9 @@ fn two_do_one_together_once_the_other_agrees() {
     assert_eq!((asked(&h, bob), notice(&h, ann)), (None, of("Bob", SENT)));
     emote(&mut h, ann, SLAP, Some(bob));
     assert_eq!(asked(&h, bob), of("Ann", SLAP));
-    // Yes to the kiss is no yes to the slap.
+    // Yes to the kiss is no yes to the slap, whose question stays.
     answer(&mut h, bob, "Ann", KISS, true);
-    assert_eq!(notice(&h, bob), of("Ann", ENDED));
+    assert_eq!(notice(&h, bob), None);
     assert_eq!(emotes(&mut h, cid), []);
     answer(&mut h, bob, "Ann", SLAP, true);
     let slap = emotes(&mut h, cid);

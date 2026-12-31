@@ -6,11 +6,12 @@ use m2_protocol::profile::openm2::{self as msg, ClientMessage};
 use super::{Effect, Event, STUNNED, Session, ignored};
 use crate::emote::{EMOTE_ASKS, Emote, EmoteAsk, EmoteNotice, Emoting, Refusals};
 use crate::time::Millis;
-use crate::world::{EntityKind, EntityState, MoveKind, Pace, Point, Track};
+use crate::world::{Entity, EntityKind, EntityState, MoveKind, Pace, Point, Track};
 
 impl Session {
     /// Does `emote`: alone where we stand, our walk stopped, or asks the
-    /// player `vid`, whom we see, to do it with us.
+    /// player `vid`, whom we see, to do it with us. When it asks us for the
+    /// same already, that is a yes.
     pub(super) fn emote(
         &mut self,
         now: Millis,
@@ -36,7 +37,13 @@ impl Session {
                 self.stop(now, out);
                 0
             }
-            (true, Some(vid)) if self.is_another_player(vid) => vid,
+            (true, Some(vid)) if self.is_another_player(vid) => {
+                if let Some(name) = self.asks_us(vid, emote) {
+                    self.answer_emote(now, name, emote, true, out);
+                    return;
+                }
+                vid
+            }
             (true, _) => {
                 out.push(ignored("Emote", "no other player we see has that vid"));
                 return;
@@ -56,6 +63,15 @@ impl Session {
                     EntityKind::Player | EntityKind::TransformedPlayer
                 )
             })
+    }
+
+    /// The name of player `vid` when it waits for our answer about `emote`.
+    fn asks_us(&self, vid: u32, emote: Emote) -> Option<String> {
+        let entity = self.world.entities.get(&vid)?;
+        let name = &entity.info.as_ref()?.name;
+        let mut asks = self.world.emote_asks.iter();
+        let same = |ask: &&EmoteAsk| ask.emote == emote && ask.name.eq_ignore_ascii_case(name);
+        asks.find(same).map(|ask| ask.name.clone())
     }
 
     /// Answers a player that asked us to do `emote` with it: it waits no
@@ -121,7 +137,8 @@ impl Session {
     /// ended is forgotten.
     pub(super) fn on_emote_notice(&mut self, notice: msg::EmoteNotice, out: &mut Vec<Effect>) {
         let what = EmoteNotice::from_wire(notice.notice);
-        if what == EmoteNotice::Ended {
+        // A wall in the way: both had agreed, so nobody waits any more.
+        if matches!(what, EmoteNotice::Ended | EmoteNotice::Blocked) {
             self.forget_emote_ask(&notice.name);
         }
         out.push(Effect::Event(Event::EmoteNotice {
@@ -144,9 +161,15 @@ impl Session {
             out.push(ignored("EntityEmote", "an unknown emote"));
             return;
         };
+        let seen = |vid| self.world.entities.contains_key(&vid);
+        if !seen(did.vid) || other.is_some_and(|other| !seen(other)) {
+            out.push(ignored("EntityEmote", "no such entity"));
+            return;
+        }
+        // What they did before is over.
+        self.world.end_emote(did.vid);
         let Some(other) = other else {
             let Some(entity) = self.world.entities.get_mut(&did.vid) else {
-                out.push(ignored("EntityEmote", "no such entity"));
                 return;
             };
             // It stands: a walk that got there is over, an attack too.
@@ -168,9 +191,20 @@ impl Session {
         };
         let spot = Point::new(did.x, did.y);
         let starts = now.plus(u64::from(did.walk));
-        let there = self.world.entities.get(&other).map(|o| o.track.point(now));
+        self.world.end_emote(other);
+        // The server has the other standing: what we still draw of its last
+        // walk ends there. Only we may have walked off again already, which
+        // the server hears later: then neither does it.
+        let ours = self.is_me(other);
+        let stands = |entity: &Entity| match ours {
+            true => entity.track.point(now),
+            false => entity.track.to,
+        };
+        let walks_off = |entity: &Entity| ours && entity.track.is_moving(now);
+        let them = self.world.entities.get(&other);
+        let off = them.is_some_and(walks_off);
+        let there = them.map(stands);
         let (Some(there), Some(asker)) = (there, self.world.entities.get_mut(&did.vid)) else {
-            out.push(ignored("EntityEmote", "no such entities"));
             return;
         };
         asker.track = if did.walk == 0 {
@@ -188,7 +222,7 @@ impl Session {
         asker.argument = 0;
         asker.attacked = None;
         asker.angle = spot.angle_to(there);
-        asker.emote = Some(Emoting {
+        asker.emote = (!off).then_some(Emoting {
             emote,
             with: Some(other),
             asked: true,
@@ -202,20 +236,25 @@ impl Session {
             self.end_walk();
             self.send_move(now, MoveKind::Wait, spot, angle, out);
         }
-        if let Some(entity) = self.world.entities.get_mut(&other) {
-            // One that walks off again has begun something else.
-            entity.emote = (!entity.track.is_moving(now)).then_some(Emoting {
+        let them = self.world.entities.get_mut(&other).filter(|_| !off);
+        if let Some(entity) = them {
+            entity.emote = Some(Emoting {
                 emote,
                 with: Some(did.vid),
                 asked: false,
                 starts,
                 at: there,
             });
-            if entity.emote.is_some() {
-                entity.action = MoveKind::Wait;
-                entity.argument = 0;
-                entity.angle = there.angle_to(spot);
-            }
+            entity.action = MoveKind::Wait;
+            entity.argument = 0;
+            entity.angle = there.angle_to(spot);
+        }
+        // It took our asking back for a yes: it asks us no more.
+        let who = if ours { did.vid } else { other };
+        if (ours || self.is_me(did.vid))
+            && let Some(name) = self.asks_us(who, emote)
+        {
+            self.forget_emote_ask(&name);
         }
         out.push(Effect::Event(Event::Emote {
             vid: did.vid,

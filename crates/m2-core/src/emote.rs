@@ -2,7 +2,7 @@
 //! (`docs/specs/protocol/openm2/emotes.md`).
 
 use crate::time::Millis;
-use crate::world::{Entity, MoveKind, Point, World};
+use crate::world::{Entity, Point, World};
 
 /// Requests to do an emote together kept waiting for our answer in
 /// [`crate::World::emote_asks`]; past it, the oldest goes.
@@ -108,23 +108,31 @@ pub struct Emoting {
 }
 
 impl Entity {
-    /// The emote it does at `now`, begun: it stands where it does it.
+    /// The emote it does at `now`, begun: it stands where it does it. What
+    /// else it does ends it ([`World::end_emote`]).
     fn emotes(&self, now: Millis) -> Option<Emoting> {
-        self.emote.filter(|emoting| {
-            now >= emoting.starts
-                && !self.dead
-                && self.mount == 0
-                && self.action == MoveKind::Wait
-                && self.track.to == emoting.at
-                && !self.track.is_moving(now)
-                && self.lying(now).is_none()
-        })
+        self.emote
+            .filter(|emoting| now >= emoting.starts && !self.track.is_moving(now))
     }
 }
 
 impl World {
-    /// The emote entity `vid` does at `now`. One for two ends for both once
-    /// either, as far as we see it, does something else.
+    /// Entity `vid` does something else: its emote is over, and one for two
+    /// for the other too, also once `vid` is out of our sight.
+    pub(crate) fn end_emote(&mut self, vid: u32) {
+        let over = self.entities.get_mut(&vid).and_then(|e| e.emote.take());
+        let Some(over) = over else {
+            return;
+        };
+        let other = over.with.and_then(|other| self.entities.get_mut(&other));
+        if let Some(other) = other {
+            let same = |theirs: &Emoting| theirs.with == Some(vid) && theirs.starts == over.starts;
+            other.emote = other.emote.filter(|theirs| !same(theirs));
+        }
+    }
+
+    /// The emote entity `vid` does at `now`. One for two starts once both
+    /// stand, and ends for both ([`World::end_emote`]).
     pub fn emoting(&self, vid: u32, now: Millis) -> Option<Emoting> {
         let emoting = self.entities.get(&vid)?.emotes(now)?;
         let other = emoting.with.and_then(|other| self.entities.get(&other));

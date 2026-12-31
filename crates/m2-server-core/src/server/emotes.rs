@@ -281,7 +281,9 @@ impl Server {
     }
 
     /// AnswerEmote: the player that asked us for that very emote must be
-    /// waiting for it, else we get `ENDED` (our question is out of date).
+    /// waiting for it, else we get `ENDED` (our question is out of date),
+    /// or nothing when it asks for another by now: that question is on its
+    /// way to us, and `ENDED` would take it away.
     /// Declining tells it; accepting is checked again from scratch.
     pub(super) fn answer_emote(&mut self, now: Millis, conn: ConnId, answer: AnswerEmote) {
         if self.stage(conn) != Some(Stage::Game) {
@@ -294,14 +296,17 @@ impl Server {
         let asker = self
             .in_game(&answer.name)
             .and_then(|other| Some((other, self.emoter(other)?)))
-            .filter(|(_, (them, _))| {
-                let ask = self.emote_asks.get(&(me, *them));
-                ask.is_some_and(|ask| ask.emote == answer.emote)
+            .and_then(|(other, (them, name))| {
+                let ask = self.emote_asks.get(&(me, them))?;
+                Some((other, them, name, ask.emote))
             });
-        let Some((asker, (them, name))) = asker else {
+        let Some((asker, them, name, emote)) = asker else {
             self.emote_notice(conn, &answer.name, notice::ENDED);
             return;
         };
+        if emote != answer.emote {
+            return;
+        }
         self.emote_asks.remove(&(me, them));
         if !answer.accept {
             self.emote_notice(asker, &my_name, notice::DECLINED);

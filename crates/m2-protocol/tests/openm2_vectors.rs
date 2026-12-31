@@ -3093,6 +3093,23 @@ fn character() -> impl Strategy<Value = Character> {
 
 fn server_message() -> impl Strategy<Value = ServerMessage> {
     prop_oneof![
+        prop_oneof![
+            any::<(u32, u8, u32, i32, i32, u32)>().prop_map(|(vid, emote, other, x, y, walk)| {
+                ServerMessage::EntityEmote(EntityEmote {
+                    vid,
+                    emote,
+                    other,
+                    x,
+                    y,
+                    walk,
+                })
+            }),
+            (text(24), any::<u8>())
+                .prop_map(|(name, emote)| ServerMessage::EmoteAsked(EmoteAsked { name, emote })),
+            (text(24), any::<u8>()).prop_map(|(name, notice)| ServerMessage::EmoteNotice(
+                EmoteNotice { name, notice }
+            )),
+        ],
         (any::<u8>(), any::<u32>(), any::<u8>(), text(1024)).prop_map(
             |(kind, vid, empire, text)| ServerMessage::Chat(Chat {
                 kind,
@@ -3586,6 +3603,17 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
                 SetPartyRole { member, role }
             )),
             any::<u8>().prop_map(|share| ClientMessage::SetPartyShare(SetPartyShare { share })),
+        ],
+        prop_oneof![
+            any::<(u8, u32)>().prop_map(|(emote, vid)| ClientMessage::Emote(Emote { emote, vid })),
+            (text(24), any::<(u8, bool)>()).prop_map(|(name, (emote, accept))| {
+                ClientMessage::AnswerEmote(AnswerEmote {
+                    name,
+                    emote,
+                    accept,
+                })
+            }),
+            any::<u8>().prop_map(|refusals| ClientMessage::SetRefusals(SetRefusals { refusals })),
         ],
         text(24).prop_map(|name| ClientMessage::AskFriend(AskFriend { name })),
         (text(24), any::<bool>())

@@ -85,7 +85,7 @@ expression: s.log
 @5100ms Message(ConnId(2), EntityRemove(EntityRemove { vid: 902 }))
     -> Event(EntityLeft { vid: 902 })
 @5300ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 902, emote: 51, other: 900, x: 958400, y: 272880, walk: 0 }))
-    -> Event(Ignored { what: "EntityEmote", why: "no such entities" })
+    -> Event(Ignored { what: "EntityEmote", why: "no such entity" })
 @5400ms Command(MoveTo { path: [Point { x: 959480, y: 272980 }, Point { x: 959480, y: 273430 }] })
     -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 90, x: 959480, y: 272980, time: 15269 }) }
 @5500ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 4660, emote: 51, other: 900, x: 958400, y: 272980, walk: 300 }))

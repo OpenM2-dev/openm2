@@ -477,6 +477,9 @@ fn check(dir: &Path) -> Result<ExitCode> {
             for sound in file.sounds.iter().flat_map(|s| s.files()) {
                 checked.reference(&folder, FOLDER_FILE, "interface sound", sound);
             }
+            for emote in &file.emotes {
+                checked.image(&folder, FOLDER_FILE, "emote's picture", &emote.icon);
+            }
             let shine = file.shine.iter().flat_map(|s| [&s.armour, &s.weapon]);
             for map in shine.flatten() {
                 checked.reference(&folder, FOLDER_FILE, "shine map", map);

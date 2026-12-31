@@ -342,6 +342,8 @@ pub(super) struct PlayTally {
     pub potion_sound: usize,
     /// The interface's sounds.
     pub sounds: usize,
+    /// The emotes' pictures.
+    pub emotes: usize,
     /// The effects `play` shows of itself.
     pub effects: usize,
     /// The damage numbers' effects and pictures.
@@ -1017,7 +1019,7 @@ impl Import<'_> {
         for emote in pending.emotes {
             let file = ImageRef::parse(&emote.icon).map(|image| image.file);
             if file.is_ok_and(|file| self.there(FOLDER_FILE, &file)) {
-                tally.icons += 1;
+                tally.emotes += 1;
                 folder.emotes.push(emote);
             } else {
                 tally.left_out += 1;

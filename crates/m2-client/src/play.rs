@@ -1864,14 +1864,17 @@ impl Game {
                     continue;
                 }
                 // Other clothes: the motions go on.
-                Some(view) => (
-                    view.clock,
-                    view.once,
-                    view.attack_seen,
-                    view.shown,
-                    view.clock_seen,
-                    view.emote_seen,
-                ),
+                Some(view) => {
+                    let (once, emote_seen) = in_other_clothes(view.once, view.emote_seen);
+                    (
+                        view.clock,
+                        once,
+                        view.attack_seen,
+                        view.shown,
+                        view.clock_seen,
+                        emote_seen,
+                    )
+                }
                 // Met dead: already lying.
                 None => (
                     0.0,
@@ -3258,6 +3261,19 @@ struct OnceInput {
     flinch_seed: u64,
 }
 
+/// What an entity in other clothes goes on playing, `once` until then, and
+/// the emote it was shown doing: an emote's motions are its model's own, so
+/// one that still plays is looked up again, to go on where it is.
+fn in_other_clothes(
+    once: Option<(Once, f32)>,
+    emote_seen: Option<Millis>,
+) -> (Option<(Once, f32)>, Option<Millis>) {
+    match once {
+        Some((Once::Emote(_), _)) => (None, None),
+        _ => (once, emote_seen),
+    }
+}
+
 /// The one-shot motion an entity plays from now, `current` until then: an
 /// emote that ended (it does no `emoting` any more) stops, and one that
 /// begins (`begins`: its motion, if the actor has one, and when it started)
@@ -4006,11 +4022,29 @@ impl<'a> Client<'a> {
     fn world_now(&mut self) -> Option<(World, Millis)> {
         let snapshot = self.connection.as_ref()?.snapshot().ok()?;
         let me = snapshot.world.my_entity().map(|me| me.vid);
-        for event in &snapshot.events {
+        self.on_events(&snapshot.events, me);
+        Some((snapshot.world, snapshot.now))
+    }
+
+    /// Hands on the events of a snapshot: each comes once, to whoever took
+    /// it. `me` is our character's vid.
+    fn on_events(&mut self, events: &[Event], me: Option<u32>) {
+        for event in events {
             self.interface.on_event(event);
             self.game.on_event(event, me);
+            // A new game refuses nothing until we say so.
+            if let (Event::EnteredGame(_), Some(connection)) = (event, &self.connection)
+                && self.settings.refusals != Refusals::default()
+            {
+                let refusals = self.settings.refusals;
+                connection.remote.send(Command::SetRefusals(refusals));
+            }
+            if *event == Event::LeftGame {
+                // Changing character: the next one's map comes as after a
+                // login.
+                self.reset_world();
+            }
         }
-        Some((snapshot.world, snapshot.now))
     }
 
     /// Draws the minimap and, while it is open, the atlas, for a `width` ×
@@ -4123,22 +4157,7 @@ impl<'a> Client<'a> {
         let (mut world, now, stage) = match snapshot {
             Some(snapshot) => {
                 let me = snapshot.world.my_entity().map(|me| me.vid);
-                for event in &snapshot.events {
-                    self.interface.on_event(event);
-                    self.game.on_event(event, me);
-                    // A new game refuses nothing until we say so.
-                    if let (Event::EnteredGame(_), Some(connection)) = (event, &self.connection)
-                        && self.settings.refusals != Refusals::default()
-                    {
-                        let refusals = self.settings.refusals;
-                        connection.remote.send(Command::SetRefusals(refusals));
-                    }
-                    if *event == Event::LeftGame {
-                        // Changing character: the next one's map comes
-                        // as after a login.
-                        self.reset_world();
-                    }
-                }
+                self.on_events(&snapshot.events, me);
                 if snapshot.finished {
                     // The session ended on its own: an error, or the server
                     // let us go.
@@ -5309,6 +5328,12 @@ mod tests {
             Some((Once::Damage(0), 0.0))
         );
         assert_eq!(next_emote(playing, false, None, now), None);
+        // In other clothes it is looked up again, and goes on where it is;
+        // one played out isn't, and what else plays goes on.
+        let seen = Some(Millis(1_000));
+        assert_eq!(in_other_clothes(playing, seen), (None, None));
+        assert_eq!(in_other_clothes(None, seen), (None, seen));
+        assert_eq!(in_other_clothes(flinch, seen), (flinch, seen));
         assert_eq!(next_emote(flinch, false, None, now), flinch);
         let walks = OnceInput {
             moving: true,

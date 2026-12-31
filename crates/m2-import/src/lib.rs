@@ -2401,7 +2401,7 @@ impl Summary {
         );
         if let Some(play) = play {
             say!(
-                "  interface: {} looks, {} images; items: {} ({} icons, {} models); skills: {}; monsters named: {}; music: {}; hit sounds: {}; potion sound: {}; interface sounds: {}; effects of its own: {}; damage numbers: {}",
+                "  interface: {} looks, {} images; items: {} ({} icons, {} models); skills: {}; monsters named: {}; music: {}; hit sounds: {}; potion sound: {}; interface sounds: {}; emotes: {}; effects of its own: {}; damage numbers: {}",
                 play.looks,
                 play.images,
                 play.items,
@@ -2413,6 +2413,7 @@ impl Summary {
                 play.hit_sounds,
                 play.potion_sound,
                 play.sounds,
+                play.emotes,
                 play.effects,
                 play.numbers
             );

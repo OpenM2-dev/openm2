@@ -3878,9 +3878,24 @@ fn emotes_alone_last_until_something_else_is_done() {
         lies: 500,
     });
     let died = ServerMessage::EntityDied(msg::EntityDied { vid: 900 });
+    let rides = |look| {
+        let mount = msg::EntityMount { vid: 900, look };
+        ServerMessage::EntityMount(mount)
+    };
+    let elsewhere = ServerMessage::EntityMove(msg::EntityMove {
+        vid: 900,
+        kind: 0,
+        argument: 0,
+        angle: 90,
+        x: bob.x + 50,
+        y: bob.y,
+        duration: 0,
+    });
     for (ends, message) in [
         (false, moves(0)),
+        (true, elsewhere),
         (true, moves(2)),
+        (true, rides(1)),
         (true, pushed),
         (true, died),
     ] {
@@ -4061,6 +4076,113 @@ fn emotes_together_are_asked_for_and_start_once_both_stand() {
     s.message(7_200, GAME, ServerMessage::Phase(msg::Phase { phase: 1 }));
     assert!(asks(&s).is_empty());
     insta::assert_snapshot!("emotes_together", s.log);
+}
+
+#[test]
+fn an_emote_for_two_ends_for_both() {
+    let mut s = in_game();
+    let ann = Point::new(START.x + 300, START.y);
+    let bob = Point::new(START.x + 400, START.y);
+    s.message(100, GAME, spawn(900, 6, 1, bob, 150));
+    s.message(100, GAME, spawn(901, 6, 0, ann, 150));
+    let kisses = |other| Some((Emote::Kiss, Some(other)));
+    let moves = |to: Point, duration| {
+        ServerMessage::EntityMove(msg::EntityMove {
+            vid: 900,
+            kind: 1,
+            argument: 0,
+            angle: 0,
+            x: to.x,
+            y: to.y,
+            duration,
+        })
+    };
+    // One of them walks off before it starts, then out of our view: the
+    // other doesn't begin it after all.
+    s.message(1_000, GAME, emote(901, 51, 900, ann, 500));
+    s.message(1_200, GAME, moves(Point::new(bob.x, bob.y + 300), 400));
+    let gone = msg::EntityRemove { vid: 900 };
+    s.message(1_300, GAME, ServerMessage::EntityRemove(gone));
+    assert_eq!(emoting(&s, 901, 2_000), None);
+
+    // Its last walk is still drawn a little while the server has it standing
+    // there: both begin as soon as it is.
+    let start = Point::new(bob.x, bob.y + 300);
+    s.message(3_000, GAME, spawn(900, 6, 1, start, 150));
+    s.message(3_000, GAME, moves(bob, 400));
+    s.message(3_350, GAME, emote(901, 51, 900, ann, 0));
+    assert_eq!(emoting(&s, 901, 3_390), None);
+    assert_eq!(emoting(&s, 901, 3_400), kisses(900));
+    assert_eq!(emoting(&s, 900, 3_400), kisses(901));
+    let angle = |vid| s.session.world().entities[&vid].angle;
+    assert_eq!((angle(901), angle(900)), (90, 270));
+    // One of them begins another: the first is over for both.
+    s.message(4_000, GAME, emote(900, 1, 0, bob, 0));
+    assert_eq!(emoting(&s, 900, 4_100), Some((Emote::Clap, None)));
+    assert_eq!(emoting(&s, 901, 4_100), None);
+}
+
+#[test]
+fn asking_back_for_the_same_emote_is_a_yes() {
+    let mut s = in_game();
+    let bob = Point::new(START.x + 400, START.y);
+    s.message(100, GAME, spawn(900, 6, 1, bob, 150));
+    let info = msg::EntityInfo {
+        vid: 900,
+        name: "Bob".into(),
+        parts: [0; 4],
+        empire: 1,
+        guild: 0,
+        level: 30,
+    };
+    s.message(100, GAME, ServerMessage::EntityInfo(info));
+    let asked = |emote| {
+        let name = "Bob".to_owned();
+        ServerMessage::EmoteAsked(msg::EmoteAsked { name, emote })
+    };
+    let waits = |s: &Script| s.session.world().emote_asks.len();
+    let ask = |emote| Command::Emote {
+        emote,
+        vid: Some(900),
+    };
+    // For another it is a request of our own.
+    s.message(200, GAME, asked(51));
+    let out = sent(&command(&mut s, 300, ask(Emote::Slap)));
+    assert_eq!(
+        out,
+        [ClientMessage::Emote(msg::Emote {
+            emote: 53,
+            vid: 900
+        })]
+    );
+    assert_eq!(waits(&s), 1);
+    let out = sent(&command(&mut s, 400, ask(Emote::Kiss)));
+    let yes = msg::AnswerEmote {
+        name: "Bob".to_owned(),
+        emote: 51,
+        accept: true,
+    };
+    assert_eq!(out, [ClientMessage::AnswerEmote(yes)]);
+    assert_eq!(waits(&s), 0);
+
+    // Our request and its question cross: the server took ours as a yes,
+    // so the question goes as both do it, or as a wall is in the way.
+    let blocked = ServerMessage::EmoteNotice(msg::EmoteNotice {
+        name: "Bob".to_owned(),
+        notice: 11,
+    });
+    let spot = Point::new(START.x + 100, START.y);
+    for (left, message) in [
+        (0, blocked),
+        (0, emote(900, 51, MY_VID, spot, 0)),
+        (0, emote(MY_VID, 51, 900, START, 0)),
+        (1, emote(900, 53, MY_VID, spot, 0)),
+        (1, emote(900, 1, 0, spot, 0)),
+    ] {
+        s.message(1_000, GAME, asked(51));
+        s.message(1_100, GAME, message);
+        assert_eq!(waits(&s), left);
+    }
 }
 
 #[test]

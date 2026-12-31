@@ -1932,10 +1932,11 @@ impl Session {
         };
         // Walking off gets us up.
         me.fall = None;
-        me.emote = None;
         me.angle = angle;
         me.action = MoveKind::Move;
         me.argument = 0;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.walk = Some((to, angle));
         self.world.path = (!ahead.is_empty()).then_some(Path { ahead, speed });
         self.send_move(now, MoveKind::Move, to, angle, out);
@@ -1971,7 +1972,8 @@ impl Session {
         me.angle = angle;
         me.action = MoveKind::Skill(motion);
         me.argument = 0;
-        me.emote = None;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.send_move_with(now, MoveKind::Skill(motion), 0, to, angle, out);
     }
 
@@ -2067,7 +2069,8 @@ impl Session {
         me.angle = angle;
         me.action = kind;
         me.argument = argument;
-        me.emote = None;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.send_move_with(now, kind, argument, at, angle, out);
     }
 
@@ -3046,6 +3049,7 @@ impl Session {
             return;
         };
         entity.mount = mount.look;
+        self.world.end_emote(mount.vid);
         out.push(Effect::Event(Event::MountChanged {
             vid: mount.vid,
             look: mount.look,
@@ -4325,6 +4329,7 @@ impl Session {
             return;
         };
         entity.dead = true;
+        self.world.end_emote(vid);
         if me {
             self.end_walk();
         }
@@ -4358,12 +4363,14 @@ impl Session {
             entity.attacked = None;
         }
         entity.fall = None;
-        // A stop where it stands is no end of what it does there.
-        let stays = MoveKind::from_wire(movement.kind) == MoveKind::Wait;
-        entity.emote = entity.emote.filter(|emoting| stays && emoting.at == to);
         entity.angle = movement.angle % 360;
         entity.action = MoveKind::from_wire(movement.kind);
         entity.argument = movement.argument;
+        // A stop where it stands is no end of what it does there.
+        let stays = entity.action == MoveKind::Wait;
+        if !entity.emote.is_some_and(|did| stays && did.at == to) {
+            self.world.end_emote(movement.vid);
+        }
     }
 
     /// A hit pushed an entity, our own character too, or threw it down
@@ -4371,6 +4378,7 @@ impl Session {
     /// ends, and so does our own walk.
     fn on_pushed(&mut self, now: Millis, pushed: &msg::EntityPushed, out: &mut Vec<Effect>) {
         let me = self.is_me(pushed.vid);
+        self.world.end_emote(pushed.vid);
         let Some(entity) = self.world.entities.get_mut(&pushed.vid) else {
             out.push(ignored("EntityPushed", "no such entity"));
             return;
@@ -4390,7 +4398,6 @@ impl Session {
         entity.action = MoveKind::Wait;
         entity.argument = 0;
         entity.attacked = None;
-        entity.emote = None;
         let thrown = pushed.fall != 0;
         if thrown {
             entity.fall = Some(Fall {
@@ -4426,7 +4433,8 @@ impl Session {
         me.track = Track::still(at, now);
         me.action = MoveKind::Wait;
         me.argument = 0;
-        me.emote = None;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.end_walk();
         out.push(Effect::Event(Event::MoveRefused(at)));
     }

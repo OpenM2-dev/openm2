@@ -24,15 +24,16 @@ A quickslot may hold one (kind 3, [`inventory.md`](inventory.md), "Quickslots").
 - **EntityEmote** (`vid`, `emote`, `other`, `x`, `y`, `walk`): a player does one, to it and to those who see it.
   - **Alone** (`other` 0), it stands at `x`, `y` and starts now.
   - **With another**, `vid` is the one that asked. It walks to `x`, `y` in `walk` milliseconds, in a straight line, and both face each other; then both start. The other stands where it is.
-- It plays once. It ends when who does it moves or does something else; one for two ends for both then. A stop (EntityMove kind 0) where it stands ends nothing.
+- It plays once. It ends when who does it moves or does something else; one for two ends for both then, also when that one is out of our view afterwards. It goes on for the one we still see when the other only leaves our view. A stop (EntityMove kind 0) where it stands ends nothing.
 - Who comes to see a player that does one already isn't told.
+- The server has the one asked standing. A client that still draws the end of its last walk lets it get there first, and both begin then.
 - As the one that asked, the client sends a stop at `x`, `y` at once: a walk of its own that was still on its way to the server ends there too. The server goes on with the walk it told, as with any stop where a walk ends ([`movement.md`](movement.md)).
 
 ## Asking and answering
 - The one asked gets **EmoteAsked** (`name`, `emote`), and the asker **EmoteNotice** (`name`, `notice`).
 - **AnswerEmote** (`name`, `emote`, `accept`): the answer, by the asker's name and for that emote. Declining tells the asker (notice 6). Accepting is checked again from the start.
-- Asking back for the same emote accepts. Asking for another takes the first request's place, and an answer to the first is then notice 8. A request waits half a minute (`Config::emote_ask_time`) and ends when either leaves the game.
-- The client keeps the requests waiting for our answer, oldest first, eight at most (`World::emote_asks`); answering one, or notice 8 about it, takes it away.
+- Asking back for the same emote accepts; the client sends an AnswerEmote for it, and both requests may cross on the way. Asking for another takes the first request's place, and an answer to the first does nothing then: the question about the other is on its way. A request waits half a minute (`Config::emote_ask_time`) and ends when either leaves the game.
+- The client keeps the requests waiting for our answer, oldest first, eight at most (`World::emote_asks`); answering one, notice 8 or 11 about it, or doing that emote with who asked takes it away.
 
 | Notice | Meaning |
 |---|---|
