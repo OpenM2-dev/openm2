@@ -31,9 +31,10 @@ use crate::choose_skill::SkillChoiceWindow;
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud,
     INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
-    SOCKETS, STABLE, TEACHER, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
+    SOCKETS, STABLE, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable,
+    ui_key,
 };
-use crate::inventory::Inventory;
+use crate::inventory::{Carried, Inventory};
 use crate::menu::GameMenu;
 use crate::messenger::{FriendAction, FriendsWindow, friend_line};
 use crate::minimap::{START_ZOOM, ZOOMS};
@@ -47,6 +48,7 @@ use crate::sockets::SocketWindow;
 use crate::stable::StableWindow;
 use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
+use crate::trading::{TradingWindow, trade_line};
 use crate::upgrade::UpgradeWindow;
 use crate::whisper::{ChatWhisper, WhisperWindows, parse_whisper, refusal};
 
@@ -185,6 +187,8 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::FRIEND_QUESTION,
         ids::PARTY,
         ids::PARTY_QUESTION,
+        ids::TRADING,
+        ids::TRADING_QUESTION,
         ids::BUILD,
         ids::BUILD_LIST,
     ]) {
@@ -221,6 +225,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             WHISPER,
             MESSENGER,
             PARTY_WINDOW,
+            TRADING,
             BUILD,
             AGENT,
         ],
@@ -440,6 +445,7 @@ pub(crate) struct PlayInterface {
     whispers: WhisperWindows,
     friends: FriendsWindow,
     party: PartyWindow,
+    trading: TradingWindow,
     target: TargetButtons,
     build: BuildWindow,
     character: CharacterWindow,
@@ -519,6 +525,7 @@ impl PlayInterface {
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
             party: PartyWindow::new(),
+            trading: TradingWindow::new(),
             target: TargetButtons::default(),
             build: BuildWindow::new(),
             character: CharacterWindow::new(),
@@ -605,6 +612,7 @@ impl PlayInterface {
     /// inventory and the shop.
     pub fn set_items(&mut self, items: Items) {
         self.shop.set_items(items.clone());
+        self.trading.set_items(items.clone());
         self.stable.set_items(items.clone());
         self.upgrade.set_items(items.clone());
         self.sockets.set_items(items.clone());
@@ -809,6 +817,7 @@ impl PlayInterface {
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
             self.party.reset(&mut self.ui);
+            self.trading.reset(&mut self.ui);
             self.target.reset();
             self.build.reset(&mut self.ui);
             self.character.reset(&mut self.ui);
@@ -949,6 +958,11 @@ impl PlayInterface {
                     if self.shop.update(&mut self.ui, world, title) {
                         self.open_inventory();
                     }
+                    let trading = self.trading.update(&mut self.ui, world);
+                    if trading.opened {
+                        self.open_inventory();
+                    }
+                    self.actions.extend(trading.command.map(Action::Command));
                     // After the bag and the shop, which it counts from.
                     self.update_amount();
                     let title = world
@@ -1003,17 +1017,19 @@ impl PlayInterface {
         let bag = self.ui.is_visible(ids::INVENTORY);
         let most = match what {
             Counted::Stack { slot, vnum } if bag && self.inventory.may_split(slot) => {
-                u32::from(self.inventory.count_at(slot, vnum))
+                Some(u32::from(self.inventory.count_at(slot, vnum)))
             }
-            Counted::Gold if bag => self.inventory.gold(),
-            Counted::Stack { .. } | Counted::Gold => 0,
-            Counted::Buy { position, good } => self.shop.most_times(position, good),
+            Counted::Gold if bag => Some(self.inventory.gold()),
+            Counted::Offer if self.trading.is_open() => Some(self.inventory.gold()),
+            Counted::Stack { .. } | Counted::Gold | Counted::Offer => None,
+            Counted::Buy { position, good } => Some(self.shop.most_times(position, good)),
         };
         self.amount.follow(&mut self.ui, most);
     }
 
     /// OK on the question how many: that many of a stack, or that much of
-    /// our gold, on the pointer; or the shop's question for so many.
+    /// our gold, on the pointer or into the trade; or the shop's question
+    /// for so many.
     fn answer_amount(&mut self) {
         match self.amount.answer(&mut self.ui) {
             Some((Counted::Stack { slot, vnum }, count)) => {
@@ -1022,6 +1038,10 @@ impl PlayInterface {
                 }
             }
             Some((Counted::Gold, amount)) => self.inventory.hold_gold(amount),
+            Some((Counted::Offer, gold)) => {
+                self.actions
+                    .push(Action::Command(Command::OfferGold { gold }));
+            }
             Some((Counted::Buy { position, good }, times)) => {
                 self.shop.ask_buy_times(&mut self.ui, position, good, times);
             }
@@ -1039,6 +1059,7 @@ impl PlayInterface {
         sounds.append(&mut self.sounds);
         sounds.extend(self.inventory.take_sounds());
         sounds.extend(self.shop.take_sounds());
+        sounds.extend(self.trading.take_sounds());
         sounds
     }
 
@@ -1047,6 +1068,7 @@ impl PlayInterface {
     /// opens to show it).
     pub fn on_event(&mut self, event: &Event) {
         self.target.on_event(event);
+        self.trading.on_event(event);
         match event {
             Event::ShopRefused(refusal) if self.screen == Screen::Game => {
                 ShopWindow::refused(&mut self.ui, *refusal);
@@ -1076,6 +1098,16 @@ impl PlayInterface {
                 if self.screen == Screen::Game =>
             {
                 if let Some(line) = party_line(event, printable) {
+                    self.notice(&line);
+                }
+            }
+            Event::TradeNotice { .. }
+            | Event::TradeOpened { .. }
+            | Event::TradeChanged { .. }
+            | Event::TradeEnded { .. }
+                if self.screen == Screen::Game =>
+            {
+                if let Some(line) = trade_line(event, printable) {
                     self.notice(&line);
                 }
             }
@@ -1409,6 +1441,21 @@ impl PlayInterface {
         Some(slot)
     }
 
+    /// What the pointer carries, an item or our gold, let go over player
+    /// `vid` in the world: it goes back to its place, and we ask that player
+    /// to trade, or put it into the trade with it. False when it carries
+    /// neither.
+    pub fn drop_on_player(&mut self, world: &World, vid: u32) -> bool {
+        if self.screen != Screen::Game || !self.inventory.holds_a_gift() {
+            return false;
+        }
+        if let Some(what) = self.inventory.take_carried() {
+            let command = self.trading.drop_on(&mut self.ui, world, vid, what);
+            self.actions.extend(command.map(Action::Command));
+        }
+        true
+    }
+
     /// Opens the inventory window if it is closed (`play --screenshot
     /// --inventory`).
     pub fn open_inventory(&mut self) {
@@ -1439,7 +1486,7 @@ impl PlayInterface {
     /// Settings window), else the question how many, else the shop's
     /// question, else puts back what the
     /// pointer carries or closes the drop question or the one before
-    /// forgetting, else closes the shop, else the teacher, else the skill
+    /// forgetting, else closes the trade, else the shop, else the teacher, else the skill
     /// choice, else the inventory, else the character window, else the
     /// atlas, else opens the menu. True if it was one of them.
     fn game_key(&mut self, key: &winit::keyboard::Key) -> bool {
@@ -1500,8 +1547,16 @@ impl PlayInterface {
                     self.actions.push(Action::Command(command));
                     return true;
                 }
+                if let Some(command) = self.trading.cancel_question(&mut self.ui) {
+                    self.actions.push(Action::Command(command));
+                    return true;
+                }
                 if self.inventory.busy() {
                     return self.inventory.cancel(&mut self.ui);
+                }
+                if self.trading.is_open() {
+                    self.actions.push(Action::Command(Command::CloseTrade));
+                    return true;
                 }
                 if self.shop.is_open() {
                     self.actions.push(Action::Command(Command::CloseShop));
@@ -1684,6 +1739,10 @@ impl PlayInterface {
                         && let Some(command) = self.party.clicked(&mut self.ui, &id)
                     {
                         self.actions.extend(command.map(Action::Command));
+                    } else if self.screen == Screen::Game
+                        && let Some(command) = self.trading.clicked(&mut self.ui, &id)
+                    {
+                        self.actions.extend(command.map(Action::Command));
                     } else if !(self.screen == Screen::Game
                         && self.inventory.clicked(&mut self.ui, &id))
                     {
@@ -1713,6 +1772,35 @@ impl PlayInterface {
                     button,
                 } if id == ids::BUILD_LIST_GRID => {
                     self.build.list_pressed(&mut self.ui, cell, button);
+                }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button,
+                } if id == ids::TRADING_OURS || id == ids::TRADING_THEIRS => {
+                    self.trading_pressed(id == ids::TRADING_OURS, cell, button);
+                }
+                UiEvent::SlotReleased { ref id, cell }
+                    if id == ids::TRADING_OURS || id == ids::TRADING_THEIRS =>
+                {
+                    // An item dragged from the bag let go over the trade.
+                    if self.inventory.holding() {
+                        let main = PointerButton::Main;
+                        self.trading_pressed(id == ids::TRADING_OURS, cell, main);
+                    }
+                }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button: PointerButton::Secondary,
+                } if id == ids::INVENTORY_BAG
+                    && self.trading.is_open()
+                    && !self.inventory.holding() =>
+                {
+                    if let Some((slot, vnum, count)) = self.inventory.stack_at(id, cell) {
+                        let command = self.trading.toggle(&mut self.ui, slot, vnum, count);
+                        self.actions.extend(command.map(Action::Command));
+                    }
                 }
                 UiEvent::SlotPressed { ref id, cell, .. } if id == ids::SHOP_GOODS => {
                     // What the pointer carries goes onto the shop: sold
@@ -1867,6 +1955,22 @@ impl PlayInterface {
                     self.amount.ask(&mut self.ui, Counted::Gold, gold);
                 }
             }
+            ids::TRADING_GOLD_PICK => {
+                // Gold on the pointer goes in, an item goes back.
+                if let Some(carried) = self.inventory.take_carried() {
+                    if matches!(carried, Carried::Gold(_)) {
+                        let command = self.trading.put(&mut self.ui, carried, None);
+                        self.actions.extend(command.map(Action::Command));
+                    }
+                } else if let Some(given) = self.trading.our_gold() {
+                    let gold = self.inventory.gold();
+                    self.amount.ask(&mut self.ui, Counted::Offer, gold);
+                    if given > 0 {
+                        self.ui.set_text(ids::AMOUNT_VALUE, &given.to_string());
+                        self.ui.choose_text(ids::AMOUNT_VALUE);
+                    }
+                }
+            }
             ids::AMOUNT_OK => self.answer_amount(),
             ids::AMOUNT_CANCEL | ids::AMOUNT_CLOSE => {
                 self.amount.close(&mut self.ui);
@@ -1930,6 +2034,23 @@ impl PlayInterface {
             }
             _ => {}
         }
+    }
+
+    /// A press on a side of the trade, or a drag let go there: onto ours what
+    /// the pointer carries goes in, and with nothing on it the item there
+    /// comes back; anywhere else what it carries goes back to its place.
+    fn trading_pressed(&mut self, ours: bool, cell: usize, button: PointerButton) {
+        let command = if !self.inventory.holding() {
+            ours.then(|| self.trading.take_back(cell)).flatten()
+        } else if ours && button == PointerButton::Main {
+            self.inventory
+                .take_carried()
+                .and_then(|what| self.trading.put(&mut self.ui, what, Some(cell)))
+        } else {
+            let _ = self.inventory.put_back();
+            None
+        };
+        self.actions.extend(command.map(Action::Command));
     }
 
     fn friend_actions(&mut self, actions: impl IntoIterator<Item = FriendAction>) {
@@ -2283,6 +2404,7 @@ mod tests {
             WHISPER,
             MESSENGER,
             PARTY_WINDOW,
+            TRADING,
             BUILD,
             AGENT,
         ] {
@@ -3066,6 +3188,154 @@ mod tests {
         interface.on_event(&notice);
         let lines = interface.ui.lines(ids::CHAT_LOG);
         assert_eq!(lines.last(), Some(&"Cid declined your friend request."));
+    }
+
+    #[test]
+    fn a_trade_from_the_question_to_its_end() {
+        use m2_core::{Trade, TradeEnd, TradeSide};
+        let mut interface = interface();
+        // Potions in slot 7, 500 gold, and Cid who asks.
+        let item = m2_core::Item {
+            vnum: 27_001,
+            count: 20,
+            flags: 0,
+            anti_flags: 0,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        let mut world = World::default();
+        world.items.insert((m2_core::Window::Inventory, 7), item);
+        world.points.insert(m2_core::GOLD_POINT, 500);
+        world.trade_asks.push("Cid".to_owned());
+        interface.follow(Progress::Playing, &world);
+        let answer = |accept| Command::AnswerTrade {
+            name: "Cid".to_owned(),
+            accept,
+        };
+        assert!(press(&mut interface, NamedKey::Escape));
+        assert_eq!(commands(interface.take_actions()), [answer(false)]);
+        interface.follow(Progress::Playing, &world);
+        let sent = commands(click(&mut interface, ids::TRADING_QUESTION_YES));
+        assert_eq!(sent, [answer(true)]);
+        // It opens, the bag beside it.
+        world.trade_asks.clear();
+        let trade = |turn, ours| Trade {
+            vid: 5,
+            name: "Cid".to_owned(),
+            turn,
+            ours,
+            theirs: TradeSide::default(),
+        };
+        world.trade = Some(trade(1, TradeSide::default()));
+        interface.on_event(&Event::TradeOpened {
+            name: "Cid".to_owned(),
+        });
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::TRADING));
+        assert!(interface.ui.is_visible(ids::INVENTORY));
+        // Four of the potions, by Shift and a click, onto the third place.
+        assert!(click_cell(&mut interface, ids::INVENTORY_BAG, 7, true).is_empty());
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "4");
+        assert!(press(&mut interface, NamedKey::Enter));
+        interface.follow(Progress::Playing, &world);
+        let sent = commands(click_cell(&mut interface, ids::TRADING_OURS, 2, false));
+        let offer = |count, place| Command::OfferItem {
+            slot: 7,
+            count: Some(count),
+            place,
+        };
+        assert_eq!(sent, [offer(4, 2)]);
+        // On their side it goes back to its place.
+        click_cell(&mut interface, ids::INVENTORY_BAG, 7, false);
+        assert!(interface.inventory.holding());
+        assert!(click_cell(&mut interface, ids::TRADING_THEIRS, 1, false).is_empty());
+        assert!(!interface.inventory.holding());
+        // A right click puts all of it in, and uses nothing.
+        let right_click = |interface: &mut PlayInterface| {
+            interface.ui.layout(1280.0, 800.0);
+            let rect = interface.ui.rect(ids::INVENTORY_BAG).unwrap();
+            let (x, y) = (rect.x + 16.0 + 64.0, rect.y + 16.0 + 32.0);
+            interface.ui.pointer_moved(x, y);
+            interface.ui.press_secondary();
+            commands(interface.take_actions())
+        };
+        assert_eq!(right_click(&mut interface), [offer(20, 0)]);
+        // What is in the trade lies dimmed, and comes back by a click.
+        let potions = m2_core::TradeItem {
+            slot: 7,
+            vnum: 27_001,
+            count: 4,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        let ours = TradeSide {
+            gold: 120,
+            accepted: false,
+            items: [(2, potions)].into(),
+        };
+        world.trade = Some(trade(3, ours));
+        interface.follow(Progress::Playing, &world);
+        let shown = interface.ui.slot(ids::INVENTORY_BAG, 7).unwrap();
+        assert!(shown.dimmed && shown.count == 20);
+        let back = [Command::TakeBackItem { place: 2 }];
+        let sent = commands(click_cell(&mut interface, ids::TRADING_OURS, 2, false));
+        assert_eq!(sent, back);
+        assert_eq!(right_click(&mut interface), back);
+        // Our gold: what is given stands there to change, to nothing too.
+        for (typed, gold) in [("250", 250), ("0", 0), ("900", 500)] {
+            click(&mut interface, ids::TRADING_GOLD_PICK);
+            interface.follow(Progress::Playing, &world);
+            assert_eq!(interface.ui.text(ids::AMOUNT_VALUE), Some("120"));
+            type_text(&mut interface, typed);
+            assert!(press(&mut interface, NamedKey::Enter));
+            let sent = commands(interface.take_actions());
+            assert_eq!(sent, [Command::OfferGold { gold }], "{typed}");
+        }
+        // Accepting names what is shown; a change of theirs after that is a
+        // line in the chat; Escape closes the trade.
+        let sent = commands(click(&mut interface, ids::TRADING_ACCEPT));
+        assert_eq!(sent, [Command::AcceptTrade { turn: 3 }]);
+        for taken_back in [false, true] {
+            interface.on_event(&Event::TradeChanged { taken_back });
+        }
+        assert!(press(&mut interface, NamedKey::Escape));
+        assert_eq!(commands(interface.take_actions()), [Command::CloseTrade]);
+        // Its question how much goes with the trade, and the chat says why
+        // it is over.
+        click(&mut interface, ids::TRADING_GOLD_PICK);
+        world.trade = None;
+        interface.on_event(&Event::TradeEnded {
+            name: "Cid".to_owned(),
+            end: TradeEnd::ClosedThere,
+        });
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::TRADING));
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        let lines = interface.ui.lines(ids::CHAT_LOG);
+        assert_eq!(
+            lines,
+            [
+                "You trade with Cid.",
+                "They changed the trade: accept it again if you agree.",
+                "Cid closed the trade."
+            ]
+        );
+    }
+
+    /// An item or gold on the pointer let go over a player asks for a trade.
+    #[test]
+    fn what_is_carried_onto_a_player_asks_it_to_trade() {
+        let mut interface = interface();
+        let mut world = World::default();
+        world.points.insert(m2_core::GOLD_POINT, 500);
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.drop_on_player(&world, 5));
+        interface.inventory.hold_gold(40);
+        assert!(interface.drop_on_player(&world, 5));
+        assert!(!interface.inventory.holding());
+        let sent = commands(interface.take_actions());
+        assert_eq!(sent, [Command::AskToTrade { vid: 5 }]);
     }
 
     #[test]

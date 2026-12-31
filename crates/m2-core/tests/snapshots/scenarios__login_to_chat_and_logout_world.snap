@@ -158,6 +158,8 @@ World {
     friend_requests: [],
     party: None,
     party_asks: [],
+    trade: None,
+    trade_asks: [],
     path: None,
     build: None,
 }

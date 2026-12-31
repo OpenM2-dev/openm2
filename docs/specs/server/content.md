@@ -153,7 +153,7 @@ teaches = 0               # the skill a book teaches; left out when 0
 | `kind` 2 (armour) | `values` 1 + 2 × value 5: its defence |
 | `socket_percent` | how many sockets for spirit stones a weapon (but arrows) or a body armour has, 0 to 3, none if it stacks: the client's name for it says a chance, but every such item has them |
 | `kind` 3, `subtype` 0 (potion) | `values` 0 and 1: the health and mana it gives back |
-| `anti_flags` | what a party's member may not take for another ([`parties.md`](parties.md)): not dropped 128, not given 8192 |
+| `anti_flags` | what a party's member may not take for another ([`parties.md`](parties.md)): not dropped 128, not given 8192; and, not given, what two players may not trade ([`trades.md`](trades.md)) |
 | `teaches` | the skill a book teaches, from the level in value 0 up to the one in value 1 (0 to 40, the first below the second). The client's table names no skill for the books of Leadership, items 50301 to 50303: the import writes 121 for them |
 | `buy_price`, `sell_price` | a good's price without one of its own (buy price × count); what one sells for, at most the buy price when there is one |
 | `upgrade`, `upgrade_set` | the item it upgrades to, and the set of `upgrades.toml` that says what that takes; 0 for none. An item that names itself or an item that isn't there does not upgrade. Read backwards, `upgrade` also gives the item one goes down to (the lowest number when several name it) and an item's level: how many upgrades lead to it |

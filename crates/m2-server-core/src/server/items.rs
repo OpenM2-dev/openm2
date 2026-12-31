@@ -89,6 +89,9 @@ pub(super) type Quick = Option<(u8, u8)>;
 #[derive(Debug, Clone, Default)]
 pub(super) struct Bag {
     items: BTreeMap<u16, Held>,
+    /// The places whose items are in a trade (`trades.rs`): what takes from
+    /// the bag or adds to its stacks by itself passes them over.
+    held: BTreeSet<u16>,
 }
 
 /// How many places item `vnum` covers, from its top one down: its size,
@@ -260,21 +263,46 @@ impl Bag {
         self.items.iter().map(|(slot, held)| (*slot, *held))
     }
 
-    /// How many of item `vnum` the bag holds, worn items not counting.
-    pub fn count_of(&self, vnum: u32) -> u32 {
+    /// The item at `slot` is in a trade.
+    pub fn hold(&mut self, slot: u16) {
+        self.held.insert(slot);
+    }
+
+    /// Whether the item at `slot` is in a trade.
+    pub fn holds(&self, slot: u16) -> bool {
+        self.held.contains(&slot)
+    }
+
+    /// The item at `slot` is in no trade any more.
+    pub fn release(&mut self, slot: u16) {
+        self.held.remove(&slot);
+    }
+
+    /// Nothing is in a trade any more.
+    pub fn release_all(&mut self) {
+        self.held.clear();
+    }
+
+    /// The bag's stacks of item `vnum` that are in no trade, by place; worn
+    /// items are none of them.
+    fn free_stacks(&self, vnum: u32) -> impl Iterator<Item = (u16, Held)> + '_ {
         self.items
             .range(..BAG)
-            .filter(|(_, held)| held.vnum == vnum)
+            .filter(move |(slot, held)| held.vnum == vnum && !self.held.contains(slot))
+            .map(|(slot, held)| (*slot, *held))
+    }
+
+    /// How many of item `vnum` the bag holds, worn items and those in a
+    /// trade not counting.
+    pub fn count_of(&self, vnum: u32) -> u32 {
+        self.free_stacks(vnum)
             .map(|(_, held)| u32::from(held.count))
             .sum()
     }
 
     /// The first stack of item `vnum` in the bag, and its place.
     pub fn first_of(&self, vnum: u32) -> Option<(u16, Held)> {
-        self.items
-            .range(..BAG)
-            .find(|(_, held)| held.vnum == vnum)
-            .map(|(slot, held)| (*slot, *held))
+        self.free_stacks(vnum).next()
     }
 
     /// Takes `count` of item `vnum` out of the bag, from its first places
@@ -284,12 +312,7 @@ impl Bag {
             return false;
         }
         let mut left = count;
-        let slots: Vec<(u16, Held)> = self
-            .items
-            .range(..BAG)
-            .filter(|(_, held)| held.vnum == vnum)
-            .map(|(slot, held)| (*slot, *held))
-            .collect();
+        let slots: Vec<(u16, Held)> = self.free_stacks(vnum).collect();
         for (slot, held) in slots {
             if left == 0 {
                 break;
@@ -389,20 +412,20 @@ impl Bag {
         let mut left = count;
         let mut changes = Vec::new();
         if stack > 1 {
-            for (slot, there) in self.items.range(..BAG) {
+            for (slot, there) in self.free_stacks(vnum) {
                 if left == 0 {
                     break;
                 }
-                if there.vnum != vnum || there.sockets != [0; 3] || there.count >= stack {
+                if there.sockets != [0; 3] || there.count >= stack {
                     continue;
                 }
                 let moved = (stack - there.count).min(left);
                 left -= moved;
                 changes.push((
-                    *slot,
+                    slot,
                     Held {
                         count: there.count + moved,
-                        ..*there
+                        ..there
                     },
                 ));
             }

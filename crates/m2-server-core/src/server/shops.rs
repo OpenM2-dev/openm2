@@ -47,7 +47,8 @@ impl Server {
     /// TeacherOpened and forgets any shop open, a stable (`mounts.toml`)
     /// StableOpened likewise, a smith (`upgrades.toml`) a line that says
     /// how it upgrades; an NPC with a shop opens it, in place of any shop
-    /// open before; any other does nothing.
+    /// open before; any other does nothing. While it trades with another
+    /// player, a line says to end that first.
     /// Anything else is ignored.
     pub(super) fn talk(&mut self, now: Millis, conn: ConnId, talk: Talk) {
         if self.stage(conn) != Some(Stage::Game) {
@@ -72,6 +73,10 @@ impl Server {
             return;
         }
         let vnum = mob.vnum();
+        if self.is_trading(conn) {
+            self.info(conn, "Finish or close your trade first.");
+            return;
+        }
         let content = Arc::clone(&self.content);
         if let Some(teacher) = content.teacher(vnum) {
             let opened = TeacherOpened {

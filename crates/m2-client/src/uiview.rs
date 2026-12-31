@@ -18,7 +18,8 @@ use glam::Vec3;
 use m2_core::{
     Affect, Empire, EntityInfo, EntityKind, Friend, Item, Me, Millis, Party, PartyAsk, PartyMember,
     PartyRole, PartyShare, Point, QuickSlot, QuickSlotKind, SHOP_PLACES, SKILL_POINT, Shop,
-    ShopGood, Skill, SkillChoice, Teacher, WhisperKind, WhisperLine, Window, World,
+    ShopGood, Skill, SkillChoice, TRADE_PLACES, Teacher, Trade, TradeItem, TradeSide, WhisperKind,
+    WhisperLine, Window, World,
 };
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{Camera, Gpu, GpuOptions, Offscreen, Renderer, Scene};
@@ -46,6 +47,7 @@ use crate::stable::StableWindow;
 use crate::surface::Surface;
 use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
+use crate::trading::TradingWindow;
 use crate::upgrade::UpgradeWindow;
 use crate::whisper::WhisperWindows;
 
@@ -193,6 +195,20 @@ pub struct UiArgs {
     /// shows
     #[arg(long, value_name = "NAME")]
     party_invite: Option<String>,
+    /// With --screen game: a trade with a player of this name, who accepted
+    /// it
+    #[arg(long, value_name = "NAME")]
+    trade: Option<String>,
+    /// With --trade: an item we give, at a place of our side (0-11), or
+    /// gold=AMOUNT (repeatable)
+    #[arg(long, value_name = "PLACE=VNUM[xCOUNT]", requires = "trade")]
+    give: Vec<String>,
+    /// With --trade: an item we get, as --give (repeatable)
+    #[arg(long, value_name = "PLACE=VNUM[xCOUNT]", requires = "trade")]
+    get: Vec<String>,
+    /// With --screen game: a player asking us to trade: the question shows
+    #[arg(long, value_name = "NAME")]
+    trade_request: Option<String>,
     /// With --screen game: the target window on a player of this name, with
     /// its buttons
     #[arg(long, value_name = "NAME")]
@@ -341,6 +357,16 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
         }
         world.shop = Some(shop);
     }
+    if let Some(name) = &args.trade {
+        world.trade = Some(Trade {
+            vid: 0,
+            name: name.clone(),
+            turn: 1,
+            ours: trade_side(&args.give, false)?,
+            theirs: trade_side(&args.get, true)?,
+        });
+    }
+    world.trade_asks.extend(args.trade_request.clone());
     if let Some(text) = &args.teacher {
         let (job, group) = text
             .split_once(':')
@@ -495,6 +521,8 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
         && args.stable.is_none()
         && args.upgrade.is_none()
         && args.socket.is_empty()
+        && args.trade.is_none()
+        && args.trade_request.is_none()
         && !skills_shown
         && !character_shown
     {
@@ -502,7 +530,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     }
     if !ui.has(interface::ids::INVENTORY_BAG) {
         bail!(
-            "--item, --quick, --good, --teacher, --choose-skill, --point, --skill and --quick-skill need --screen game"
+            "--item, --quick, --good, --teacher, --choose-skill, --point, --skill, --quick-skill and --trade need --screen game"
         );
     }
     let mut inventory = Inventory::new();
@@ -512,6 +540,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     let mut stable = StableWindow::new();
     let mut upgrade = UpgradeWindow::new();
     let mut sockets = SocketWindow::new();
+    let mut trading = TradingWindow::new();
     let mut skills = SkillWindow::new();
     let mut character = CharacterWindow::new();
     let mut affects = AffectsBar::new();
@@ -524,6 +553,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
                 stable.set_items(read.clone());
                 upgrade.set_items(read.clone());
                 sockets.set_items(read.clone());
+                trading.set_items(read.clone());
                 items = Some(read);
             }
             Err(error) => say!("note: items: {error:#}; the items show no names or icons"),
@@ -563,6 +593,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     stable.update(ui, &world, None);
     upgrade.update(ui, &world, None);
     sockets.update(ui, &world);
+    trading.update(ui, &world);
     if let Some(mount) = world.mount {
         ui.set_visible(interface::ids::STAMINA, true);
         let most = f32::from(mount.most.max(1));
@@ -587,10 +618,44 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
         ui.pointer_moved(x, y);
         inventory.update(ui, &world);
         shop.update(ui, &world, None);
+        trading.update(ui, &world);
         skills.update(ui, &world);
         affects.update(ui, &world, Millis(0));
     }
     Ok(())
+}
+
+/// What one side of `--trade` gives, from `--give` or `--get`.
+fn trade_side(texts: &[String], accepted: bool) -> Result<TradeSide> {
+    let mut side = TradeSide {
+        accepted,
+        ..TradeSide::default()
+    };
+    for text in texts {
+        if let Some(gold) = text.strip_prefix("gold=") {
+            side.gold = gold
+                .parse()
+                .with_context(|| format!("`{gold}` is no amount of gold (in `{text}`)"))?;
+            continue;
+        }
+        let (place, vnum, count) = slot_item(text)?;
+        let place = u8::try_from(place)
+            .ok()
+            .filter(|place| *place < TRADE_PLACES)
+            .with_context(|| {
+                let last = TRADE_PLACES - 1;
+                format!("a side's places are 0 to {last} (in `{text}`)")
+            })?;
+        let item = TradeItem {
+            slot: u16::MAX,
+            vnum,
+            count,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        side.items.insert(place, item);
+    }
+    Ok(side)
 }
 
 /// Fills the whisper windows and the friends list from `--whisper`,

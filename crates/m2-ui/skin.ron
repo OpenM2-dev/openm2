@@ -391,6 +391,11 @@
         "party_experience": Image(image: "d:/ymir work/ui/game/windows/party_affect_experience.sub", fallback: (230, 180, 60, 255)),
         "party_attack": Image(image: "d:/ymir work/ui/game/windows/party_affect_attackgrade.sub", fallback: (190, 60, 40, 255)),
         "party_defence": Image(image: "d:/ymir work/ui/game/windows/party_affect_defencegrade.sub", fallback: (60, 100, 180, 255)),
+        // A trade: the bar between its sides (4 × 129), and the light that
+        // says who accepted it (20 × 20).
+        "trade_bar": Image(image: "d:/ymir work/ui/game/windows/middlebar.sub", fallback: (24, 20, 16, 255)),
+        "trade_light_off": Image(image: "d:/ymir work/ui/game/windows/accept_button_off.sub", fallback: (60, 44, 30, 255)),
+        "trade_light_on": Image(image: "d:/ymir work/ui/game/windows/accept_button_on.sub", fallback: (90, 180, 60, 255)),
         // A slider's bar (175 × 12, spear tips at its ends) and its knob
         // (53 × 12), drawn at its own size: the Settings window's volumes.
         "slider_bar": Image(image: "d:/ymir work/ui/game/windows/sliderbar.sub", fallback: (24, 24, 24, 255)),

@@ -15,7 +15,9 @@
 //!   upgrades, a spirit stone onto what it goes into) asks the server what
 //!   that does (`upgrade.rs`, `sockets.rs`); let go over an NPC, the NPC is
 //!   asked about upgrading it (`play.rs`).
-//! - Right click uses an item (wears it, takes it off, uses it up).
+//! - Right click uses an item (wears it, takes it off, uses it up); while we
+//!   trade, it puts one of the bag into the trade (`trading.rs`). What is in
+//!   the trade lies dimmed in its slot.
 //! - A quickslot picked up and put on another swaps them; let go over the
 //!   world, it is emptied.
 //! - A skill picked up in the skills window (`skills.rs`) and put on a
@@ -27,7 +29,7 @@
 //!   the first), Shift and 1 to 4 choose one, and while Alt is held the
 //!   bar shows the next one (the original's, as it shows names).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use m2_assets::actor::ROD;
 use m2_assets::folder::InterfaceSound;
@@ -39,7 +41,8 @@ use m2_core::{
 };
 use m2_ui::{Colour, Cooldown, PointerButton, SlotItem, Ui, UiEvent};
 
-use crate::interface::{ids, text};
+use crate::ground::item_name;
+use crate::interface::ids;
 use crate::item_sounds;
 use crate::item_values::value_lines;
 use crate::sockets::socket_lines;
@@ -81,6 +84,16 @@ enum Held {
     Quick(u8),
     /// This skill, from the skills window.
     Skill(u8),
+}
+
+/// What the pointer carried, for a window it was put onto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carried {
+    /// So many of the item in this slot of the inventory window, in the bag
+    /// or worn.
+    Item { slot: u16, vnum: u32, count: u8 },
+    /// So much of our gold.
+    Gold(u32),
 }
 
 /// How a skill shows on a quickslot: its icon at our grade, and its name.
@@ -142,6 +155,8 @@ pub(crate) struct Inventory {
     quick: BTreeMap<u8, QuickSlot>,
     /// Our gold as last seen.
     gold: u32,
+    /// The slots whose items are in our trade: they lie there, dimmed.
+    offered: BTreeSet<u16>,
     /// The quickslot bar's page, 0 to 3.
     quick_page: u8,
     /// Alt is held: the bar shows the next page.
@@ -168,6 +183,7 @@ impl Inventory {
             bag: BTreeMap::new(),
             quick: BTreeMap::new(),
             gold: 0,
+            offered: BTreeSet::new(),
             quick_page: 0,
             alt: false,
             skills: BTreeMap::new(),
@@ -267,6 +283,7 @@ impl Inventory {
         self.bag.clear();
         self.quick.clear();
         self.gold = 0;
+        self.offered.clear();
         self.used_skills.clear();
         ui.set_held(None);
         ui.set_tooltip(Vec::new());
@@ -312,6 +329,12 @@ impl Inventory {
     /// True while the pointer carries something.
     pub fn holding(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// True while the pointer carries an item or some of our gold: what
+    /// another player may be given.
+    pub fn holds_a_gift(&self) -> bool {
+        matches!(self.held, Some(Held::Item(..) | Held::Gold(_)))
     }
 
     /// The slot of the item of the bag the pointer carries, if it carries
@@ -362,6 +385,18 @@ impl Inventory {
             }
             Held::Gold(_) | Held::Quick(_) | Held::Skill(_) => None,
         }
+    }
+
+    /// Puts back what the pointer carries, for a trade it was put onto: an
+    /// item and how many of it, or our gold.
+    pub fn take_carried(&mut self) -> Option<Carried> {
+        if let Some(Held::Gold(gold)) = self.held {
+            self.drop_held();
+            return Some(Carried::Gold(gold));
+        }
+        let (slot, count) = self.put_back()?;
+        let vnum = self.item_at(slot)?.vnum;
+        Some(Carried::Item { slot, vnum, count })
     }
 
     /// A press on the world (not on a window) while something is carried:
@@ -696,8 +731,11 @@ impl Inventory {
 
     /// The item in `slot` as it lies there while the pointer carries
     /// `held` (a slot, and how many of its stack): dimmed when all of it is
-    /// carried, else what is left of it.
+    /// carried or it is in our trade, else what is left of it.
     fn lying(&self, slot: u16, item: &Item, held: Option<(u16, Option<u8>)>) -> SlotItem {
+        if self.offered.contains(&slot) {
+            return self.slot_item(item, true);
+        }
         match held.filter(|(from, _)| *from == slot) {
             Some((_, Some(count))) if count < item.count => SlotItem {
                 count: u32::from(item.count - count),
@@ -730,6 +768,8 @@ impl Inventory {
         self.bag.clone_from(&world.items);
         self.quick.clone_from(&world.quickslots);
         self.gold = world.points.get(&GOLD_POINT).copied().unwrap_or(0);
+        let ours = world.trade.iter().flat_map(|t| t.ours.items.values());
+        self.offered = ours.map(|item| item.slot).collect();
         // What was picked up may be gone (used up, moved by the server).
         let still_there = match self.held {
             Some(Held::Item(slot, _)) => self.item_at(slot).is_some(),
@@ -878,10 +918,7 @@ impl Inventory {
 
     /// An item's name: the item table's.
     fn name(&self, vnum: u32) -> String {
-        self.items.get(vnum).map_or_else(
-            || format!("Item {vnum}"),
-            |info| text(info.record.locale_name.as_bytes()),
-        )
+        item_name(Some(&self.items), vnum)
     }
 
     /// The drop question: `Drop Sword+0?`, `Drop 5 Red Potion (S)?`, `Drop
@@ -918,47 +955,53 @@ impl Inventory {
                 }
             },
         };
-        let mut lines = Vec::new();
-        let info = self.items.get(item.vnum);
-        lines.push((self.name(item.vnum), NAME_COLOUR));
-        if item.count > 1 {
-            lines.push((format!("{} pieces", item.count), DETAIL_COLOUR));
-        }
-        if let Some(level) = info.and_then(|info| {
-            info.record
-                .limits
-                .iter()
-                .find(|limit| limit.kind == LEVEL_LIMIT && limit.value > 0)
-        }) {
-            lines.push((format!("From level {}", level.value), DETAIL_COLOUR));
-        }
-        lines.extend(value_lines(&self.items, item.vnum));
-        lines.extend(socket_lines(&self.items, item.vnum, item.sockets));
-        // A fishing pole: its points, the bait on it, and when it is full,
-        // who betters it.
-        if let Some(info) = info.filter(|info| info.record.kind == ROD) {
-            let most = info
-                .record
-                .values
-                .get(2)
-                .map_or(0, |v| u32::try_from(*v).unwrap_or(0));
-            let points = item.sockets[0];
-            lines.push((format!("Points: {points} / {most}"), DETAIL_COLOUR));
-            let bait = item.sockets[2];
-            lines.push((
-                if bait == 0 {
-                    "No bait on the hook".to_owned()
-                } else {
-                    format!("Bait: {}", self.name(bait))
-                },
-                DETAIL_COLOUR,
-            ));
-            if most > 0 && points >= most {
-                lines.push(("Full: the Fisherman can better it.".to_owned(), NAME_COLOUR));
-            }
-        }
-        Some(lines)
+        Some(item_lines(&self.items, item))
     }
+}
+
+/// The lines over an item: its name, how many, from which level it is used,
+/// what it adds, its sockets, and what a fishing pole has gathered.
+pub(crate) fn item_lines(items: &Items, item: &Item) -> Vec<(String, Colour)> {
+    let mut lines = Vec::new();
+    let info = items.get(item.vnum);
+    lines.push((item_name(Some(items), item.vnum), NAME_COLOUR));
+    if item.count > 1 {
+        lines.push((format!("{} pieces", item.count), DETAIL_COLOUR));
+    }
+    if let Some(level) = info.and_then(|info| {
+        info.record
+            .limits
+            .iter()
+            .find(|limit| limit.kind == LEVEL_LIMIT && limit.value > 0)
+    }) {
+        lines.push((format!("From level {}", level.value), DETAIL_COLOUR));
+    }
+    lines.extend(value_lines(items, item.vnum));
+    lines.extend(socket_lines(items, item.vnum, item.sockets));
+    // A fishing pole: its points, the bait on it, and when it is full,
+    // who betters it.
+    if let Some(info) = info.filter(|info| info.record.kind == ROD) {
+        let most = info
+            .record
+            .values
+            .get(2)
+            .map_or(0, |v| u32::try_from(*v).unwrap_or(0));
+        let points = item.sockets[0];
+        lines.push((format!("Points: {points} / {most}"), DETAIL_COLOUR));
+        let bait = item.sockets[2];
+        lines.push((
+            if bait == 0 {
+                "No bait on the hook".to_owned()
+            } else {
+                format!("Bait: {}", item_name(Some(items), bait))
+            },
+            DETAIL_COLOUR,
+        ));
+        if most > 0 && points >= most {
+            lines.push(("Full: the Fisherman can better it.".to_owned(), NAME_COLOUR));
+        }
+    }
+    lines
 }
 
 /// A skill's icon for a slot.

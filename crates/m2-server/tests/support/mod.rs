@@ -155,11 +155,35 @@ pub fn config() -> SessionConfig {
     SessionConfig::provider(PROVIDER).unwrap()
 }
 
+/// How long a test's player plays, in milliseconds: longer than any test
+/// takes.
+const TOO_LONG: u64 = 40_000;
+
+/// Fails the test of a player whose session goes on [`TOO_LONG`], as what it
+/// waits for never came, instead of waiting on.
+#[derive(Default)]
+pub struct Deadline(Option<Millis>);
+
+impl Deadline {
+    /// A tick at `now`, `who` playing. It panics when the time is up:
+    /// logging out would end the session as a player's own logout does, and
+    /// a test that looks for nothing else would pass.
+    pub fn at(&mut self, now: Millis, who: &str) {
+        let started = *self.0.get_or_insert(now);
+        assert!(
+            now.since(started) <= TOO_LONG,
+            "{who} still played after {TOO_LONG} ms"
+        );
+    }
+}
+
 /// A controller that signs in as the provider's player `subject` (the test
-/// plays the browser) and otherwise does what `inner` does.
+/// plays the browser) and otherwise does what `inner` does, until its
+/// [`Deadline`].
 pub struct As<C> {
     pub subject: String,
     pub inner: C,
+    deadline: Deadline,
 }
 
 impl<C> As<C> {
@@ -167,6 +191,7 @@ impl<C> As<C> {
         Self {
             subject: subject.to_owned(),
             inner,
+            deadline: Deadline::default(),
         }
     }
 }
@@ -177,6 +202,7 @@ impl<C: Controller> Controller for As<C> {
     }
 
     fn on_tick(&mut self, now: Millis) -> Vec<Command> {
+        self.deadline.at(now, &self.subject);
         self.inner.on_tick(now)
     }
 

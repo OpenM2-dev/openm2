@@ -26,7 +26,7 @@ use m2_server::ServerConfig;
 use m2_server::store::{Store, key_account_name};
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
-use support::Harness;
+use support::{Deadline, Harness};
 
 /// A server that takes devices' keys and has no providers, with `core`'s
 /// other rules.
@@ -51,6 +51,7 @@ struct Says {
     until: &'static str,
     heard: Vec<String>,
     entered: bool,
+    deadline: Deadline,
 }
 
 impl Says {
@@ -60,6 +61,7 @@ impl Says {
             until,
             heard: Vec::new(),
             entered: false,
+            deadline: Deadline::default(),
         }
     }
 }
@@ -94,7 +96,8 @@ impl Controller for Says {
         }
     }
 
-    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+    fn on_tick(&mut self, now: Millis) -> Vec<Command> {
+        self.deadline.at(now, "who says the lines");
         Vec::new()
     }
 }

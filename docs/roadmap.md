@@ -28,7 +28,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - The character window with stats and status points, and the Skills tab.
   - Skill groups chosen at a teacher, and skill books and soul stones.
   - Skills on quickslots with cooldowns; their motions, effects, states and the affects bar.
-- **Social:** chat, whispers with envelopes, a friends list, and parties: the members' board, the leader's roles, invitations from the target window and the party's chat.
+- **Social:** chat, whispers with envelopes, a friends list, parties (the members' board, the leader's roles, invitations from the target window and the party's chat), and trading items and gold with another player.
 - **Other features:**
   - Fishing.
   - Warps to other maps.

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use m2_content::Start;
 
 /// Numbers one store request and its answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RequestId(pub u64);
 
 /// An account's number in storage.
@@ -208,6 +208,13 @@ pub enum StoreRequest {
         /// The character as it is now.
         character: Character,
     },
+    /// Store several characters as they are now, as
+    /// [`StoreRequest::SaveCharacter`] does each, all or none: what one gave
+    /// another (a trade) is never kept twice, nor lost.
+    SaveTogether {
+        /// Each with its account.
+        characters: Vec<(AccountId, Character)>,
+    },
     /// Two characters become friends, both ways at once. The order does
     /// not matter, and a friendship that is stored already stays as it is.
     /// The same character twice, or one that does not exist, is an error.
@@ -373,8 +380,9 @@ pub enum StoreAnswer {
     /// The answer to [`StoreRequest::CreateCharacter`]: the character with
     /// its new `id`.
     CharacterCreated(Result<Character, CreateRefusal>),
-    /// The answer to [`StoreRequest::SaveCharacter`]; a save older than the
-    /// one stored is skipped and answers `Ok`.
+    /// The answer to [`StoreRequest::SaveCharacter`] and
+    /// [`StoreRequest::SaveTogether`]; a save older than the one stored is
+    /// skipped and answers `Ok`.
     Saved(Result<(), StoreError>),
     /// The answer to [`StoreRequest::AddFriendship`] and
     /// [`StoreRequest::RemoveFriendship`].

@@ -22,7 +22,7 @@
 openm2 has a 3D client for Windows and the browser, and a server that decides what happens in the world. They talk over TLS 1.3, players sign in without passwords, and the world is plain files you can edit.
 
 > [!NOTE]
-> **openm2 is early.** You can walk the maps and warp between them, fight with weapon combos, bows and skills, level up, shop, upgrade your gear and put spirit stones in it, ride mounts, fish, chat, whisper, keep friends and join parties. There are no guilds or trading between players yet. What comes next is in [the roadmap](docs/roadmap.md).
+> **openm2 is early.** You can walk the maps and warp between them, fight with weapon combos, bows and skills, level up, shop, upgrade your gear and put spirit stones in it, ride mounts, fish, chat, whisper, keep friends, join parties and trade with other players. There are no guilds yet. What comes next is in [the roadmap](docs/roadmap.md).
 
 ## What you get
 

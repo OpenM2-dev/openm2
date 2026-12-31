@@ -74,6 +74,7 @@ mod steer;
 pub mod surface;
 mod target;
 mod teacher;
+mod trading;
 pub mod uiview;
 mod upgrade;
 pub mod walls;

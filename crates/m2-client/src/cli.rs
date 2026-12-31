@@ -417,6 +417,15 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         }
         Event::PartyEnded(why) => line!("{at} in no party any more: {why:?}"),
         Event::PartyShare(share) => line!("{at} the party shares experience: {share:?}"),
+        Event::TradeAsked { name } => line!("{at} {} asks us to trade", shown(name)),
+        Event::TradeNotice { name, notice } => {
+            line!("{at} trade, {}: {notice:?}", shown(name));
+        }
+        Event::TradeOpened { name } => line!("{at} we trade with {}", shown(name)),
+        Event::TradeChanged { .. } => line!("{at} the trade changed"),
+        Event::TradeEnded { name, end } => {
+            line!("{at} the trade with {} is over: {end:?}", shown(name));
+        }
         Event::LoggedOut => line!("{at} logged out"),
         // Printed once at the end from `Session::error`.
         Event::Failed(_) => {}

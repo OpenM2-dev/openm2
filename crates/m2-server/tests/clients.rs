@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use m2_core::{
     CharacterChoice, CharacterClass, ChatKind, Command, Empire, EntityKind, Event, FriendChange,
-    Millis, NewCharacter, Point, Session, Stage, WhisperKind,
+    Millis, NewCharacter, Point, Session, Stage, Trade, WhisperKind,
 };
 use m2_net::{Controller, NetConfig};
 use m2_server::store::Store;
@@ -335,7 +335,6 @@ fn a_player_sees_monsters_stroll_inside_their_circle() {
 /// Creates or picks the character, logs out in game.
 struct SignsIn {
     entered: Option<String>,
-    started: Option<Millis>,
 }
 
 impl Controller for SignsIn {
@@ -349,13 +348,8 @@ impl Controller for SignsIn {
         }
     }
 
-    fn on_tick(&mut self, now: Millis) -> Vec<Command> {
-        let started = *self.started.get_or_insert(now);
-        if now.since(started) > 20_000 {
-            vec![Command::Logout]
-        } else {
-            Vec::new()
-        }
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
     }
 }
 
@@ -366,13 +360,7 @@ fn a_player_signs_in_with_a_provider_and_comes_back_to_the_same_account() {
         let mut config = support::config();
         config.character = choice;
         let mut session = Session::new(config);
-        let mut player = As::new(
-            subject,
-            SignsIn {
-                entered: None,
-                started: None,
-            },
-        );
+        let mut player = As::new(subject, SignsIn { entered: None });
         m2_net::run(&mut session, &harness.net(), &mut player, None).unwrap();
         (session, player.inner)
     };
@@ -618,4 +606,139 @@ fn two_players_make_a_party_and_end_it() {
     let bob = bob.join().unwrap();
     assert_eq!(bob, ["asked by Alice", "in a party", said, "Ended"]);
     harness.stop();
+}
+
+/// Alice asks Bob to trade, puts in three of her potions and some gold, and
+/// accepts; Bob accepts once he sees all of it.
+struct Trader {
+    asks: bool,
+    me: Option<u32>,
+    asked: bool,
+    /// The trade as the session has it, and the state of it accepted last.
+    trade: Option<Trade>,
+    accepted: Option<u32>,
+    /// What happened, in order.
+    seen: Vec<String>,
+}
+
+impl Controller for Trader {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EnteredGame(me) => self.me = me.as_ref().map(|me| me.vid),
+            Event::EntityAppeared { vid, .. }
+                if Some(*vid) != self.me && self.asks && !self.asked =>
+            {
+                self.asked = true;
+                return vec![Command::AskToTrade { vid: *vid }];
+            }
+            Event::TradeAsked { name } => {
+                self.seen.push(format!("asked by {name}"));
+                let name = name.clone();
+                return vec![Command::AnswerTrade { name, accept: true }];
+            }
+            Event::TradeOpened { name } => {
+                self.seen.push(format!("trades with {name}"));
+                if self.asks {
+                    let potions = Command::OfferItem {
+                        slot: 0,
+                        count: Some(3),
+                        place: 5,
+                    };
+                    return vec![potions, Command::OfferGold { gold: 200 }];
+                }
+            }
+            Event::TradeEnded { end, .. } => {
+                self.seen.push(format!("{end:?}"));
+                return vec![Command::Logout];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        let Some(trade) = &self.trade else {
+            return Vec::new();
+        };
+        let given = if self.asks {
+            &trade.ours
+        } else {
+            &trade.theirs
+        };
+        let whole = given.gold == 200 && given.items.values().any(|item| item.count == 3);
+        if !whole || self.accepted == Some(trade.turn) {
+            return Vec::new();
+        }
+        self.accepted = Some(trade.turn);
+        vec![Command::AcceptTrade { turn: trade.turn }]
+    }
+
+    fn on_update(&mut self, _now: Millis, session: &Session) {
+        self.trade.clone_from(&session.world().trade);
+    }
+}
+
+#[test]
+fn two_players_trade() {
+    let mut sources = m2_content::Sources::new();
+    for (path, text) in [
+        ("content.toml", "format = 1\nname = \"trade\"\n"),
+        (
+            "items.toml",
+            "format = 1\n[[item]]\nvnum = 3004\nname = \"Red Drop\"\nkind = 3\nflags = 4\n\
+             values = [100, 0, 0, 0, 0, 0]\n",
+        ),
+        (
+            "start.toml",
+            "format = 1\ngold = 500\n[[item]]\nitem = 3004\ncount = 10\n",
+        ),
+    ] {
+        sources.insert(path, text).unwrap();
+    }
+    let content = m2_content::parse(&sources).unwrap();
+    let mut harness = Harness::new();
+    let store = harness.memory();
+    harness.start_with(store.clone(), content, m2_server_core::Config::default());
+    let net = harness.net();
+    let player = |subject: &'static str, name: &'static str, asks: bool| {
+        let net = net.clone();
+        thread::spawn(move || {
+            let mut config = support::config();
+            config.character = CharacterChoice::Create(
+                NewCharacter::new(name, CharacterClass::WarriorMale, Empire::Jinno).unwrap(),
+            );
+            let mut session = Session::new(config);
+            let trader = Trader {
+                asks,
+                me: None,
+                asked: false,
+                trade: None,
+                accepted: None,
+                seen: Vec::new(),
+            };
+            let mut trader = As::new(subject, trader);
+            m2_net::run(&mut session, &net, &mut trader, None).unwrap();
+            assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
+            trader.inner.seen
+        })
+    };
+    let bob = player("bob", "Bob", false);
+    thread::sleep(Duration::from_millis(500));
+    let alice = player("alice", "Alice", true);
+    assert_eq!(alice.join().unwrap(), ["trades with Bob", "Done"]);
+    let bob = bob.join().unwrap();
+    assert_eq!(bob, ["asked by Alice", "trades with Alice", "Done"]);
+    // What changed hands is stored with both.
+    harness.stop();
+    let Store::Memory(memory) = store else {
+        unreachable!("a store in memory")
+    };
+    let mut holds: Vec<(String, u32, u8)> = memory
+        .characters()
+        .into_iter()
+        .map(|(_, c)| (c.name, c.gold, c.items.iter().map(|i| i.count).sum()))
+        .collect();
+    holds.sort();
+    let expected = [("Alice", 300, 7), ("Bob", 700, 13)];
+    assert_eq!(holds, expected.map(|(name, g, n)| (name.to_owned(), g, n)));
 }

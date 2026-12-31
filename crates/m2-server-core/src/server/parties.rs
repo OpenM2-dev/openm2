@@ -318,7 +318,7 @@ impl Server {
     }
 
     /// The other player with `vid` that the player on `conn` sees.
-    fn player_seen(&self, conn: ConnId, vid: u32) -> Option<ConnId> {
+    pub(super) fn player_seen(&self, conn: ConnId, vid: u32) -> Option<ConnId> {
         let seen = self.player(conn)?.seen.contains(&vid);
         match self.vids.get(&vid) {
             Some(Holder::Player(other)) if seen && *other != conn => Some(*other),
