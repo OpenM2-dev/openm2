@@ -192,6 +192,15 @@
             fallback: (80, 64, 48, 255),
         ),
         // The taskbar's button that opens the inventory (32 × 32).
+        // The storeroom's page tabs (52 × 19); the open page's is held
+        // down.
+        "tab_middle": Button(
+            normal: "d:/ymir work/ui/game/windows/tab_button_middle_01.sub",
+            hover: "d:/ymir work/ui/game/windows/tab_button_middle_02.sub",
+            down: "d:/ymir work/ui/game/windows/tab_button_middle_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (80, 64, 48, 255),
+        ),
         // The character window's tabs (78 × 19), at its bottom; the open
         // tab's is held down.
         "tab_large": Button(

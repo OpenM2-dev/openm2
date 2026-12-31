@@ -10,8 +10,9 @@ use m2_protocol::profile::openm2::{
 
 use super::items::{Bag, quickslots_of};
 use super::points::{SKILL_POINTS_PER_LEVEL, maxima, stat_points_by};
+use super::storerooms::Storeroom;
 use super::{Event, Holder, Mount, Player, Server, Stage, phase};
-use crate::store::{Character, CreateRefusal, StoreError, StoreRequest};
+use crate::store::{AccountCharacters, Character, CreateRefusal, StoreError, StoreRequest};
 use crate::time::{ConnId, Millis};
 
 /// Characters an account may have.
@@ -42,10 +43,13 @@ impl Server {
         &mut self,
         now: Millis,
         conn: ConnId,
-        result: Result<Vec<Character>, StoreError>,
+        result: Result<AccountCharacters, StoreError>,
     ) {
-        let mut characters = match result {
-            Ok(characters) => characters,
+        let AccountCharacters {
+            mut characters,
+            storeroom,
+        } = match result {
+            Ok(loaded) => loaded,
             Err(error) => {
                 self.event(Event::StoreFailed {
                     what: "load characters",
@@ -69,6 +73,7 @@ impl Server {
             .filter(|_| !master)
             .unwrap_or(NO_EMPIRE);
         state.characters = characters;
+        state.storeroom = storeroom;
         state.stage = Stage::Select;
         self.send(conn, ServerMessage::Empire(Empire { empire }));
         self.send_phase(conn, phase::SELECT);
@@ -265,8 +270,10 @@ impl Server {
             self.close(now, conn, "no character in that slot");
             return;
         };
+        let (storeroom, not_kept) = Storeroom::from_stored(&self.content, &state.storeroom);
         let vid = self.take_vid(Holder::Player(conn));
-        let (bag, lost) = Bag::from_stored(&self.content, &character.items);
+        let (bag, mut lost) = Bag::from_stored(&self.content, &character.items);
+        lost.extend(not_kept);
         let worn = bag.bonuses(&self.content);
         let (max_hp, max_sp) = maxima(&self.config, &character, &worn);
         character.hp = character.hp.min(max_hp);
@@ -326,6 +333,7 @@ impl Server {
                 quickslots,
                 drops: Vec::new(),
                 shop: None,
+                storeroom,
                 cooldowns: BTreeMap::new(),
                 cast: None,
                 swing: None,

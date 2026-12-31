@@ -158,6 +158,31 @@ pub struct StoredItem {
     pub sockets: [u32; 3],
 }
 
+/// An account's characters and its storeroom, as loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountCharacters {
+    /// The characters.
+    pub characters: Vec<Character>,
+    /// What lies in the storeroom they share, by place.
+    pub storeroom: Vec<StoredItem>,
+}
+
+/// A character to store as it is now: everything but its name, class, slot
+/// and empire, its items, quickslots and skills in place of the stored ones,
+/// and only if its save count is higher than the one stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Save {
+    /// Whose.
+    pub account: AccountId,
+    /// The character as it is now.
+    pub character: Character,
+    /// What lies in the account's storeroom now, if it changed since it was
+    /// loaded: stored in place of what lay there, in the same write as the
+    /// character and only with it. An item that went from the one into the
+    /// other is then never stored in both, nor in neither.
+    pub storeroom: Option<Vec<StoredItem>>,
+}
+
 /// A quickslot that holds something, as stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct QuickSlot {
@@ -183,7 +208,7 @@ pub enum StoreRequest {
         /// The player's id at the issuer.
         subject: String,
     },
-    /// The account's characters.
+    /// The account's characters and its storeroom.
     LoadCharacters {
         /// Whose.
         account: AccountId,
@@ -198,22 +223,17 @@ pub enum StoreRequest {
         /// The character, with `id` 0.
         character: Character,
     },
-    /// Store a character as it is now: everything but its name, class,
-    /// slot and empire, its items, quickslots and skills in place of the
-    /// stored ones, all at once and only if its save count is higher than
-    /// the one stored.
+    /// Store a character as it is now ([`Save`]), all at once.
     SaveCharacter {
-        /// Whose.
-        account: AccountId,
-        /// The character as it is now.
-        character: Character,
+        /// The character, and its account's storeroom.
+        save: Save,
     },
     /// Store several characters as they are now, as
     /// [`StoreRequest::SaveCharacter`] does each, all or none: what one gave
     /// another (a trade) is never kept twice, nor lost.
     SaveTogether {
         /// Each with its account.
-        characters: Vec<(AccountId, Character)>,
+        saves: Vec<Save>,
     },
     /// Two characters become friends, both ways at once. The order does
     /// not matter, and a friendship that is stored already stays as it is.
@@ -376,7 +396,7 @@ pub enum StoreAnswer {
     /// The answer to [`StoreRequest::IdentityLogin`].
     LoginChecked(Result<Account, StoreError>),
     /// The answer to [`StoreRequest::LoadCharacters`].
-    Characters(Result<Vec<Character>, StoreError>),
+    Characters(Result<AccountCharacters, StoreError>),
     /// The answer to [`StoreRequest::CreateCharacter`]: the character with
     /// its new `id`.
     CharacterCreated(Result<Character, CreateRefusal>),

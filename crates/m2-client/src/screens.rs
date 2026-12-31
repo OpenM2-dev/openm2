@@ -16,7 +16,7 @@ use m2_assets::skills::Skills;
 use m2_content::Formula;
 use m2_core::{
     CharacterClass, CharacterSummary, ChatKind, Command, Emote, Empire, Event, LoginRefusal,
-    Millis, NewCharacter, Refusal, SessionConfig, SessionError, SignInProvider, World,
+    Millis, NewCharacter, Refusal, SessionConfig, SessionError, SignInProvider, Window, World,
 };
 use m2_formats::RgbaImage;
 use m2_render::{Gpu, UiFilter};
@@ -32,10 +32,10 @@ use crate::emotes::{EmoteWindow, emote_line};
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME, GpuInterface,
     Hud, INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
-    SOCKETS, STABLE, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable,
-    ui_key,
+    SOCKETS, STABLE, STOREROOM, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui,
+    printable, ui_key,
 };
-use crate::inventory::{Carried, Inventory};
+use crate::inventory::{Carried, Inventory, Spot};
 use crate::menu::GameMenu;
 use crate::messenger::{FriendAction, FriendsWindow, friend_line};
 use crate::minimap::{START_ZOOM, ZOOMS};
@@ -47,6 +47,7 @@ use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
 use crate::sockets::SocketWindow;
 use crate::stable::StableWindow;
+use crate::storeroom::StoreroomWindow;
 use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
 use crate::trading::{TradingWindow, trade_line};
@@ -180,6 +181,7 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::MINIMAP_CLOSED,
         ids::SHOP,
         ids::TRADE,
+        ids::STOREROOM,
         ids::CHARACTER,
         ids::MENU,
         ids::SETTINGS,
@@ -216,6 +218,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             INVENTORY,
             AMOUNT,
             SHOP,
+            STOREROOM,
             TEACHER,
             CHOOSE_SKILL,
             STABLE,
@@ -445,6 +448,7 @@ pub(crate) struct PlayInterface {
     teacher: TeacherWindow,
     skill_choice: SkillChoiceWindow,
     stable: StableWindow,
+    storeroom: StoreroomWindow,
     upgrade: UpgradeWindow,
     sockets: SocketWindow,
     whispers: WhisperWindows,
@@ -526,6 +530,7 @@ impl PlayInterface {
             teacher: TeacherWindow::new(),
             skill_choice: SkillChoiceWindow::new(),
             stable: StableWindow::new(),
+            storeroom: StoreroomWindow::default(),
             upgrade: UpgradeWindow::new(),
             sockets: SocketWindow::new(),
             whispers: WhisperWindows::new(),
@@ -827,6 +832,7 @@ impl PlayInterface {
             self.teacher.reset(&mut self.ui);
             self.skill_choice.reset(&mut self.ui);
             self.stable.reset(&mut self.ui);
+            self.storeroom.reset(&mut self.ui);
             self.upgrade.reset(&mut self.ui);
             self.sockets.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
@@ -974,6 +980,9 @@ impl PlayInterface {
                     if self.shop.update(&mut self.ui, world, title) {
                         self.open_inventory();
                     }
+                    if self.storeroom.update(&mut self.ui, world) {
+                        self.open_inventory();
+                    }
                     let trading = self.trading.update(&mut self.ui, world);
                     if trading.opened {
                         self.open_inventory();
@@ -1032,9 +1041,10 @@ impl PlayInterface {
             return;
         };
         let bag = self.ui.is_visible(ids::INVENTORY);
+        let shown = |spot: Spot| bag || spot.0 == Window::Storeroom;
         let most = match what {
-            Counted::Stack { slot, vnum } if bag && self.inventory.may_split(slot) => {
-                Some(u32::from(self.inventory.count_at(slot, vnum)))
+            Counted::Stack { spot, vnum } if shown(spot) && self.inventory.may_split(spot) => {
+                Some(u32::from(self.inventory.count_at(spot, vnum)))
             }
             Counted::Gold if bag => Some(self.inventory.gold()),
             Counted::Offer if self.trading.is_open() => Some(self.inventory.gold()),
@@ -1049,9 +1059,9 @@ impl PlayInterface {
     /// for so many.
     fn answer_amount(&mut self) {
         match self.amount.answer(&mut self.ui) {
-            Some((Counted::Stack { slot, vnum }, count)) => {
-                if self.inventory.count_at(slot, vnum) > 0 {
-                    self.inventory.hold_some(slot, count);
+            Some((Counted::Stack { spot, vnum }, count)) => {
+                if self.inventory.count_at(spot, vnum) > 0 {
+                    self.inventory.hold_some(spot, count);
                 }
             }
             Some((Counted::Gold, amount)) => self.inventory.hold_gold(amount),
@@ -1508,8 +1518,8 @@ impl PlayInterface {
     /// Settings window), else the question how many, else the shop's
     /// question, else puts back what the
     /// pointer carries or closes the drop question or the one before
-    /// forgetting, else closes the trade, else the shop, else the teacher, else the skill
-    /// choice, else the inventory, else the character window, else the
+    /// forgetting, else closes the trade, else the shop, else the storeroom, else the
+    /// teacher, else the skill choice, else the inventory, else the character window, else the
     /// atlas, else opens the menu. True if it was one of them.
     fn game_key(&mut self, key: &winit::keyboard::Key) -> bool {
         use winit::keyboard::{Key, NamedKey};
@@ -1590,6 +1600,10 @@ impl PlayInterface {
                 }
                 if self.shop.is_open() {
                     self.actions.push(Action::Command(Command::CloseShop));
+                    return true;
+                }
+                if self.storeroom.is_open() {
+                    self.actions.push(Action::Command(Command::CloseStoreroom));
                     return true;
                 }
                 if self.teacher.is_open() {
@@ -1845,7 +1859,7 @@ impl PlayInterface {
                     && self.trading.is_open()
                     && !self.inventory.holding() =>
                 {
-                    if let Some((slot, vnum, count)) = self.inventory.stack_at(id, cell) {
+                    if let Some(((_, slot), vnum, count)) = self.inventory.stack_at(id, cell) {
                         let command = self.trading.toggle(&mut self.ui, slot, vnum, count);
                         self.actions.extend(command.map(Action::Command));
                     }
@@ -1890,14 +1904,14 @@ impl PlayInterface {
                     && self.inventory.stack_at(id, cell).is_some() =>
                 {
                     // One alone is not split, nor what sockets hold together.
-                    if let Some((slot, vnum, count)) = self.inventory.stack_at(id, cell)
+                    if let Some((spot, vnum, count)) = self.inventory.stack_at(id, cell)
                         && count > 1
                     {
-                        if !self.inventory.may_split(slot) {
+                        if !self.inventory.may_split(spot) {
                             self.notice("A stack with something in its sockets cannot be split.");
                             continue;
                         }
-                        let what = Counted::Stack { slot, vnum };
+                        let what = Counted::Stack { spot, vnum };
                         self.amount.ask(&mut self.ui, what, u32::from(count));
                     }
                 }
@@ -1906,6 +1920,9 @@ impl PlayInterface {
                         && let Some(command) = self.inventory.on_event(&event)
                     {
                         self.actions.push(Action::Command(command));
+                    }
+                    if let Some(line) = self.inventory.take_notice() {
+                        self.notice(line);
                     }
                 }
                 UiEvent::Changed(id) => {
@@ -2035,6 +2052,9 @@ impl PlayInterface {
                 }
             }
             ids::SHOP_CLOSE => self.actions.push(Action::Command(Command::CloseShop)),
+            ids::STOREROOM_CLOSE | ids::STOREROOM_EXIT => {
+                self.actions.push(Action::Command(Command::CloseStoreroom));
+            }
             ids::TEACHER_CLOSE => self.actions.push(Action::Command(Command::CloseTeacher)),
             ids::STABLE_CLOSE => self.actions.push(Action::Command(Command::CloseStable)),
             ids::UPGRADE_CLOSE | ids::UPGRADE_CANCEL => {
@@ -2445,6 +2465,7 @@ mod tests {
             INVENTORY,
             AMOUNT,
             SHOP,
+            STOREROOM,
             TEACHER,
             CHOOSE_SKILL,
             STABLE,
@@ -3714,6 +3735,73 @@ mod tests {
                 .insert((m2_core::Window::Inventory, slot), item(count));
         }
         world
+    }
+
+    #[test]
+    fn the_storeroom_opens_with_the_bag_splits_stacks_and_closes() {
+        let mut interface = interface();
+        let mut world = trading();
+        let stored = |slot| (m2_core::Window::Storeroom, slot);
+        let of = |slot| (m2_core::Window::Inventory, slot);
+        interface.follow(Progress::Playing, &world);
+        assert!(!interface.ui.is_visible(ids::STOREROOM));
+        world.storeroom = Some(m2_core::Storeroom { vid: 9, pages: 3 });
+        let potions = world.items[&of(6)].clone();
+        world.items.insert(stored(3), potions);
+        interface.follow(Progress::Playing, &world);
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::STOREROOM));
+        assert!(interface.ui.is_visible(ids::INVENTORY), "beside it");
+        assert!(interface.ui.is_visible(ids::STOREROOM_PAGE[2]));
+
+        // Part of a stack in it, with Shift; the bag's window need not be
+        // open.
+        type_text(&mut interface, "i");
+        assert!(click_cell(&mut interface, ids::STOREROOM_PLACES, 3, true).is_empty());
+        assert_eq!(interface.ui.text(ids::AMOUNT_MOST), Some("/ 40"));
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::AMOUNT));
+        type_text(&mut interface, "15");
+        assert!(press(&mut interface, NamedKey::Enter));
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|held| held.count), Some(15));
+        let moved = click_cell(&mut interface, ids::STOREROOM_PLACES, 20, false);
+        assert_eq!(
+            commands(moved),
+            [Command::MoveItem {
+                from: stored(3),
+                to: stored(20),
+                count: 15
+            }]
+        );
+        // The question goes with the storeroom.
+        click_cell(&mut interface, ids::STOREROOM_PLACES, 3, true);
+        assert!(interface.ui.is_visible(ids::AMOUNT));
+        let mut shut = world.clone();
+        shut.storeroom = None;
+        shut.items.remove(&stored(3));
+        interface.follow(Progress::Playing, &shut);
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        assert!(!interface.ui.is_visible(ids::STOREROOM));
+
+        // The X, Close and Escape ask to close it; Escape puts back what the
+        // pointer carries first.
+        interface.follow(Progress::Playing, &world);
+        interface.follow(Progress::Playing, &world);
+        for id in [ids::STOREROOM_CLOSE, ids::STOREROOM_EXIT] {
+            assert_eq!(
+                commands(click(&mut interface, id)),
+                [Command::CloseStoreroom]
+            );
+        }
+        click_cell(&mut interface, ids::STOREROOM_PLACES, 3, false);
+        assert!(press(&mut interface, NamedKey::Escape));
+        assert!(interface.take_actions().is_empty());
+        assert!(press(&mut interface, NamedKey::Escape));
+        assert_eq!(
+            commands(interface.take_actions()),
+            [Command::CloseStoreroom]
+        );
     }
 
     #[test]

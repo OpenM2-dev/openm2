@@ -38,6 +38,7 @@ mod shops;
 mod shots;
 mod skills;
 mod sockets;
+mod storerooms;
 mod trades;
 mod training;
 mod upgrades;
@@ -75,11 +76,14 @@ use self::mounts::Mount;
 use self::parties::{Party, PartyAsk, PartyId};
 use self::shops::OpenShop;
 use self::skills::{Buff, Cast};
+use self::storerooms::Storeroom;
 use self::trades::{Trade, TradeAsk, TradeId};
 use self::walk::Walk;
 use crate::config::Config;
 use crate::sign_in::{Identity, KeySignIn, SignIn, SignInRefusal};
-use crate::store::{Account, AccountId, Character, RequestId, StoreAnswer, StoreRequest};
+use crate::store::{
+    Account, AccountId, Character, RequestId, Save, StoreAnswer, StoreRequest, StoredItem,
+};
 use crate::time::{ConnId, Millis};
 
 /// The phase numbers of the Phase message (`docs/specs/protocol/openm2/`).
@@ -461,9 +465,23 @@ pub enum Event {
         /// The group: 1 or 2.
         group: u8,
     },
-    /// A stored item had no place in its character's bag and was left
-    /// out (the content's item sizes changed, or storage held something
-    /// wrong); the next save forgets it.
+    /// A player put an item into its storeroom, or took one out.
+    StoreroomUsed {
+        /// Its connection.
+        conn: ConnId,
+        /// The character's number.
+        character: u32,
+        /// The item.
+        item: u32,
+        /// How many.
+        count: u8,
+        /// Whether it went in; else it came out.
+        kept: bool,
+    },
+    /// A stored item had no place in its character's bag, or in its
+    /// storeroom, and was left out (the content's item sizes changed, or
+    /// storage held something wrong); the next save that writes the one it
+    /// was in forgets it.
     ItemLeftOut {
         /// The character's number.
         character: u32,
@@ -680,13 +698,30 @@ impl fmt::Display for Event {
             Event::SkillsForgotten { conn, character } => {
                 write!(f, "{conn}: character {character} forgot its skills")
             }
+            Event::StoreroomUsed {
+                conn,
+                character,
+                item,
+                count,
+                kept,
+            } => {
+                let how = if *kept {
+                    "put into its storeroom"
+                } else {
+                    "took out of its storeroom"
+                };
+                write!(
+                    f,
+                    "{conn}: character {character} {how}: {count} of item {item}"
+                )
+            }
             Event::ItemLeftOut {
                 character,
                 vnum,
                 count,
             } => write!(
                 f,
-                "character {character}: {count} of item {vnum} had no place in its bag and were left out"
+                "character {character}: {count} of item {vnum} had no place in its bag or storeroom and were left out"
             ),
             Event::MoveRefused { conn, why } => write!(f, "{conn}: move refused: {why}"),
             Event::Built {
@@ -777,6 +812,8 @@ struct Player {
     drops: Vec<Millis>,
     /// The shop it has open.
     shop: Option<OpenShop>,
+    /// Its account's storeroom (`storerooms.rs`).
+    storeroom: Storeroom,
     /// When each skill it used may be used again.
     cooldowns: BTreeMap<u8, Millis>,
     /// The attack skill it is using.
@@ -851,6 +888,8 @@ struct Conn {
     provider: Option<String>,
     account: Option<Account>,
     characters: Vec<Character>,
+    /// What lies in the account's storeroom, as loaded with them.
+    storeroom: Vec<StoredItem>,
     /// The store request this connection waits for.
     waiting: Option<RequestId>,
     player: Option<Player>,
@@ -1195,6 +1234,7 @@ impl Server {
                 provider: None,
                 account: None,
                 characters: Vec::new(),
+                storeroom: Vec::new(),
                 waiting: None,
                 player: None,
                 whispered_at: Vec::new(),
@@ -1257,6 +1297,7 @@ impl Server {
             ClientMessage::Emote(emote) => self.emote(now, conn, emote),
             ClientMessage::AnswerEmote(answer) => self.answer_emote(now, conn, answer),
             ClientMessage::SetRefusals(set) => self.set_refusals(now, conn, set.refusals),
+            ClientMessage::CloseStoreroom(_) => self.storeroom_closed(now, conn),
             ClientMessage::Pong(_) => {}
             ClientMessage::SetTarget(target) => self.set_target(now, conn, target),
             ClientMessage::Hit(hit) => self.hit(now, conn, hit),
@@ -1532,11 +1573,12 @@ impl Server {
             self.save_bond(now, bond);
             return;
         }
-        let Some((account, character)) = self.save_of(now, conn) else {
+        let Some(save) = self.save_of(now, conn) else {
             return;
         };
+        let account = save.account;
         *self.saving.entry(account).or_default() += 1;
-        let what = StoreRequest::SaveCharacter { account, character };
+        let what = StoreRequest::SaveCharacter { save };
         self.store(Waiter::Save(account), what);
     }
 
@@ -1549,9 +1591,9 @@ impl Server {
         request
     }
 
-    /// The character of the player on `conn` as a save writes it now, and
-    /// its account; the save counts one more.
-    fn save_of(&mut self, now: Millis, conn: ConnId) -> Option<(AccountId, Character)> {
+    /// The player on `conn` as a save writes it now; the save counts one
+    /// more.
+    fn save_of(&mut self, now: Millis, conn: ConnId) -> Option<Save> {
         let state = self.conns.get_mut(&conn)?;
         let (Some(account), Some(player)) = (&state.account, state.player.as_mut()) else {
             return None;
@@ -1569,7 +1611,11 @@ impl Server {
             quickslots: items::stored_quickslots(&player.quickslots),
             ..player.character.clone()
         };
-        Some((account.id, character))
+        Some(Save {
+            account: account.id,
+            character,
+            storeroom: player.storeroom.to_save(),
+        })
     }
 
     /// A save of `account` landed: once none is under way, and its trades

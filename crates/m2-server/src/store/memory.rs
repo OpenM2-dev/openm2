@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
-    Account, AccountId, Character, CreateRefusal, Economy, Placement, StoreAnswer, StoreError,
-    StoreRequest, StoredFriend,
+    Account, AccountCharacters, AccountId, Character, CreateRefusal, Economy, Placement, Save,
+    StoreAnswer, StoreError, StoreRequest, StoredFriend, StoredItem,
 };
 
 use super::identity_account_name;
@@ -20,6 +20,9 @@ pub(crate) struct MemoryData {
     /// Characters, by number, with their accounts' numbers; never their
     /// friends (those are `friendships`).
     pub(super) characters: BTreeMap<u32, (u64, Character)>,
+    /// What lies in accounts' storerooms, by account; none for an account
+    /// with nothing there.
+    pub(super) storerooms: BTreeMap<u64, Vec<StoredItem>>,
     /// Providers' players' and devices' keys' accounts, by issuer and
     /// subject.
     pub(super) identities: BTreeMap<(String, String), u64>,
@@ -53,21 +56,24 @@ impl MemoryData {
                     })
                     .collect();
                 characters.sort_by_key(|character| character.slot);
-                StoreAnswer::Characters(Ok(characters))
+                let storeroom = self.storerooms.get(&account.0).cloned();
+                StoreAnswer::Characters(Ok(AccountCharacters {
+                    characters,
+                    storeroom: storeroom.unwrap_or_default(),
+                }))
             }
             StoreRequest::CreateCharacter { account, character } => {
                 StoreAnswer::CharacterCreated(self.create(account, character))
             }
-            StoreRequest::SaveCharacter { account, character } => {
-                let saved = self.has(account, &character);
-                StoreAnswer::Saved(saved.map(|()| self.save(character)))
+            StoreRequest::SaveCharacter { save } => {
+                let saved = self.has(&save);
+                StoreAnswer::Saved(saved.map(|()| self.save(save)))
             }
-            StoreRequest::SaveTogether { characters } => {
-                let mut both = characters.iter();
-                let saved = both.try_for_each(|(account, c)| self.has(*account, c));
+            StoreRequest::SaveTogether { saves } => {
+                let saved = saves.iter().try_for_each(|save| self.has(save));
                 StoreAnswer::Saved(saved.map(|()| {
-                    for (_, character) in characters {
-                        self.save(character);
+                    for save in saves {
+                        self.save(save);
                     }
                 }))
             }
@@ -101,19 +107,25 @@ impl MemoryData {
     }
 
     /// Whether there is such a character of that account.
-    fn has(&self, account: AccountId, character: &Character) -> Result<(), StoreError> {
-        match self.characters.get(&character.id) {
-            Some((owner, _)) if *owner == account.0 => Ok(()),
+    fn has(&self, save: &Save) -> Result<(), StoreError> {
+        match self.characters.get(&save.character.id) {
+            Some((owner, _)) if *owner == save.account.0 => Ok(()),
             _ => Err(StoreError(format!(
                 "no character {} of account {}",
-                character.id, account.0
+                save.character.id, save.account.0
             ))),
         }
     }
 
-    /// Stores a character there is as it is now: only a newer save; never
-    /// its name, class, slot, empire or friends.
-    fn save(&mut self, character: Character) {
+    /// Stores a character there is as it is now, and its account's storeroom
+    /// if that changed: only a newer save; never its name, class, slot,
+    /// empire or friends.
+    fn save(&mut self, save: Save) {
+        let Save {
+            account,
+            character,
+            storeroom,
+        } = save;
         let Some((_, stored)) = self.characters.get_mut(&character.id) else {
             return;
         };
@@ -127,6 +139,15 @@ impl MemoryData {
                 friends: Vec::new(),
                 ..character
             };
+            match storeroom {
+                Some(items) if items.is_empty() => {
+                    self.storerooms.remove(&account.0);
+                }
+                Some(items) => {
+                    self.storerooms.insert(account.0, items);
+                }
+                None => {}
+            }
         }
     }
 

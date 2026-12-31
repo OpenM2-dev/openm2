@@ -3,7 +3,7 @@
 The items in our character's bag and on its body, using and moving them, and the quickslots.
 
 ## Slots
-Window numbers keep the values the client's game files use. openm2 keeps everything in window 1 (inventory): the bag, then what the character wears. Window 2 (equipment) is never sent.
+Window numbers keep the values the client's game files use. openm2 keeps everything in window 1 (inventory): the bag, then what the character wears. Window 2 (equipment) is never sent. Window 3 is the account's storeroom, while it is open ([`storerooms.md`](storerooms.md)).
 
 | Slots of window 1 | What |
 |---|---|

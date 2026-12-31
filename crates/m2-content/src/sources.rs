@@ -13,7 +13,7 @@ pub const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_SPAWN_FILES: usize = 1_024;
 
 /// The files at the top of a content folder, in the order they are read.
-pub const TOP_FILES: [&str; 16] = [
+pub const TOP_FILES: [&str; 17] = [
     "content.toml",
     "maps.toml",
     "monsters.toml",
@@ -28,6 +28,7 @@ pub const TOP_FILES: [&str; 16] = [
     "mounts.toml",
     "upgrades.toml",
     "fishing.toml",
+    "storeroom.toml",
     "skills.toml",
     "packs.toml",
 ];
@@ -35,7 +36,7 @@ pub const TOP_FILES: [&str; 16] = [
 /// The files `openm2 content import` writes at the top: all of
 /// [`TOP_FILES`] but `levels.toml`, `drops.toml`, `start.toml`,
 /// `shops.toml`, `teachers.toml`, `training.toml`, `mounts.toml`,
-/// `upgrades.toml`, `fishing.toml` and `packs.toml`, which
+/// `upgrades.toml`, `fishing.toml`, `storeroom.toml` and `packs.toml`, which
 /// are the operator's (`skills.toml` only from a client with a skill
 /// table). It also writes
 /// [`IMPORTED_SPAWNS`].

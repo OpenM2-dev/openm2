@@ -146,6 +146,8 @@ enum Of {
     Quick,
     Skill,
     Shop,
+    /// What lies in our storeroom, while it is open.
+    Storeroom,
     Offer,
     Window,
     /// A window that is always there.
@@ -323,14 +325,16 @@ impl Report {
         self.lines
             .extend(ground.into_iter().map(|(_, _, line)| line));
 
+        if let Some(room) = world.storeroom {
+            let line = format!("pages {}", room.pages);
+            self.add(Of::Storeroom, "", line);
+        }
         for ((window, slot), item) in &world.items {
-            if *window != Window::Inventory {
-                continue;
-            }
-            let of = if *slot >= WORN_FROM {
-                Of::Worn
-            } else {
-                Of::Bag
+            let of = match window {
+                Window::Inventory if *slot >= WORN_FROM => Of::Worn,
+                Window::Inventory => Of::Bag,
+                Window::Storeroom => Of::Storeroom,
+                Window::Equipment | Window::Other(_) => continue,
             };
             let count = if item.count > 1 {
                 format!(" x{}", item.count)
@@ -567,6 +571,7 @@ impl Report {
             );
         }
         self.joined(&mut out, Of::Shop, "the open shop sells: ");
+        self.joined(&mut out, Of::Storeroom, "in the open storeroom: ");
         for of in [Of::Offer, Of::Window, Of::Pointer] {
             for line in self.of_kind(of) {
                 push(&mut out, &line.text);
@@ -713,6 +718,7 @@ impl Line {
             Of::Worn => format!("worn: {}", self.text),
             Of::Quick => format!("quickslot: {}", self.text),
             Of::Shop => format!("the shop sells: {}", self.text),
+            Of::Storeroom => format!("in the storeroom: {}", self.text),
             _ => self.text.clone(),
         }
     }
@@ -1119,6 +1125,8 @@ impl News {
             | Event::SkillChoiceClosed
             | Event::StableOpened { .. }
             | Event::StableClosed
+            | Event::StoreroomOpened { .. }
+            | Event::StoreroomClosed
             | Event::UpgradeOffered { .. }
             | Event::UpgradeClosed
             | Event::SocketsOffered { .. }

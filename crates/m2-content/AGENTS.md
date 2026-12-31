@@ -4,6 +4,7 @@ openm2's own game content format: what the server's world holds, as a folder of 
 
 ## Layout
 - `src/model.rs`: the entries as the files say them (`Map`, `Monster`, `Item`, `Race`, `Level`, `Drop`, `Start`, `StartItem`, `Good`, `Skill`, `Pack`, `PackMember`, `Group`, `Npc`), `Parts`, the checked `Content`, and the world-unit view the server uses (`GroupSpawn` with what it puts in the world (`Spawned`) and its `Area`, a circle or a rectangle; `NpcSpawn`, a shop's goods in their places (`ShopGood`), and integer helpers such as `Monster::attack_range_cm`, `damage_percent`, `regen_ms`, `Drop::chance_ppm`); what the server reads of an item in the client's numbering (`Item::wear_position`, `refuses`, `level_limit`, `stack`, `weapon_damage`, `defence`, `potion`, `applied`), each documented in `content.md`'s table.
+- `src/fishing.rs`, `src/storeroom.rs`: `fishing.toml`'s and `storeroom.toml`'s entries.
 - `src/formula.rs`: `Formula`, skills' formulas: openm2's own reader (numbers, names, `+ - * /`, brackets, four functions) and evaluation in whole thousandths.
 - `src/sources.rs`: `Sources` (path → text, and the walk masks' bytes), which files a folder may hold, the size caps.
 - `src/walk.rs`: `WalkMap`, a map's squares a metre wide, open or blocked: read from and written to PNG, `clear` (a straight walk crosses no blocked square, followed in whole centimetres), `find_path` (bounded A*, legs joined with a clearance). The server checks walks and moves monsters with it; `play` finds its paths with it, so both agree.

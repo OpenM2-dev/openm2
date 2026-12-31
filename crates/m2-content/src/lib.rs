@@ -22,6 +22,8 @@
 //! - `fishing.toml`: how casts go, the fishers, what bites on which maps,
 //!   what opens, the fire and what it grills, written by the operator
 //!   (optional).
+//! - `storeroom.toml`: the NPCs that keep the accounts' storerooms and how
+//!   large those are, written by the operator (optional).
 //! - `packs.toml`: monsters that live together, a leader and the others,
 //!   written by the operator (optional).
 //! - `spawns/*.toml`: where monsters and packs live and NPCs stand, written
@@ -49,6 +51,7 @@ mod formula;
 mod load;
 mod model;
 mod sources;
+mod storeroom;
 mod validate;
 mod walk;
 mod worn;
@@ -77,6 +80,7 @@ pub use sources::{
     MAX_WALK_FILES, SPAWNS_DIR, Sources, TOP_FILES, WALK_DIR, check_size, known_file,
     valid_spawn_name, walk_file,
 };
+pub use storeroom::{Keeper, MAX_STOREROOM_PAGES, StoreroomParts, StoreroomRules, Storerooms};
 pub use validate::{
     MAX_ATTACKS, MAX_BITE_SECONDS, MAX_BLOWS, MAX_BONUSES, MAX_CALLS, MAX_CATCHES, MAX_DROPS,
     MAX_FALL, MAX_FEEDS, MAX_FIRE_SECONDS, MAX_GIFTS, MAX_GOLD_DROP, MAX_GOODS, MAX_GROUP_COUNT,

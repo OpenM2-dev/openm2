@@ -678,10 +678,10 @@ fn held(h: &Harness) -> Vec<Vec<&str>> {
     h.held
         .iter()
         .map(|(_, what)| match what {
-            StoreRequest::SaveTogether { characters } => {
-                characters.iter().map(|(_, c)| c.name.as_str()).collect()
+            StoreRequest::SaveTogether { saves } => {
+                saves.iter().map(|s| s.character.name.as_str()).collect()
             }
-            StoreRequest::SaveCharacter { character, .. } => vec![character.name.as_str()],
+            StoreRequest::SaveCharacter { save } => vec![save.character.name.as_str()],
             other => panic!("held {other:?}"),
         })
         .collect()

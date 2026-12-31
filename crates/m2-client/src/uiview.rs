@@ -45,6 +45,7 @@ use crate::skills::SkillWindow;
 use crate::sockets::SocketWindow;
 use crate::source::Source;
 use crate::stable::StableWindow;
+use crate::storeroom::StoreroomWindow;
 use crate::surface::Surface;
 use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
@@ -97,6 +98,14 @@ pub struct UiArgs {
     /// (repeatable)
     #[arg(long, value_name = "PLACE=VNUM[xCOUNT]")]
     good: Vec<String>,
+    /// With --screen game: our storeroom open, with this many pages (1 to 3;
+    /// what lies in it from --stored)
+    #[arg(long, value_name = "PAGES")]
+    storeroom: Option<u8>,
+    /// With --storeroom: an item in it, SLOT=VNUM or SLOT=VNUMxCOUNT, 45
+    /// slots a page (repeatable)
+    #[arg(long, value_name = "SLOT=VNUM[xCOUNT]", requires = "storeroom")]
+    stored: Vec<String>,
     /// With --screen game: a teacher showing what it teaches, JOB:GROUP
     /// (job 0 warrior, 1 ninja, 2 sura, 3 shaman; group 1 or 2), from
     /// level 5; `--class`, `--skill-group` and `--point 1=LEVEL` decide
@@ -319,7 +328,13 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
         let kind = QuickSlotKind::Skill;
         world.quickslots.insert(index, QuickSlot { kind, position });
     }
-    for text in &args.item {
+    world.storeroom = args.storeroom.map(|pages| m2_core::Storeroom {
+        vid: 0,
+        pages: pages.clamp(1, m2_core::STOREROOM_PAGES),
+    });
+    let bag = args.item.iter().map(|text| (Window::Inventory, text));
+    let stored = args.stored.iter().map(|text| (Window::Storeroom, text));
+    for (window, text) in bag.chain(stored) {
         let (slot, vnum, count) = slot_item(text)?;
         let item = Item {
             vnum,
@@ -329,7 +344,7 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
             sockets: [0; 3],
             bonuses: Vec::new(),
         };
-        world.items.insert((Window::Inventory, slot), item);
+        world.items.insert((window, slot), item);
     }
     for text in &args.quick {
         let (index, slot) = pair(text)?;
@@ -528,6 +543,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
         && args.cooldown.is_empty()
         && args.affect.is_empty()
         && args.point.is_empty()
+        && args.storeroom.is_none()
         && args.teacher.is_none()
         && args.choose_skill.is_none()
         && args.mount.is_none()
@@ -545,7 +561,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     }
     if !ui.has(interface::ids::INVENTORY_BAG) {
         bail!(
-            "--item, --quick, --good, --teacher, --choose-skill, --point, --skill, --quick-skill and --trade need --screen game"
+            "--item, --quick, --good, --storeroom, --teacher, --choose-skill, --point, --skill, --quick-skill and --trade need --screen game"
         );
     }
     let mut inventory = Inventory::new();
@@ -611,6 +627,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     upgrade.update(ui, &world, None);
     sockets.update(ui, &world);
     trading.update(ui, &world);
+    StoreroomWindow::default().update(ui, &world);
     if let Some(mount) = world.mount {
         ui.set_visible(interface::ids::STAMINA, true);
         let most = f32::from(mount.most.max(1));

@@ -12,27 +12,28 @@ use m2_protocol::profile::openm2::{
     AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy,
     AskFriend, AskToJoinParty, AskToTrade, CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel,
     Character, CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove,
-    CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CloseTrade, CreateCharacter,
-    Damage, DropGold, DropItem, Emote, EmoteAsked, EmoteNotice, Empire, EnterGame, EntityDied,
-    EntityEffect, EntityEmote, EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove,
-    EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged,
-    FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit,
-    InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem,
-    LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME,
-    MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem,
-    MoveRefused, OfferGold, OfferItem, Party, PartyAsked, PartyEnded, PartyMember,
-    PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles, PartyShare,
-    Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue, Points,
-    PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared, QuickSlotSet,
-    QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend, RemoveFromParty,
-    Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
-    ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals, SetShop,
-    SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
+    CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CloseStoreroom, CloseTrade,
+    CreateCharacter, Damage, DropGold, DropItem, Emote, EmoteAsked, EmoteNotice, Empire, EnterGame,
+    EntityDied, EntityEffect, EntityEmote, EntityInfo, EntityMount, EntityMove, EntityPushed,
+    EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked,
+    FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove,
+    Hello, Hit, InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin,
+    LayItem, LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop,
+    MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer,
+    MountState, MoveItem, MoveRefused, OfferGold, OfferItem, Party, PartyAsked, PartyEnded,
+    PartyMember, PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles,
+    PartyShare, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue,
+    Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
+    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
+    RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat,
+    SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals,
+    SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
     ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
-    StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots, TakeBackItem, Talk, TargetHealth,
-    TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded, TradeItem, TradeNotice, TradeSide,
-    TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItem,
-    UseItemOnItem, UseItemOnSkill, UseSkill, Wearable, Wearables, Welcome, Whisper, WhisperRefused,
+    StableOpened, Start, StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots,
+    TakeBackItem, Talk, TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded,
+    TradeItem, TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost,
+    UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
+    Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -2344,11 +2345,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=69).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=70).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=85).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=87).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -3106,6 +3107,10 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
             }),
             (text(24), any::<u8>())
                 .prop_map(|(name, emote)| ServerMessage::EmoteAsked(EmoteAsked { name, emote })),
+            any::<(u32, u8)>().prop_map(|(vid, pages)| {
+                ServerMessage::StoreroomOpened(StoreroomOpened { vid, pages })
+            }),
+            Just(ServerMessage::StoreroomClosed(StoreroomClosed)),
             (text(24), any::<u8>()).prop_map(|(name, notice)| ServerMessage::EmoteNotice(
                 EmoteNotice { name, notice }
             )),
@@ -3614,6 +3619,7 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
                 })
             }),
             any::<u8>().prop_map(|refusals| ClientMessage::SetRefusals(SetRefusals { refusals })),
+            Just(ClientMessage::CloseStoreroom(CloseStoreroom)),
         ],
         text(24).prop_map(|name| ClientMessage::AskFriend(AskFriend { name })),
         (text(24), any::<bool>())
@@ -3852,4 +3858,30 @@ fn emotes_as_the_server_tells_of_them() {
         notice: 9,
     };
     check_s2c(ServerMessage::EmoteNotice(notice), &wire);
+}
+
+#[test]
+fn closing_the_storeroom() {
+    let wire = [
+        0x01, // frame length = 1
+        0x46, // id = 70
+    ];
+    check_c2s(ClientMessage::CloseStoreroom(CloseStoreroom), &wire);
+}
+
+#[test]
+fn a_storeroom_opened_and_closed() {
+    let wire = [
+        0x06, // frame length = 6
+        0x56, // id = 86
+        0x2A, 0x00, 0x00, 0x00, // vid = 42
+        0x03, // pages = 3
+    ];
+    let opened = StoreroomOpened { vid: 42, pages: 3 };
+    check_s2c(ServerMessage::StoreroomOpened(opened), &wire);
+    let wire = [
+        0x01, // frame length = 1
+        0x57, // id = 87
+    ];
+    check_s2c(ServerMessage::StoreroomClosed(StoreroomClosed), &wire);
 }

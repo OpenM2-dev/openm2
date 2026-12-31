@@ -242,6 +242,7 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
         mounts: m2_content::MountParts::default(),
         upgrades: m2_content::UpgradeParts::default(),
         fishing: m2_content::FishingParts::default(),
+        storerooms: m2_content::StoreroomParts::default(),
         skills,
         packs,
         spawns: if spawns.groups.is_empty() && spawns.npcs.is_empty() {

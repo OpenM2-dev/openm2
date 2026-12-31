@@ -13,9 +13,9 @@ use m2_core::{
     GOLD_POINT, GOLD_VNUM, GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind,
     NewCharacter, Pace, PartyRole, PartyShare, PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal,
     Refusals, ServerKind, Session, SessionConfig, SessionError, ShopGood, ShopRefusal, Skill,
-    SkillChoice, SocketOffer, SocketWork, Stage, Teacher, Track, UpgradeCost, UpgradeFailure,
-    UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window, group_skills,
-    skill_motion, skill_of_motion, walk_duration, walk_time_percent,
+    SkillChoice, SocketOffer, SocketWork, Stage, Storeroom, Teacher, Track, UpgradeCost,
+    UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window,
+    group_skills, skill_motion, skill_of_motion, walk_duration, walk_time_percent,
 };
 use m2_protocol::profile::openm2::{
     self as msg, Affects, Channel, Character, CharacterCreateFailed, CharacterCreated,
@@ -2325,6 +2325,121 @@ fn buying_and_selling_in_a_shop() {
     assert!(effects.contains(&Effect::Event(Event::ShopClosed)));
     assert_eq!(s.session.world().shop, None);
     insta::assert_snapshot!("buying_and_selling_in_a_shop", s.log);
+}
+
+#[test]
+fn a_storeroom_opens_takes_items_and_closes() {
+    const KEEPER: u32 = 30_001;
+    const SELLER: u32 = 30_002;
+    const ROOM: Window = Window::Storeroom;
+    let mut s = in_game();
+    let near = Point::new(START.x + 200, START.y);
+    s.message(141, GAME, spawn(KEEPER, 1, 9_005, near, 0));
+    s.message(141, GAME, spawn(SELLER, 1, 9_001, near, 0));
+    let set = |window, slot, vnum, count| {
+        ServerMessage::ItemSet(msg::ItemSet {
+            window,
+            slot,
+            vnum,
+            count,
+            flags: 0,
+            anti_flags: 0,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        })
+    };
+    let lies = |s: &Script| -> Vec<(Window, u16, u8)> {
+        let items = s.session.world().items.iter();
+        items.map(|((w, slot), i)| (*w, *slot, i.count)).collect()
+    };
+    s.message(150, GAME, set(1, 4, 27_001, 20));
+    let moved = |from, to| Command::MoveItem { from, to, count: 5 };
+    let bag = |slot| (Window::Inventory, slot);
+    // Shut, nothing goes in or out, and what a late ItemSet says is not
+    // kept.
+    for (from, to) in [(bag(4), (ROOM, 0)), ((ROOM, 0), bag(4))] {
+        assert_eq!(
+            command(&mut s, 200, moved(from, to)),
+            ignored("MoveItem", "the storeroom is not open")
+        );
+    }
+    s.message(200, GAME, set(3, 7, 19, 1));
+    assert_eq!(lies(&s), [(Window::Inventory, 4, 20)]);
+
+    // It opens in place of a shop, and its items arrive.
+    let shop = ShopOpened {
+        vid: SELLER,
+        goods: Vec::new(),
+    };
+    s.message(210, GAME, ServerMessage::ShopOpened(shop));
+    let opened = |pages| {
+        let vid = KEEPER;
+        ServerMessage::StoreroomOpened(msg::StoreroomOpened { vid, pages })
+    };
+    assert_eq!(
+        s.message(220, GAME, opened(2)),
+        vec![
+            Effect::Event(Event::ShopClosed),
+            Effect::Event(Event::StoreroomOpened { vid: KEEPER }),
+        ]
+    );
+    let room = |pages| Some(Storeroom { vid: KEEPER, pages });
+    assert_eq!(s.session.world().storeroom, room(2));
+    assert_eq!(s.session.world().shop, None);
+    s.message(220, GAME, set(3, 4, 19, 1));
+    assert_eq!(lies(&s), [(Window::Inventory, 4, 20), (ROOM, 4, 1)]);
+    let effects = command(&mut s, 300, moved(bag(4), (ROOM, 0)));
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::MoveItem(msg::MoveItem {
+            from_window: 1,
+            from_slot: 4,
+            to_window: 3,
+            to_slot: 0,
+            count: 5,
+        })]
+    );
+    // Opened again, only what arrives then lies there.
+    s.message(310, GAME, opened(9));
+    assert_eq!(s.session.world().storeroom, room(3));
+    assert_eq!(lies(&s), [(Window::Inventory, 4, 20)]);
+
+    // We close it: the server hears.
+    s.message(320, GAME, set(3, 4, 19, 1));
+    let effects = command(&mut s, 400, Command::CloseStoreroom);
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::CloseStoreroom(msg::CloseStoreroom)]
+    );
+    assert!(effects.contains(&Effect::Event(Event::StoreroomClosed)));
+    assert_eq!(s.session.world().storeroom, None);
+    assert_eq!(lies(&s), [(Window::Inventory, 4, 20)]);
+    assert_eq!(
+        command(&mut s, 401, Command::CloseStoreroom),
+        ignored("CloseStoreroom", "no storeroom is open")
+    );
+    // The server closes it: there is nothing to tell.
+    let closed = || ServerMessage::StoreroomClosed(msg::StoreroomClosed);
+    s.message(500, GAME, opened(3));
+    s.message(500, GAME, set(3, 4, 19, 1));
+    assert_eq!(
+        s.message(510, GAME, closed()),
+        vec![Effect::Event(Event::StoreroomClosed)]
+    );
+    assert_eq!(lies(&s), [(Window::Inventory, 4, 20)]);
+    assert_eq!(
+        s.message(511, GAME, closed()),
+        ignored("StoreroomClosed", "no storeroom is open")
+    );
+    // Its keeper leaves.
+    s.message(600, GAME, opened(3));
+    let left = ServerMessage::EntityRemove(EntityRemove { vid: KEEPER });
+    let effects = s.message(610, GAME, left);
+    assert!(effects.contains(&Effect::Event(Event::StoreroomClosed)));
+    assert_eq!(
+        sent(&effects),
+        vec![ClientMessage::CloseStoreroom(msg::CloseStoreroom)]
+    );
 }
 
 #[test]

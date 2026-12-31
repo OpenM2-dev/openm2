@@ -124,6 +124,7 @@ World {
     teacher: None,
     skill_choice: None,
     stable: None,
+    storeroom: None,
     upgrade: None,
     sockets: None,
     mount: None,

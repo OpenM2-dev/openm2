@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::model::{Blow, Falls, item_own_use};
 use crate::sources::{SPAWNS_DIR, WALK_DIR, valid_spawn_name, walk_file};
+use crate::storeroom::{Keeper, MAX_STOREROOM_PAGES, StoreroomRules, Storerooms};
 use crate::walk::{MAX_WALK_SIDE, WalkMap};
 
 /// The most maps.
@@ -192,6 +193,11 @@ impl Content {
                     .map(|fire| Located::new(fire, "fishing.toml", None)),
                 grills: located(parts.fishing.grills, "fishing.toml"),
             },
+            storeroom: parts
+                .storerooms
+                .rules
+                .map(|rules| Located::new(rules, "storeroom.toml", None)),
+            keepers: located(parts.storerooms.keepers, "storeroom.toml"),
             skills: located(parts.skills, "skills.toml"),
             packs: located(parts.packs, "packs.toml"),
             spawns,
@@ -488,6 +494,7 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
     content.mounts = check_mounts(&mut ctx, &content, parts.mounts);
     content.upgrades = check_upgrades(&mut ctx, &content, parts.upgrades);
     content.fishing = check_fishing(&mut ctx, &content, parts.fishing);
+    content.storerooms = check_storerooms(&mut ctx, &content, parts.storeroom, parts.keepers);
 
     let mut first: BTreeMap<u32, Loc> = BTreeMap::new();
     for pack in capped(&mut ctx, parts.packs, MAX_PACKS, "packs.toml", "packs") {
@@ -1901,6 +1908,89 @@ fn check_fisher(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, npc: u32) {
             loc,
             format!("npc {npc} keeps a stable in mounts.toml: a fisher does not"),
         );
+    }
+}
+
+/// `storeroom.toml`: how large the storerooms are, and who keeps them, each
+/// once.
+fn check_storerooms(
+    ctx: &mut Ctx<'_>,
+    content: &Content,
+    rules: Option<Located<StoreroomRules>>,
+    keepers: Vec<Located<Keeper>>,
+) -> Storerooms {
+    let mut checked = Storerooms::default();
+    if let Some(rules) = rules {
+        let pages = rules.value.pages;
+        if !(1..=MAX_STOREROOM_PAGES).contains(&pages) {
+            ctx.error(
+                &rules.loc,
+                format!("pages {pages}: from 1 to {MAX_STOREROOM_PAGES}"),
+            );
+        }
+        checked.rules = rules.value;
+    }
+    let mut first: BTreeMap<u32, Loc> = BTreeMap::new();
+    for keeper in capped(ctx, keepers, MAX_MONSTERS, "storeroom.toml", "keepers") {
+        let npc = keeper.value.npc;
+        if let Some(earlier) = first.get(&npc) {
+            let place = ctx.place(earlier);
+            ctx.error(
+                &keeper.loc,
+                format!("npc {npc} is a keeper again (first at {place})"),
+            );
+            continue;
+        }
+        first.insert(npc, keeper.loc.clone());
+        check_keeper(ctx, content, &keeper.loc, npc);
+        checked.keepers.insert(npc);
+    }
+    checked
+}
+
+/// A storerooms' keeper: an NPC that does nothing else when talked to.
+fn check_keeper(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, npc: u32) {
+    match content.monster(npc) {
+        None => {
+            if !ctx.broken.contains("monsters.toml") {
+                ctx.error(loc, format!("no monster {npc} in monsters.toml"));
+            }
+        }
+        Some(m) if m.kind != MonsterKind::Npc => {
+            ctx.error(
+                loc,
+                format!(
+                    "monster {npc} is a {}: only an npc keeps storerooms",
+                    m.kind.name()
+                ),
+            );
+        }
+        Some(_) => {}
+    }
+    let does = [
+        (
+            !content.shop(npc).is_empty(),
+            "has a shop in shops.toml: a keeper has none",
+        ),
+        (
+            content.teacher(npc).is_some(),
+            "teaches in teachers.toml: a keeper does not",
+        ),
+        (
+            content.mounts().is_some_and(|mounts| mounts.is_stable(npc)),
+            "keeps a stable in mounts.toml: a storerooms' keeper does not",
+        ),
+        (
+            content.upgrades().smith(npc).is_some(),
+            "is a smith in upgrades.toml: a keeper is not",
+        ),
+        (
+            content.fishing().is_fisher(npc),
+            "is a fisher in fishing.toml: a keeper is not",
+        ),
+    ];
+    for (_, what) in does.into_iter().filter(|(does, _)| *does) {
+        ctx.error(loc, format!("npc {npc} {what}"));
     }
 }
 

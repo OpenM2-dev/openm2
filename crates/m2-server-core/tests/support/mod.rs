@@ -19,9 +19,9 @@ use m2_protocol::profile::openm2::{
     TicketLogin, UseItem, UseItemOnSkill, UseSkill,
 };
 use m2_server_core::{
-    Account, AccountId, Character, Config, ConnId, CreateRefusal, Effect, Identity, Input,
-    KeySignIn, Listener, Millis, Placement, ProviderOffer, RequestId, Server, SignIn,
-    SignInRefusal, StoreAnswer, StoreError, StoreRequest, StoredFriend,
+    Account, AccountCharacters, AccountId, Character, Config, ConnId, CreateRefusal, Effect,
+    Identity, Input, KeySignIn, Listener, Millis, Placement, ProviderOffer, RequestId, Save,
+    Server, SignIn, SignInRefusal, StoreAnswer, StoreError, StoreRequest, StoredFriend, StoredItem,
 };
 
 pub const SEED: [u8; 32] = [7; 32];
@@ -71,6 +71,8 @@ pub struct Store {
     /// Each account's name and empire.
     pub accounts: BTreeMap<u64, (String, Option<u8>)>,
     pub characters: BTreeMap<u32, (u64, Character)>,
+    /// What lies in accounts' storerooms, by account.
+    pub storerooms: BTreeMap<u64, Vec<StoredItem>>,
     /// Providers' players' accounts, by issuer and subject.
     pub identities: BTreeMap<(String, String), u64>,
     /// Friendships, each once: the lower character number first.
@@ -84,7 +86,12 @@ pub struct Store {
 
 impl Store {
     /// Keeps a save, as storage does: only a newer one, and never friends.
-    fn save(&mut self, account: AccountId, mut character: Character) {
+    fn save(&mut self, save: Save) {
+        let Save {
+            account,
+            mut character,
+            storeroom,
+        } = save;
         let newer = self
             .characters
             .get(&character.id)
@@ -92,6 +99,9 @@ impl Store {
         if newer {
             character.friends.clear();
             self.characters.insert(character.id, (account.0, character));
+            if let Some(items) = storeroom {
+                self.storerooms.insert(account.0, items);
+            }
         }
     }
 
@@ -119,15 +129,18 @@ impl Store {
                     empire,
                 }))
             }
-            StoreRequest::LoadCharacters { account } => StoreAnswer::Characters(Ok(self
-                .characters
-                .values()
-                .filter(|(owner, _)| *owner == account.0)
-                .map(|(_, character)| Character {
-                    friends: self.friends_of(character.id),
-                    ..character.clone()
-                })
-                .collect())),
+            StoreRequest::LoadCharacters { account } => {
+                let mine = self.characters.values().filter(|(o, _)| *o == account.0);
+                StoreAnswer::Characters(Ok(AccountCharacters {
+                    characters: mine
+                        .map(|(_, character)| Character {
+                            friends: self.friends_of(character.id),
+                            ..character.clone()
+                        })
+                        .collect(),
+                    storeroom: self.storerooms.get(&account.0).cloned().unwrap_or_default(),
+                }))
+            }
             StoreRequest::CreateCharacter {
                 account,
                 mut character,
@@ -158,13 +171,13 @@ impl Store {
                     .insert(character.id, (account.0, character.clone()));
                 StoreAnswer::CharacterCreated(Ok(character))
             }
-            StoreRequest::SaveCharacter { account, character } => {
-                self.save(account, character);
+            StoreRequest::SaveCharacter { save } => {
+                self.save(save);
                 StoreAnswer::Saved(Ok(()))
             }
-            StoreRequest::SaveTogether { characters } => {
-                for (account, character) in characters {
-                    self.save(account, character);
+            StoreRequest::SaveTogether { saves } => {
+                for save in saves {
+                    self.save(save);
                 }
                 StoreAnswer::Saved(Ok(()))
             }
@@ -774,6 +787,20 @@ impl Harness {
         self.send(conn, ClientMessage::MoveItem(moved));
     }
 
+    /// MoveItem between windows: each its number and a slot of it.
+    pub fn move_between(&mut self, conn: ConnId, from: (u8, u16), to: (u8, u16), count: u8) {
+        self.send(
+            conn,
+            ClientMessage::MoveItem(MoveItem {
+                from_window: from.0,
+                from_slot: from.1,
+                to_window: to.0,
+                to_slot: to.1,
+                count,
+            }),
+        );
+    }
+
     pub fn drop_item(&mut self, conn: ConnId, slot: u16, count: u8) {
         let drop = DropItem {
             window: 1,
@@ -1040,7 +1067,8 @@ fn show_answer(answer: &StoreAnswer) -> String {
         StoreAnswer::LoginChecked(Err(e)) => format!("login failed: {}", e.0),
         StoreAnswer::Characters(Ok(list)) => format!(
             "characters [{}]",
-            list.iter()
+            list.characters
+                .iter()
                 .map(|c| format!("{}:{}", c.slot, c.name))
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -1101,9 +1129,9 @@ fn show_request(what: &StoreRequest) -> String {
             character.empire,
             belongings(character)
         ),
-        StoreRequest::SaveCharacter { character, .. } => saved_as(character),
-        StoreRequest::SaveTogether { characters } => {
-            let all: Vec<String> = characters.iter().map(|(_, c)| saved_as(c)).collect();
+        StoreRequest::SaveCharacter { save } => saved_as(&save.character),
+        StoreRequest::SaveTogether { saves } => {
+            let all: Vec<String> = saves.iter().map(|s| saved_as(&s.character)).collect();
             format!("together: {}", all.join("; "))
         }
         StoreRequest::AddFriendship { characters: [a, b] } => {

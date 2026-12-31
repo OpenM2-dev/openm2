@@ -777,8 +777,10 @@ struct Game {
     shop_script: bool,
     talked: BTreeSet<u32>,
     /// The NPC whose shop we closed by walking away, until the session
-    /// forgets it; the same for a teacher and a smith's upgrade offer.
+    /// forgets it; the same for a teacher, a storekeeper and a smith's
+    /// upgrade offer.
     left_shop: Option<u32>,
+    left_storeroom: Option<u32>,
     left_teacher: Option<u32>,
     left_smith: Option<u32>,
     /// Our walks from the movement keys.
@@ -1234,6 +1236,7 @@ impl Game {
             shop_script: args.shop,
             talked: BTreeSet::new(),
             left_shop: None,
+            left_storeroom: None,
             left_teacher: None,
             left_smith: None,
             steering: Steering::default(),
@@ -1412,6 +1415,7 @@ impl Game {
         self.talker = Talker::default();
         self.talked.clear();
         self.left_shop = None;
+        self.left_storeroom = None;
         self.left_teacher = None;
         self.left_smith = None;
         self.steering = Steering::default();
@@ -2670,6 +2674,17 @@ impl Game {
         if open.is_some() && open != self.left_shop && shop::walked_away(world, now) {
             self.left_shop = open;
             remote.send(Command::CloseShop);
+        }
+        let keeper = world.storeroom.map(|room| room.vid);
+        if keeper.is_none() {
+            self.left_storeroom = None;
+        }
+        if let Some(vid) = keeper
+            && keeper != self.left_storeroom
+            && shop::walked_away_from(world, now, vid)
+        {
+            self.left_storeroom = keeper;
+            remote.send(Command::CloseStoreroom);
         }
         let teacher = world.teacher.map(|teacher| teacher.vid);
         if teacher.is_none() {
