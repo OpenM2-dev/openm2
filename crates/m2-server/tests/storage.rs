@@ -1075,10 +1075,15 @@ fn a_character_is_where_it_was_left_after_a_restart_on_a_save() {
 }
 
 /// Talks to the first NPC it sees, moves an item once its storeroom opens,
-/// closes it and logs out.
+/// and once the server says that it moved, closes it and logs out. Logging
+/// out drops the connection, and what the server had not read of it by then
+/// may be lost.
 struct Keeps {
     /// From and to, and how many.
     moves: ((Window, u16), (Window, u16), u8),
+    /// How many lie there afterwards.
+    then: u8,
+    moved: bool,
     seen: Vec<&'static str>,
 }
 
@@ -1093,10 +1098,7 @@ impl Controller for Keeps {
             Event::StoreroomOpened { .. } => {
                 self.seen.push("opened");
                 let (from, to, count) = self.moves;
-                vec![
-                    Command::MoveItem { from, to, count },
-                    Command::CloseStoreroom,
-                ]
+                vec![Command::MoveItem { from, to, count }]
             }
             Event::StoreroomClosed => {
                 self.seen.push("closed");
@@ -1106,8 +1108,16 @@ impl Controller for Keeps {
         }
     }
 
+    fn on_update(&mut self, _now: Millis, session: &Session) {
+        let there = session.world().items.get(&self.moves.1);
+        self.moved = there.is_some_and(|item| item.count == self.then);
+    }
+
     fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
-        Vec::new()
+        match self.seen[..] {
+            ["opened"] if self.moved => vec![Command::CloseStoreroom],
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -1148,15 +1158,20 @@ fn what_was_kept_comes_out(harness: &mut Harness, store: impl Fn(&Harness) -> St
         }
         m2_content::parse(&sources).unwrap()
     };
-    let visit = |harness: &Harness, name: &str, moves| {
+    let visit = |harness: &Harness, name: &str, moves, then| {
         let net = harness.net();
         let name = NewCharacter::new(name, CharacterClass::ShamanFemale, Empire::Jinno).unwrap();
         thread::spawn(move || {
             let mut config = support::config();
             config.character = CharacterChoice::Create(name);
             let mut session = Session::new(config);
-            let seen = Vec::new();
-            let mut keeps = As::new("alice", Keeps { moves, seen });
+            let keeps = Keeps {
+                moves,
+                then,
+                moved: false,
+                seen: Vec::new(),
+            };
+            let mut keeps = As::new("alice", keeps);
             m2_net::run(&mut session, &net, &mut keeps, None).unwrap();
             assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
             assert_eq!(keeps.inner.seen, ["opened", "closed"]);
@@ -1168,11 +1183,11 @@ fn what_was_kept_comes_out(harness: &mut Harness, store: impl Fn(&Harness) -> St
     let stored = |slot| (Window::Storeroom, slot);
     let config = m2_server_core::Config::default;
     harness.start_with(store(harness), content(), config());
-    visit(harness, "Alice", (of(0), stored(50), 7));
+    visit(harness, "Alice", (of(0), stored(50), 7), 7);
     harness.stop();
 
     harness.start_with(store(harness), content(), config());
-    visit(harness, "Amy", (stored(50), of(0), 2));
+    visit(harness, "Amy", (stored(50), of(0), 2), 12);
     harness.stop();
     // The server closed its store when it stopped: another reads it.
     let store = store(harness);
