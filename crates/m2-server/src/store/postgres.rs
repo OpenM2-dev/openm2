@@ -278,7 +278,10 @@ impl PgStore {
                 StoreAnswer::CharacterCreated(self.create(account, character).await)
             }
             StoreRequest::SaveCharacter { account, character } => {
-                StoreAnswer::Saved(self.save(account, &character).await)
+                StoreAnswer::Saved(self.save(&[(account, character)]).await)
+            }
+            StoreRequest::SaveTogether { characters } => {
+                StoreAnswer::Saved(self.save(&*characters).await)
             }
             StoreRequest::AddFriendship { characters } => {
                 StoreAnswer::FriendshipWritten(self.add_friendship(characters).await)
@@ -618,77 +621,91 @@ impl PgStore {
         })
     }
 
-    /// Stores the character as it is now, with its items, quickslots and
-    /// skills in place of the stored ones, in one transaction, if its save
-    /// count is higher than the one stored; an older save is skipped.
-    async fn save(&self, account: AccountId, character: &Character) -> Result<(), StoreError> {
-        let id = i32::try_from(character.id)
-            .map_err(|_| StoreError("a character id past i32".to_owned()))?;
-        let owner = account_id(account).map_err(failed)?;
-        let points = Points::of(character).map_err(failed)?;
+    /// Stores the characters as they are now, all of them in one transaction
+    /// or none ([`save_character`]). They are taken by their numbers, so two
+    /// saves of the same two never wait for each other.
+    async fn save(&self, characters: &[(AccountId, Character)]) -> Result<(), StoreError> {
+        let mut characters: Vec<&(AccountId, Character)> = characters.iter().collect();
+        characters.sort_by_key(|(_, character)| character.id);
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        let result = sqlx::query(
-            "UPDATE characters SET x = $3, y = $4, playtime = $5, level = $6, st = $7, ht = $8,
+        for (account, character) in characters {
+            // An error drops the transaction: nothing of it is kept.
+            save_character(&mut tx, *account, character).await?;
+        }
+        tx.commit().await.map_err(failed)
+    }
+}
+
+/// Stores the character as it is now, with its items, quickslots and skills
+/// in place of the stored ones, if its save count is higher than the one
+/// stored, inside the caller's transaction; an older save is skipped.
+async fn save_character(
+    tx: &mut PgConnection,
+    account: AccountId,
+    character: &Character,
+) -> Result<(), StoreError> {
+    let id = i32::try_from(character.id)
+        .map_err(|_| StoreError("a character id past i32".to_owned()))?;
+    let owner = account_id(account).map_err(failed)?;
+    let points = Points::of(character).map_err(failed)?;
+    let result = sqlx::query(
+        "UPDATE characters SET x = $3, y = $4, playtime = $5, level = $6, st = $7, ht = $8,
                  dx = $9, iq = $10, hp = $11, sp = $12, exp = $13, gold = $14, stat_points = $15,
                  skill_points = $16, saves = $17, skill_group = $18, read_bonus = $19,
                  mount_level = $20, mount_stamina = $21, mount_skill_points = $22,
                  incognito = $23, grown_hp = $24, grown_sp = $25, quarters = $26, guard = $27,
                  saved_at = now()
              WHERE id = $1 AND account_id = $2 AND saves < $17",
-        )
-        .bind(id)
-        .bind(owner)
-        .bind(character.x)
-        .bind(character.y)
-        .bind(i64::try_from(character.playtime).unwrap_or(i64::MAX))
-        .bind(i16::from(character.level))
-        .bind(i16::from(character.st))
-        .bind(i16::from(character.ht))
-        .bind(i16::from(character.dx))
-        .bind(i16::from(character.iq))
-        .bind(points.hp)
-        .bind(points.sp)
-        .bind(points.exp)
-        .bind(points.gold)
-        .bind(points.stat_points)
-        .bind(points.skill_points)
-        .bind(points.saves)
-        .bind(i16::from(character.skill_group))
-        .bind(i16::from(character.read_bonus))
-        .bind(i16::from(character.mount_level))
-        .bind(i32::from(character.mount_stamina))
-        .bind(i16::from(character.mount_skill_points))
-        .bind(character.incognito)
-        .bind(points.grown_hp)
-        .bind(points.grown_sp)
-        .bind(i16::from(character.quarters))
-        .bind(i64::from(character.guard))
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
-        if result.rows_affected() > 0 {
-            write_belongings(&mut tx, id, character)
-                .await
-                .map_err(failed)?;
-            tx.commit().await.map_err(failed)?;
-            return Ok(());
-        }
-        // Nothing changed: an older save, or no such character.
-        let exists: Option<i32> =
-            sqlx::query_scalar("SELECT id FROM characters WHERE id = $1 AND account_id = $2")
-                .bind(id)
-                .bind(owner)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(failed)?;
-        tx.rollback().await.map_err(failed)?;
-        match exists {
-            Some(_) => Ok(()),
-            None => Err(StoreError(format!(
-                "no character {} of account {}",
-                character.id, account.0
-            ))),
-        }
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(character.x)
+    .bind(character.y)
+    .bind(i64::try_from(character.playtime).unwrap_or(i64::MAX))
+    .bind(i16::from(character.level))
+    .bind(i16::from(character.st))
+    .bind(i16::from(character.ht))
+    .bind(i16::from(character.dx))
+    .bind(i16::from(character.iq))
+    .bind(points.hp)
+    .bind(points.sp)
+    .bind(points.exp)
+    .bind(points.gold)
+    .bind(points.stat_points)
+    .bind(points.skill_points)
+    .bind(points.saves)
+    .bind(i16::from(character.skill_group))
+    .bind(i16::from(character.read_bonus))
+    .bind(i16::from(character.mount_level))
+    .bind(i32::from(character.mount_stamina))
+    .bind(i16::from(character.mount_skill_points))
+    .bind(character.incognito)
+    .bind(points.grown_hp)
+    .bind(points.grown_sp)
+    .bind(i16::from(character.quarters))
+    .bind(i64::from(character.guard))
+    .execute(&mut *tx)
+    .await
+    .map_err(failed)?;
+    if result.rows_affected() > 0 {
+        return write_belongings(&mut *tx, id, character)
+            .await
+            .map_err(failed);
+    }
+    // Nothing changed: an older save, or no such character.
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT id FROM characters WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(owner)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(failed)?;
+    match exists {
+        Some(_) => Ok(()),
+        None => Err(StoreError(format!(
+            "no character {} of account {}",
+            character.id, account.0
+        ))),
     }
 }
 

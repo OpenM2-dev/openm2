@@ -9,6 +9,7 @@
 //! - [`session`]: the login → character select (or create) → game flow
 //!   ([`Session::step`]).
 //! - [`party`]: the party our character is in.
+//! - [`trade`]: the trade our character is in.
 //! - [`world`]: what the session has learned (characters, our character,
 //!   chat, the entities around us and how they move, points, items,
 //!   quickslots, the items on the ground, the open shop, skills).
@@ -24,6 +25,7 @@
 pub mod party;
 pub mod session;
 pub mod time;
+pub mod trade;
 pub mod world;
 
 pub use party::{
@@ -37,6 +39,9 @@ pub use session::{
     walk_time_percent,
 };
 pub use time::{ConnId, Millis};
+pub use trade::{
+    TRADE_ASKS, TRADE_COLUMNS, TRADE_PLACES, Trade, TradeEnd, TradeItem, TradeNotice, TradeSide,
+};
 pub use world::{
     Affect, BAG_SLOTS, Build, CharacterClass, CharacterSummary, ChatKind, ChatLine, Conversation,
     EconomyOf, Empire, Entity, EntityEffectKind, EntityInfo, EntityKind, EntityState,

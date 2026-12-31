@@ -51,6 +51,7 @@ Three stores answer the same requests by the same rules (`crates/m2-server/tests
 | LoadCharacters {account} | the account's characters with their items, quickslots, skills and friends, or an error |
 | CreateCharacter {account, character} | the character with its id, stored with its starting items; or "name taken", "no room" (the slot is taken or there are four), "unavailable". The account takes the character's empire if it had none |
 | SaveCharacter {account, character} | done, or an error; everything but the name, class, slot and empire is written, its items, quickslots and skills in place of the stored ones, all at once, only for a character of that account, and only when the save's count is higher than the one stored (an older or repeated save is skipped, its items too, and answers done) |
+| SaveTogether {characters} | done, or an error: two characters, each with its account, saved as SaveCharacter does each, both or neither (openm2: what one gave the other in a trade is never stored twice, [`trades.md`](trades.md)). One that is not of its account is an error, and neither is written |
 
 | AddFriendship {characters} | done, or an error: two characters become friends, both ways, in either order; a friendship stored already stays as it is. The same character twice, or one that does not exist, is an error |
 | RemoveFriendship {characters} | done, or an error: two characters stop being friends, in either order; one not stored is no error, the same character twice is |
@@ -61,7 +62,7 @@ Three stores answer the same requests by the same rules (`crates/m2-server/tests
 
 ## Friends
 openm2's own. A friendship is between two characters, both ways: one record, the lower character number first, so it can never be half. It goes with either character. It is written on its own (AddFriendship, RemoveFriendship) when the players make or end it, never by a save; a character's friends come with it when its account's characters load.
-- **No item in two places** (openm2): a character's items are written only with the character, so storage never holds half a save; and a player who drops something is saved at once ([`world.md`](world.md), "The ground"), so the item has left its storage before anyone can pick it up and be saved with it.
+- **No item in two places** (openm2): a character's items are written only with the character, so storage never holds half a save; and a player who drops something is saved at once ([`world.md`](world.md), "The ground"), so the item has left its storage before anyone can pick it up and be saved with it. Two players who trade are saved together (SaveTogether).
 
 ## Placements
 openm2's own: what builders placed in the world (Build mode, [`session.md`](session.md)), the whole list at once.

@@ -203,7 +203,7 @@ impl Kind {
             StoreRequest::IdentityLogin { .. } => Kind::Login,
             StoreRequest::LoadCharacters { .. } => Kind::Load,
             StoreRequest::CreateCharacter { .. } => Kind::Create,
-            StoreRequest::SaveCharacter { .. } => Kind::Save,
+            StoreRequest::SaveCharacter { .. } | StoreRequest::SaveTogether { .. } => Kind::Save,
             StoreRequest::AddFriendship { .. } | StoreRequest::RemoveFriendship { .. } => {
                 Kind::Friendship
             }

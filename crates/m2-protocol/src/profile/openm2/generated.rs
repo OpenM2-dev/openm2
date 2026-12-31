@@ -295,6 +295,41 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 59,
         secrets: &[],
     },
+    MessageSpec {
+        name: "AskToTrade",
+        id: 60,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AnswerTrade",
+        id: 61,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "OfferItem",
+        id: 62,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "TakeBackItem",
+        id: 63,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "OfferGold",
+        id: 64,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AcceptTrade",
+        id: 65,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "CloseTrade",
+        id: 66,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -682,6 +717,26 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "PartyRoles",
         id: 78,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "TradeAsked",
+        id: 79,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "TradeNotice",
+        id: 80,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Trade",
+        id: 81,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "TradeEnded",
+        id: 82,
         secrets: &[],
     },
 ];
@@ -1428,6 +1483,78 @@ impl Encode for PartyMember {
         self.role.encode(w)?;
         self.bonus.encode(w)?;
         self.experience.encode(w)?;
+        Ok(())
+    }
+}
+
+/// An item put into a trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeItem {
+    /// Its place on its side, 0 to 11: four across, three down. A tall item covers the places below.
+    pub place: u8,
+    /// Our bag's slot it comes from; 0 for one of the other player's.
+    pub slot: u16,
+    /// Item number.
+    pub vnum: u32,
+    /// How many.
+    pub count: u8,
+    /// Its sockets, as in ItemSet.
+    pub sockets: [u32; 3],
+    /// Its bonuses.
+    pub bonuses: Vec<ItemBonus>,
+}
+
+impl Decode for TradeItem {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            place: Decode::decode(r)?,
+            slot: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            sockets: Decode::decode(r)?,
+            bonuses: r.list(7, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for TradeItem {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.place.encode(w)?;
+        self.slot.encode(w)?;
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        self.sockets.encode(w)?;
+        w.list(&self.bonuses, 7, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+/// What one player puts into a trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeSide {
+    /// The gold.
+    pub gold: u32,
+    /// True once the player accepted the trade as it is.
+    pub accepted: bool,
+    /// The items, by place.
+    pub items: Vec<TradeItem>,
+}
+
+impl Decode for TradeSide {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            gold: Decode::decode(r)?,
+            accepted: Decode::decode(r)?,
+            items: r.list(12, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for TradeSide {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.gold.encode(w)?;
+        self.accepted.encode(w)?;
+        w.list(&self.items, 12, |w, x| x.encode(w))?;
         Ok(())
     }
 }
@@ -3185,6 +3312,201 @@ impl Encode for SetPartyShare {
 impl Message for SetPartyShare {
     const ID: u16 = 59;
     const NAME: &'static str = "SetPartyShare";
+}
+
+/// Asks a player near us to trade. TradeNotice says what became of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskToTrade {
+    /// The player.
+    pub vid: u32,
+}
+
+impl Decode for AskToTrade {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AskToTrade {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AskToTrade {
+    const ID: u16 = 60;
+    const NAME: &'static str = "AskToTrade";
+}
+
+/// Answers a player that asked us to trade (TradeAsked).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerTrade {
+    /// The player's name.
+    pub name: String,
+    /// True to open the trade.
+    pub accept: bool,
+}
+
+impl Decode for AnswerTrade {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            accept: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AnswerTrade {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.accept.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AnswerTrade {
+    const ID: u16 = 61;
+    const NAME: &'static str = "AnswerTrade";
+}
+
+/// Puts some of an item of the bag into our side of the open trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferItem {
+    /// Its slot in the bag.
+    pub slot: u16,
+    /// How many, from 1 to the stack's count.
+    pub count: u8,
+    /// The place it goes to, 0 to 11.
+    pub place: u8,
+}
+
+impl Decode for OfferItem {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            slot: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            place: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for OfferItem {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.slot.encode(w)?;
+        self.count.encode(w)?;
+        self.place.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for OfferItem {
+    const ID: u16 = 62;
+    const NAME: &'static str = "OfferItem";
+}
+
+/// Takes an item out of our side of the open trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakeBackItem {
+    /// Its place.
+    pub place: u8,
+}
+
+impl Decode for TakeBackItem {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            place: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for TakeBackItem {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.place.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for TakeBackItem {
+    const ID: u16 = 63;
+    const NAME: &'static str = "TakeBackItem";
+}
+
+/// How much gold is in our side of the open trade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferGold {
+    /// The gold, from 0 to what we have.
+    pub gold: u32,
+}
+
+impl Decode for OfferGold {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            gold: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for OfferGold {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.gold.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for OfferGold {
+    const ID: u16 = 64;
+    const NAME: &'static str = "OfferGold";
+}
+
+/// Accepts the open trade as we were last shown it; both sides change hands once both accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptTrade {
+    /// Which state of it, as its Trade said. Nothing is accepted when it has changed since.
+    pub turn: u32,
+}
+
+impl Decode for AcceptTrade {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            turn: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AcceptTrade {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.turn.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AcceptTrade {
+    const ID: u16 = 65;
+    const NAME: &'static str = "AcceptTrade";
+}
+
+/// Closes the open trade; nothing changes hands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseTrade;
+
+impl Decode for CloseTrade {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for CloseTrade {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for CloseTrade {
+    const ID: u16 = 66;
+    const NAME: &'static str = "CloseTrade";
 }
 
 /// The server speaks the client's protocol: the session goes on.
@@ -5780,6 +6102,134 @@ impl Message for PartyRoles {
     const NAME: &'static str = "PartyRoles";
 }
 
+/// A player asks us to trade: answer with AnswerTrade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeAsked {
+    /// The player's name.
+    pub name: String,
+}
+
+impl Decode for TradeAsked {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+        })
+    }
+}
+
+impl Encode for TradeAsked {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        Ok(())
+    }
+}
+
+impl Message for TradeAsked {
+    const ID: u16 = 79;
+    const NAME: &'static str = "TradeAsked";
+}
+
+/// What became of a request to trade, ours or one to us, or why something of the open trade was not done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeNotice {
+    /// The other player's name; empty when there is none to name.
+    pub name: String,
+    /// 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs.
+    pub notice: u8,
+}
+
+impl Decode for TradeNotice {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            notice: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for TradeNotice {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.notice.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for TradeNotice {
+    const ID: u16 = 80;
+    const NAME: &'static str = "TradeNotice";
+}
+
+/// The trade we are in, whole: as it opens and each time something of it changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trade {
+    /// The other player.
+    pub vid: u32,
+    /// The other player's name.
+    pub name: String,
+    /// Which state of the trade this is: another one each time an item or the gold of either side changes.
+    pub turn: u32,
+    /// What we put in.
+    pub ours: TradeSide,
+    /// What they put in.
+    pub theirs: TradeSide,
+}
+
+impl Decode for Trade {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            name: r.string(24)?,
+            turn: Decode::decode(r)?,
+            ours: Decode::decode(r)?,
+            theirs: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Trade {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        w.string(&self.name, 24)?;
+        self.turn.encode(w)?;
+        self.ours.encode(w)?;
+        self.theirs.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Trade {
+    const ID: u16 = 81;
+    const NAME: &'static str = "Trade";
+}
+
+/// The trade is over; after what changed hands, if it did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TradeEnded {
+    /// 0 it was done, 1 we closed it, 2 they closed it or left the game, 3 we were too far apart, 4 one of us died.
+    pub reason: u8,
+}
+
+impl Decode for TradeEnded {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            reason: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for TradeEnded {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.reason.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for TradeEnded {
+    const ID: u16 = 82;
+    const NAME: &'static str = "TradeEnded";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -5901,6 +6351,20 @@ pub enum ClientMessage {
     SetPartyRole(SetPartyRole),
     /// How our party's experience is shared (the leader only).
     SetPartyShare(SetPartyShare),
+    /// Asks a player near us to trade. TradeNotice says what became of it.
+    AskToTrade(AskToTrade),
+    /// Answers a player that asked us to trade (TradeAsked).
+    AnswerTrade(AnswerTrade),
+    /// Puts some of an item of the bag into our side of the open trade.
+    OfferItem(OfferItem),
+    /// Takes an item out of our side of the open trade.
+    TakeBackItem(TakeBackItem),
+    /// How much gold is in our side of the open trade.
+    OfferGold(OfferGold),
+    /// Accepts the open trade as we were last shown it; both sides change hands once both accepted.
+    AcceptTrade(AcceptTrade),
+    /// Closes the open trade; nothing changes hands.
+    CloseTrade(CloseTrade),
 }
 
 impl ClientMessage {
@@ -5966,6 +6430,13 @@ impl ClientMessage {
             57 => RemoveFromParty::from_bytes(bytes).map(Self::RemoveFromParty),
             58 => SetPartyRole::from_bytes(bytes).map(Self::SetPartyRole),
             59 => SetPartyShare::from_bytes(bytes).map(Self::SetPartyShare),
+            60 => AskToTrade::from_bytes(bytes).map(Self::AskToTrade),
+            61 => AnswerTrade::from_bytes(bytes).map(Self::AnswerTrade),
+            62 => OfferItem::from_bytes(bytes).map(Self::OfferItem),
+            63 => TakeBackItem::from_bytes(bytes).map(Self::TakeBackItem),
+            64 => OfferGold::from_bytes(bytes).map(Self::OfferGold),
+            65 => AcceptTrade::from_bytes(bytes).map(Self::AcceptTrade),
+            66 => CloseTrade::from_bytes(bytes).map(Self::CloseTrade),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -6031,6 +6502,13 @@ impl ClientMessage {
             Self::RemoveFromParty(m) => m.to_bytes(),
             Self::SetPartyRole(m) => m.to_bytes(),
             Self::SetPartyShare(m) => m.to_bytes(),
+            Self::AskToTrade(m) => m.to_bytes(),
+            Self::AnswerTrade(m) => m.to_bytes(),
+            Self::OfferItem(m) => m.to_bytes(),
+            Self::TakeBackItem(m) => m.to_bytes(),
+            Self::OfferGold(m) => m.to_bytes(),
+            Self::AcceptTrade(m) => m.to_bytes(),
+            Self::CloseTrade(m) => m.to_bytes(),
         }
     }
 
@@ -6095,6 +6573,13 @@ impl ClientMessage {
             Self::RemoveFromParty(_) => RemoveFromParty::ID,
             Self::SetPartyRole(_) => SetPartyRole::ID,
             Self::SetPartyShare(_) => SetPartyShare::ID,
+            Self::AskToTrade(_) => AskToTrade::ID,
+            Self::AnswerTrade(_) => AnswerTrade::ID,
+            Self::OfferItem(_) => OfferItem::ID,
+            Self::TakeBackItem(_) => TakeBackItem::ID,
+            Self::OfferGold(_) => OfferGold::ID,
+            Self::AcceptTrade(_) => AcceptTrade::ID,
+            Self::CloseTrade(_) => CloseTrade::ID,
         }
     }
 
@@ -6159,6 +6644,13 @@ impl ClientMessage {
             Self::RemoveFromParty(_) => RemoveFromParty::NAME,
             Self::SetPartyRole(_) => SetPartyRole::NAME,
             Self::SetPartyShare(_) => SetPartyShare::NAME,
+            Self::AskToTrade(_) => AskToTrade::NAME,
+            Self::AnswerTrade(_) => AnswerTrade::NAME,
+            Self::OfferItem(_) => OfferItem::NAME,
+            Self::TakeBackItem(_) => TakeBackItem::NAME,
+            Self::OfferGold(_) => OfferGold::NAME,
+            Self::AcceptTrade(_) => AcceptTrade::NAME,
+            Self::CloseTrade(_) => CloseTrade::NAME,
         }
     }
 
@@ -6223,6 +6715,13 @@ impl ClientMessage {
             Self::RemoveFromParty(m) => Self::RemoveFromParty(m.clone()),
             Self::SetPartyRole(m) => Self::SetPartyRole(m.clone()),
             Self::SetPartyShare(m) => Self::SetPartyShare(m.clone()),
+            Self::AskToTrade(m) => Self::AskToTrade(m.clone()),
+            Self::AnswerTrade(m) => Self::AnswerTrade(m.clone()),
+            Self::OfferItem(m) => Self::OfferItem(m.clone()),
+            Self::TakeBackItem(m) => Self::TakeBackItem(m.clone()),
+            Self::OfferGold(m) => Self::OfferGold(m.clone()),
+            Self::AcceptTrade(m) => Self::AcceptTrade(m.clone()),
+            Self::CloseTrade(m) => Self::CloseTrade(m.clone()),
         }
     }
 }
@@ -6386,6 +6885,14 @@ pub enum ServerMessage {
     PartyShare(PartyShare),
     /// The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change.
     PartyRoles(PartyRoles),
+    /// A player asks us to trade: answer with AnswerTrade.
+    TradeAsked(TradeAsked),
+    /// What became of a request to trade, ours or one to us, or why something of the open trade was not done.
+    TradeNotice(TradeNotice),
+    /// The trade we are in, whole: as it opens and each time something of it changes.
+    Trade(Trade),
+    /// The trade is over; after what changed hands, if it did.
+    TradeEnded(TradeEnded),
 }
 
 impl ServerMessage {
@@ -6470,6 +6977,10 @@ impl ServerMessage {
             76 => PartyEnded::from_bytes(bytes).map(Self::PartyEnded),
             77 => PartyShare::from_bytes(bytes).map(Self::PartyShare),
             78 => PartyRoles::from_bytes(bytes).map(Self::PartyRoles),
+            79 => TradeAsked::from_bytes(bytes).map(Self::TradeAsked),
+            80 => TradeNotice::from_bytes(bytes).map(Self::TradeNotice),
+            81 => Trade::from_bytes(bytes).map(Self::Trade),
+            82 => TradeEnded::from_bytes(bytes).map(Self::TradeEnded),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -6554,6 +7065,10 @@ impl ServerMessage {
             Self::PartyEnded(m) => m.to_bytes(),
             Self::PartyShare(m) => m.to_bytes(),
             Self::PartyRoles(m) => m.to_bytes(),
+            Self::TradeAsked(m) => m.to_bytes(),
+            Self::TradeNotice(m) => m.to_bytes(),
+            Self::Trade(m) => m.to_bytes(),
+            Self::TradeEnded(m) => m.to_bytes(),
         }
     }
 
@@ -6637,6 +7152,10 @@ impl ServerMessage {
             Self::PartyEnded(_) => PartyEnded::ID,
             Self::PartyShare(_) => PartyShare::ID,
             Self::PartyRoles(_) => PartyRoles::ID,
+            Self::TradeAsked(_) => TradeAsked::ID,
+            Self::TradeNotice(_) => TradeNotice::ID,
+            Self::Trade(_) => Trade::ID,
+            Self::TradeEnded(_) => TradeEnded::ID,
         }
     }
 
@@ -6720,6 +7239,10 @@ impl ServerMessage {
             Self::PartyEnded(_) => PartyEnded::NAME,
             Self::PartyShare(_) => PartyShare::NAME,
             Self::PartyRoles(_) => PartyRoles::NAME,
+            Self::TradeAsked(_) => TradeAsked::NAME,
+            Self::TradeNotice(_) => TradeNotice::NAME,
+            Self::Trade(_) => Trade::NAME,
+            Self::TradeEnded(_) => TradeEnded::NAME,
         }
     }
 
@@ -6803,6 +7326,10 @@ impl ServerMessage {
             Self::PartyEnded(m) => Self::PartyEnded(m.clone()),
             Self::PartyShare(m) => Self::PartyShare(m.clone()),
             Self::PartyRoles(m) => Self::PartyRoles(m.clone()),
+            Self::TradeAsked(m) => Self::TradeAsked(m.clone()),
+            Self::TradeNotice(m) => Self::TradeNotice(m.clone()),
+            Self::Trade(m) => Self::Trade(m.clone()),
+            Self::TradeEnded(m) => Self::TradeEnded(m.clone()),
         }
     }
 }

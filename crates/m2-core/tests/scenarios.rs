@@ -3609,6 +3609,200 @@ fn a_question_about_a_party_that_came_true_is_gone() {
 }
 
 #[test]
+fn a_trade_asked_for_filled_accepted_and_ended() {
+    let mut s = in_game();
+    s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
+    s.message(100, GAME, spawn(901, 0, 101, Point::new(0, 0), 100));
+    let item_set = |slot, vnum, count| {
+        ServerMessage::ItemSet(msg::ItemSet {
+            window: 1,
+            slot,
+            vnum,
+            count,
+            flags: 0,
+            anti_flags: 0,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        })
+    };
+    s.message(100, GAME, item_set(4, 27_001, 20));
+    s.message(100, GAME, item_set(94, 19, 1));
+    let points = msg::PointsChanged {
+        points: vec![msg::PointValue {
+            point: 11,
+            value: 500,
+        }],
+    };
+    s.message(100, GAME, ServerMessage::PointsChanged(points));
+    // Only another player we see is asked, and nothing is put into no trade.
+    let ask = |vid| Input::Command(Command::AskToTrade { vid });
+    assert_eq!(
+        sent(&s.input(200, ask(900))),
+        [ClientMessage::AskToTrade(msg::AskToTrade { vid: 900 })]
+    );
+    for vid in [901, 902, MY_VID] {
+        assert!(sent(&s.input(200, ask(vid))).is_empty());
+    }
+    let offer = |slot, count, place| Input::Command(Command::OfferItem { slot, count, place });
+    for command in [
+        Command::OfferItem {
+            slot: 4,
+            count: None,
+            place: 0,
+        },
+        Command::TakeBackItem { place: 0 },
+        Command::OfferGold { gold: 1 },
+        Command::AcceptTrade { turn: 1 },
+        Command::CloseTrade,
+    ] {
+        assert!(sent(&s.input(210, Input::Command(command))).is_empty());
+    }
+    // Two ask us: one takes it back, we accept the other.
+    let asked = |name: &str| {
+        ServerMessage::TradeAsked(msg::TradeAsked {
+            name: name.to_owned(),
+        })
+    };
+    s.message(300, GAME, asked("Cid"));
+    s.message(300, GAME, asked("Bob"));
+    s.message(300, GAME, asked("Cid"));
+    assert_eq!(s.session.world().trade_asks, ["Bob", "Cid"]);
+    let notice = |name: &str, notice| {
+        ServerMessage::TradeNotice(msg::TradeNotice {
+            name: name.to_owned(),
+            notice,
+        })
+    };
+    s.message(310, GAME, notice("Cid", 8));
+    let answer = Command::AnswerTrade {
+        name: "bob".to_owned(),
+        accept: true,
+    };
+    assert_eq!(sent(&s.input(320, Input::Command(answer))).len(), 1);
+    assert!(s.session.world().trade_asks.is_empty());
+
+    // It opens; a shop the server forgot goes.
+    let shop = msg::ShopOpened {
+        vid: 901,
+        goods: Vec::new(),
+    };
+    s.message(325, GAME, ServerMessage::ShopOpened(shop));
+    let side = |gold, accepted, items: &[(u8, u16, u32, u8)]| msg::TradeSide {
+        gold,
+        accepted,
+        items: items
+            .iter()
+            .map(|&(place, slot, vnum, count)| msg::TradeItem {
+                place,
+                slot,
+                vnum,
+                count,
+                sockets: [0; 3],
+                bonuses: Vec::new(),
+            })
+            .collect(),
+    };
+    let trade = |turn, ours, theirs| {
+        ServerMessage::Trade(msg::Trade {
+            vid: 900,
+            name: "Bob".to_owned(),
+            turn,
+            ours,
+            theirs,
+        })
+    };
+    let none = || side(0, false, &[]);
+    s.message(330, GAME, trade(1, none(), none()));
+    assert_eq!(s.session.world().shop, None);
+    let now = |s: &Script| s.session.world().trade.clone().unwrap();
+    assert!(now(&s).ours.is_empty() && now(&s).name == "Bob");
+    assert!(sent(&s.input(340, ask(900))).is_empty());
+    // Some of the potions go in; what can't be is not sent.
+    assert_eq!(
+        sent(&s.input(350, offer(4, Some(15), 3))),
+        [ClientMessage::OfferItem(msg::OfferItem {
+            slot: 4,
+            count: 15,
+            place: 3,
+        })]
+    );
+    for (slot, count, place) in [
+        (94, None, 0),
+        (5, None, 0),
+        (4, Some(0), 0),
+        (4, Some(21), 0),
+        (4, None, 12),
+    ] {
+        assert!(sent(&s.input(350, offer(slot, count, place))).is_empty());
+    }
+    let gold = |gold| Input::Command(Command::OfferGold { gold });
+    assert_eq!(sent(&s.input(360, gold(500))).len(), 1);
+    assert!(sent(&s.input(360, gold(501))).is_empty());
+    let ours = side(500, false, &[(3, 4, 27_001, 15)]);
+    // An item at no place of a side, or of no number, is left out.
+    let theirs = side(0, true, &[(0, 0, 19, 1), (12, 0, 19, 1), (4, 0, 0, 1)]);
+    s.message(370, GAME, trade(3, ours, theirs));
+    assert_eq!(now(&s).theirs.items.len(), 1);
+    assert!(now(&s).theirs.accepted && now(&s).holds(4) && !now(&s).holds(0));
+    // It is in once; it comes back by its place.
+    assert!(sent(&s.input(380, offer(4, None, 0))).is_empty());
+    let back = |place| Input::Command(Command::TakeBackItem { place });
+    assert!(sent(&s.input(380, back(0))).is_empty());
+    assert_eq!(sent(&s.input(380, back(3))).len(), 1);
+    // Only what we saw is accepted.
+    let accept = |turn| Input::Command(Command::AcceptTrade { turn });
+    assert!(sent(&s.input(390, accept(2))).is_empty());
+    assert_eq!(
+        sent(&s.input(390, accept(3))),
+        [ClientMessage::AcceptTrade(msg::AcceptTrade { turn: 3 })]
+    );
+    // They change what they give once we accepted: we hear of it. Our own
+    // change is no news.
+    let ours = |gold, accepted| side(gold, accepted, &[(3, 4, 27_001, 15)]);
+    let taken_back = |s: &mut Script, trade| {
+        let effects = s.message(395, GAME, trade);
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Event(Event::TradeChanged { taken_back: true })
+            )
+        })
+    };
+    let blade = side(0, false, &[(0, 0, 19, 1)]);
+    assert!(!taken_back(
+        &mut s,
+        trade(3, ours(500, true), blade.clone())
+    ));
+    assert!(taken_back(&mut s, trade(4, ours(500, false), none())));
+    assert!(!taken_back(&mut s, trade(4, ours(500, true), none())));
+    assert!(!taken_back(&mut s, trade(5, ours(400, false), none())));
+    s.message(400, GAME, notice("Bob", 10));
+    s.message(
+        410,
+        GAME,
+        ServerMessage::TradeEnded(msg::TradeEnded { reason: 0 }),
+    );
+    s.message(
+        410,
+        GAME,
+        ServerMessage::TradeEnded(msg::TradeEnded { reason: 0 }),
+    );
+    assert_eq!(s.session.world().trade, None);
+
+    // One we close stays until the server says so; leaving the game forgets
+    // it and who asks.
+    s.message(500, GAME, trade(1, none(), none()));
+    let close = Input::Command(Command::CloseTrade);
+    assert_eq!(sent(&s.input(510, close)).len(), 1);
+    assert!(s.session.world().trade.is_some());
+    s.message(520, GAME, asked("Cid"));
+    s.message(530, GAME, ServerMessage::Phase(msg::Phase { phase: 1 }));
+    assert_eq!(s.session.world().trade, None);
+    assert!(s.session.world().trade_asks.is_empty());
+    insta::assert_snapshot!("a_trade", s.log);
+}
+
+#[test]
 fn a_party_joined_led_and_ended() {
     let mut s = in_game();
     s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));

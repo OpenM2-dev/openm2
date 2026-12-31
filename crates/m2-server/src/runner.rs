@@ -805,6 +805,7 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::LoadCharacters { .. } => "load_characters",
         StoreRequest::CreateCharacter { .. } => "create_character",
         StoreRequest::SaveCharacter { .. } => "save_character",
+        StoreRequest::SaveTogether { .. } => "save_together",
         StoreRequest::AddFriendship { .. } => "add_friendship",
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
         StoreRequest::SavePlacements { .. } => "save_placements",

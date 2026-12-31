@@ -246,14 +246,18 @@ impl Client<'_> {
     }
 
     /// The main button went down on the world, or a drag from the bag ended
-    /// there, while the pointer carries an item of the bag: over a living
-    /// NPC, the item goes back to its place and our character walks up to
+    /// there, while the pointer carries an item of the bag: over another
+    /// player, or with gold on the pointer, it is asked to trade
+    /// (`trading.rs`); over a living NPC, the item goes back to its place and our character walks up to
     /// the NPC to ask it about upgrading the item (`upgrade.rs`). True if it
     /// did.
     fn drop_on_npc(&mut self) -> bool {
         let Some(at) = self.hands.cursor else {
             return false;
         };
+        if let Some(vid) = self.player_at(at) {
+            return self.interface.drop_on_player(vid);
+        }
         let Some(vid) = self.npc_at(at) else {
             return false;
         };
@@ -283,6 +287,23 @@ impl Client<'_> {
 
     /// The living NPC under the pointer at `at`, if there is one.
     fn npc_at(&mut self, at: PhysicalPosition<f64>) -> Option<u32> {
+        self.living_at(at, |kind| kind == EntityKind::Npc)
+    }
+
+    /// The living player under the pointer at `at`, another than us, if
+    /// there is one.
+    fn player_at(&mut self, at: PhysicalPosition<f64>) -> Option<u32> {
+        let player = |kind| matches!(kind, EntityKind::Player | EntityKind::TransformedPlayer);
+        self.living_at(at, player)
+    }
+
+    /// The living one of a kind `of` picks under the pointer at `at`, if
+    /// there is one.
+    fn living_at(
+        &mut self,
+        at: PhysicalPosition<f64>,
+        of: impl Fn(EntityKind) -> bool,
+    ) -> Option<u32> {
         let (x, y, aspect) = self.spot(at)?;
         let (world, _) = self.world_now()?;
         let me = world.me.as_ref()?.vid;
@@ -290,7 +311,7 @@ impl Client<'_> {
         world
             .entities
             .get(&vid)
-            .filter(|entity| entity.kind == EntityKind::Npc && !entity.dead)
+            .filter(|entity| vid != me && of(entity.kind) && !entity.dead)
             .map(|_| vid)
     }
 

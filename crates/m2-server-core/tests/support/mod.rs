@@ -83,6 +83,18 @@ pub struct Store {
 }
 
 impl Store {
+    /// Keeps a save, as storage does: only a newer one, and never friends.
+    fn save(&mut self, account: AccountId, mut character: Character) {
+        let newer = self
+            .characters
+            .get(&character.id)
+            .is_none_or(|(_, stored)| stored.saves < character.saves);
+        if newer {
+            character.friends.clear();
+            self.characters.insert(character.id, (account.0, character));
+        }
+    }
+
     fn answer(&mut self, what: StoreRequest) -> StoreAnswer {
         match what {
             StoreRequest::IdentityLogin {
@@ -146,19 +158,13 @@ impl Store {
                     .insert(character.id, (account.0, character.clone()));
                 StoreAnswer::CharacterCreated(Ok(character))
             }
-            StoreRequest::SaveCharacter {
-                account,
-                mut character,
-            } => {
-                // Only a newer save is kept, as storage does; friends are
-                // never saved with it.
-                let newer = self
-                    .characters
-                    .get(&character.id)
-                    .is_none_or(|(_, stored)| stored.saves < character.saves);
-                if newer {
-                    character.friends.clear();
-                    self.characters.insert(character.id, (account.0, character));
+            StoreRequest::SaveCharacter { account, character } => {
+                self.save(account, character);
+                StoreAnswer::Saved(Ok(()))
+            }
+            StoreRequest::SaveTogether { characters } => {
+                for (account, character) in *characters {
+                    self.save(account, character);
                 }
                 StoreAnswer::Saved(Ok(()))
             }
@@ -391,7 +397,9 @@ impl Harness {
                     },
                 );
                 let held = match what {
-                    StoreRequest::SaveCharacter { .. } => self.hold_saves,
+                    StoreRequest::SaveCharacter { .. } | StoreRequest::SaveTogether { .. } => {
+                        self.hold_saves
+                    }
                     StoreRequest::AddFriendship { .. } | StoreRequest::RemoveFriendship { .. } => {
                         self.hold_friendships
                     }
@@ -1070,14 +1078,11 @@ fn show_request(what: &StoreRequest) -> String {
             character.empire,
             belongings(character)
         ),
-        StoreRequest::SaveCharacter { character, .. } => format!(
-            "save #{} at ({}, {}) played {}s{}",
-            character.id,
-            character.x,
-            character.y,
-            character.playtime,
-            belongings(character)
-        ),
+        StoreRequest::SaveCharacter { character, .. } => saved_as(character),
+        StoreRequest::SaveTogether { characters } => {
+            let [(_, first), (_, second)] = &**characters;
+            format!("together: {}; {}", saved_as(first), saved_as(second))
+        }
         StoreRequest::AddFriendship { characters: [a, b] } => {
             format!("make #{a} and #{b} friends")
         }
@@ -1100,6 +1105,18 @@ fn show_request(what: &StoreRequest) -> String {
             economy.start.is_some()
         ),
     }
+}
+
+/// A character as a save writes it.
+fn saved_as(character: &Character) -> String {
+    format!(
+        "save #{} at ({}, {}) played {}s{}",
+        character.id,
+        character.x,
+        character.y,
+        character.playtime,
+        belongings(character)
+    )
 }
 
 /// A stored character's gold, items, quickslots, skill group and skills,

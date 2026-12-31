@@ -251,6 +251,27 @@ fields = [
   { name = "experience", type = "u8", doc = "The percent of experience more it gets from the party's kills now; 0 away from the leader." },
 ]
 
+[[struct]]
+name = "TradeItem"
+doc = "An item put into a trade."
+fields = [
+  { name = "place", type = "u8", doc = "Its place on its side, 0 to 11: four across, three down. A tall item covers the places below." },
+  { name = "slot", type = "u16", doc = "Our bag's slot it comes from; 0 for one of the other player's." },
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "count", type = "u8", doc = "How many." },
+  { name = "sockets", type = "[u32; 3]", doc = "Its sockets, as in ItemSet." },
+  { name = "bonuses", type = "list<ItemBonus; 7>", doc = "Its bonuses." },
+]
+
+[[struct]]
+name = "TradeSide"
+doc = "What one player puts into a trade."
+fields = [
+  { name = "gold", type = "u32", doc = "The gold." },
+  { name = "accepted", type = "bool", doc = "True once the player accepted the trade as it is." },
+  { name = "items", type = "list<TradeItem; 12>", doc = "The items, by place." },
+]
+
 [[message]]
 name = "Hello"
 dir = "c2s"
@@ -798,6 +819,69 @@ doc = "How our party's experience is shared (the leader only)."
 fields = [
   { name = "share", type = "u8", doc = "0 by level, 1 evenly." },
 ]
+
+[[message]]
+name = "AskToTrade"
+dir = "c2s"
+id = 60
+doc = "Asks a player near us to trade. TradeNotice says what became of it."
+fields = [
+  { name = "vid", type = "u32", doc = "The player." },
+]
+
+[[message]]
+name = "AnswerTrade"
+dir = "c2s"
+id = 61
+doc = "Answers a player that asked us to trade (TradeAsked)."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name." },
+  { name = "accept", type = "bool", doc = "True to open the trade." },
+]
+
+[[message]]
+name = "OfferItem"
+dir = "c2s"
+id = 62
+doc = "Puts some of an item of the bag into our side of the open trade."
+fields = [
+  { name = "slot", type = "u16", doc = "Its slot in the bag." },
+  { name = "count", type = "u8", doc = "How many, from 1 to the stack's count." },
+  { name = "place", type = "u8", doc = "The place it goes to, 0 to 11." },
+]
+
+[[message]]
+name = "TakeBackItem"
+dir = "c2s"
+id = 63
+doc = "Takes an item out of our side of the open trade."
+fields = [
+  { name = "place", type = "u8", doc = "Its place." },
+]
+
+[[message]]
+name = "OfferGold"
+dir = "c2s"
+id = 64
+doc = "How much gold is in our side of the open trade."
+fields = [
+  { name = "gold", type = "u32", doc = "The gold, from 0 to what we have." },
+]
+
+[[message]]
+name = "AcceptTrade"
+dir = "c2s"
+id = 65
+doc = "Accepts the open trade as we were last shown it; both sides change hands once both accepted."
+fields = [
+  { name = "turn", type = "u32", doc = "Which state of it, as its Trade said. Nothing is accepted when it has changed since." },
+]
+
+[[message]]
+name = "CloseTrade"
+dir = "c2s"
+id = 66
+doc = "Closes the open trade; nothing changes hands."
 
 # ---------------------------------------------------------------------------
 # Server → client
@@ -1615,4 +1699,45 @@ id = 78
 doc = "The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change."
 fields = [
   { name = "roles", type = "list<u8; 8>", doc = "Their numbers, as PartyMember's, in the order they open; a role twice when two may have it." },
+]
+
+[[message]]
+name = "TradeAsked"
+dir = "s2c"
+id = 79
+doc = "A player asks us to trade: answer with AnswerTrade."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name." },
+]
+
+[[message]]
+name = "TradeNotice"
+dir = "s2c"
+id = 80
+doc = "What became of a request to trade, ours or one to us, or why something of the open trade was not done."
+fields = [
+  { name = "name", type = "string<24>", doc = "The other player's name; empty when there is none to name." },
+  { name = "notice", type = "u8", doc = "1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs." },
+]
+
+[[message]]
+name = "Trade"
+dir = "s2c"
+id = 81
+doc = "The trade we are in, whole: as it opens and each time something of it changes."
+fields = [
+  { name = "vid", type = "u32", doc = "The other player." },
+  { name = "name", type = "string<24>", doc = "The other player's name." },
+  { name = "turn", type = "u32", doc = "Which state of the trade this is: another one each time an item or the gold of either side changes." },
+  { name = "ours", type = "TradeSide", doc = "What we put in." },
+  { name = "theirs", type = "TradeSide", doc = "What they put in." },
+]
+
+[[message]]
+name = "TradeEnded"
+dir = "s2c"
+id = 82
+doc = "The trade is over; after what changed hands, if it did."
+fields = [
+  { name = "reason", type = "u8", doc = "0 it was done, 1 we closed it, 2 they closed it or left the game, 3 we were too far apart, 4 one of us died." },
 ]

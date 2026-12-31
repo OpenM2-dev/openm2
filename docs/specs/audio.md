@@ -79,6 +79,6 @@ The map page (`?map=NAME`, [`../roadmap.md`](../roadmap.md), "In a browser") pla
 The game in a page (`?play`) plays what `play` plays, its music the screen's, and from the player's first click or key (but Escape) too: its audio opens then, at the volumes of the player's settings, which the page keeps in the browser's storage ([`client.md`](client.md), "The player's settings").
 
 ## Not yet
-- The sounds of what openm2 doesn't have yet: a quest's, trading with a player.
+- The sounds of what openm2 doesn't have yet: a quest's. (Trading has none of its own in the client: an item put in or taken back sounds as one put down.)
 - Music by map, the spots' `playinterval`. (Skills play their motions' sound scripts like any motion.)
 - Sounds in `view map` and `view model` (the browser's map page plays its spots and music: above).

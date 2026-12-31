@@ -62,6 +62,8 @@ pub(crate) const WHISPER: &str = include_str!("../ui/whisper.ron");
 pub(crate) const MESSENGER: &str = include_str!("../ui/messenger.ron");
 /// Our party, and the question about it.
 pub(crate) const PARTY: &str = include_str!("../ui/party.ron");
+/// A trade with another player, and the question of one who asks for it.
+pub(crate) const TRADING: &str = include_str!("../ui/trading.ron");
 /// Build mode: what we may place and what is placed.
 pub(crate) const BUILD: &str = include_str!("../ui/build.ron");
 /// An agent that plays, as whoever watches sees it.
@@ -88,6 +90,7 @@ pub(crate) mod ids {
     pub const TARGET_WHISPER: &str = "target.whisper";
     pub const TARGET_FRIEND: &str = "target.friend";
     pub const TARGET_PARTY: &str = "target.party";
+    pub const TARGET_TRADE: &str = "target.trade";
     pub const RESTART: &str = "restart";
     pub const RESTART_HERE: &str = "restart.here";
     pub const RESTART_TOWN: &str = "restart.town";
@@ -449,6 +452,24 @@ pub(crate) mod ids {
     pub const SKILLS_SUPPORT: &str = "skills.support";
     pub const SKILLS_SUPPORT_MARK: &str = "skills.support_mark";
     pub const SKILLS_SUPPORT_COVER: &str = "skills.support_cover";
+    // trading.ron
+    pub const TRADING: &str = "trading";
+    pub const TRADING_TITLE: &str = "trading.title";
+    pub const TRADING_CLOSE: &str = "trading.close";
+    pub const TRADING_THEIR_NAME: &str = "trading.their_name";
+    pub const TRADING_THEIRS: &str = "trading.theirs";
+    pub const TRADING_THEIR_GOLD: &str = "trading.their_gold";
+    pub const TRADING_THEIR_LIGHT: &str = "trading.their_light";
+    pub const TRADING_THEIR_STATE: &str = "trading.their_state";
+    pub const TRADING_OURS: &str = "trading.ours";
+    pub const TRADING_OUR_GOLD: &str = "trading.our_gold";
+    pub const TRADING_GOLD_PICK: &str = "trading.gold_pick";
+    pub const TRADING_OUR_LIGHT: &str = "trading.our_light";
+    pub const TRADING_ACCEPT: &str = "trading.accept";
+    pub const TRADING_QUESTION: &str = "trading_question";
+    pub const TRADING_QUESTION_TEXT: &str = "trading_question.text";
+    pub const TRADING_QUESTION_YES: &str = "trading_question.yes";
+    pub const TRADING_QUESTION_NO: &str = "trading_question.no";
     // party.ron
     pub const PARTY: &str = "party";
     pub const PARTY_ORDERS: &str = "party.orders";
@@ -761,7 +782,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 541] = [
+    pub const ALL: [&str; 559] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -1161,6 +1182,23 @@ pub(crate) mod ids {
         BUILD_LIST_APPLY,
         BUILD_LIST_REMOVE,
         BUILD_LIST_DEFAULT,
+        TRADING,
+        TRADING_TITLE,
+        TRADING_CLOSE,
+        TRADING_THEIR_NAME,
+        TRADING_THEIRS,
+        TRADING_THEIR_GOLD,
+        TRADING_THEIR_LIGHT,
+        TRADING_THEIR_STATE,
+        TRADING_OURS,
+        TRADING_OUR_GOLD,
+        TRADING_GOLD_PICK,
+        TRADING_OUR_LIGHT,
+        TRADING_ACCEPT,
+        TRADING_QUESTION,
+        TRADING_QUESTION_TEXT,
+        TRADING_QUESTION_YES,
+        TRADING_QUESTION_NO,
         PARTY,
         PARTY_ORDERS,
         PARTY_EXPEL,
@@ -1240,6 +1278,7 @@ pub(crate) mod ids {
         TARGET_WHISPER,
         TARGET_FRIEND,
         TARGET_PARTY,
+        TARGET_TRADE,
         SKILLS_SUPPORT,
         SKILLS_SUPPORT_MARK,
         SKILLS_SUPPORT_COVER,

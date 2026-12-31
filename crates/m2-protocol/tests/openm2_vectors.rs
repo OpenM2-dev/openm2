@@ -9,28 +9,29 @@
 
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
-    Affect, Affects, AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToJoinParty,
-    CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel, Character, CharacterCreateFailed,
-    CharacterCreated, CharacterList, CharacterMove, CharacterStart, Chat, ChooseSkill,
-    ClearQuickSlot, ClientMessage, CreateCharacter, Damage, DropGold, DropItem, Empire, EnterGame,
-    EntityDied, EntityEffect, EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove,
-    EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged,
-    FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit,
-    InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem,
-    LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME,
-    MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem,
-    MoveRefused, Party, PartyAsked, PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth,
-    PartyMemberLeft, PartyNotice, PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable,
-    Placeables, Placed, Placement, PointValue, Points, PointsChanged, Pong, Projectile, Provider,
-    ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus,
-    ReelIn, Refused, RemoveFriend, RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES,
-    SelectCharacter, SendChat, SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare,
-    SetQuickSlot, SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer,
-    ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState,
-    Skills, SocketOffer, StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots, Talk,
-    TargetHealth, TeacherOpened, TicketLogin, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost,
-    UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
-    Wearables, Welcome, Whisper, WhisperRefused,
+    AcceptTrade, Affect, Affects, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy, AskFriend,
+    AskToJoinParty, AskToTrade, CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel, Character,
+    CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove, CharacterStart, Chat,
+    ChooseSkill, ClearQuickSlot, ClientMessage, CloseTrade, CreateCharacter, Damage, DropGold,
+    DropItem, Empire, EnterGame, EntityDied, EntityEffect, EntityInfo, EntityMount, EntityMove,
+    EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend,
+    FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd,
+    GroundItemRemove, Hello, Hit, InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership,
+    ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot,
+    LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost,
+    MountOffer, MountState, MoveItem, MoveRefused, OfferGold, OfferItem, Party, PartyAsked,
+    PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice,
+    PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement,
+    PointValue, Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
+    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
+    RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat,
+    SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetShop,
+    SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
+    ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
+    StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots, TakeBackItem, Talk, TargetHealth,
+    TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded, TradeItem, TradeNotice, TradeSide,
+    TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItem,
+    UseItemOnItem, UseItemOnSkill, UseSkill, Wearable, Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -2342,11 +2343,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=59).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=66).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=78).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=82).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -2570,6 +2571,150 @@ fn frames_split_join_and_refuse() {
         frame(&[0; 101], 100),
         Err(WireError::MessageTooLarge { len: 101, max: 100 })
     );
+}
+
+#[test]
+fn trade_requests() {
+    let wire = concat(&[
+        &[0x05],                   // frame length = 5
+        &[0x3C],                   // id = 60
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+    ]);
+    let ask = AskToTrade { vid: 10_000 };
+    check_c2s(ClientMessage::AskToTrade(ask), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x3D],       // id = 61
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x01], // accept = true
+    ]);
+    let answer = AnswerTrade {
+        name: "Ann".into(),
+        accept: true,
+    };
+    check_c2s(ClientMessage::AnswerTrade(answer), &wire);
+}
+
+#[test]
+fn what_we_put_into_a_trade() {
+    let wire = concat(&[
+        &[0x05],       // frame length = 5
+        &[0x3E],       // id = 62
+        &[0x2D, 0x00], // slot = 45
+        &[0x14],       // count = 20
+        &[0x05],       // place = 5
+    ]);
+    let offer = OfferItem {
+        slot: 45,
+        count: 20,
+        place: 5,
+    };
+    check_c2s(ClientMessage::OfferItem(offer), &wire);
+    let wire = concat(&[
+        &[0x02], // frame length = 2
+        &[0x3F], // id = 63
+        &[0x05], // place = 5
+    ]);
+    let back = TakeBackItem { place: 5 };
+    check_c2s(ClientMessage::TakeBackItem(back), &wire);
+    let wire = concat(&[
+        &[0x05],                   // frame length = 5
+        &[0x40],                   // id = 64
+        &[0x40, 0x42, 0x0F, 0x00], // gold = 1000000
+    ]);
+    let gold = OfferGold { gold: 1_000_000 };
+    check_c2s(ClientMessage::OfferGold(gold), &wire);
+    let wire = concat(&[
+        &[0x05],                   // frame length = 5
+        &[0x41],                   // id = 65
+        &[0x07, 0x00, 0x00, 0x00], // turn = 7
+    ]);
+    let accept = AcceptTrade { turn: 7 };
+    check_c2s(ClientMessage::AcceptTrade(accept), &wire);
+    let wire = concat(&[
+        &[0x01], // frame length = 1
+        &[0x42], // id = 66
+    ]);
+    check_c2s(ClientMessage::CloseTrade(CloseTrade), &wire);
+}
+
+#[test]
+fn a_trade_as_the_server_tells_it() {
+    let wire = concat(&[
+        &[0x06],       // frame length = 6
+        &[0x4F],       // id = 79
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+    ]);
+    let asked = TradeAsked { name: "Ann".into() };
+    check_s2c(ServerMessage::TradeAsked(asked), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x50],       // id = 80
+        &[0x03, 0x00], // name: 3 bytes
+        b"Bob",
+        &[0x04], // notice = 4 (they are trading already)
+    ]);
+    let notice = TradeNotice {
+        name: "Bob".into(),
+        notice: 4,
+    };
+    check_s2c(ServerMessage::TradeNotice(notice), &wire);
+    let wire = concat(&[
+        &[0x32],                   // frame length = 50
+        &[0x51],                   // id = 81
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+        &[0x03, 0x00],             // name: 3 bytes
+        b"Bob",
+        &[0x07, 0x00, 0x00, 0x00], // turn = 7
+        // Ours:
+        &[0xF4, 0x01, 0x00, 0x00], // gold = 500
+        &[0x01],                   // accepted = true
+        &[0x01, 0x00],             // 1 item
+        &[0x05],                   // place = 5
+        &[0x2D, 0x00],             // slot = 45
+        &[0x13, 0x00, 0x00, 0x00], // vnum = 19
+        &[0x01],                   // count = 1
+        &[0x01, 0x00, 0x00, 0x00], // socket 1: free
+        &[0x44, 0x6D, 0x00, 0x00], // socket 2: item 27972
+        &[0x00, 0x00, 0x00, 0x00], // socket 3: none
+        &[0x00, 0x00],             // no bonuses
+        // Theirs:
+        &[0x00, 0x00, 0x00, 0x00], // gold = 0
+        &[0x00],                   // accepted = false
+        &[0x00, 0x00],             // no items
+    ]);
+    let trade = Trade {
+        vid: 10_000,
+        name: "Bob".into(),
+        turn: 7,
+        ours: TradeSide {
+            gold: 500,
+            accepted: true,
+            items: vec![TradeItem {
+                place: 5,
+                slot: 45,
+                vnum: 19,
+                count: 1,
+                sockets: [1, 27_972, 0],
+                bonuses: Vec::new(),
+            }],
+        },
+        theirs: TradeSide {
+            gold: 0,
+            accepted: false,
+            items: Vec::new(),
+        },
+    };
+    check_s2c(ServerMessage::Trade(trade), &wire);
+    let wire = concat(&[
+        &[0x02], // frame length = 2
+        &[0x52], // id = 82
+        &[0x03], // reason = 3 (too far apart)
+    ]);
+    let ended = TradeEnded { reason: 3 };
+    check_s2c(ServerMessage::TradeEnded(ended), &wire);
 }
 
 #[test]
@@ -2849,7 +2994,32 @@ fn the_biggest_messages_fit_their_frame_limits() {
     })
     .to_bytes()
     .unwrap();
-    for other in [&points, &chat, &list, &friends, &whisper] {
+    // A trade with every place of both sides taken.
+    let side = TradeSide {
+        gold: u32::MAX,
+        accepted: true,
+        items: (0..12)
+            .map(|place| TradeItem {
+                place,
+                slot: 89,
+                vnum: u32::MAX,
+                count: u8::MAX,
+                sockets: [u32::MAX; 3],
+                bonuses: vec![ItemBonus { kind: 1, value: 1 }; 7],
+            })
+            .collect(),
+    };
+    let trade = ServerMessage::Trade(Trade {
+        vid: u32::MAX,
+        name: "a".repeat(24),
+        turn: u32::MAX,
+        ours: side.clone(),
+        theirs: side,
+    })
+    .to_bytes()
+    .unwrap();
+    assert_eq!(trade.len(), 1_081);
+    for other in [&points, &chat, &list, &friends, &whisper, &trade] {
         assert!(other.len() < skills.len());
     }
     assert!(frame(&skills, MAX_SERVER_FRAME).is_ok());

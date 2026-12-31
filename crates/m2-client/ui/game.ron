@@ -54,11 +54,12 @@
             children: [
                 (id: "target.name", pos: (10, 6), size: (Fill(10), 16), kind: Text(text: "", align: Center)),
                 (id: "target.health", pos: (16, 28), size: (Fill(16), 8), kind: Gauge(skin: "health", value: 1.0)),
-                // Another player: whisper to it, ask it to be our friend, and
-                // a party with it (target.rs).
+                // Another player: whisper to it, ask it to be our friend, a
+                // party with it, and trading with it (target.rs).
                 (id: "target.whisper", anchor: Top, pos: (-67, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Whisper")),
                 (id: "target.friend", anchor: Top, pos: (0, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Add friend")),
                 (id: "target.party", anchor: Top, pos: (67, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "")),
+                (id: "target.trade", anchor: Top, pos: (134, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Trade")),
             ],
         ),
         (

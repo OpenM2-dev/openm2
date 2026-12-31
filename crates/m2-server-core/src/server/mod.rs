@@ -36,6 +36,7 @@ mod shops;
 mod shots;
 mod skills;
 mod sockets;
+mod trades;
 mod training;
 mod upgrades;
 mod walk;
@@ -70,6 +71,7 @@ use self::mounts::Mount;
 use self::parties::{Party, PartyAsk, PartyId};
 use self::shops::OpenShop;
 use self::skills::{Buff, Cast};
+use self::trades::{Trade, TradeAsk, TradeId};
 use self::walk::Walk;
 use crate::config::Config;
 use crate::sign_in::{Identity, KeySignIn, SignIn, SignInRefusal};
@@ -354,6 +356,15 @@ pub enum Event {
         /// The character's number.
         character: u32,
     },
+    /// Two characters traded.
+    Traded {
+        /// Their numbers.
+        characters: [u32; 2],
+        /// The items each gave, with how many.
+        items: [Vec<(u32, u8)>; 2],
+        /// The gold each gave.
+        gold: [u32; 2],
+    },
     /// A player spent a skill point.
     SkillRaised {
         /// Its connection.
@@ -563,6 +574,31 @@ impl fmt::Display for Event {
             }
             Event::PartyLeft { party, character } => {
                 write!(f, "character {character} left party {party}")
+            }
+            Event::Traded {
+                characters: [a, b],
+                items: [from_a, from_b],
+                gold: [gold_a, gold_b],
+            } => {
+                let gave = |items: &[(u32, u8)], gold: u32| {
+                    let mut all: Vec<String> = items
+                        .iter()
+                        .map(|(vnum, count)| format!("{count} of item {vnum}"))
+                        .collect();
+                    if gold > 0 {
+                        all.push(format!("{gold} gold"));
+                    }
+                    if all.is_empty() {
+                        all.push("nothing".to_owned());
+                    }
+                    all.join(", ")
+                };
+                write!(
+                    f,
+                    "characters {a} and {b} traded: {a} gave {}; {b} gave {}",
+                    gave(from_a, *gold_a),
+                    gave(from_b, *gold_b)
+                )
             }
             Event::SkillRaised {
                 conn,
@@ -817,6 +853,9 @@ struct Conn {
     /// When it asked someone about a party, within the last
     /// [`Config::party_ask_window`].
     party_asked_at: Vec<Millis>,
+    /// When it asked someone to trade, within the last
+    /// [`Config::trade_ask_window`].
+    trade_asked_at: Vec<Millis>,
 }
 
 /// Who waits for a store request's answer.
@@ -826,6 +865,8 @@ enum Waiter {
     Conn(ConnId),
     /// Nobody: a save of a character of this account.
     Save(AccountId),
+    /// Nobody: a save of two characters at once, of these two accounts.
+    SaveTogether([AccountId; 2]),
     /// Nobody: a friendship between characters of these two accounts
     /// written; a login of either waits for it as for a save.
     Friendship([AccountId; 2]),
@@ -882,6 +923,15 @@ pub struct Server {
     /// The invitations and requests to join waiting for their answers, by
     /// the asked character's number and the asker's.
     party_asks: BTreeMap<(u32, u32), PartyAsk>,
+    /// The open trades, by their numbers.
+    trades: BTreeMap<TradeId, Trade>,
+    /// The trade of each player in one.
+    trading: BTreeMap<ConnId, TradeId>,
+    /// The last trade number given.
+    last_trade: TradeId,
+    /// The requests to trade waiting for their answers, by the asked
+    /// character's number and the asker's.
+    trade_asks: BTreeMap<(u32, u32), TradeAsk>,
     /// Failed sign-ins and tickets, by where they came from.
     failures: BTreeMap<IpAddr, Vec<Millis>>,
     next_save: Millis,
@@ -985,6 +1035,10 @@ impl Server {
             last_party: 0,
             next_parties: Millis(0),
             party_asks: BTreeMap::new(),
+            trades: BTreeMap::new(),
+            trading: BTreeMap::new(),
+            last_trade: 0,
+            trade_asks: BTreeMap::new(),
             failures: BTreeMap::new(),
             next_save,
             vids: BTreeMap::new(),
@@ -1116,6 +1170,7 @@ impl Server {
                 whispered_at: Vec::new(),
                 asked_at: Vec::new(),
                 party_asked_at: Vec::new(),
+                trade_asked_at: Vec::new(),
             },
         );
         self.event(Event::Accepted { conn, listener });
@@ -1131,6 +1186,10 @@ impl Server {
                 ClientMessage::Hello(hello) => self.hello(now, conn, hello),
                 _ => self.close(now, conn, "a message before Hello"),
             }
+            return;
+        }
+        if self.touches_trade(conn, &message) {
+            self.info(conn, "That is in your trade.");
             return;
         }
         match message {
@@ -1157,6 +1216,13 @@ impl Server {
                 self.set_party_role(now, conn, set.member, set.role);
             }
             ClientMessage::SetPartyShare(set) => self.set_party_share(now, conn, set.share),
+            ClientMessage::AskToTrade(ask) => self.ask_to_trade(now, conn, ask.vid),
+            ClientMessage::AnswerTrade(answer) => self.answer_trade(now, conn, answer),
+            ClientMessage::OfferItem(offer) => self.offer_item(now, conn, offer),
+            ClientMessage::TakeBackItem(back) => self.take_back_item(now, conn, back.place),
+            ClientMessage::OfferGold(offer) => self.offer_gold(now, conn, offer.gold),
+            ClientMessage::AcceptTrade(accept) => self.accept_trade(now, conn, accept.turn),
+            ClientMessage::CloseTrade(_) => self.close_trade(now, conn),
             ClientMessage::Pong(_) => {}
             ClientMessage::SetTarget(target) => self.set_target(now, conn, target),
             ClientMessage::Hit(hit) => self.hit(now, conn, hit),
@@ -1213,6 +1279,19 @@ impl Server {
                     });
                 }
                 self.saved(account);
+                return;
+            }
+            Waiter::SaveTogether([first, second]) => {
+                if let StoreAnswer::Saved(Err(error)) = answer {
+                    self.event(Event::StoreFailed {
+                        what: "save two characters that traded",
+                        error: error.0,
+                    });
+                }
+                self.saved(first);
+                if second != first {
+                    self.saved(second);
+                }
                 return;
             }
             Waiter::Friendship([first, second]) => {
@@ -1304,6 +1383,7 @@ impl Server {
         }
         self.expire_friend_asks(now);
         self.party_tick(now);
+        self.trade_tick(now);
         self.regenerate(now);
         self.mount_tick(now);
         self.end_buffs(now);
@@ -1353,6 +1433,7 @@ impl Server {
         self.mount_left(conn);
         self.friends_left(conn);
         self.party_left_game(now, conn);
+        self.trade_left_game(conn);
         if let Some(name) = self
             .player(conn)
             .map(|p| p.character.name.to_ascii_lowercase())
@@ -1414,11 +1495,44 @@ impl Server {
     /// Saves a player in game: where it stands, how long it has played,
     /// its points, items and quickslots; each save counts one more.
     pub(super) fn save(&mut self, now: Millis, conn: ConnId) {
-        let Some(state) = self.conns.get_mut(&conn) else {
+        let Some((account, character)) = self.save_of(now, conn) else {
             return;
         };
-        let (Some(account), Some(player)) = (&state.account, state.player.as_mut()) else {
+        *self.saving.entry(account).or_default() += 1;
+        let what = StoreRequest::SaveCharacter { account, character };
+        self.store(Waiter::Save(account), what);
+    }
+
+    /// Saves two players in game at once, both or neither: what one just
+    /// gave the other is in storage once.
+    pub(super) fn save_together(&mut self, now: Millis, [a, b]: [ConnId; 2]) {
+        let (Some(first), Some(second)) = (self.save_of(now, a), self.save_of(now, b)) else {
             return;
+        };
+        let accounts = [first.0, second.0];
+        *self.saving.entry(first.0).or_default() += 1;
+        if second.0 != first.0 {
+            *self.saving.entry(second.0).or_default() += 1;
+        }
+        let characters = Box::new([first, second]);
+        let what = StoreRequest::SaveTogether { characters };
+        self.store(Waiter::SaveTogether(accounts), what);
+    }
+
+    /// Asks storage for something no connection waits for.
+    fn store(&mut self, waiter: Waiter, what: StoreRequest) {
+        self.next_request += 1;
+        let request = RequestId(self.next_request);
+        self.requests.insert(request, waiter);
+        self.out.push(Effect::Store { request, what });
+    }
+
+    /// The character of the player on `conn` as a save writes it now, and
+    /// its account; the save counts one more.
+    fn save_of(&mut self, now: Millis, conn: ConnId) -> Option<(AccountId, Character)> {
+        let state = self.conns.get_mut(&conn)?;
+        let (Some(account), Some(player)) = (&state.account, state.player.as_mut()) else {
+            return None;
         };
         player.character.saves = player.character.saves.saturating_add(1);
         let played = now.since(player.entered) / 1000;
@@ -1426,22 +1540,14 @@ impl Server {
         player.entered = player.entered.plus(played * 1000);
         // Mid-walk, the point it has reached, not where the walk ends.
         let (x, y) = player.position(now);
-        let account = account.id;
-        let what = StoreRequest::SaveCharacter {
-            account,
-            character: Character {
-                x,
-                y,
-                items: player.bag.stored(),
-                quickslots: items::stored_quickslots(&player.quickslots),
-                ..player.character.clone()
-            },
+        let character = Character {
+            x,
+            y,
+            items: player.bag.stored(),
+            quickslots: items::stored_quickslots(&player.quickslots),
+            ..player.character.clone()
         };
-        *self.saving.entry(account).or_default() += 1;
-        self.next_request += 1;
-        let request = RequestId(self.next_request);
-        self.requests.insert(request, Waiter::Save(account));
-        self.out.push(Effect::Store { request, what });
+        Some((account.id, character))
     }
 
     /// A save of `account` landed: once none is under way, the connections

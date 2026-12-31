@@ -32,6 +32,9 @@ pub(crate) enum Counted {
         /// What lay there when asked.
         good: ShopGood,
     },
+    /// Our gold, to give in the open trade: none of it too, which takes back
+    /// what was in it.
+    Offer,
 }
 
 /// The window's state between frames.
@@ -49,7 +52,7 @@ impl AmountWindow {
         }
         self.asked = Some((what, most));
         let title = match what {
-            Counted::Gold => "How much gold?".to_owned(),
+            Counted::Gold | Counted::Offer => "How much gold?".to_owned(),
             Counted::Buy { good, .. } if good.count > 1 => {
                 format!("How many times {}?", good.count)
             }
@@ -93,7 +96,7 @@ impl AmountWindow {
     }
 
     /// OK: what was counted and how many, at most what there is. `None` for
-    /// nothing asked or typed, and for zero.
+    /// nothing asked, and for zero but of gold to give.
     pub fn answer(&mut self, ui: &mut Ui) -> Option<(Counted, u32)> {
         let typed = ui.text(ids::AMOUNT_VALUE).unwrap_or_default();
         // Digits only: a number too large to read is more than there is.
@@ -103,7 +106,7 @@ impl AmountWindow {
         };
         let (what, most) = self.asked?;
         self.close(ui);
-        (typed > 0).then(|| (what, typed.min(most)))
+        (typed > 0 || what == Counted::Offer).then(|| (what, typed.min(most)))
     }
 
     /// Closes it without an answer. False if it asked nothing.

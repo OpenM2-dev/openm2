@@ -59,28 +59,17 @@ impl MemoryData {
                 StoreAnswer::CharacterCreated(self.create(account, character))
             }
             StoreRequest::SaveCharacter { account, character } => {
-                StoreAnswer::Saved(match self.characters.get_mut(&character.id) {
-                    Some((owner, stored)) if *owner == account.0 => {
-                        // Only a newer save; never its name, class, slot,
-                        // empire or friends.
-                        if stored.saves < character.saves {
-                            *stored = Character {
-                                id: stored.id,
-                                slot: stored.slot,
-                                name: stored.name.clone(),
-                                class: stored.class,
-                                empire: stored.empire,
-                                friends: Vec::new(),
-                                ..character
-                            };
-                        }
-                        Ok(())
+                let saved = self.has(account, &character);
+                StoreAnswer::Saved(saved.map(|()| self.save(character)))
+            }
+            StoreRequest::SaveTogether { characters } => {
+                let mut both = characters.iter();
+                let saved = both.try_for_each(|(account, c)| self.has(*account, c));
+                StoreAnswer::Saved(saved.map(|()| {
+                    for (_, character) in *characters {
+                        self.save(character);
                     }
-                    _ => Err(StoreError(format!(
-                        "no character {} of account {}",
-                        character.id, account.0
-                    ))),
-                })
+                }))
             }
             StoreRequest::AddFriendship { characters } => {
                 StoreAnswer::FriendshipWritten(self.pair(characters).map(|pair| {
@@ -108,6 +97,36 @@ impl MemoryData {
                 self.economy = economy;
                 StoreAnswer::EconomySaved(Ok(()))
             }
+        }
+    }
+
+    /// Whether there is such a character of that account.
+    fn has(&self, account: AccountId, character: &Character) -> Result<(), StoreError> {
+        match self.characters.get(&character.id) {
+            Some((owner, _)) if *owner == account.0 => Ok(()),
+            _ => Err(StoreError(format!(
+                "no character {} of account {}",
+                character.id, account.0
+            ))),
+        }
+    }
+
+    /// Stores a character there is as it is now: only a newer save; never
+    /// its name, class, slot, empire or friends.
+    fn save(&mut self, character: Character) {
+        let Some((_, stored)) = self.characters.get_mut(&character.id) else {
+            return;
+        };
+        if stored.saves < character.saves {
+            *stored = Character {
+                id: stored.id,
+                slot: stored.slot,
+                name: stored.name.clone(),
+                class: stored.class,
+                empire: stored.empire,
+                friends: Vec::new(),
+                ..character
+            };
         }
     }
 

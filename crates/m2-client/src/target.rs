@@ -1,16 +1,18 @@
 //! The buttons under a player's name in the target window of `openm2 play`
 //! (`docs/specs/ui.md`, "The target window"): whisper to it, ask it to be
-//! our friend, and what there is to do about a party with it.
+//! our friend, what there is to do about a party with it, and to trade.
 
-use m2_core::{Command, Entity, EntityKind, Event, PartyChange, PartyNotice, World};
+use m2_core::{Command, Entity, EntityKind, Event, PartyChange, PartyNotice, TradeNotice, World};
 use m2_ui::{Length, Ui};
 
 use crate::interface::ids;
 use crate::messenger::FriendAction;
 
-/// The window's size without buttons, and what a row of them adds.
+/// The window's size without buttons, what a row of them adds, and the space
+/// beside a row wider than the window.
 const SIZE: (f32, f32) = (240.0, 46.0);
 const BUTTONS: f32 = 28.0;
+const BESIDE: f32 = 14.0;
 /// From one button to the next.
 const STEP: f32 = 67.0;
 
@@ -25,6 +27,14 @@ enum PartyButton {
     SendAway(u16),
 }
 
+/// What the trade button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TradeButton {
+    /// Nothing: our request waits for an answer.
+    Waiting,
+    Ask,
+}
+
 /// The player the buttons are about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shown {
@@ -32,6 +42,8 @@ struct Shown {
     name: String,
     friend: bool,
     party: Option<PartyButton>,
+    /// `None` while we trade.
+    trade: Option<TradeButton>,
 }
 
 /// The target window's buttons between frames.
@@ -43,6 +55,8 @@ pub(crate) struct TargetButtons {
     joining: Vec<u32>,
     /// Those whose answer about a party we wait for.
     waiting: Vec<Waiting>,
+    /// Those we asked to trade and whose answer we wait for, by name.
+    trading: Vec<String>,
 }
 
 /// Someone whose answer about a party we wait for.
@@ -74,6 +88,9 @@ impl TargetButtons {
             if waits {
                 shown.party = Some(PartyButton::Waiting);
             }
+            if shown.trade.is_some() && self.trading.contains(&shown.name) {
+                shown.trade = Some(TradeButton::Waiting);
+            }
         }
         // A button held down that means something else by now is no click:
         // another player, or another thing to do about a party with it.
@@ -84,13 +101,16 @@ impl TargetButtons {
         if of(&was).map(|(vid, _)| vid) != of(&self.shown).map(|(vid, _)| vid) {
             ui.unpress(ids::TARGET_WHISPER);
             ui.unpress(ids::TARGET_FRIEND);
+            ui.unpress(ids::TARGET_TRADE);
         }
         let shown = self.shown.as_ref();
         let party = shown.and_then(|shown| shown.party);
+        let trade = shown.and_then(|shown| shown.trade);
         let buttons = [
             (ids::TARGET_WHISPER, shown.is_some()),
             (ids::TARGET_FRIEND, shown.is_some_and(|shown| !shown.friend)),
             (ids::TARGET_PARTY, party.is_some()),
+            (ids::TARGET_TRADE, trade.is_some()),
         ];
         // Those there are, side by side in the middle.
         let count = buttons.iter().filter(|(_, there)| *there).count();
@@ -112,8 +132,15 @@ impl TargetButtons {
             };
             ui.set_text(ids::TARGET_PARTY, text);
         }
+        if let Some(trade) = trade {
+            let waiting = trade == TradeButton::Waiting;
+            ui.set_latched(ids::TARGET_TRADE, waiting);
+            let text = if waiting { "Waiting\u{2026}" } else { "Trade" };
+            ui.set_text(ids::TARGET_TRADE, text);
+        }
+        let width = SIZE.0.max(STEP * count as f32 + BESIDE);
         let height = SIZE.1 + if count > 0 { BUTTONS } else { 0.0 };
-        ui.set_size(ids::TARGET, (Length::Px(SIZE.0), Length::Px(height)));
+        ui.set_size(ids::TARGET, (Length::Px(width), Length::Px(height)));
     }
 
     /// A click on one of the buttons: what it asks for; `None` if it was
@@ -140,6 +167,9 @@ impl TargetButtons {
                     PartyButton::SendAway(member) => Command::RemoveFromParty { member },
                 })
             }),
+            ids::TARGET_TRADE => shown
+                .filter(|shown| shown.trade == Some(TradeButton::Ask))
+                .map(|shown| Command::AskToTrade { vid: shown.vid }),
             _ => return None,
         };
         Some(command.map(FriendAction::Command))
@@ -156,6 +186,19 @@ impl TargetButtons {
     /// anything else is heard of it.
     pub fn on_event(&mut self, event: &Event) {
         let answered = match event {
+            // A trade's words name who we asked: until anything else is
+            // heard of it, we wait.
+            Event::TradeNotice { name, notice } => {
+                self.trading.retain(|asked| asked != name);
+                if *notice == TradeNotice::Sent {
+                    self.trading.push(name.clone());
+                }
+                return;
+            }
+            Event::TradeOpened { name } => {
+                self.trading.retain(|asked| asked != name);
+                return;
+            }
             Event::PartyNotice { name, notice } => {
                 // Of two requests to join under way, the server's answers
                 // don't say which is whose: then neither is waited for.
@@ -223,6 +266,7 @@ fn shown(entity: &Entity, world: &World) -> Option<Shown> {
         name: info.name.clone(),
         friend: world.friends.contains_key(&info.name.to_ascii_lowercase()),
         party: party.filter(|_| same_empire),
+        trade: world.trade.is_none().then_some(TradeButton::Ask),
     })
 }
 
@@ -335,12 +379,17 @@ mod tests {
     #[test]
     fn a_player_can_be_whispered_to_befriended_and_invited() {
         let (mut ui, mut buttons) = (ui(), TargetButtons::default());
-        let all = [ids::TARGET_WHISPER, ids::TARGET_FRIEND, ids::TARGET_PARTY];
+        let all = [
+            ids::TARGET_WHISPER,
+            ids::TARGET_FRIEND,
+            ids::TARGET_PARTY,
+            ids::TARGET_TRADE,
+        ];
         let shown = |ui: &Ui| all.map(|id| ui.is_visible(id));
         let mut world = world(0);
         ui.set_visible(ids::TARGET, true);
         buttons.update(&mut ui, &world);
-        assert_eq!(shown(&ui), [true; 3]);
+        assert_eq!(shown(&ui), [true; 4]);
         assert_eq!(ui.text(ids::TARGET_PARTY), Some("Invite"));
         assert_eq!(
             buttons.clicked(ids::TARGET_WHISPER),
@@ -365,18 +414,18 @@ mod tests {
         let bob = world.entities.get_mut(&BOB).unwrap();
         bob.info.as_mut().unwrap().empire = Empire::Jinno;
         buttons.update(&mut ui, &world);
-        assert_eq!(shown(&ui), [true, false, false]);
+        assert_eq!(shown(&ui), [true, false, false, true]);
         // Ourselves, a monster and nobody have none.
         world.target = Some(US);
         buttons.update(&mut ui, &world);
-        assert_eq!(shown(&ui), [false; 3]);
+        assert_eq!(shown(&ui), [false; 4]);
         world.target = Some(BOB);
         world.entities.get_mut(&BOB).unwrap().kind = EntityKind::Monster;
         buttons.update(&mut ui, &world);
-        assert_eq!(shown(&ui), [false; 3]);
+        assert_eq!(shown(&ui), [false; 4]);
         world.target = None;
         buttons.update(&mut ui, &world);
-        assert_eq!(shown(&ui), [false; 3]);
+        assert_eq!(shown(&ui), [false; 4]);
         ui.layout(1280.0, 800.0);
         assert_eq!(ui.rect(ids::TARGET).unwrap().h, SIZE.1);
     }
@@ -427,6 +476,50 @@ mod tests {
         buttons.on_event(&notice("Dee", PartyNotice::Declined));
         buttons.update(&mut ui, &joining);
         assert_eq!(ui.text(ids::TARGET_PARTY), Some("Ask to join"));
+    }
+
+    #[test]
+    fn the_trade_button_asks_once_and_waits() {
+        let (mut ui, mut buttons) = (ui(), TargetButtons::default());
+        let mut world = world(0);
+        buttons.update(&mut ui, &world);
+        let ask = Some(Command::AskToTrade { vid: BOB });
+        assert_eq!(command(&mut buttons, ids::TARGET_TRADE), ask);
+        let notice = |notice| Event::TradeNotice {
+            name: "Bob".to_owned(),
+            notice,
+        };
+        buttons.on_event(&notice(TradeNotice::Sent));
+        buttons.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::TARGET_TRADE), Some("Waiting\u{2026}"));
+        assert_eq!(command(&mut buttons, ids::TARGET_TRADE), None);
+        buttons.on_event(&notice(TradeNotice::Declined));
+        buttons.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::TARGET_TRADE), Some("Trade"));
+        assert_eq!(command(&mut buttons, ids::TARGET_TRADE), ask);
+        // While we trade there is nobody to ask, and after it there is.
+        buttons.on_event(&notice(TradeNotice::Sent));
+        let name = "Bob".to_owned();
+        buttons.on_event(&Event::TradeOpened { name });
+        world.trade = Some(m2_core::Trade {
+            vid: BOB,
+            name: "Bob".to_owned(),
+            turn: 1,
+            ours: m2_core::TradeSide::default(),
+            theirs: m2_core::TradeSide::default(),
+        });
+        buttons.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::TARGET_TRADE));
+        world.trade = None;
+        buttons.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::TARGET_TRADE), Some("Trade"));
+        // All four stand inside the window.
+        ui.layout(1280.0, 800.0);
+        let window = ui.rect(ids::TARGET).unwrap();
+        for id in [ids::TARGET_WHISPER, ids::TARGET_TRADE] {
+            let rect = ui.rect(id).unwrap();
+            assert!(rect.x >= window.x && rect.x + rect.w <= window.x + window.w);
+        }
     }
 
     #[test]

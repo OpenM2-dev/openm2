@@ -364,6 +364,46 @@ fn check_rules(harness: &Harness, store: &Store) {
     )
     .unwrap();
     assert_eq!(friends_of(alice, mage.id).len(), 1);
+    // Two characters saved together, of two accounts: both or neither, the
+    // older of the two skipped as by itself.
+    let together = |characters| match run(StoreRequest::SaveTogether {
+        characters: Box::new(characters),
+    }) {
+        StoreAnswer::Saved(result) => result,
+        other => panic!("{other:?}"),
+    };
+    let bobbys = || load(bob).into_iter().find(|c| c.id == bobby.id).unwrap();
+    let holding = |c: Character, saves, vnum| Character {
+        saves,
+        gold: vnum,
+        items: vec![StoredItem {
+            slot: 3,
+            vnum,
+            count: 1,
+            sockets: [0; 3],
+        }],
+        ..c
+    };
+    let has = |c: Character| (c.saves, c.gold, c.items.first().map(|i| i.vnum));
+    let hers = holding(stored(), 5, 19);
+    let his = holding(bobbys(), 5, 29);
+    together([(alice, hers.clone()), (bob, his.clone())]).unwrap();
+    assert_eq!(has(stored()), (5, 19, Some(19)));
+    assert_eq!(has(bobbys()), (5, 29, Some(29)));
+    // One of them is not that account's: the other is not written either,
+    // whichever comes first.
+    for (hers_of, his_of) in [(alice, alice), (bob, bob)] {
+        let hers = holding(hers.clone(), 9, 39);
+        let his = holding(his.clone(), 9, 49);
+        assert!(together([(hers_of, hers), (his_of, his)]).is_err());
+        assert_eq!(has(stored()), (5, 19, Some(19)));
+        assert_eq!(has(bobbys()), (5, 29, Some(29)));
+    }
+    let older = holding(hers.clone(), 4, 39);
+    together([(bob, holding(his, 6, 49)), (alice, older)]).unwrap();
+    assert_eq!(has(stored()), (5, 19, Some(19)));
+    assert_eq!(has(bobbys()), (6, 49, Some(49)));
+
     end([bobby.id, mage.id]).unwrap();
     assert!(friends_of(alice, mage.id).is_empty());
     assert_eq!(
@@ -873,7 +913,6 @@ struct Walker {
     me: Option<u32>,
     entered: Option<(i32, i32)>,
     arrived: bool,
-    started: Option<Millis>,
 }
 
 impl Controller for Walker {
@@ -897,13 +936,8 @@ impl Controller for Walker {
         }
     }
 
-    fn on_tick(&mut self, now: Millis) -> Vec<Command> {
-        let started = *self.started.get_or_insert(now);
-        if now.since(started) > 20_000 {
-            vec![Command::Logout]
-        } else {
-            Vec::new()
-        }
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
     }
 }
 
@@ -918,7 +952,6 @@ fn walk(harness: &Harness, choice: CharacterChoice, to: Option<Point>) -> Walker
             me: None,
             entered: None,
             arrived: false,
-            started: None,
         };
         let mut walker = As::new("alice", walker);
         m2_net::run(&mut session, &net, &mut walker, None).unwrap();

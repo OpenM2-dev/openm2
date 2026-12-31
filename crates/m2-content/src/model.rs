@@ -999,6 +999,12 @@ impl Item {
         self.anti_flags & (ANTI_DROP | ANTI_GIVE) == 0
     }
 
+    /// Whether two players may trade it: no anti flag says it may not be
+    /// given.
+    pub fn may_be_traded(&self) -> bool {
+        self.anti_flags & ANTI_GIVE == 0
+    }
+
     /// What it teaches from the start, for a book that names a skill
     /// (`teaches`): from its value 0 up to its value 1.
     pub fn manual(&self) -> Option<Manual> {

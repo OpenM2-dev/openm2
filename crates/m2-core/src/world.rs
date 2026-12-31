@@ -3,7 +3,7 @@
 //! The account (empire, characters), our own character, the channel and the
 //! chat log, and in game the entities around us, our target, our points, our
 //! items, our skills, the items on the ground, our whispers, our
-//! friends and our party.
+//! friends, our party and our trade.
 //! Everything here is plain data in a fixed order, so it can be snapshotted
 //! and dumped.
 
@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::party::{Party, PartyAsk};
 use crate::session::walk_duration;
 use crate::time::Millis;
+use crate::trade::Trade;
 
 /// Chat lines kept in [`World::chat`]; older ones are dropped.
 pub const CHAT_LOG_LIMIT: usize = 100;
@@ -1599,6 +1600,11 @@ pub struct World {
     /// The players inviting us to their party or asking to join ours,
     /// oldest first; at most [`crate::PARTY_ASKS`].
     pub party_asks: Vec<PartyAsk>,
+    /// The trade our character is in (`trades.md`).
+    pub trade: Option<Trade>,
+    /// The players asking us to trade, by name, oldest first; at most
+    /// [`crate::TRADE_ASKS`].
+    pub trade_asks: Vec<String>,
     /// The rest of our walk while our character walks a path of more than
     /// one leg.
     pub path: Option<Path>,

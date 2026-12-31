@@ -6,6 +6,7 @@
 //! inventory, combat, ground-items, shops, skills).
 
 mod party;
+mod trade;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -18,6 +19,7 @@ use thiserror::Error;
 
 use crate::party::{PartyChange, PartyEnd, PartyNotice, PartyRole, PartyShare};
 use crate::time::{ConnId, Millis};
+use crate::trade::{TradeEnd, TradeNotice};
 use crate::world::{
     Affect, BAG_SLOTS, CharacterClass, CharacterSummary, ChatKind, ChatLine, Empire, Entity,
     EntityEffectKind, EntityInfo, EntityKind, EntityState, FRIEND_REQUESTS, Fall, FishingLine,
@@ -965,6 +967,38 @@ pub enum Event {
         /// What became of it.
         notice: PartyNotice,
     },
+    /// A player asks us to trade: answer with [`Command::AnswerTrade`].
+    /// [`World::trade_asks`] holds it (`trades.md`).
+    TradeAsked {
+        /// Its name.
+        name: String,
+    },
+    /// What became of a request to trade, ours or one to us, or why
+    /// something of our trade was not done.
+    TradeNotice {
+        /// The other player's name; empty when there is none to name.
+        name: String,
+        /// What became of it.
+        notice: TradeNotice,
+    },
+    /// We trade with a player now ([`World::trade`]).
+    TradeOpened {
+        /// Its name.
+        name: String,
+    },
+    /// Something of our trade changed: what either side puts in, or who
+    /// accepted it.
+    TradeChanged {
+        /// We had accepted it, and a change of theirs took that back.
+        taken_back: bool,
+    },
+    /// Our trade is over; what changed hands is in our bag already.
+    TradeEnded {
+        /// The other player's name.
+        name: String,
+        /// Why.
+        end: TradeEnd,
+    },
     /// We logged out on request.
     LoggedOut,
     /// The session stopped; see [`Session::error`].
@@ -1443,6 +1477,45 @@ pub enum Command {
         /// How.
         share: PartyShare,
     },
+    /// Ask a player we see to trade (in game only, alive, while we trade
+    /// with nobody; `trades.md`).
+    AskToTrade {
+        /// The player.
+        vid: u32,
+    },
+    /// Answer a player that asked us to trade (in game only).
+    AnswerTrade {
+        /// Its name.
+        name: String,
+        /// True to open the trade.
+        accept: bool,
+    },
+    /// Put an item of the bag into our side of the trade.
+    OfferItem {
+        /// Its slot in the bag.
+        slot: u16,
+        /// How many; all of it without a count.
+        count: Option<u8>,
+        /// The place it goes to, below [`crate::TRADE_PLACES`].
+        place: u8,
+    },
+    /// Take an item out of our side of the trade.
+    TakeBackItem {
+        /// Its place.
+        place: u8,
+    },
+    /// Put this much gold into our side of the trade, in place of what was.
+    OfferGold {
+        /// The gold, 0 for none.
+        gold: u32,
+    },
+    /// Accept our trade in the state the player saw.
+    AcceptTrade {
+        /// Its [`crate::Trade::turn`] as it was shown.
+        turn: u32,
+    },
+    /// Close our trade; nothing changes hands.
+    CloseTrade,
     /// Forget our whisper conversation with a player; nothing is sent.
     ForgetWhispers {
         /// Its name, in any case.
@@ -2099,6 +2172,15 @@ impl Session {
                 let set = ClientMessage::SetPartyShare(msg::SetPartyShare { share });
                 self.send_in_party("SetPartyShare", true, set, out);
             }
+            Command::AskToTrade { vid } => self.ask_to_trade(vid, out),
+            Command::AnswerTrade { name, accept } => self.answer_trade(name, accept, out),
+            Command::OfferItem { slot, count, place } => {
+                self.offer_item(slot, count, place, out);
+            }
+            Command::TakeBackItem { place } => self.take_back_item(place, out),
+            Command::OfferGold { gold } => self.offer_gold(gold, out),
+            Command::AcceptTrade { turn } => self.accept_trade(turn, out),
+            Command::CloseTrade => self.close_trade(out),
             Command::ForgetWhispers { name } => self.world.forget_whispers(&name),
             Command::MoveTo { path } => self.move_to(now, path, out),
             Command::Stop => self.stop(now, out),
@@ -3594,6 +3676,10 @@ impl Session {
             ServerMessage::PartyEnded(ended) => self.on_party_ended(&ended, out),
             ServerMessage::PartyShare(share) => self.on_party_share(&share, out),
             ServerMessage::PartyRoles(roles) => self.on_party_roles(&roles, out),
+            ServerMessage::TradeAsked(asked) => self.on_trade_asked(asked, out),
+            ServerMessage::TradeNotice(notice) => self.on_trade_notice(notice, out),
+            ServerMessage::Trade(trade) => self.on_trade(trade, out),
+            ServerMessage::TradeEnded(ended) => self.on_trade_ended(&ended, out),
             ServerMessage::EntityMount(mount) => self.on_entity_mount(mount, out),
             ServerMessage::MountState(state) => self.on_mount_state(state, out),
             ServerMessage::RunSpeed(speed) => self.on_run_speed(speed, now, out),
@@ -3782,10 +3868,12 @@ impl Session {
             self.world.skills.clear();
             self.world.target = None;
             self.world.build = None;
-            // Whispers, friends and the party are the character's: another
+            // Whispers, friends, the party and the trade are the character's: another
             // may come.
             self.world.party = None;
             self.world.party_asks.clear();
+            self.world.trade = None;
+            self.world.trade_asks.clear();
             self.world.whispers.clear();
             self.world.friends.clear();
             self.world.friend_requests.clear();

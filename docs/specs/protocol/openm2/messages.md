@@ -68,6 +68,13 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 57 | RemoveFromParty | Send a member of our party away (the leader only); it need not be in the game. |
 | 58 | SetPartyRole | Give a member of our party a role, or none (the leader only). |
 | 59 | SetPartyShare | How our party's experience is shared (the leader only). |
+| 60 | AskToTrade | Asks a player near us to trade. TradeNotice says what became of it. |
+| 61 | AnswerTrade | Answers a player that asked us to trade (TradeAsked). |
+| 62 | OfferItem | Puts some of an item of the bag into our side of the open trade. |
+| 63 | TakeBackItem | Takes an item out of our side of the open trade. |
+| 64 | OfferGold | How much gold is in our side of the open trade. |
+| 65 | AcceptTrade | Accepts the open trade as we were last shown it; both sides change hands once both accepted. |
+| 66 | CloseTrade | Closes the open trade; nothing changes hands. |
 
 ## Server → client
 
@@ -150,6 +157,10 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 76 | PartyEnded | We are in no party any more. |
 | 77 | PartyShare | How our party's experience is shared changed. |
 | 78 | PartyRoles | The roles we may give now, as our party's leader: those our leadership opens that nobody has. Each time they change. |
+| 79 | TradeAsked | A player asks us to trade: answer with AnswerTrade. |
+| 80 | TradeNotice | What became of a request to trade, ours or one to us, or why something of the open trade was not done. |
+| 81 | Trade | The trade we are in, whole: as it opens and each time something of it changes. |
+| 82 | TradeEnded | The trade is over; after what changed hands, if it did. |
 
 ## Message layouts
 
@@ -649,6 +660,63 @@ How our party's experience is shared (the leader only).
 | Field | Type | Description |
 |---|---|---|
 | `share` | `u8` | 0 by level, 1 evenly. |
+
+### AskToTrade (id 60, client → server)
+
+Asks a player near us to trade. TradeNotice says what became of it.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player. |
+
+### AnswerTrade (id 61, client → server)
+
+Answers a player that asked us to trade (TradeAsked).
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name. |
+| `accept` | `bool` | True to open the trade. |
+
+### OfferItem (id 62, client → server)
+
+Puts some of an item of the bag into our side of the open trade.
+
+| Field | Type | Description |
+|---|---|---|
+| `slot` | `u16` | Its slot in the bag. |
+| `count` | `u8` | How many, from 1 to the stack's count. |
+| `place` | `u8` | The place it goes to, 0 to 11. |
+
+### TakeBackItem (id 63, client → server)
+
+Takes an item out of our side of the open trade.
+
+| Field | Type | Description |
+|---|---|---|
+| `place` | `u8` | Its place. |
+
+### OfferGold (id 64, client → server)
+
+How much gold is in our side of the open trade.
+
+| Field | Type | Description |
+|---|---|---|
+| `gold` | `u32` | The gold, from 0 to what we have. |
+
+### AcceptTrade (id 65, client → server)
+
+Accepts the open trade as we were last shown it; both sides change hands once both accepted.
+
+| Field | Type | Description |
+|---|---|---|
+| `turn` | `u32` | Which state of it, as its Trade said. Nothing is accepted when it has changed since. |
+
+### CloseTrade (id 66, client → server)
+
+Closes the open trade; nothing changes hands.
+
+No fields.
 
 ### Welcome (id 1, server → client)
 
@@ -1389,6 +1457,43 @@ The roles we may give now, as our party's leader: those our leadership opens tha
 |---|---|---|
 | `roles` | `list<u8; 8>` | Their numbers, as PartyMember's, in the order they open; a role twice when two may have it. |
 
+### TradeAsked (id 79, server → client)
+
+A player asks us to trade: answer with AnswerTrade.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name. |
+
+### TradeNotice (id 80, server → client)
+
+What became of a request to trade, ours or one to us, or why something of the open trade was not done.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The other player's name; empty when there is none to name. |
+| `notice` | `u8` | 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs. |
+
+### Trade (id 81, server → client)
+
+The trade we are in, whole: as it opens and each time something of it changes.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The other player. |
+| `name` | `string<24>` | The other player's name. |
+| `turn` | `u32` | Which state of the trade this is: another one each time an item or the gold of either side changes. |
+| `ours` | `TradeSide` | What we put in. |
+| `theirs` | `TradeSide` | What they put in. |
+
+### TradeEnded (id 82, server → client)
+
+The trade is over; after what changed hands, if it did.
+
+| Field | Type | Description |
+|---|---|---|
+| `reason` | `u8` | 0 it was done, 1 we closed it, 2 they closed it or left the game, 3 we were too far apart, 4 one of us died. |
+
 ## Structs
 
 ### Character
@@ -1629,3 +1734,26 @@ A member of our party.
 | `role` | `u8` | 0 none, 1 the leader, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender. |
 | `bonus` | `u16` | What its role gives it now: attack, health, seconds of its skills, mana, percent of attack speed or defence; 0 without one, or away from the leader. |
 | `experience` | `u8` | The percent of experience more it gets from the party's kills now; 0 away from the leader. |
+
+### TradeItem
+
+An item put into a trade.
+
+| Field | Type | Description |
+|---|---|---|
+| `place` | `u8` | Its place on its side, 0 to 11: four across, three down. A tall item covers the places below. |
+| `slot` | `u16` | Our bag's slot it comes from; 0 for one of the other player's. |
+| `vnum` | `u32` | Item number. |
+| `count` | `u8` | How many. |
+| `sockets` | `[u32; 3]` | Its sockets, as in ItemSet. |
+| `bonuses` | `list<ItemBonus; 7>` | Its bonuses. |
+
+### TradeSide
+
+What one player puts into a trade.
+
+| Field | Type | Description |
+|---|---|---|
+| `gold` | `u32` | The gold. |
+| `accepted` | `bool` | True once the player accepted the trade as it is. |
+| `items` | `list<TradeItem; 12>` | The items, by place. |

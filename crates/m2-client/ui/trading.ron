@@ -1,0 +1,60 @@
+// A trade with another player in `openm2 play`, and the question of one who
+// asks for it. Theirs is on the left, ours on the right, beside the bag, which
+// opens with it. Skins are in skin.ron; the format is in docs/specs/ui.md
+// ("Trading"). The ids are what `play` fills in (src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            id: "trading",
+            anchor: Center,
+            pos: (0, -40),
+            size: (282, 208),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    // stops short of the X
+                    (id: "trading.title", pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "Trade", align: Center, size: 11)),
+                    // over the X drawn in the bar's right end
+                    (id: "trading.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                (pos: (139, 35), size: (4, 164), kind: Panel(skin: "trade_bar")),
+                // What the other player gives: 12 places, 4 wide and 3 high,
+                // its gold, and whether it accepted.
+                (id: "trading.their_name", pos: (10, 35), size: (128, 16), kind: Text(text: "", align: Center)),
+                (id: "trading.theirs", pos: (10, 53), size: (128, 96), kind: Slots(skin: "slot", columns: 4, rows: 3)),
+                (pos: (10, 153), size: (128, 18), kind: Panel(skin: "field"), children: [
+                    (id: "trading.their_gold", pos: (4, 1), size: (Fill(4), 16), kind: Text(text: "0", align: Right)),
+                ]),
+                (id: "trading.their_light", pos: (10, 176), size: (20, 20), kind: Panel(skin: "trade_light_off")),
+                (id: "trading.their_state", pos: (34, 178), size: (104, 16), kind: Text(text: "")),
+                // What we give, and Accept.
+                (pos: (144, 35), size: (128, 16), kind: Text(text: "You", align: Center)),
+                (id: "trading.ours", pos: (144, 53), size: (128, 96), kind: Slots(skin: "slot", columns: 4, rows: 3)),
+                (pos: (144, 153), size: (128, 18), kind: Panel(skin: "field"), children: [
+                    (id: "trading.our_gold", pos: (4, 1), size: (Fill(4), 16), kind: Text(text: "0", align: Right)),
+                ]),
+                // over it, unseen: a click asks how much gold to give
+                (id: "trading.gold_pick", pos: (144, 153), size: (128, 18), kind: Button(skin: "picture_button", text: "")),
+                (id: "trading.our_light", pos: (144, 176), size: (20, 20), kind: Panel(skin: "trade_light_off")),
+                (id: "trading.accept", pos: (211, 175), size: (61, 21), kind: Button(skin: "button", text: "Accept")),
+            ],
+        ),
+        (
+            // A player asks us to trade.
+            id: "trading_question",
+            anchor: Center,
+            pos: (0, 60),
+            size: (300, 88),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (id: "trading_question.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "", align: Center)),
+                (id: "trading_question.yes", anchor: Bottom, pos: (-50, 16), size: (88, 21), kind: Button(skin: "large_button", text: "Yes")),
+                (id: "trading_question.no", anchor: Bottom, pos: (50, 16), size: (88, 21), kind: Button(skin: "large_button", text: "No")),
+            ],
+        ),
+    ],
+)

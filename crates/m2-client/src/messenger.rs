@@ -188,7 +188,15 @@ impl FriendsWindow {
         (!name.is_empty()).then_some(Command::AskFriend { name })
     }
 
+    /// The question shown is another now, or none: what is held down was for
+    /// the one before.
+    fn let_go(ui: &mut Ui) {
+        ui.unpress(ids::FRIEND_QUESTION_YES);
+        ui.unpress(ids::FRIEND_QUESTION_NO);
+    }
+
     fn ask(&mut self, ui: &mut Ui, question: Question) {
+        Self::let_go(ui);
         let text = match &question {
             Question::Request(name) => format!("{} asks to be your friend.", printable(name)),
             Question::Remove(name) => format!("End your friendship with {}?", printable(name)),
@@ -212,6 +220,7 @@ impl FriendsWindow {
         {
             self.question = None;
             ui.set_visible(ids::FRIEND_QUESTION, false);
+            Self::let_go(ui);
         }
         if self.question.is_none()
             && let Some(asker) = world.friend_requests.first()
@@ -244,7 +253,12 @@ impl FriendsWindow {
             let Some(slot) = self.rows.get_mut(row) else {
                 continue;
             };
-            *slot = friend.map(|(key, _)| (*key).clone());
+            let now = friend.map(|(key, _)| (*key).clone());
+            if *slot != now {
+                // Held down over someone else's row by now: no click.
+                ui.unpress(button);
+            }
+            *slot = now;
             let Some((key, friend)) = friend else {
                 continue;
             };
@@ -412,6 +426,45 @@ mod tests {
         window.update(&mut ui, &world);
         assert!(!ui.is_visible(ids::FRIEND_QUESTION) && !window.asking());
         assert_eq!(window.cancel_question(&mut ui), None);
+    }
+
+    /// An answer held down is for who the question was about as it was
+    /// pressed, and a row for who stood on it.
+    #[test]
+    fn a_button_held_while_it_changes_is_no_click() {
+        let hold = |ui: &mut Ui, id: &str| {
+            ui.layout(1280.0, 800.0);
+            let rect = ui.rect(id).unwrap();
+            ui.pointer_moved(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            ui.press();
+        };
+        let (mut ui, mut window) = (ui(), FriendsWindow::new());
+        let mut asked = world(&[]);
+        asked.friend_requests = vec!["Bob".to_owned(), "Cid".to_owned()];
+        window.update(&mut ui, &asked);
+        hold(&mut ui, ids::FRIEND_QUESTION_YES);
+        // Bob's request ends, and Cid's question takes its place.
+        asked.friend_requests.remove(0);
+        window.update(&mut ui, &asked);
+        ui.release();
+        assert!(ui.take_events().is_empty());
+        assert_eq!(
+            ui.text(ids::FRIEND_QUESTION_TEXT),
+            Some("Cid asks to be your friend.")
+        );
+        // Held while nothing changes, it is a click.
+        ui.press();
+        window.update(&mut ui, &asked);
+        ui.release();
+        assert_eq!(ui.take_events().len(), 1);
+        // A friend made meanwhile moves the others down.
+        window.toggle(&mut ui);
+        window.cancel_question(&mut ui);
+        window.update(&mut ui, &world(&[("Dee", true)]));
+        hold(&mut ui, ids::MESSENGER_ROWS[0]);
+        window.update(&mut ui, &world(&[("Ann", true), ("Dee", true)]));
+        ui.release();
+        assert!(ui.take_events().is_empty());
     }
 
     #[test]

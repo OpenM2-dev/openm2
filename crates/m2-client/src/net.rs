@@ -159,7 +159,11 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::PartyMember { .. }
         | Event::PartyEnded(_)
         | Event::PartyShare(_)
-        | Event::PartyNotice { .. } => true,
+        | Event::PartyNotice { .. }
+        | Event::TradeNotice { .. }
+        | Event::TradeOpened { .. }
+        | Event::TradeChanged { .. }
+        | Event::TradeEnded { .. } => true,
         Event::Welcomed { .. }
         | Event::Phase { .. }
         | Event::SignInOptions(_)
@@ -200,6 +204,7 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::Friends
         | Event::FriendAsked { .. }
         | Event::PartyAsked { .. }
+        | Event::TradeAsked { .. }
         | Event::LoggedOut
         | Event::Failed(_)
         | Event::Ignored { .. } => false,
@@ -235,7 +240,7 @@ impl Controller for Publisher {
             print_event(now, event);
         }
         // The screens react to these (whispers refused, friends' news and the
-        // party's become chat lines), the world's actors flinch at damage, walks end
+        // party's and a trade's become chat lines), the world's actors flinch at damage, walks end
         // where the server put us back, monsters' shots and the experience
         // of kills fly.
         if handed_on(event)
@@ -423,6 +428,18 @@ mod tests {
             Event::FriendNotice {
                 name: "Bob".to_owned(),
                 notice: m2_core::FriendNotice::Sent,
+            },
+            Event::TradeNotice {
+                name: "Bob".to_owned(),
+                notice: m2_core::TradeNotice::Sent,
+            },
+            Event::TradeOpened {
+                name: "Bob".to_owned(),
+            },
+            Event::TradeChanged { taken_back: true },
+            Event::TradeEnded {
+                name: "Bob".to_owned(),
+                end: m2_core::TradeEnd::Done,
             },
             // A sound, a window opened, and items that land.
             Event::UpgradeDone {

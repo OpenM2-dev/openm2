@@ -24,6 +24,7 @@ use crate::ground;
 use crate::interface::{EXPERIENCE, HEALTH, LEVEL, MANA, ids, printable, text};
 use crate::party::{bonus_line, party_line, role_name};
 use crate::play::{BLOCKED, DODGED, HEAL};
+use crate::trading::trade_line;
 
 /// How many of those near, and of the items on the ground, the state tells:
 /// the nearest.
@@ -133,6 +134,8 @@ enum Of {
     You,
     /// A member of our party, or who waits for our answer.
     Party,
+    /// What each side gives in our trade, or who asks for one.
+    Trade,
     Near,
     Ground,
     Bag,
@@ -269,6 +272,7 @@ impl Report {
         }
 
         self.party(world);
+        self.trade(world, *names);
 
         // Those near, the nearest first: their places are told with them,
         // but only what they are and how they fare is worth telling again.
@@ -402,6 +406,38 @@ impl Report {
         }
     }
 
+    /// Our trade: with whom, what each side gives by its places, and who
+    /// accepted it; and who asks us for one.
+    fn trade(&mut self, world: &World, names: Names<'_>) {
+        if let Some(trade) = &world.trade {
+            let with = format!("with {}, vid {}", quoted(&trade.name), trade.vid);
+            self.add(Of::Trade, "with", with);
+            for (who, side) in [("you give", &trade.ours), ("they give", &trade.theirs)] {
+                let mut gives: Vec<String> = side
+                    .items
+                    .iter()
+                    .map(|(place, item)| {
+                        let name = names.item(item.vnum);
+                        format!("{place} {name} x{}", item.count)
+                    })
+                    .collect();
+                if side.gold > 0 {
+                    gives.push(format!("{} gold", side.gold));
+                }
+                if gives.is_empty() {
+                    gives.push("nothing".to_owned());
+                }
+                let accepted = if side.accepted { "; accepted" } else { "" };
+                let line = format!("{who} {}{accepted}", gives.join(", "));
+                self.add(Of::Trade, who, line);
+            }
+        }
+        for name in &world.trade_asks {
+            let line = format!("{} asks to trade", quoted(name));
+            self.add(Of::Trade, &format!("ask {name}"), line);
+        }
+    }
+
     /// Our party, a line a member, and who waits for our answer.
     fn party(&mut self, world: &World) {
         if let Some(party) = &world.party {
@@ -506,6 +542,7 @@ impl Report {
             }
         }
         self.joined(&mut out, Of::Party, "party: ");
+        self.joined(&mut out, Of::Trade, "trade: ");
         if self.of_kind(Of::You).next().is_some() {
             let count = |of| self.of_kind(of).count();
             push(
@@ -658,6 +695,7 @@ impl Line {
     fn told(&self) -> String {
         match self.of {
             Of::Party => format!("party: {}", self.text),
+            Of::Trade => format!("trade: {}", self.text),
             Of::Near => format!("near: {}", self.text),
             Of::Ground => format!("on the ground: {}", self.text),
             Of::Bag => format!("bag: {}", self.text),
@@ -994,6 +1032,15 @@ impl News {
             | Event::PartyMember { .. }
             | Event::PartyEnded(_)
             | Event::PartyShare(_) => match party_line(event, quoted) {
+                Some(words) => words,
+                None => return,
+            },
+            Event::TradeAsked { name } => format!("{} asks to trade", quoted(name)),
+            // The state says what each side gives.
+            Event::TradeNotice { .. }
+            | Event::TradeOpened { .. }
+            | Event::TradeChanged { .. }
+            | Event::TradeEnded { .. } => match trade_line(event, quoted) {
                 Some(words) => words,
                 None => return,
             },
@@ -1361,6 +1408,52 @@ mod tests {
             "{why}"
         );
         assert_eq!(report.part("skills").unwrap(), "skills:\n nothing");
+    }
+
+    #[test]
+    fn our_trade_and_who_asks_for_one_are_told() {
+        use m2_core::{Trade, TradeEnd, TradeItem, TradeSide};
+        let mut world = world();
+        let mut told = Told::default();
+        report_of(&world, &[]).whole(&mut told);
+        world.trade_asks.push("Ben".to_owned());
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "trade: \"Ben\" asks to trade"
+        );
+        world.trade_asks.clear();
+        let potions = TradeItem {
+            slot: 7,
+            vnum: 27_001,
+            count: 5,
+            sockets: [0; 3],
+            bonuses: Vec::new(),
+        };
+        world.trade = Some(Trade {
+            vid: 9,
+            name: "Ben".to_owned(),
+            turn: 2,
+            ours: TradeSide {
+                gold: 300,
+                accepted: true,
+                items: [(3, potions)].into(),
+            },
+            theirs: TradeSide::default(),
+        });
+        let changes = report_of(&world, &[]).changes(&mut told);
+        for line in [
+            "trade: with \"Ben\", vid 9",
+            "trade: they give nothing",
+            "x5, 300 gold; accepted",
+        ] {
+            assert!(changes.contains(line), "{line} in {changes}");
+        }
+        let ended = Event::TradeEnded {
+            name: "Ben' is dead".to_owned(),
+            end: TradeEnd::Done,
+        };
+        let lines = trade_line(&ended, quoted).unwrap();
+        assert_eq!(lines, "Your trade with \"Ben' is dead\" is done.");
     }
 
     #[test]

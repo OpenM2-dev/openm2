@@ -258,6 +258,18 @@ pub struct Config {
     pub party_ask_time: u64,
     /// The most of them waiting for one player's answer at once.
     pub max_party_asks: usize,
+    /// How far apart two players may trade, in world units
+    /// (`docs/specs/server/trades.md`); farther, their trade is over.
+    pub trade_reach: i32,
+    /// Requests to trade one player may make in
+    /// [`Config::trade_ask_window`]; more are refused.
+    pub trade_ask_burst: usize,
+    /// See [`Config::trade_ask_burst`], in milliseconds.
+    pub trade_ask_window: u64,
+    /// How long a request to trade waits for its answer, in milliseconds.
+    pub trade_ask_time: u64,
+    /// The most of them waiting for one player's answer at once.
+    pub max_trade_asks: usize,
     /// The percent of experience more a party's kills give for each member
     /// near its leader but one.
     pub party_experience: u8,
@@ -491,6 +503,11 @@ impl Default for Config {
             party_ask_window: 10_000,
             party_ask_time: 30_000,
             max_party_asks: 5,
+            trade_reach: 1_000,
+            trade_ask_burst: 5,
+            trade_ask_window: 10_000,
+            trade_ask_time: 30_000,
+            max_trade_asks: 5,
             party_experience: 12,
             party_long_time: 3_600_000,
             party_long_experience: 5,
