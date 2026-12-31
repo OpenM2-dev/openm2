@@ -455,6 +455,7 @@ fn notice_line(name: &str, notice: TradeNotice) -> String {
         TradeNotice::GoneThere => {
             format!("{name} no longer has all that was put into the trade.")
         }
+        TradeNotice::Refused => format!("{name} takes no requests to trade."),
         TradeNotice::Other(notice) => format!("Trade, {name}: {notice}."),
     }
 }
@@ -574,6 +575,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         }
     }
 

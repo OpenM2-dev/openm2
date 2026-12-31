@@ -50,6 +50,7 @@ Players together: inviting, asking to join, the members as they come and go, rol
 | 13 | their request to us ended, or there was none to answer |
 | 14 | the party's leader, named, is out of the game |
 | 15 | the member named can't have that role: it is not open, or another has it |
+| 16 | they take no invitations, or no requests to join ([`emotes.md`](emotes.md), "Refusing requests") |
 
 ## In a party
 - **Party** (`you`, `share`, `members`): the whole party, as we join it and as we enter the game in one. `you` is our own number, `share` how experience is shared: 0 by level, 1 evenly.

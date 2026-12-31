@@ -56,7 +56,7 @@ const SKILL_MOVE: u8 = 0x80;
 /// The move kind of a stop.
 const WAIT: u8 = 0;
 /// The move kind of a walk to a point.
-const WALK: u8 = 1;
+pub(super) const WALK: u8 = 1;
 /// The move kind of a swing of a combo.
 const COMBO: u8 = 3;
 /// How long before it reaches the server a move may say it was made, in

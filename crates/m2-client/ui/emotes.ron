@@ -1,0 +1,22 @@
+// The question of a player that asks us to do an emote with it. Skins are in
+// skin.ron; the format is in docs/specs/ui.md ("Emotes"; the emotes
+// themselves are a tab of the character window, character.ron). The ids are
+// what `play` fills in (crates/m2-client/src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            id: "emotes_question",
+            anchor: Center,
+            pos: (0, 60),
+            size: (300, 88),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (id: "emotes_question.text", anchor: Top, pos: (0, 16), size: (Fill(14), 18), kind: Text(text: "", align: Center)),
+                (id: "emotes_question.yes", anchor: Bottom, pos: (-50, 16), size: (88, 21), kind: Button(skin: "large_button", text: "Yes")),
+                (id: "emotes_question.no", anchor: Bottom, pos: (50, 16), size: (88, 21), kind: Button(skin: "large_button", text: "No")),
+            ],
+        ),
+    ],
+)

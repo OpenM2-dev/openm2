@@ -54,6 +54,6 @@ A line to one player, by its character's name. Whispers are never stored: the pl
 - **Whisper** carries `name`, `mine` and `text`:
   - to the other player, `mine` false and our character's name;
   - back to us, `mine` true and the other's name as it was created.
-- **WhisperRefused** carries the `name` as we wrote it and `reason`: 1 nobody of that name is in the game (whether or not a character has it), 2 too many whispers in a short time (`Config::whisper_burst` in `Config::whisper_window`, 10 in 10 s, each whisper counted whether or not it arrives).
+- **WhisperRefused** carries the `name` as we wrote it and `reason`: 1 nobody of that name is in the game (whether or not a character has it), 2 too many whispers in a short time (`Config::whisper_burst` in `Config::whisper_window`, 10 in 10 s, each whisper counted whether or not it arrives), 3 they take no whispers, 4 we take none ourselves ([`emotes.md`](emotes.md), "Refusing requests").
 - The client keeps eight conversations, a hundred lines each (`World::whispers`, by the other's name in any case; past eight, the one whose last line is oldest goes). A refusal is a line of its conversation when there is one. The phase going to the character list or loading forgets them.
 - `play`: `/w NAME TEXT` and `/whisper NAME TEXT` in the chat send one; `/w NAME` opens its conversation ([`ui.md`](../../ui.md), "Whispers").

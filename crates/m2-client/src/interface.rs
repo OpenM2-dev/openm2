@@ -52,7 +52,8 @@ pub(crate) const UPGRADE: &str = include_str!("../ui/upgrade.ron");
 /// A change of an item's sockets offered: a spirit stone put in, or stones
 /// taken out or cleared away.
 pub(crate) const SOCKETS: &str = include_str!("../ui/sockets.ron");
-/// The character window: its stats on one tab, its skills on the other.
+/// The character window: its stats on one tab, its skills on another, the
+/// emotes on the last.
 pub(crate) const CHARACTER: &str = include_str!("../ui/character.ron");
 /// The game menu and the Settings window.
 pub(crate) const MENU: &str = include_str!("../ui/menu.ron");
@@ -64,6 +65,8 @@ pub(crate) const MESSENGER: &str = include_str!("../ui/messenger.ron");
 pub(crate) const PARTY: &str = include_str!("../ui/party.ron");
 /// A trade with another player, and the question of one who asks for it.
 pub(crate) const TRADING: &str = include_str!("../ui/trading.ron");
+/// The question of a player that asks for an emote together.
+pub(crate) const EMOTES: &str = include_str!("../ui/emotes.ron");
 /// Build mode: what we may place and what is placed.
 pub(crate) const BUILD: &str = include_str!("../ui/build.ron");
 /// An agent that plays, as whoever watches sees it.
@@ -288,6 +291,10 @@ pub(crate) mod ids {
     pub const CHARACTER_CLOSE: &str = "character.close";
     pub const CHARACTER_TAB_STATUS: &str = "character.tab_status";
     pub const CHARACTER_TAB_SKILLS: &str = "character.tab_skills";
+    pub const CHARACTER_TAB_EMOTES: &str = "character.tab_emotes";
+    pub const EMOTES: &str = "emotes";
+    pub const EMOTES_ALONE: &str = "emotes.alone";
+    pub const EMOTES_TOGETHER: &str = "emotes.together";
     /// The Character tab's page.
     pub const CHARACTER_STATUS: &str = "character.status";
     pub const CHARACTER_FACE: &str = "character.face";
@@ -377,6 +384,15 @@ pub(crate) mod ids {
     pub const SETTINGS_SIZE_UP: &str = "settings.size.up";
     pub const SETTINGS_SIZE_VALUE: &str = "settings.size.value";
     pub const SETTINGS_NAMES: &str = "settings.names";
+    /// What is refused from other players, in `Refusals`' order.
+    pub const SETTINGS_REFUSE: [&str; 6] = [
+        "settings.refuse_trades",
+        "settings.refuse_invitations",
+        "settings.refuse_joining",
+        "settings.refuse_friends",
+        "settings.refuse_whispers",
+        "settings.refuse_emotes",
+    ];
     pub const SETTINGS_BACK: &str = "settings.back";
     // whisper.ron
     pub const WHISPERS: &str = "whispers";
@@ -452,6 +468,11 @@ pub(crate) mod ids {
     pub const SKILLS_SUPPORT: &str = "skills.support";
     pub const SKILLS_SUPPORT_MARK: &str = "skills.support_mark";
     pub const SKILLS_SUPPORT_COVER: &str = "skills.support_cover";
+    // emotes.ron
+    pub const EMOTES_QUESTION: &str = "emotes_question";
+    pub const EMOTES_QUESTION_TEXT: &str = "emotes_question.text";
+    pub const EMOTES_QUESTION_YES: &str = "emotes_question.yes";
+    pub const EMOTES_QUESTION_NO: &str = "emotes_question.no";
     // trading.ron
     pub const TRADING: &str = "trading";
     pub const TRADING_TITLE: &str = "trading.title";
@@ -782,7 +803,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 559] = [
+    pub const ALL: [&str; 573] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -945,6 +966,14 @@ pub(crate) mod ids {
         CHARACTER_CLOSE,
         CHARACTER_TAB_STATUS,
         CHARACTER_TAB_SKILLS,
+        CHARACTER_TAB_EMOTES,
+        EMOTES,
+        EMOTES_ALONE,
+        EMOTES_TOGETHER,
+        EMOTES_QUESTION,
+        EMOTES_QUESTION_TEXT,
+        EMOTES_QUESTION_YES,
+        EMOTES_QUESTION_NO,
         CHARACTER_STATUS,
         CHARACTER_FACE,
         CHARACTER_NAME,
@@ -988,6 +1017,12 @@ pub(crate) mod ids {
         SETTINGS_SIZE_UP,
         SETTINGS_SIZE_VALUE,
         SETTINGS_NAMES,
+        SETTINGS_REFUSE[0],
+        SETTINGS_REFUSE[1],
+        SETTINGS_REFUSE[2],
+        SETTINGS_REFUSE[3],
+        SETTINGS_REFUSE[4],
+        SETTINGS_REFUSE[5],
         SETTINGS_BACK,
         AGENT_STRIP,
         AGENT_TEXT,
@@ -2131,6 +2166,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         };
         let mut world = World {
             me: Some(Me {

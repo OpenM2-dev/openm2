@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use m2_core::{
-    CharacterChoice, CharacterClass, ChatKind, Command, Empire, EntityKind, Event, FriendChange,
-    Millis, NewCharacter, Point, Session, Stage, Trade, WhisperKind,
+    CharacterChoice, CharacterClass, ChatKind, Command, Emote, EmoteNotice, Empire, EntityKind,
+    Event, FriendChange, Millis, NewCharacter, Point, Refusals, Session, Stage, Trade, WhisperKind,
 };
 use m2_net::{Controller, NetConfig};
 use m2_server::store::Store;
@@ -741,4 +741,122 @@ fn two_players_trade() {
     holds.sort();
     let expected = [("Alice", 300, 7), ("Bob", 700, 13)];
     assert_eq!(holds, expected.map(|(name, g, n)| (name.to_owned(), g, n)));
+}
+
+/// Alice asks Bob for a kiss once she sees him; he first refuses emotes
+/// together, then takes them again and says yes.
+struct Kisser {
+    asks: bool,
+    me: Option<u32>,
+    other: Option<u32>,
+    /// What happened, in order.
+    seen: Vec<String>,
+}
+
+impl Kisser {
+    fn ask(&self) -> Vec<Command> {
+        let emote = Emote::Kiss;
+        let vid = self.other;
+        vec![Command::Emote { emote, vid }]
+    }
+}
+
+impl Controller for Kisser {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EnteredGame(me) => {
+                self.me = me.as_ref().map(|me| me.vid);
+                if !self.asks {
+                    let refusals = Refusals {
+                        emotes: true,
+                        ..Refusals::default()
+                    };
+                    return vec![Command::SetRefusals(refusals)];
+                }
+            }
+            Event::EntityAppeared { vid, .. } if Some(*vid) != self.me && self.other.is_none() => {
+                self.other = Some(*vid);
+                if self.asks {
+                    return self.ask();
+                }
+            }
+            Event::EmoteNotice { name, notice } => {
+                self.seen.push(format!("{name}: {notice:?}"));
+                // Refused: a line tells Bob to take them again.
+                if *notice == EmoteNotice::Refused {
+                    let text = "please".to_owned();
+                    let kind = ChatKind::Talk;
+                    return vec![Command::Chat { kind, text }];
+                }
+            }
+            Event::Chat(line) if line.text.contains("please") => {
+                return match self.asks {
+                    true => Vec::new(),
+                    false => vec![
+                        Command::SetRefusals(Refusals::default()),
+                        Command::Chat {
+                            kind: ChatKind::Talk,
+                            text: "now".to_owned(),
+                        },
+                    ],
+                };
+            }
+            Event::Chat(line) if self.asks && line.text.contains("now") => return self.ask(),
+            Event::EmoteAsked { name, emote } => {
+                self.seen.push(format!("{name} asks: {emote:?}"));
+                let (name, emote) = (name.clone(), *emote);
+                return vec![Command::AnswerEmote {
+                    name,
+                    emote,
+                    accept: true,
+                }];
+            }
+            Event::Emote { vid, emote, with } => {
+                let we = |vid: u32| if Some(vid) == self.me { "me" } else { "them" };
+                let with = with.map_or("nobody", we);
+                let did = format!("{} with {with}: {emote:?}", we(*vid));
+                self.seen.push(did);
+                return vec![Command::Logout];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn two_players_kiss_once_both_want_to() {
+    let (mut harness, _store) = server();
+    let net = harness.net();
+    let player = |subject: &'static str, name: &'static str, class, asks: bool| {
+        let net = net.clone();
+        thread::spawn(move || {
+            let mut config = support::config();
+            config.character =
+                CharacterChoice::Create(NewCharacter::new(name, class, Empire::Jinno).unwrap());
+            let mut session = Session::new(config);
+            let kisser = Kisser {
+                asks,
+                me: None,
+                other: None,
+                seen: Vec::new(),
+            };
+            let mut kisser = As::new(subject, kisser);
+            m2_net::run(&mut session, &net, &mut kisser, None).unwrap();
+            assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
+            kisser.inner.seen
+        })
+    };
+    let bob = player("bob", "Bob", CharacterClass::WarriorMale, false);
+    thread::sleep(Duration::from_millis(500));
+    let alice = player("alice", "Alice", CharacterClass::ShamanFemale, true);
+    let alice = alice.join().unwrap();
+    assert_eq!(alice, ["Bob: Refused", "Bob: Sent", "me with them: Kiss"]);
+    let bob = bob.join().unwrap();
+    assert_eq!(bob, ["Alice asks: Kiss", "them with me: Kiss"]);
+    harness.stop();
 }

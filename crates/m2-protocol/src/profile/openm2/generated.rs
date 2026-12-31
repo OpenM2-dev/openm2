@@ -330,6 +330,21 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 66,
         secrets: &[],
     },
+    MessageSpec {
+        name: "Emote",
+        id: 67,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AnswerEmote",
+        id: 68,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetRefusals",
+        id: 69,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -737,6 +752,21 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "TradeEnded",
         id: 82,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "EntityEmote",
+        id: 83,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "EmoteAsked",
+        id: 84,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "EmoteNotice",
+        id: 85,
         secrets: &[],
     },
 ];
@@ -1901,14 +1931,14 @@ impl Message for MoveItem {
     const NAME: &'static str = "MoveItem";
 }
 
-/// Puts an item or a skill on a quickslot.
+/// Puts an item, a skill or an emote on a quickslot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetQuickSlot {
     /// The quickslot, 0 to 31: four pages of eight.
     pub index: u8,
-    /// 1 an item, 2 a skill.
+    /// 1 an item, 2 a skill, 3 an emote.
     pub kind: u8,
-    /// The item's slot in the bag, or the skill's number.
+    /// The item's slot in the bag, or the skill's or emote's number.
     pub position: u8,
 }
 
@@ -3509,6 +3539,99 @@ impl Message for CloseTrade {
     const NAME: &'static str = "CloseTrade";
 }
 
+/// Does an emote alone, or asks a player near us to do one with us. EntityEmote shows it, and EmoteNotice says what became of a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Emote {
+    /// Its number, as the client's files count them: 1 to 18 alone, 51 to 53 with another player.
+    pub emote: u8,
+    /// The other player; 0 for one alone.
+    pub vid: u32,
+}
+
+impl Decode for Emote {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            emote: Decode::decode(r)?,
+            vid: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Emote {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.emote.encode(w)?;
+        self.vid.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Emote {
+    const ID: u16 = 67;
+    const NAME: &'static str = "Emote";
+}
+
+/// Answers a player that asked us to do an emote with it (EmoteAsked).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerEmote {
+    /// The player's name.
+    pub name: String,
+    /// The emote it asked for: another one it asks for since is not answered by this.
+    pub emote: u8,
+    /// True to do it.
+    pub accept: bool,
+}
+
+impl Decode for AnswerEmote {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            emote: Decode::decode(r)?,
+            accept: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AnswerEmote {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.emote.encode(w)?;
+        self.accept.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AnswerEmote {
+    const ID: u16 = 68;
+    const NAME: &'static str = "AnswerEmote";
+}
+
+/// Which requests of other players the server refuses for us, until we leave the game: none as we enter it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetRefusals {
+    /// 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined.
+    pub refusals: u8,
+}
+
+impl Decode for SetRefusals {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            refusals: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for SetRefusals {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.refusals.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for SetRefusals {
+    const ID: u16 = 69;
+    const NAME: &'static str = "SetRefusals";
+}
+
 /// The server speaks the client's protocol: the session goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
@@ -4927,7 +5050,7 @@ impl Message for Whisper {
 pub struct WhisperRefused {
     /// The name we whispered to, as we wrote it.
     pub name: String,
-    /// 1 nobody of that name is in the game, 2 too many whispers in a short time.
+    /// 1 nobody of that name is in the game, 2 too many whispers in a short time, 3 they take no whispers, 4 we take none ourselves.
     pub reason: u8,
 }
 
@@ -5043,7 +5166,7 @@ impl Message for FriendAsked {
 pub struct FriendNotice {
     /// The other player's name: as it was created, or as we wrote it when nobody has it.
     pub name: String,
-    /// 1 our request went out, 2 nobody of that name is in the game, 3 already friends, 4 our list is full, 5 theirs is full, 6 too many requests, 7 they declined, 8 our request ended unanswered, 9 their request to us ended.
+    /// 1 our request went out, 2 nobody of that name is in the game, 3 already friends, 4 our list is full, 5 theirs is full, 6 too many requests, 7 they declined, 8 our request ended unanswered, 9 their request to us ended, 10 they take no friend requests.
     pub notice: u8,
 }
 
@@ -5875,7 +5998,7 @@ impl Message for PartyAsked {
 pub struct PartyNotice {
     /// The other player's name; empty when there is none to name.
     pub name: String,
-    /// 1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken.
+    /// 1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken, 16 they take no invitations, or no requests to join.
     pub notice: u8,
 }
 
@@ -6134,7 +6257,7 @@ impl Message for TradeAsked {
 pub struct TradeNotice {
     /// The other player's name; empty when there is none to name.
     pub name: String,
-    /// 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs.
+    /// 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs, 16 they take no requests to trade.
     pub notice: u8,
 }
 
@@ -6230,6 +6353,115 @@ impl Message for TradeEnded {
     const NAME: &'static str = "TradeEnded";
 }
 
+/// A player does an emote, once; our own character too. It ends when the player moves or does something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityEmote {
+    /// The player; of two, the one that asked.
+    pub vid: u32,
+    /// As in Emote.
+    pub emote: u8,
+    /// The player it does it with; 0 alone.
+    pub other: u32,
+    /// Where the player stands for it, in centimetres.
+    pub x: i32,
+    /// As x.
+    pub y: i32,
+    /// Milliseconds it walks there first, from now; both then face each other and start. 0 when it stands there.
+    pub walk: u32,
+}
+
+impl Decode for EntityEmote {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            emote: Decode::decode(r)?,
+            other: Decode::decode(r)?,
+            x: Decode::decode(r)?,
+            y: Decode::decode(r)?,
+            walk: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for EntityEmote {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        self.emote.encode(w)?;
+        self.other.encode(w)?;
+        self.x.encode(w)?;
+        self.y.encode(w)?;
+        self.walk.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for EntityEmote {
+    const ID: u16 = 83;
+    const NAME: &'static str = "EntityEmote";
+}
+
+/// A player asks us to do an emote with it: answer with AnswerEmote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmoteAsked {
+    /// The player's name.
+    pub name: String,
+    /// As in Emote, 51 to 53.
+    pub emote: u8,
+}
+
+impl Decode for EmoteAsked {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            emote: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for EmoteAsked {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.emote.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for EmoteAsked {
+    const ID: u16 = 84;
+    const NAME: &'static str = "EmoteAsked";
+}
+
+/// What became of a request to do an emote together, ours or one to us, or why we do none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmoteNotice {
+    /// The other player's name; empty when there is none to name.
+    pub name: String,
+    /// 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they can't now, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 they take no such requests, 10 not while we ride, 11 something is in the way.
+    pub notice: u8,
+}
+
+impl Decode for EmoteNotice {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            notice: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for EmoteNotice {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.notice.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for EmoteNotice {
+    const ID: u16 = 85;
+    const NAME: &'static str = "EmoteNotice";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -6255,7 +6487,7 @@ pub enum ClientMessage {
     UseItem(UseItem),
     /// Moves an item to another slot.
     MoveItem(MoveItem),
-    /// Puts an item or a skill on a quickslot.
+    /// Puts an item, a skill or an emote on a quickslot.
     SetQuickSlot(SetQuickSlot),
     /// Empties a quickslot.
     ClearQuickSlot(ClearQuickSlot),
@@ -6365,6 +6597,12 @@ pub enum ClientMessage {
     AcceptTrade(AcceptTrade),
     /// Closes the open trade; nothing changes hands.
     CloseTrade(CloseTrade),
+    /// Does an emote alone, or asks a player near us to do one with us. EntityEmote shows it, and EmoteNotice says what became of a request.
+    Emote(Emote),
+    /// Answers a player that asked us to do an emote with it (EmoteAsked).
+    AnswerEmote(AnswerEmote),
+    /// Which requests of other players the server refuses for us, until we leave the game: none as we enter it.
+    SetRefusals(SetRefusals),
 }
 
 impl ClientMessage {
@@ -6437,6 +6675,9 @@ impl ClientMessage {
             64 => OfferGold::from_bytes(bytes).map(Self::OfferGold),
             65 => AcceptTrade::from_bytes(bytes).map(Self::AcceptTrade),
             66 => CloseTrade::from_bytes(bytes).map(Self::CloseTrade),
+            67 => Emote::from_bytes(bytes).map(Self::Emote),
+            68 => AnswerEmote::from_bytes(bytes).map(Self::AnswerEmote),
+            69 => SetRefusals::from_bytes(bytes).map(Self::SetRefusals),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -6509,6 +6750,9 @@ impl ClientMessage {
             Self::OfferGold(m) => m.to_bytes(),
             Self::AcceptTrade(m) => m.to_bytes(),
             Self::CloseTrade(m) => m.to_bytes(),
+            Self::Emote(m) => m.to_bytes(),
+            Self::AnswerEmote(m) => m.to_bytes(),
+            Self::SetRefusals(m) => m.to_bytes(),
         }
     }
 
@@ -6580,6 +6824,9 @@ impl ClientMessage {
             Self::OfferGold(_) => OfferGold::ID,
             Self::AcceptTrade(_) => AcceptTrade::ID,
             Self::CloseTrade(_) => CloseTrade::ID,
+            Self::Emote(_) => Emote::ID,
+            Self::AnswerEmote(_) => AnswerEmote::ID,
+            Self::SetRefusals(_) => SetRefusals::ID,
         }
     }
 
@@ -6651,6 +6898,9 @@ impl ClientMessage {
             Self::OfferGold(_) => OfferGold::NAME,
             Self::AcceptTrade(_) => AcceptTrade::NAME,
             Self::CloseTrade(_) => CloseTrade::NAME,
+            Self::Emote(_) => Emote::NAME,
+            Self::AnswerEmote(_) => AnswerEmote::NAME,
+            Self::SetRefusals(_) => SetRefusals::NAME,
         }
     }
 
@@ -6722,6 +6972,9 @@ impl ClientMessage {
             Self::OfferGold(m) => Self::OfferGold(m.clone()),
             Self::AcceptTrade(m) => Self::AcceptTrade(m.clone()),
             Self::CloseTrade(m) => Self::CloseTrade(m.clone()),
+            Self::Emote(m) => Self::Emote(m.clone()),
+            Self::AnswerEmote(m) => Self::AnswerEmote(m.clone()),
+            Self::SetRefusals(m) => Self::SetRefusals(m.clone()),
         }
     }
 }
@@ -6893,6 +7146,12 @@ pub enum ServerMessage {
     Trade(Trade),
     /// The trade is over; after what changed hands, if it did.
     TradeEnded(TradeEnded),
+    /// A player does an emote, once; our own character too. It ends when the player moves or does something else.
+    EntityEmote(EntityEmote),
+    /// A player asks us to do an emote with it: answer with AnswerEmote.
+    EmoteAsked(EmoteAsked),
+    /// What became of a request to do an emote together, ours or one to us, or why we do none.
+    EmoteNotice(EmoteNotice),
 }
 
 impl ServerMessage {
@@ -6981,6 +7240,9 @@ impl ServerMessage {
             80 => TradeNotice::from_bytes(bytes).map(Self::TradeNotice),
             81 => Trade::from_bytes(bytes).map(Self::Trade),
             82 => TradeEnded::from_bytes(bytes).map(Self::TradeEnded),
+            83 => EntityEmote::from_bytes(bytes).map(Self::EntityEmote),
+            84 => EmoteAsked::from_bytes(bytes).map(Self::EmoteAsked),
+            85 => EmoteNotice::from_bytes(bytes).map(Self::EmoteNotice),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7069,6 +7331,9 @@ impl ServerMessage {
             Self::TradeNotice(m) => m.to_bytes(),
             Self::Trade(m) => m.to_bytes(),
             Self::TradeEnded(m) => m.to_bytes(),
+            Self::EntityEmote(m) => m.to_bytes(),
+            Self::EmoteAsked(m) => m.to_bytes(),
+            Self::EmoteNotice(m) => m.to_bytes(),
         }
     }
 
@@ -7156,6 +7421,9 @@ impl ServerMessage {
             Self::TradeNotice(_) => TradeNotice::ID,
             Self::Trade(_) => Trade::ID,
             Self::TradeEnded(_) => TradeEnded::ID,
+            Self::EntityEmote(_) => EntityEmote::ID,
+            Self::EmoteAsked(_) => EmoteAsked::ID,
+            Self::EmoteNotice(_) => EmoteNotice::ID,
         }
     }
 
@@ -7243,6 +7511,9 @@ impl ServerMessage {
             Self::TradeNotice(_) => TradeNotice::NAME,
             Self::Trade(_) => Trade::NAME,
             Self::TradeEnded(_) => TradeEnded::NAME,
+            Self::EntityEmote(_) => EntityEmote::NAME,
+            Self::EmoteAsked(_) => EmoteAsked::NAME,
+            Self::EmoteNotice(_) => EmoteNotice::NAME,
         }
     }
 
@@ -7330,6 +7601,9 @@ impl ServerMessage {
             Self::TradeNotice(m) => Self::TradeNotice(m.clone()),
             Self::Trade(m) => Self::Trade(m.clone()),
             Self::TradeEnded(m) => Self::TradeEnded(m.clone()),
+            Self::EntityEmote(m) => Self::EntityEmote(m.clone()),
+            Self::EmoteAsked(m) => Self::EmoteAsked(m.clone()),
+            Self::EmoteNotice(m) => Self::EmoteNotice(m.clone()),
         }
     }
 }

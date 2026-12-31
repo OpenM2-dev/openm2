@@ -57,9 +57,9 @@ An item is 1 to 3 cells tall: its size in the item table ([`formats/proto.md`](.
 - Otherwise nothing changes and nothing is sent, but the info line for an item the character may not wear.
 
 ## Quickslots
-- There are 8, `index` 0 to 7. Each holds a `kind` and a `position`: kind 1 an item (`position` is its slot in the bag), kind 2 a skill (`position` is the skill's number). The kinds keep the values the client's game files use.
+- There are 8, `index` 0 to 7. Each holds a `kind` and a `position`: kind 1 an item (`position` is its slot in the bag), kind 2 a skill (`position` is the skill's number), kind 3 an emote (its number, [`emotes.md`](emotes.md)). The kinds keep the values the client's game files use.
 - Each request is answered with the matching message: SetQuickSlot with QuickSlotSet, ClearQuickSlot with QuickSlotCleared, SwapQuickSlots with QuickSlotsSwapped.
-- Quickslots are 0 to 31: four pages of eight, as the original's taskbar has them (eight, 0 to 7, before). The server ignores an index of 32 or more, another kind, or an item slot past the bag, without an answer. The dead may change their quickslots.
+- Quickslots are 0 to 31: four pages of eight, as the original's taskbar has them (eight, 0 to 7, before). The server ignores an index of 32 or more, another kind, a number that is no emote, or an item slot past the bag, without an answer. The dead may change their quickslots.
 - Quickslots do not follow items: after a move, a quickslot still points at the old slot.
 - They are kept with the character and sent while loading ([`session.md`](session.md), "Entering the game").
 

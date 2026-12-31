@@ -33,6 +33,9 @@ use crate::source::Source;
 /// The set of players' skill motions.
 const SKILL_MOTIONS: &[u8] = b"skill";
 
+/// The set of players' emotes.
+const EMOTE_MOTIONS: &[u8] = b"action";
+
 /// A motion an actor plays, bound to its skeleton.
 pub(crate) struct Motion {
     pub animation: Animation,
@@ -299,6 +302,9 @@ pub(crate) struct FightMotions {
     pub skill_grades: BTreeMap<(u8, u8), usize>,
     /// Players holding a fishing pole: its fishing motions.
     pub fishing: FishingMotions,
+    /// Players' emotes, each read when it is first done ([`load_emote`]) and
+    /// kept here under its place: `None` for one the actor hasn't.
+    pub emotes: Vec<(String, Option<Motion>)>,
 }
 
 /// The motions of a player holding a fishing pole, from the client's
@@ -369,6 +375,8 @@ pub(crate) enum Once {
     Skill(usize),
     /// One of the fishing motions.
     Fishing(FishingMotion),
+    /// One of the emotes.
+    Emote(usize),
 }
 
 impl Once {
@@ -452,7 +460,16 @@ impl FightMotions {
             Once::Rising(behind) => self.rising[usize::from(behind)].as_ref(),
             Once::Skill(n) => self.skills.get(n).map(|s| &s.motion),
             Once::Fishing(motion) => self.fishing.get(motion),
+            Once::Emote(n) => self.emotes.get(n).and_then(|(_, motion)| motion.as_ref()),
         }
+    }
+
+    /// The emote motion `name`, once it was read: `None` before, and
+    /// `Some(None)` when the actor hasn't got it.
+    pub fn emote_for(&self, name: &str) -> Option<Option<Once>> {
+        let place = self.emotes.iter().position(|(known, _)| known == name)?;
+        let once = Once::Emote(place);
+        Some(self.get(once).map(|_| once))
     }
 }
 
@@ -701,6 +718,29 @@ pub(crate) fn load_player(
         }
     }
     Ok(model)
+}
+
+/// The emote motion `name` of a player character of `race` whose model is
+/// `model`, from the asset folder's actor of that race; `None` when it has
+/// none, or one that doesn't read (a note says why).
+pub(crate) fn load_emote(
+    source: &Source,
+    race: u16,
+    model: &ActorModel,
+    name: &str,
+) -> Option<Motion> {
+    let files = source.files();
+    let entry = source.index.players.iter().find(|p| p.race == race)?;
+    let path = resolve(FOLDER_FILE, &entry.actor).ok()?;
+    let (file, _) = read_actor(&files, &path).ok()?;
+    let motions = PlayerMotions { file, path };
+    let path = motions.path(EMOTE_MOTIONS, name.as_bytes())?;
+    let mut loader = Loader::new(&files, &model.parts);
+    let motion = loader.load(&path, 1);
+    for note in loader.notes {
+        say!("note: {note}");
+    }
+    motion
 }
 
 /// The motions a player of `race` fights with, read with `loader` from the
@@ -1438,6 +1478,32 @@ pub(crate) mod tests {
         let waiting = |m: &ActorModel| m.pose(m.wait.as_ref(), 0.0);
         assert!(waiting(&warrior).is_some());
         assert_ne!(waiting(&warrior), waiting(&on_foot));
+    }
+
+    /// Against an import of the user's own client: skipped unless
+    /// `OPENM2_ASSETS_DIR` is set.
+    #[test]
+    fn everyone_has_every_emote() {
+        use crate::emotes::emote_motion;
+        use m2_core::Emote;
+        let Some(source) = imported() else {
+            return;
+        };
+        for race in 0..8 {
+            let model = load_player(&source, race, 0, &Look::default(), None).unwrap();
+            assert!(model.fight.emotes.is_empty(), "read when first done");
+            let names = (Emote::ALONE.into_iter().chain(Emote::TOGETHER))
+                .flat_map(|emote| (0..4).map(move |with| emote_motion(emote, with > 1, with)));
+            let names: std::collections::BTreeSet<String> = names.collect();
+            assert_eq!(names.len(), 28);
+            for name in names {
+                let motion = load_emote(&source, race, &model, &name);
+                let motion = motion.unwrap_or_else(|| panic!("{race} has no {name}"));
+                assert!(motion.animation.duration > 1.0, "{race} {name}");
+            }
+            assert!(load_emote(&source, race, &model, "sneeze").is_none());
+        }
+        assert_eq!(source.emote_icons().len(), 21);
     }
 
     /// Against an import of the user's own client: skipped unless

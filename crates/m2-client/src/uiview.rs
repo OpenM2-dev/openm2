@@ -16,10 +16,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use glam::Vec3;
 use m2_core::{
-    Affect, Empire, EntityInfo, EntityKind, Friend, Item, Me, Millis, Party, PartyAsk, PartyMember,
-    PartyRole, PartyShare, Point, QuickSlot, QuickSlotKind, SHOP_PLACES, SKILL_POINT, Shop,
-    ShopGood, Skill, SkillChoice, TRADE_PLACES, Teacher, Trade, TradeItem, TradeSide, WhisperKind,
-    WhisperLine, Window, World,
+    Affect, Emote, EmoteAsk, Empire, EntityInfo, EntityKind, Friend, Item, Me, Millis, Party,
+    PartyAsk, PartyMember, PartyRole, PartyShare, Point, QuickSlot, QuickSlotKind, SHOP_PLACES,
+    SKILL_POINT, Shop, ShopGood, Skill, SkillChoice, TRADE_PLACES, Teacher, Trade, TradeItem,
+    TradeSide, WhisperKind, WhisperLine, Window, World,
 };
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{Camera, Gpu, GpuOptions, Offscreen, Renderer, Scene};
@@ -33,6 +33,7 @@ use winit::window::WindowId;
 use crate::affects::AffectsBar;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
+use crate::emotes::EmoteWindow;
 use crate::interface::{self, GpuInterface, Hud, ScaleArgs};
 use crate::inventory::Inventory;
 use crate::messenger::FriendsWindow;
@@ -209,6 +210,10 @@ pub struct UiArgs {
     /// With --screen game: a player asking us to trade: the question shows
     #[arg(long, value_name = "NAME")]
     trade_request: Option<String>,
+    /// With --screen game: a player asking us for an emote together, by its
+    /// number (51 to 53): the question shows
+    #[arg(long, value_name = "NAME=NUMBER")]
+    emote_request: Option<String>,
     /// With --screen game: the target window on a player of this name, with
     /// its buttons
     #[arg(long, value_name = "NAME")]
@@ -367,6 +372,13 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
         });
     }
     world.trade_asks.extend(args.trade_request.clone());
+    if let Some(text) = &args.emote_request {
+        let (name, number) = pair(text)?;
+        let emote = number.parse().ok().and_then(Emote::from_wire);
+        let emote = emote.with_context(|| format!("`{number}` is no emote (in `{text}`)"))?;
+        let name = name.to_owned();
+        world.emote_asks.push(EmoteAsk { name, emote });
+    }
     if let Some(text) = &args.teacher {
         let (job, group) = text
             .split_once(':')
@@ -501,12 +513,13 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
 /// Fills the inventory, quickslots, shop and character window from
 /// `--item`, `--quick`, `--good`, `--point` and the skill arguments, with
 /// the items and skills of `source` if there is one. `--show skills` opens
-/// the character window on its Skills tab, `--show character` on its
-/// Character tab.
+/// the character window on its Skills tab, `--show emotes` on its Emotes
+/// tab, `--show character` on its Character tab.
 fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result<()> {
     let shown = |id: &str| args.show.iter().any(|shown| shown == id);
     let skills_shown = shown(interface::ids::SKILLS);
     let character_shown = shown(interface::ids::CHARACTER);
+    let emotes_shown = shown(interface::ids::EMOTES);
     if args.item.is_empty()
         && args.quick.is_empty()
         && args.good.is_empty()
@@ -523,7 +536,9 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
         && args.socket.is_empty()
         && args.trade.is_none()
         && args.trade_request.is_none()
+        && args.emote_request.is_none()
         && !skills_shown
+        && !emotes_shown
         && !character_shown
     {
         return Ok(());
@@ -545,6 +560,8 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     let mut character = CharacterWindow::new();
     let mut affects = AffectsBar::new();
     let mut items = None;
+    let icons = source.map(Source::emote_icons).unwrap_or_default();
+    let mut emotes = EmoteWindow::new(&icons);
     if let Some(source) = source {
         match source.items() {
             Ok(read) => {
@@ -601,11 +618,14 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     }
     if skills_shown {
         character.open(ui, Tab::Skills);
+    } else if emotes_shown {
+        character.open(ui, Tab::Emotes);
     } else if character_shown {
         character.open(ui, Tab::Status);
     }
     character.update(ui, &world);
     skills.update(ui, &world);
+    emotes.update(ui, &world);
     affects.update(ui, &world, Millis(0));
     if let Some((x, y)) = args.pointer {
         // What is under it shows once the windows have their places.
@@ -620,6 +640,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
         shop.update(ui, &world, None);
         trading.update(ui, &world);
         skills.update(ui, &world);
+        emotes.update(ui, &world);
         affects.update(ui, &world, Millis(0));
     }
     Ok(())

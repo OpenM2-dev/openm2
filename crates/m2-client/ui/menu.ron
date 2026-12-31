@@ -1,6 +1,6 @@
 // The game menu (Escape, or the taskbar's gears, in the game) and the
-// Settings window it opens: the volumes, muting, the interface's size and
-// the names over characters.
+// Settings window it opens: the volumes, muting, the interface's size, the
+// names over characters and what is refused from other players.
 // Skins are in skin.ron; the format is in docs/specs/ui.md. The ids are what
 // `play` fills in (crates/m2-cli/src/interface.rs, `ids`; menu.rs).
 (
@@ -32,7 +32,7 @@
             id: "settings",
             anchor: Center,
             pos: (0, -60),
-            size: (255, 272),
+            size: (255, 376),
             hidden: true,
             movable: true,
             kind: Panel(skin: "board"),
@@ -59,6 +59,14 @@
                 // The names over characters' heads, held down while on.
                 (pos: (20, 204), size: (150, 18), kind: Text(text: "Show names")),
                 (id: "settings.names", anchor: TopRight, pos: (20, 202), size: (61, 21), kind: Button(skin: "button", text: "On")),
+                // What is refused from other players: held down while it is.
+                (pos: (20, 236), size: (Fill(20), 18), kind: Text(text: "Refuse from other players")),
+                (id: "settings.refuse_trades", anchor: Top, pos: (-54, 258), size: (104, 21), kind: Button(skin: "button", text: "Trades")),
+                (id: "settings.refuse_friends", anchor: Top, pos: (54, 258), size: (104, 21), kind: Button(skin: "button", text: "Friend requests")),
+                (id: "settings.refuse_invitations", anchor: Top, pos: (-54, 283), size: (104, 21), kind: Button(skin: "button", text: "Party invites")),
+                (id: "settings.refuse_joining", anchor: Top, pos: (54, 283), size: (104, 21), kind: Button(skin: "button", text: "Join requests")),
+                (id: "settings.refuse_whispers", anchor: Top, pos: (-54, 308), size: (104, 21), kind: Button(skin: "button", text: "Whispers")),
+                (id: "settings.refuse_emotes", anchor: Top, pos: (54, 308), size: (104, 21), kind: Button(skin: "button", text: "Emotes")),
                 (id: "settings.back", anchor: Bottom, pos: (0, 16), size: (88, 21), kind: Button(skin: "large_button", text: "Back")),
             ],
         ),

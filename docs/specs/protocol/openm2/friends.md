@@ -23,6 +23,7 @@ Friendships between characters: asking, answering, ending one, and seeing friend
 | 7 | they declined |
 | 8 | our request ended unanswered: it expired, or they left |
 | 9 | their request to us ended: it expired, they left, or there was none to answer |
+| 10 | they take no friend requests ([`emotes.md`](emotes.md), "Refusing requests") |
 
 ## Ending a friendship
 - **RemoveFriend** (`name`): a friend of ours, in the game or not. Both lose the friendship at once; we get **FriendChanged** status 0, and so does the friend if it is in the game with that character.

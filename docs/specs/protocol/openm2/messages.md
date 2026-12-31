@@ -20,7 +20,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 9 | CharacterMove | Our character starts walking to a point, stops, attacks or plays a skill's motion. |
 | 10 | UseItem | Uses the item in a slot: wears it, takes it off, or uses it up. |
 | 11 | MoveItem | Moves an item to another slot. |
-| 12 | SetQuickSlot | Puts an item or a skill on a quickslot. |
+| 12 | SetQuickSlot | Puts an item, a skill or an emote on a quickslot. |
 | 13 | ClearQuickSlot | Empties a quickslot. |
 | 14 | SwapQuickSlots | Swaps what two quickslots hold. |
 | 15 | SetTarget | Chooses the entity we look at; the server answers with its health. |
@@ -75,6 +75,9 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 64 | OfferGold | How much gold is in our side of the open trade. |
 | 65 | AcceptTrade | Accepts the open trade as we were last shown it; both sides change hands once both accepted. |
 | 66 | CloseTrade | Closes the open trade; nothing changes hands. |
+| 67 | Emote | Does an emote alone, or asks a player near us to do one with us. EntityEmote shows it, and EmoteNotice says what became of a request. |
+| 68 | AnswerEmote | Answers a player that asked us to do an emote with it (EmoteAsked). |
+| 69 | SetRefusals | Which requests of other players the server refuses for us, until we leave the game: none as we enter it. |
 
 ## Server → client
 
@@ -161,6 +164,9 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 80 | TradeNotice | What became of a request to trade, ours or one to us, or why something of the open trade was not done. |
 | 81 | Trade | The trade we are in, whole: as it opens and each time something of it changes. |
 | 82 | TradeEnded | The trade is over; after what changed hands, if it did. |
+| 83 | EntityEmote | A player does an emote, once; our own character too. It ends when the player moves or does something else. |
+| 84 | EmoteAsked | A player asks us to do an emote with it: answer with AnswerEmote. |
+| 85 | EmoteNotice | What became of a request to do an emote together, ours or one to us, or why we do none. |
 
 ## Message layouts
 
@@ -258,13 +264,13 @@ Moves an item to another slot.
 
 ### SetQuickSlot (id 12, client → server)
 
-Puts an item or a skill on a quickslot.
+Puts an item, a skill or an emote on a quickslot.
 
 | Field | Type | Description |
 |---|---|---|
 | `index` | `u8` | The quickslot, 0 to 31: four pages of eight. |
-| `kind` | `u8` | 1 an item, 2 a skill. |
-| `position` | `u8` | The item's slot in the bag, or the skill's number. |
+| `kind` | `u8` | 1 an item, 2 a skill, 3 an emote. |
+| `position` | `u8` | The item's slot in the bag, or the skill's or emote's number. |
 
 ### ClearQuickSlot (id 13, client → server)
 
@@ -718,6 +724,33 @@ Closes the open trade; nothing changes hands.
 
 No fields.
 
+### Emote (id 67, client → server)
+
+Does an emote alone, or asks a player near us to do one with us. EntityEmote shows it, and EmoteNotice says what became of a request.
+
+| Field | Type | Description |
+|---|---|---|
+| `emote` | `u8` | Its number, as the client's files count them: 1 to 18 alone, 51 to 53 with another player. |
+| `vid` | `u32` | The other player; 0 for one alone. |
+
+### AnswerEmote (id 68, client → server)
+
+Answers a player that asked us to do an emote with it (EmoteAsked).
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name. |
+| `emote` | `u8` | The emote it asked for: another one it asks for since is not answered by this. |
+| `accept` | `bool` | True to do it. |
+
+### SetRefusals (id 69, client → server)
+
+Which requests of other players the server refuses for us, until we leave the game: none as we enter it.
+
+| Field | Type | Description |
+|---|---|---|
+| `refusals` | `u8` | 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined. |
+
 ### Welcome (id 1, server → client)
 
 The server speaks the client's protocol: the session goes on.
@@ -1124,7 +1157,7 @@ Our whisper did not go out.
 | Field | Type | Description |
 |---|---|---|
 | `name` | `string<24>` | The name we whispered to, as we wrote it. |
-| `reason` | `u8` | 1 nobody of that name is in the game, 2 too many whispers in a short time. |
+| `reason` | `u8` | 1 nobody of that name is in the game, 2 too many whispers in a short time, 3 they take no whispers, 4 we take none ourselves. |
 
 ### Friends (id 44, server → client)
 
@@ -1158,7 +1191,7 @@ What became of a friend request, ours or one to us.
 | Field | Type | Description |
 |---|---|---|
 | `name` | `string<24>` | The other player's name: as it was created, or as we wrote it when nobody has it. |
-| `notice` | `u8` | 1 our request went out, 2 nobody of that name is in the game, 3 already friends, 4 our list is full, 5 theirs is full, 6 too many requests, 7 they declined, 8 our request ended unanswered, 9 their request to us ended. |
+| `notice` | `u8` | 1 our request went out, 2 nobody of that name is in the game, 3 already friends, 4 our list is full, 5 theirs is full, 6 too many requests, 7 they declined, 8 our request ended unanswered, 9 their request to us ended, 10 they take no friend requests. |
 
 ### EntityMount (id 48, server → client)
 
@@ -1396,7 +1429,7 @@ What became of an invitation or a request to join, ours or one to us, or of a ro
 | Field | Type | Description |
 |---|---|---|
 | `name` | `string<24>` | The other player's name; empty when there is none to name. |
-| `notice` | `u8` | 1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken. |
+| `notice` | `u8` | 1 our invitation went out, 2 our request to join went out, 3 nobody we see is that player, 4 they are in a party, 5 they are in none, 6 only the leader invites, 7 the party is full, 8 the levels are too far apart, 9 they are of another empire, 10 too many requests, 11 they declined, 12 ours ended unanswered, 13 theirs to us ended, 14 the leader is out of the game, 15 the role is not open or taken, 16 they take no invitations, or no requests to join. |
 
 ### Party (id 72, server → client)
 
@@ -1472,7 +1505,7 @@ What became of a request to trade, ours or one to us, or why something of the op
 | Field | Type | Description |
 |---|---|---|
 | `name` | `string<24>` | The other player's name; empty when there is none to name. |
-| `notice` | `u8` | 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs. |
+| `notice` | `u8` | 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they are trading already, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 the item can't be traded, 10 our bag has no room for theirs, 11 their bag has none for ours, 12 we can't carry that much gold, 13 they can't, 14 we no longer have what we offered, 15 they no longer have theirs, 16 they take no requests to trade. |
 
 ### Trade (id 81, server → client)
 
@@ -1493,6 +1526,37 @@ The trade is over; after what changed hands, if it did.
 | Field | Type | Description |
 |---|---|---|
 | `reason` | `u8` | 0 it was done, 1 we closed it, 2 they closed it or left the game, 3 we were too far apart, 4 one of us died. |
+
+### EntityEmote (id 83, server → client)
+
+A player does an emote, once; our own character too. It ends when the player moves or does something else.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player; of two, the one that asked. |
+| `emote` | `u8` | As in Emote. |
+| `other` | `u32` | The player it does it with; 0 alone. |
+| `x` | `i32` | Where the player stands for it, in centimetres. |
+| `y` | `i32` | As x. |
+| `walk` | `u32` | Milliseconds it walks there first, from now; both then face each other and start. 0 when it stands there. |
+
+### EmoteAsked (id 84, server → client)
+
+A player asks us to do an emote with it: answer with AnswerEmote.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name. |
+| `emote` | `u8` | As in Emote, 51 to 53. |
+
+### EmoteNotice (id 85, server → client)
+
+What became of a request to do an emote together, ours or one to us, or why we do none.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The other player's name; empty when there is none to name. |
+| `notice` | `u8` | 1 our request went out, 2 nobody we see is that player, 3 they are too far away, 4 they can't now, 5 too many requests, 6 they declined, 7 ours ended unanswered, 8 theirs to us ended, 9 they take no such requests, 10 not while we ride, 11 something is in the way. |
 
 ## Structs
 

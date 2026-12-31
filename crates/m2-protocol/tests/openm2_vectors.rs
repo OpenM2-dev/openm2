@@ -9,23 +9,24 @@
 
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
-    AcceptTrade, Affect, Affects, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy, AskFriend,
-    AskToJoinParty, AskToTrade, CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel, Character,
-    CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove, CharacterStart, Chat,
-    ChooseSkill, ClearQuickSlot, ClientMessage, CloseTrade, CreateCharacter, Damage, DropGold,
-    DropItem, Empire, EnterGame, EntityDied, EntityEffect, EntityInfo, EntityMount, EntityMove,
-    EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend,
-    FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd,
-    GroundItemRemove, Hello, Hit, InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership,
-    ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot,
-    LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost,
-    MountOffer, MountState, MoveItem, MoveRefused, OfferGold, OfferItem, Party, PartyAsked,
-    PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice,
-    PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement,
-    PointValue, Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
-    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
-    RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat,
-    SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetShop,
+    AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy,
+    AskFriend, AskToJoinParty, AskToTrade, CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel,
+    Character, CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove,
+    CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CloseTrade, CreateCharacter,
+    Damage, DropGold, DropItem, Emote, EmoteAsked, EmoteNotice, Empire, EnterGame, EntityDied,
+    EntityEffect, EntityEmote, EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove,
+    EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged,
+    FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit,
+    InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem,
+    LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME,
+    MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem,
+    MoveRefused, OfferGold, OfferItem, Party, PartyAsked, PartyEnded, PartyMember,
+    PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles, PartyShare,
+    Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue, Points,
+    PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared, QuickSlotSet,
+    QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend, RemoveFromParty,
+    Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
+    ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals, SetShop,
     SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
     ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
     StableOpened, Start, StartItem, StartSignIn, SwapQuickSlots, TakeBackItem, Talk, TargetHealth,
@@ -2343,11 +2344,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=66).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=69).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=82).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=85).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -3092,6 +3093,23 @@ fn character() -> impl Strategy<Value = Character> {
 
 fn server_message() -> impl Strategy<Value = ServerMessage> {
     prop_oneof![
+        prop_oneof![
+            any::<(u32, u8, u32, i32, i32, u32)>().prop_map(|(vid, emote, other, x, y, walk)| {
+                ServerMessage::EntityEmote(EntityEmote {
+                    vid,
+                    emote,
+                    other,
+                    x,
+                    y,
+                    walk,
+                })
+            }),
+            (text(24), any::<u8>())
+                .prop_map(|(name, emote)| ServerMessage::EmoteAsked(EmoteAsked { name, emote })),
+            (text(24), any::<u8>()).prop_map(|(name, notice)| ServerMessage::EmoteNotice(
+                EmoteNotice { name, notice }
+            )),
+        ],
         (any::<u8>(), any::<u32>(), any::<u8>(), text(1024)).prop_map(
             |(kind, vid, empire, text)| ServerMessage::Chat(Chat {
                 kind,
@@ -3586,6 +3604,17 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
             )),
             any::<u8>().prop_map(|share| ClientMessage::SetPartyShare(SetPartyShare { share })),
         ],
+        prop_oneof![
+            any::<(u8, u32)>().prop_map(|(emote, vid)| ClientMessage::Emote(Emote { emote, vid })),
+            (text(24), any::<(u8, bool)>()).prop_map(|(name, (emote, accept))| {
+                ClientMessage::AnswerEmote(AnswerEmote {
+                    name,
+                    emote,
+                    accept,
+                })
+            }),
+            any::<u8>().prop_map(|refusals| ClientMessage::SetRefusals(SetRefusals { refusals })),
+        ],
         text(24).prop_map(|name| ClientMessage::AskFriend(AskFriend { name })),
         (text(24), any::<bool>())
             .prop_map(|(name, accept)| ClientMessage::AnswerFriend(AnswerFriend { name, accept })),
@@ -3740,4 +3769,87 @@ proptest! {
         }
         prop_assert_eq!(got, messages);
     }
+}
+
+#[test]
+fn emotes() {
+    let wire = concat(&[
+        &[0x06],                   // frame length = 6
+        &[0x43],                   // id = 67
+        &[0x33],                   // emote = 51 (with another player)
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+    ]);
+    let emote = Emote {
+        emote: 51,
+        vid: 10_000,
+    };
+    check_c2s(ClientMessage::Emote(emote), &wire);
+    let wire = concat(&[
+        &[0x08],       // frame length = 8
+        &[0x44],       // id = 68
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x33], // emote = 51
+        &[0x01], // accept = true
+    ]);
+    let answer = AnswerEmote {
+        name: "Ann".into(),
+        emote: 51,
+        accept: true,
+    };
+    check_c2s(ClientMessage::AnswerEmote(answer), &wire);
+    let wire = [
+        0x02, // frame length = 2
+        0x45, // id = 69
+        0x11, // refusals = 1 (to trade) and 16 (whispers)
+    ];
+    let refusals = SetRefusals { refusals: 17 };
+    check_c2s(ClientMessage::SetRefusals(refusals), &wire);
+}
+
+#[test]
+fn emotes_as_the_server_tells_of_them() {
+    let wire = concat(&[
+        &[0x16],                   // frame length = 22
+        &[0x53],                   // id = 83
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+        &[0x33],                   // emote = 51
+        &[0x11, 0x27, 0x00, 0x00], // other = 10001
+        &[0x00, 0x71, 0x02, 0x00], // x = 160000
+        &[0x9C, 0xFF, 0xFF, 0xFF], // y = -100
+        &[0xF4, 0x01, 0x00, 0x00], // walk = 500
+    ]);
+    let emote = EntityEmote {
+        vid: 10_000,
+        emote: 51,
+        other: 10_001,
+        x: 160_000,
+        y: -100,
+        walk: 500,
+    };
+    check_s2c(ServerMessage::EntityEmote(emote), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x54],       // id = 84
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x35], // emote = 53
+    ]);
+    let asked = EmoteAsked {
+        name: "Ann".into(),
+        emote: 53,
+    };
+    check_s2c(ServerMessage::EmoteAsked(asked), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x55],       // id = 85
+        &[0x03, 0x00], // name: 3 bytes
+        b"Bob",
+        &[0x09], // notice = 9 (they take no such requests)
+    ]);
+    let notice = EmoteNotice {
+        name: "Bob".into(),
+        notice: 9,
+    };
+    check_s2c(ServerMessage::EmoteNotice(notice), &wire);
 }

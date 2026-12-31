@@ -1045,6 +1045,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         }
     }
 

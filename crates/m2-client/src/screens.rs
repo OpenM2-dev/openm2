@@ -15,8 +15,8 @@ use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_content::Formula;
 use m2_core::{
-    CharacterClass, CharacterSummary, ChatKind, Command, Empire, Event, LoginRefusal, Millis,
-    NewCharacter, Refusal, SessionConfig, SessionError, SignInProvider, World,
+    CharacterClass, CharacterSummary, ChatKind, Command, Emote, Empire, Event, LoginRefusal,
+    Millis, NewCharacter, Refusal, SessionConfig, SessionError, SignInProvider, World,
 };
 use m2_formats::RgbaImage;
 use m2_render::{Gpu, UiFilter};
@@ -28,9 +28,10 @@ use crate::build::{self, BuildAim, BuildList, BuildWindow};
 use crate::build_button;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
+use crate::emotes::{EmoteWindow, emote_line};
 use crate::interface::{
-    AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, GAME, GpuInterface, Hud,
-    INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
+    AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME, GpuInterface,
+    Hud, INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
     SOCKETS, STABLE, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable,
     ui_key,
 };
@@ -226,6 +227,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             MESSENGER,
             PARTY_WINDOW,
             TRADING,
+            EMOTES,
             BUILD,
             AGENT,
         ],
@@ -262,6 +264,9 @@ pub(crate) enum Action {
     Command(Command),
     /// Use this skill: `play` faces it at the target and checks the weapon.
     UseSkill(u8),
+    /// Do this emote: `play` does one for two with the player we have
+    /// chosen.
+    Emote(Emote),
     /// Get on our mount, or off it (R): `play` knows which.
     ToggleRide,
     /// Log out, back to the login screen.
@@ -446,6 +451,7 @@ pub(crate) struct PlayInterface {
     friends: FriendsWindow,
     party: PartyWindow,
     trading: TradingWindow,
+    emotes: EmoteWindow,
     target: TargetButtons,
     build: BuildWindow,
     character: CharacterWindow,
@@ -526,6 +532,7 @@ impl PlayInterface {
             friends: FriendsWindow::new(),
             party: PartyWindow::new(),
             trading: TradingWindow::new(),
+            emotes: EmoteWindow::default(),
             target: TargetButtons::default(),
             build: BuildWindow::new(),
             character: CharacterWindow::new(),
@@ -557,6 +564,7 @@ impl PlayInterface {
             sounds: Vec::new(),
             actions: Vec::new(),
         };
+        interface.set_emotes(&BTreeMap::new());
         interface.go(Screen::Login);
         interface.fit_login_board(0);
         interface
@@ -628,6 +636,13 @@ impl PlayInterface {
         self.skill_choice.set_skills(skills.clone());
         self.affects.set_skills(skills.clone());
         self.skills.set_skills(skills);
+    }
+
+    /// The asset folder's pictures of the emotes, for the Emotes tab and
+    /// the quickslots.
+    pub fn set_emotes(&mut self, icons: &BTreeMap<Emote, String>) {
+        self.emotes = EmoteWindow::new(icons);
+        self.inventory.set_emotes(self.emotes.shown());
     }
 
     /// The player's settings, for the Settings window.
@@ -818,6 +833,7 @@ impl PlayInterface {
             self.friends.reset(&mut self.ui);
             self.party.reset(&mut self.ui);
             self.trading.reset(&mut self.ui);
+            self.emotes.reset(&mut self.ui);
             self.target.reset();
             self.build.reset(&mut self.ui);
             self.character.reset(&mut self.ui);
@@ -963,6 +979,7 @@ impl PlayInterface {
                         self.open_inventory();
                     }
                     self.actions.extend(trading.command.map(Action::Command));
+                    self.emotes.update(&mut self.ui, world);
                     // After the bag and the shop, which it counts from.
                     self.update_amount();
                     let title = world
@@ -1108,6 +1125,11 @@ impl PlayInterface {
                 if self.screen == Screen::Game =>
             {
                 if let Some(line) = trade_line(event, printable) {
+                    self.notice(&line);
+                }
+            }
+            Event::EmoteNotice { .. } if self.screen == Screen::Game => {
+                if let Some(line) = emote_line(event, printable) {
                     self.notice(&line);
                 }
             }
@@ -1480,7 +1502,7 @@ impl PlayInterface {
     }
 
     /// The game's own keys outside fields: I opens the inventory, C the
-    /// character window's Character tab, K its Skills tab, M the atlas, R
+    /// character window's Character tab, K its Skills tab, J its Emotes tab, M the atlas, R
     /// gets on or off our mount, B opens Build mode while we may build, 1 to 4 and F1 to F4 use the quickslots of
     /// the page the bar shows. Escape closes the menu (and the
     /// Settings window), else the question how many, else the shop's
@@ -1509,6 +1531,10 @@ impl PlayInterface {
             }
             Key::Character(c) if c.eq_ignore_ascii_case("k") => {
                 self.character.key(&mut self.ui, Tab::Skills);
+                return true;
+            }
+            Key::Character(c) if c.eq_ignore_ascii_case("j") => {
+                self.character.key(&mut self.ui, Tab::Emotes);
                 return true;
             }
             Key::Character(c) if c.eq_ignore_ascii_case("r") => {
@@ -1548,6 +1574,10 @@ impl PlayInterface {
                     return true;
                 }
                 if let Some(command) = self.trading.cancel_question(&mut self.ui) {
+                    self.actions.push(Action::Command(command));
+                    return true;
+                }
+                if let Some(command) = self.emotes.cancel_question(&mut self.ui) {
                     self.actions.push(Action::Command(command));
                     return true;
                 }
@@ -1740,7 +1770,10 @@ impl PlayInterface {
                     {
                         self.actions.extend(command.map(Action::Command));
                     } else if self.screen == Screen::Game
-                        && let Some(command) = self.trading.clicked(&mut self.ui, &id)
+                        && let Some(command) = self
+                            .trading
+                            .clicked(&mut self.ui, &id)
+                            .or_else(|| self.emotes.clicked(&mut self.ui, &id))
                     {
                         self.actions.extend(command.map(Action::Command));
                     } else if !(self.screen == Screen::Game
@@ -1757,6 +1790,21 @@ impl PlayInterface {
                             PointerButton::Secondary => self.actions.push(Action::UseSkill(skill)),
                         }
                     }
+                }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button,
+                } if let Some(emote) = EmoteWindow::at(id, cell) => match button {
+                    // Let go there again it is done; dragged off, it is for a
+                    // quickslot.
+                    PointerButton::Main => self.inventory.hold_emote(emote, id, cell),
+                    PointerButton::Secondary => self.actions.push(Action::Emote(emote)),
+                },
+                UiEvent::SlotReleased { ref id, cell }
+                    if let Some(emote) = self.inventory.click_emote(id, cell) =>
+                {
+                    self.actions.push(Action::Emote(emote));
                 }
                 UiEvent::SlotPressed {
                     ref id,
@@ -1891,10 +1939,12 @@ impl PlayInterface {
                 }
             }
         }
-        // Skills used from the quickslots, by key or click.
+        // Skills and emotes used from the quickslots, by key or click.
         let skills = self.inventory.take_skills();
         self.actions
             .extend(skills.into_iter().map(Action::UseSkill));
+        let emotes = self.inventory.take_emotes();
+        self.actions.extend(emotes.into_iter().map(Action::Emote));
     }
 
     fn clicked(&mut self, id: &str) {
@@ -2377,6 +2427,7 @@ fn unix_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use m2_core::Refusals;
     use m2_ui::{Fonts, Layout, Skins};
     use winit::keyboard::{Key, NamedKey};
 
@@ -2405,6 +2456,7 @@ mod tests {
             MESSENGER,
             PARTY_WINDOW,
             TRADING,
+            EMOTES,
             BUILD,
             AGENT,
         ] {
@@ -3456,6 +3508,13 @@ mod tests {
         interface.take_actions()
     }
 
+    /// Whether button `id` is drawn pressed, as what it turns on is.
+    fn is_held_down(interface: &PlayInterface, id: &str) -> bool {
+        let outline = interface.ui.outline();
+        let button = outline.iter().find(|shown| shown.id == id).unwrap();
+        matches!(button.shows, m2_ui::Shows::Button { latched: true, .. })
+    }
+
     fn commands(actions: Vec<Action>) -> Vec<Command> {
         actions
             .into_iter()
@@ -3464,6 +3523,99 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn an_emote_is_clicked_dragged_to_a_quickslot_and_asked_for() {
+        let mut interface = interface();
+        let mut world = trading();
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "j");
+        assert!(interface.ui.is_visible(ids::EMOTES_ALONE));
+        interface.follow(Progress::Playing, &world);
+        // The middle of a cell of the 6 wide grids.
+        let cell = |interface: &PlayInterface, id: &str, cell: u8| {
+            let rect = interface.ui.rect(id).unwrap();
+            (
+                rect.x + 16.0 + 32.0 * f32::from(cell % 6),
+                rect.y + 16.0 + 32.0 * f32::from(cell / 6),
+            )
+        };
+        interface.ui.layout(1280.0, 800.0);
+        let emotes = |actions: Vec<Action>| -> Vec<Emote> {
+            let emote = |action| match action {
+                Action::Emote(emote) => emote,
+                other => panic!("{other:?}"),
+            };
+            actions.into_iter().map(emote).collect()
+        };
+        // Pressed and let go on one: it is done, and off the pointer.
+        let (x, y) = cell(&interface, ids::EMOTES_ALONE, 12);
+        interface.ui.pointer_moved(x, y);
+        interface.ui.press();
+        interface.ui.release();
+        assert_eq!(emotes(interface.take_actions()), [Emote::Dance1]);
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.held().is_none());
+        // So does a right click, on one for two as well.
+        let (x, y) = cell(&interface, ids::EMOTES_TOGETHER, 2);
+        interface.ui.pointer_moved(x, y);
+        interface.ui.press_secondary();
+        assert_eq!(emotes(interface.take_actions()), [Emote::Slap]);
+        // An empty cell does nothing.
+        let (x, y) = cell(&interface, ids::EMOTES_TOGETHER, 3);
+        interface.ui.pointer_moved(x, y);
+        interface.ui.press();
+        interface.ui.release();
+        assert!(interface.take_actions().is_empty());
+        // Dragged from its cell to the second quickslot: it goes there, and
+        // isn't done.
+        let (x, y) = cell(&interface, ids::EMOTES_ALONE, 0);
+        interface.ui.pointer_moved(x, y);
+        interface.ui.press();
+        interface.take_actions();
+        interface.follow(Progress::Playing, &world);
+        assert_eq!(interface.ui.held().map(|h| h.name.as_str()), Some("Clap"));
+        let quick = interface.ui.rect(ids::TASKBAR_QUICK).unwrap();
+        interface.ui.pointer_moved(quick.x + 48.0, quick.y + 16.0);
+        interface.ui.release();
+        let slot = m2_core::QuickSlot {
+            kind: m2_core::QuickSlotKind::Emote,
+            position: 1,
+        };
+        assert_eq!(
+            commands(interface.take_actions()),
+            [Command::SetQuickSlot { index: 1, slot }]
+        );
+        // The quickslot shows it, and its key does it.
+        world.quickslots.insert(1, slot);
+        interface.follow(Progress::Playing, &world);
+        let shown = interface.ui.slot(ids::TASKBAR_QUICK, 1).unwrap();
+        assert_eq!(shown.name, "Clap");
+        type_text(&mut interface, "2");
+        assert_eq!(emotes(interface.take_actions()), [Emote::Clap]);
+
+        // Who asks waits for an answer: Escape says no. What became of a
+        // request is a line in the chat.
+        world.emote_asks.push(m2_core::EmoteAsk {
+            name: "Bob".to_owned(),
+            emote: Emote::Kiss,
+        });
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::EMOTES_QUESTION));
+        assert!(press(&mut interface, NamedKey::Escape));
+        let no = Command::AnswerEmote {
+            name: "Bob".to_owned(),
+            emote: Emote::Kiss,
+            accept: false,
+        };
+        assert_eq!(commands(interface.take_actions()), [no]);
+        interface.on_event(&Event::EmoteNotice {
+            name: "Bob".to_owned(),
+            notice: m2_core::EmoteNotice::Declined,
+        });
+        let lines = interface.ui.lines(ids::CHAT_LOG);
+        assert!(lines.contains(&"Bob does not want to."));
     }
 
     /// A click counts for the offer it was made on, though another comes
@@ -4126,6 +4278,35 @@ mod tests {
             "{actions:?}"
         );
         assert_eq!(text(&interface, ids::SETTINGS_NAMES), "Off");
+        // Each kind of request refused has its button, held down while on.
+        let all = Refusals {
+            trades: true,
+            invitations: true,
+            joining: true,
+            friends: true,
+            whispers: true,
+            emotes: true,
+        };
+        let mut bits = 0;
+        for (bit, button) in ids::SETTINGS_REFUSE.into_iter().enumerate() {
+            bits |= 1 << bit;
+            let actions = click(&mut interface, button);
+            assert!(
+                matches!(actions.as_slice(), [Action::Settings(s)] if s.refusals.to_wire() == bits),
+                "{actions:?}"
+            );
+            assert!(is_held_down(&interface, button));
+        }
+        let actions = click(&mut interface, ids::SETTINGS_REFUSE[4]);
+        let whispers_again = Refusals {
+            whispers: false,
+            ..all
+        };
+        assert!(
+            matches!(actions.as_slice(), [Action::Settings(s)] if s.refusals == whispers_again),
+            "{actions:?}"
+        );
+        assert!(!is_held_down(&interface, ids::SETTINGS_REFUSE[4]));
         // Back goes back to the menu; Escape closes it.
         assert!(click(&mut interface, ids::SETTINGS_BACK).is_empty());
         assert!(interface.ui.is_visible(ids::MENU));
@@ -4207,6 +4388,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         };
         world.entities.insert(1, me);
         interface.follow(Progress::Playing, &world);

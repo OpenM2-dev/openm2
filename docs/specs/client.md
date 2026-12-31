@@ -56,7 +56,7 @@ assets = "imported"
 ```
 
 ## The player's settings
-What the player chooses in the game's Settings window ([`ui.md`](ui.md), "The game menu"): the volumes, muting, the interface's size and the names over characters. Unlike `openm2.toml`, which is the game's and comes with each version, this file is the player's, and the game writes it.
+What the player chooses in the game's Settings window ([`ui.md`](ui.md), "The game menu"): the volumes, muting, the interface's size, the names over characters and what is refused from other players. Unlike `openm2.toml`, which is the game's and comes with each version, this file is the player's, and the game writes it.
 
 - **Where it is:** `--settings FILE`, else `OPENM2_SETTINGS`; the launcher sets that to `settings.toml` in its install folder, which updates never touch ([`update.md`](update.md), "The install folder"). Without either, the settings last for the session. In a browser's page (`m2-web`'s `?play`) it is kept in the browser's storage for the page (`localStorage`, `openm2/settings.toml`), the same text.
 - **What it is:** TOML, at most 64 KiB; `format = 1` is required.
@@ -67,6 +67,13 @@ What the player chooses in the game's Settings window ([`ui.md`](ui.md), "The ga
   mute = false            # nothing plays; the volumes are kept
   interface_size = 1.0    # 0.5 to 2, times the display's scale or --ui-scale
   names = true            # names over characters' heads (render.md, "Names over characters")
+  # refused from other players, told to the server at each game's start (protocol/openm2/emotes.md)
+  refuse_trades = false
+  refuse_party_invitations = false
+  refuse_party_requests = false   # to join our party
+  refuse_friend_requests = false
+  refuse_whispers = false
+  refuse_emotes = false           # emotes together
   ```
 - **Nothing in it stops the game:** a missing file gives the defaults above; one that can't be read (not TOML, another format, too large) gives them with a note; a value out of its range is brought into it, a key left out is its default, and a key this version doesn't know (a later one's) is left alone.
 - **When it is written:** half a second after a change in the Settings window (a slider dragged writes it a few times, not every frame), and when the game closes; through a file beside it renamed into place, making its folder if need be. A failed write is a note; the game goes on.

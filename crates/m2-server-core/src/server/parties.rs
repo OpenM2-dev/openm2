@@ -12,6 +12,7 @@ use m2_protocol::profile::openm2::{
     ServerMessage,
 };
 
+use super::emotes::refusals;
 use super::grid::within;
 use super::skills::level_of;
 use super::{Event, Holder, Server, Stage};
@@ -73,6 +74,8 @@ mod notice {
     pub const LEADER_AWAY: u8 = 14;
     /// The role is not open, or another has it.
     pub const ROLE_NOT_OPEN: u8 = 15;
+    /// They take no invitations, or no requests to join.
+    pub const REFUSED: u8 = 16;
 }
 
 /// PartyEnded's reasons.
@@ -446,6 +449,15 @@ impl Server {
         } else {
             notice::INVITED
         };
+        let refused = if join {
+            refusals::JOINING
+        } else {
+            refusals::INVITATIONS
+        };
+        if self.refuses(asked, refused) {
+            self.party_notice(asker, &them.name, notice::REFUSED);
+            return;
+        }
         let waiting = self
             .party_asks
             .keys()

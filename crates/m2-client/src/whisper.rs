@@ -207,6 +207,10 @@ pub(crate) fn refusal(name: &str, reason: WhisperRefusal) -> String {
     match reason {
         WhisperRefusal::NotOnline => format!("{} is not in the game.", printable(name)),
         WhisperRefusal::TooMany => "Too many whispers: wait a little.".to_owned(),
+        WhisperRefusal::Refused => format!("{} takes no whispers.", printable(name)),
+        WhisperRefusal::RefusedByUs => {
+            "You take no whispers: allow them in the settings first.".to_owned()
+        }
         WhisperRefusal::Other(reason) => format!("The whisper did not go out ({reason})."),
     }
 }

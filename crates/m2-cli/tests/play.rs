@@ -1851,6 +1851,16 @@ fn client_for_assets(dir: &Dir) -> String {
             solid_dds([255, 220, 0, 255]),
         ));
     }
+    // Two of the emotes' pictures: a part of a picture, and a whole one.
+    let windows = "d:/ymir work/ui/game/windows/";
+    files.push((
+        format!("{windows}emotion_clap.sub"),
+        sub("skill.dds", 0, 0, 4, 4),
+    ));
+    // 2 × 2, uncompressed, 32 bits.
+    let mut picture = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28];
+    picture.extend([90, 90, 90, 255].repeat(4));
+    files.push(("icon/action/dance1.tga".to_owned(), picture));
     for grade in 0..3 {
         files.push((
             format!("d:/ymir work/ui/skill/shaman/bipabu_0{}.sub", grade + 1),
@@ -1973,6 +1983,8 @@ fn play_draws_an_imported_client() {
     for expected in [
         "imported 3 actors (2 player races, 1 monsters) and 1 maps into",
         "skills: 1; monsters named: 1; music: 0; hit sounds: 0; potion sound: 1",
+        // Two of the emotes' pictures, counted apart from the items' icons.
+        "; emotes: 2; ",
         // The target's effect and digits, and the miss on us.
         "; damage numbers: 12\n",
     ] {
@@ -1984,6 +1996,12 @@ fn play_draws_an_imported_client() {
         folder.contains("[[monster]]\nvnum = 102\nname = \"Wolf\"\nlevel = 5\nactor = "),
         "{folder}"
     );
+    for expected in [
+        "[[emote]]\nnumber = 1\nicon = \"ymir work/ui/skill.png#xywh=0,0,4,4\"\n",
+        "[[emote]]\nnumber = 13\nicon = \"icon/action/dance1.png\"\n",
+    ] {
+        assert!(folder.contains(expected), "{expected:?} in:\n{folder}");
+    }
     let skills = read("skills.toml");
     for expected in [
         "[[skill]]\nvnum = 91\njob = \"shaman\"\nname = \"Flying Talisman\"\n",
@@ -2000,6 +2018,17 @@ fn play_draws_an_imported_client() {
     }
     let output = openm2(&["assets", "check", &assets]);
     assert!(output.status.success(), "{}", text(&output.stdout));
+    // An emote's picture that is gone is told.
+    let picture = Path::new(&assets).join("icon/action/dance1.png");
+    let kept = std::fs::read(&picture).unwrap();
+    std::fs::remove_file(&picture).unwrap();
+    let output = openm2(&["assets", "check", &assets]);
+    let told = text(&output.stdout) + &text(&output.stderr);
+    assert!(
+        !output.status.success() && told.contains("emote's picture"),
+        "{told}"
+    );
+    std::fs::write(&picture, kept).unwrap();
 
     // The game, with the interface.
     let out = dir.path("game.png");

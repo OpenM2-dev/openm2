@@ -5,6 +5,7 @@
 //! `docs/specs/protocol/openm2/` (session, chat, entities, movement,
 //! inventory, combat, ground-items, shops, skills).
 
+mod emote;
 mod party;
 mod trade;
 
@@ -17,6 +18,7 @@ use m2_protocol::profile::openm2::{self as msg, ClientMessage, PROTOCOL, ServerM
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use thiserror::Error;
 
+use crate::emote::{Emote, EmoteNotice, Refusals};
 use crate::party::{PartyChange, PartyEnd, PartyNotice, PartyRole, PartyShare};
 use crate::time::{ConnId, Millis};
 use crate::trade::{TradeEnd, TradeNotice};
@@ -999,6 +1001,32 @@ pub enum Event {
         /// Why.
         end: TradeEnd,
     },
+    /// A player we see, or we, do an emote ([`World::emoting`]).
+    Emote {
+        /// The player; of two, the one that asked.
+        vid: u32,
+        /// The emote.
+        emote: Emote,
+        /// The player it does it with.
+        with: Option<u32>,
+    },
+    /// A player asks us to do an emote with it: answer with
+    /// [`Command::AnswerEmote`]. [`World::emote_asks`] holds it
+    /// (`emotes.md`).
+    EmoteAsked {
+        /// Its name.
+        name: String,
+        /// The emote.
+        emote: Emote,
+    },
+    /// What became of a request to do an emote together, ours or one to us,
+    /// or why we do none.
+    EmoteNotice {
+        /// The other player's name; empty when there is none to name.
+        name: String,
+        /// What became of it.
+        notice: EmoteNotice,
+    },
     /// We logged out on request.
     LoggedOut,
     /// The session stopped; see [`Session::error`].
@@ -1490,6 +1518,26 @@ pub enum Command {
         /// True to open the trade.
         accept: bool,
     },
+    /// Do an emote (in game only, alive): alone, or for one that takes two
+    /// ask a player we see to do it with us (`emotes.md`).
+    Emote {
+        /// The emote.
+        emote: Emote,
+        /// The other player, for one that takes two.
+        vid: Option<u32>,
+    },
+    /// Answer a player that asked us to do an emote with it (in game only).
+    AnswerEmote {
+        /// Its name.
+        name: String,
+        /// The emote it asked for.
+        emote: Emote,
+        /// True to do it.
+        accept: bool,
+    },
+    /// Say which requests of other players the server refuses for us, until
+    /// we leave the game (in game only).
+    SetRefusals(Refusals),
     /// Put an item of the bag into our side of the trade.
     OfferItem {
         /// Its slot in the bag.
@@ -1887,6 +1935,8 @@ impl Session {
         me.angle = angle;
         me.action = MoveKind::Move;
         me.argument = 0;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.walk = Some((to, angle));
         self.world.path = (!ahead.is_empty()).then_some(Path { ahead, speed });
         self.send_move(now, MoveKind::Move, to, angle, out);
@@ -1922,6 +1972,8 @@ impl Session {
         me.angle = angle;
         me.action = MoveKind::Skill(motion);
         me.argument = 0;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.send_move_with(now, MoveKind::Skill(motion), 0, to, angle, out);
     }
 
@@ -2017,6 +2069,8 @@ impl Session {
         me.angle = angle;
         me.action = kind;
         me.argument = argument;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.send_move_with(now, kind, argument, at, angle, out);
     }
 
@@ -2174,6 +2228,13 @@ impl Session {
             }
             Command::AskToTrade { vid } => self.ask_to_trade(vid, out),
             Command::AnswerTrade { name, accept } => self.answer_trade(name, accept, out),
+            Command::Emote { emote, vid } => self.emote(now, emote, vid, out),
+            Command::AnswerEmote {
+                name,
+                emote,
+                accept,
+            } => self.answer_emote(now, name, emote, accept, out),
+            Command::SetRefusals(refusals) => self.set_refusals(refusals, out),
             Command::OfferItem { slot, count, place } => {
                 self.offer_item(slot, count, place, out);
             }
@@ -2988,6 +3049,7 @@ impl Session {
             return;
         };
         entity.mount = mount.look;
+        self.world.end_emote(mount.vid);
         out.push(Effect::Event(Event::MountChanged {
             vid: mount.vid,
             look: mount.look,
@@ -3680,6 +3742,9 @@ impl Session {
             ServerMessage::TradeNotice(notice) => self.on_trade_notice(notice, out),
             ServerMessage::Trade(trade) => self.on_trade(trade, out),
             ServerMessage::TradeEnded(ended) => self.on_trade_ended(&ended, out),
+            ServerMessage::EntityEmote(did) => self.on_entity_emote(now, &did, out),
+            ServerMessage::EmoteAsked(asked) => self.on_emote_asked(asked, out),
+            ServerMessage::EmoteNotice(notice) => self.on_emote_notice(notice, out),
             ServerMessage::EntityMount(mount) => self.on_entity_mount(mount, out),
             ServerMessage::MountState(state) => self.on_mount_state(state, out),
             ServerMessage::RunSpeed(speed) => self.on_run_speed(speed, now, out),
@@ -3874,6 +3939,7 @@ impl Session {
             self.world.party_asks.clear();
             self.world.trade = None;
             self.world.trade_asks.clear();
+            self.world.emote_asks.clear();
             self.world.whispers.clear();
             self.world.friends.clear();
             self.world.friend_requests.clear();
@@ -4153,6 +4219,7 @@ impl Session {
                 line: None,
                 fall: None,
                 attacked: None,
+                emote: None,
             },
         );
         let Some(link) = &mut self.link else { return };
@@ -4205,6 +4272,7 @@ impl Session {
             // EntityPushed follows the spawn of one that lies.
             fall: None,
             attacked: None,
+            emote: None,
         };
         out.push(Effect::Event(Event::EntityAppeared {
             vid: entity.vid,
@@ -4261,6 +4329,7 @@ impl Session {
             return;
         };
         entity.dead = true;
+        self.world.end_emote(vid);
         if me {
             self.end_walk();
         }
@@ -4297,6 +4366,11 @@ impl Session {
         entity.angle = movement.angle % 360;
         entity.action = MoveKind::from_wire(movement.kind);
         entity.argument = movement.argument;
+        // A stop where it stands is no end of what it does there.
+        let stays = entity.action == MoveKind::Wait;
+        if !entity.emote.is_some_and(|did| stays && did.at == to) {
+            self.world.end_emote(movement.vid);
+        }
     }
 
     /// A hit pushed an entity, our own character too, or threw it down
@@ -4304,6 +4378,7 @@ impl Session {
     /// ends, and so does our own walk.
     fn on_pushed(&mut self, now: Millis, pushed: &msg::EntityPushed, out: &mut Vec<Effect>) {
         let me = self.is_me(pushed.vid);
+        self.world.end_emote(pushed.vid);
         let Some(entity) = self.world.entities.get_mut(&pushed.vid) else {
             out.push(ignored("EntityPushed", "no such entity"));
             return;
@@ -4358,6 +4433,8 @@ impl Session {
         me.track = Track::still(at, now);
         me.action = MoveKind::Wait;
         me.argument = 0;
+        let vid = me.vid;
+        self.world.end_emote(vid);
         self.end_walk();
         out.push(Effect::Event(Event::MoveRefused(at)));
     }

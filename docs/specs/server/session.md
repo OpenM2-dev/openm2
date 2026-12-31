@@ -153,8 +153,8 @@ openm2's own: a world played in a browser's page (`m2_server::page`) has no list
 openm2's own rules ([`../protocol/openm2/chat.md`](../protocol/openm2/chat.md), "Whispers").
 - SendWhisper in the game only. Its text is checked as chat's: empty, over 512 bytes or with control characters, it is dropped without an answer.
 - A name no character could have (1 to 24 ASCII letters and digits), or our own in any case, is ignored (an `Ignored` event).
-- Every other whisper counts towards `Config::whisper_burst` (10) in `Config::whisper_window` (10 s), whether or not it arrives; past it, WhisperRefused reason 2.
-- The name is looked up among the players in the game only, by name in lowercase (`Server::names`, kept at entering and leaving the game): never in storage. Nobody of that name in the game, whether a character has it or not, gets WhisperRefused reason 1.
+- Every other whisper counts towards `Config::whisper_burst` (10) in `Config::whisper_window` (10 s), whether or not it arrives; past it, WhisperRefused reason 2. A player that refuses whispers sends none: reason 4, before anything is counted ([`emotes.md`](emotes.md), "Requests refused").
+- The name is looked up among the players in the game only, by name in lowercase (`Server::names`, kept at entering and leaving the game): never in storage. Nobody of that name in the game, whether a character has it or not, gets WhisperRefused reason 1; one that takes no whispers, reason 3.
 - Otherwise the other player gets Whisper from us (`mine` false, our character's name) and we get it back as ours (`mine` true, the other's name as it was created).
 - Nothing of a whisper is kept, and its text goes into no event or log.
 
@@ -211,7 +211,7 @@ openm2's own design ([`../protocol/openm2/build.md`](../protocol/openm2/build.md
 - Ping every 5 s on a game connection from Welcome on (QCX). Pong is accepted and only shows the client is alive; the server does not ping back after a pong (QCX does).
 
 ### Messages out of turn
-- Every game message before the game closes the connection: SetTarget, Hit, the item and quickslot messages, DropGold, Talk, the shop messages, UseSkill, RaiseSkill, RaiseStatus, Restart ([`world.md`](world.md)), SendWhisper, AskFriend, AnswerFriend and RemoveFriend (above), the seven party messages ([`parties.md`](parties.md)), the seven trade messages ([`trades.md`](trades.md)), RideMount and TrainMount ([`world.md`](world.md), "Mounts"), GiveItem, UseItemOnItem, ChangeSockets and Upgrade ([`world.md`](world.md), "Upgrades"), Place, Unplace, LayItem, AskEconomy, SetShop, SetLoot and SetStart ("Build mode", above).
+- Every game message before the game closes the connection: SetTarget, Hit, the item and quickslot messages, DropGold, Talk, the shop messages, UseSkill, RaiseSkill, RaiseStatus, Restart ([`world.md`](world.md)), SendWhisper, AskFriend, AnswerFriend and RemoveFriend (above), the seven party messages ([`parties.md`](parties.md)), the seven trade messages ([`trades.md`](trades.md)), Emote, AnswerEmote and SetRefusals ([`emotes.md`](emotes.md)), RideMount and TrainMount ([`world.md`](world.md), "Mounts"), GiveItem, UseItemOnItem, ChangeSockets and Upgrade ([`world.md`](world.md), "Upgrades"), Place, Unplace, LayItem, AskEconomy, SetShop, SetLoot and SetStart ("Build mode", above).
 - Any message out of turn closes the connection: a sign-in on the game server (StartSignIn, ProviderLogin, KeyLogin), a second sign-in while one is checked or after the ticket, a ticket on the auth server, a selection while a character is being created, a move before entering (openm2: QCX checks no phases).
 
 ## Leaving

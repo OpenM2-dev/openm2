@@ -139,6 +139,8 @@ pub enum TradeNotice {
     Gone,
     /// 15: they no longer have theirs.
     GoneThere,
+    /// 16: they take no requests to trade.
+    Refused,
     /// Any other value.
     Other(u8),
 }
@@ -162,6 +164,7 @@ impl TradeNotice {
             13 => TradeNotice::TooRichThere,
             14 => TradeNotice::Gone,
             15 => TradeNotice::GoneThere,
+            16 => TradeNotice::Refused,
             other => TradeNotice::Other(other),
         }
     }

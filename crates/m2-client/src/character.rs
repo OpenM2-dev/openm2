@@ -1,11 +1,12 @@
 //! The character window of `openm2 play` (`docs/specs/ui.md`, "The
 //! character window"): our character, its four stats with the status points
 //! to spend on them, and what they make, on the Character tab; the skills of
-//! its group on the Skills tab (`skills.rs`). The server has the last word:
+//! its group on the Skills tab (`skills.rs`); the emotes on the Emotes tab
+//! (`emotes.rs`). The server has the last word:
 //! a point spent changes the stat when its answer comes.
 //!
-//! - C opens it on the Character tab and K on the Skills tab; the same key
-//!   closes it again, the other switches tabs.
+//! - C opens it on the Character tab, K on the Skills tab and J on the
+//!   Emotes tab; the same key closes it again, another switches tabs.
 //! - The taskbar's character button opens it on the tab last shown, or
 //!   closes it; so do its X and Escape.
 //! - A + beside a stat spends a status point on it while there are points.
@@ -41,6 +42,8 @@ pub(crate) enum Tab {
     Status,
     /// The skills (`skills.rs`).
     Skills,
+    /// The emotes (`emotes.rs`).
+    Emotes,
 }
 
 impl Tab {
@@ -48,6 +51,7 @@ impl Tab {
         match self {
             Tab::Status => "Character",
             Tab::Skills => "Skills",
+            Tab::Emotes => "Emotes",
         }
     }
 }
@@ -73,8 +77,10 @@ impl CharacterWindow {
         self.tab = tab;
         ui.set_visible(ids::CHARACTER_STATUS, tab == Tab::Status);
         ui.set_visible(ids::SKILLS, tab == Tab::Skills);
+        ui.set_visible(ids::EMOTES, tab == Tab::Emotes);
         ui.set_latched(ids::CHARACTER_TAB_STATUS, tab == Tab::Status);
         ui.set_latched(ids::CHARACTER_TAB_SKILLS, tab == Tab::Skills);
+        ui.set_latched(ids::CHARACTER_TAB_EMOTES, tab == Tab::Emotes);
         ui.set_text(ids::CHARACTER_TITLE, tab.title());
     }
 
@@ -85,7 +91,7 @@ impl CharacterWindow {
         ui.raise(ids::CHARACTER);
     }
 
-    /// C or K: opens the window on `tab`; closes it when it is open on
+    /// C, K or J: opens the window on `tab`; closes it when it is open on
     /// that tab already.
     pub fn key(&mut self, ui: &mut Ui, tab: Tab) {
         if ui.is_visible(ids::CHARACTER) && self.tab == tab {
@@ -130,6 +136,7 @@ impl CharacterWindow {
             }
             ids::CHARACTER_TAB_STATUS => self.show_tab(ui, Tab::Status),
             ids::CHARACTER_TAB_SKILLS => self.show_tab(ui, Tab::Skills),
+            ids::CHARACTER_TAB_EMOTES => self.show_tab(ui, Tab::Emotes),
             _ => {
                 let stat = ids::CHARACTER_STATS_UP.iter().position(|up| *up == id)?;
                 let point = point::STATS.get(stat).copied()?;
@@ -340,6 +347,15 @@ mod tests {
             Some(None)
         );
         assert_eq!(shown(&ui), skills);
+        assert!(!ui.is_visible(ids::EMOTES));
+        let emotes = Some(None);
+        assert_eq!(window.clicked(&mut ui, ids::CHARACTER_TAB_EMOTES), emotes);
+        assert!(ui.is_visible(ids::EMOTES));
+        let none = (true, false, false, Some("Emotes".to_owned()));
+        assert_eq!(shown(&ui), none);
+        window.key(&mut ui, Tab::Emotes);
+        assert!(!ui.is_visible(ids::CHARACTER));
+        window.open(&mut ui, Tab::Skills);
         assert_eq!(window.clicked(&mut ui, ids::CHARACTER_CLOSE), Some(None));
         assert!(!ui.is_visible(ids::CHARACTER));
         assert_eq!(window.clicked(&mut ui, ids::TASKBAR_CHARACTER), Some(None));

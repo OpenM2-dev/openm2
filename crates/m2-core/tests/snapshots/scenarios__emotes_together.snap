@@ -1,0 +1,100 @@
+---
+source: crates/m2-core/tests/scenarios.rs
+expression: s.log
+---
+@0ms Start
+    -> Connect { conn: ConnId(1), server: Auth }
+@5ms Connected(ConnId(1))
+    -> Send { conn: ConnId(1), message: Hello(Hello { protocol: 4, build: "openm2 test" }) }
+@6ms Message(ConnId(1), Welcome(Welcome { protocol: 4, server: "openm2-server test" }))
+    -> Event(Welcomed { server: Auth, protocol: 4, name: "openm2-server test" })
+    -> Send { conn: ConnId(1), message: StartSignIn(StartSignIn) }
+@7ms Message(ConnId(1), SignInOptions(SignInOptions { providers: [Provider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }], nonce: "n0nce", key_sign_in: false }))
+    -> Event(SignInOptions(SignInOffer { providers: [SignInProvider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }], key: false }))
+    -> SignIn { provider: SignInProvider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }, nonce: "n0nce" }
+@8ms SignInCode(SignInCode { redirect: "http://127.0.0.1:50000/callback", .. })
+    -> Send { conn: ConnId(1), message: ProviderLogin(ProviderLogin { provider: "example", code: <redacted>, verifier: <redacted>, redirect: "http://127.0.0.1:50000/callback" }) }
+@20ms Message(ConnId(1), SignedIn(SignedIn { account: "example:admin", ticket: <redacted> }))
+    -> Event(LoggedIn)
+    -> Disconnect { conn: ConnId(1) }
+    -> Connect { conn: ConnId(2), server: Game }
+@25ms Connected(ConnId(2))
+    -> Send { conn: ConnId(2), message: Hello(Hello { protocol: 4, build: "openm2 test" }) }
+@26ms Message(ConnId(2), Welcome(Welcome { protocol: 4, server: "openm2-server test" }))
+    -> Event(Welcomed { server: Game, protocol: 4, name: "openm2-server test" })
+    -> Send { conn: ConnId(2), message: TicketLogin(TicketLogin { username: "example:admin", ticket: <redacted> }) }
+@110ms Message(ConnId(2), Empire(Empire { empire: 2 }))
+@110ms Message(ConnId(2), Phase(Phase { phase: 1 }))
+    -> Event(Phase { server: Game, phase: Select })
+@110ms Message(ConnId(2), CharacterList(CharacterList { characters: [Character { slot: 0, id: 1, name: "Alice", class: 3, level: 10, playtime: 0, st: 0, ht: 0, dx: 0, iq: 0, body_part: 0, hair_part: 0, guild: "" }] }))
+    -> Event(CharacterList([CharacterSummary { slot: 0, id: 1, name: "Alice", class: 3, level: 10, playtime: 0, st: 0, ht: 0, dx: 0, iq: 0, body_part: 0, hair_part: 0, guild: "" }]))
+    -> Event(Selected { slot: 0, name: "Alice" })
+    -> Send { conn: ConnId(2), message: SelectCharacter(SelectCharacter { slot: 0 }) }
+@120ms Message(ConnId(2), Phase(Phase { phase: 2 }))
+    -> Event(Phase { server: Game, phase: Loading })
+@121ms Message(ConnId(2), MainCharacter(MainCharacter { vid: 4660, class: 3, name: "Alice", x: 958400, y: 272800, z: 0, empire: 2, skill_group: 0, run_speed: 450 }))
+    -> Send { conn: ConnId(2), message: EnterGame(EnterGame) }
+@130ms Message(ConnId(2), Phase(Phase { phase: 3 }))
+    -> Event(Phase { server: Game, phase: Game })
+    -> Event(EnteredGame(Some(Me { vid: 4660, name: "Alice", class: 3, empire: Chunjo, position: (958400, 272800, 0) })))
+@131ms Message(ConnId(2), GameTime(GameTime { time: 10000 }))
+@100ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 900, angle: 90, x: 958800, y: 272800, z: 0, kind: 6, race: 1, move_speed: 150, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 900, kind: Player, race: 1, at: Point { x: 958800, y: 272800 } })
+@100ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 901, angle: 90, x: 958800, y: 272800, z: 0, kind: 0, race: 101, move_speed: 100, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 901, kind: Monster, race: 101, at: Point { x: 958800, y: 272800 } })
+@200ms Command(Emote { emote: Kiss, vid: Some(900) })
+    -> Send { conn: ConnId(2), message: Emote(Emote { emote: 51, vid: 900 }) }
+@210ms Command(Emote { emote: Kiss, vid: None })
+    -> Event(Ignored { what: "Emote", why: "no other player we see has that vid" })
+@210ms Command(Emote { emote: Kiss, vid: Some(901) })
+    -> Event(Ignored { what: "Emote", why: "no other player we see has that vid" })
+@210ms Command(Emote { emote: Kiss, vid: Some(902) })
+    -> Event(Ignored { what: "Emote", why: "no other player we see has that vid" })
+@210ms Command(Emote { emote: Kiss, vid: Some(4660) })
+    -> Event(Ignored { what: "Emote", why: "no other player we see has that vid" })
+@1000ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 4660, emote: 51, other: 900, x: 958700, y: 272800, walk: 600 }))
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 90, x: 958700, y: 272800, time: 10869 }) }
+    -> Event(Emote { vid: 4660, emote: Kiss, with: Some(900) })
+@2000ms Command(MoveTo { path: [Point { x: 958400, y: 272800 }] })
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 270, x: 958400, y: 272800, time: 11869 }) }
+@3000ms Message(ConnId(2), EmoteAsked(EmoteAsked { name: "Bob", emote: 51 }))
+    -> Event(EmoteAsked { name: "Bob", emote: Kiss })
+@3000ms Message(ConnId(2), EmoteAsked(EmoteAsked { name: "Cid", emote: 53 }))
+    -> Event(EmoteAsked { name: "Cid", emote: Slap })
+@3000ms Message(ConnId(2), EmoteAsked(EmoteAsked { name: "Bob", emote: 53 }))
+    -> Event(EmoteAsked { name: "Bob", emote: Slap })
+@3000ms Message(ConnId(2), EmoteAsked(EmoteAsked { name: "Dee", emote: 1 }))
+    -> Event(Ignored { what: "EmoteAsked", why: "an unknown emote" })
+@3100ms Message(ConnId(2), EmoteNotice(EmoteNotice { name: "Cid", notice: 8 }))
+    -> Event(EmoteNotice { name: "Cid", notice: Ended })
+@3200ms Command(MoveTo { path: [Point { x: 958400, y: 273700 }] })
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 0, x: 958400, y: 273700, time: 13069 }) }
+@3600ms Command(AnswerEmote { name: "bob", emote: Slap, accept: true })
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 0, x: 958400, y: 272980, time: 13469 }) }
+    -> Send { conn: ConnId(2), message: AnswerEmote(AnswerEmote { name: "bob", emote: 53, accept: true }) }
+@3700ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 900, emote: 53, other: 4660, x: 958400, y: 272880, walk: 0 }))
+    -> Event(Emote { vid: 900, emote: Slap, with: Some(4660) })
+@4000ms Command(MoveTo { path: [Point { x: 959300, y: 272980 }] })
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 90, x: 959300, y: 272980, time: 13869 }) }
+@4050ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 900, emote: 53, other: 4660, x: 958400, y: 272880, walk: 0 }))
+    -> Event(Emote { vid: 900, emote: Slap, with: Some(4660) })
+@5000ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 902, angle: 90, x: 958400, y: 272880, z: 0, kind: 6, race: 1, move_speed: 150, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 902, kind: Player, race: 1, at: Point { x: 958400, y: 272880 } })
+@5000ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 902, emote: 52, other: 900, x: 958400, y: 272880, walk: 150 }))
+    -> Event(Emote { vid: 902, emote: FrenchKiss, with: Some(900) })
+@5100ms Message(ConnId(2), EntityRemove(EntityRemove { vid: 902 }))
+    -> Event(EntityLeft { vid: 902 })
+@5300ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 902, emote: 51, other: 900, x: 958400, y: 272880, walk: 0 }))
+    -> Event(Ignored { what: "EntityEmote", why: "no such entity" })
+@5400ms Command(MoveTo { path: [Point { x: 959480, y: 272980 }, Point { x: 959480, y: 273430 }] })
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 1, argument: 0, angle: 90, x: 959480, y: 272980, time: 15269 }) }
+@5500ms Message(ConnId(2), EntityEmote(EntityEmote { vid: 4660, emote: 51, other: 900, x: 958400, y: 272980, walk: 300 }))
+    -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 180, x: 958400, y: 272980, time: 15369 }) }
+    -> Event(Emote { vid: 4660, emote: Kiss, with: Some(900) })
+@6900ms Tick
+@7000ms Command(SetRefusals(Refusals { trades: true, invitations: false, joining: false, friends: false, whispers: true, emotes: false }))
+    -> Send { conn: ConnId(2), message: SetRefusals(SetRefusals { refusals: 17 }) }
+@7100ms Message(ConnId(2), EmoteAsked(EmoteAsked { name: "Cid", emote: 53 }))
+    -> Event(EmoteAsked { name: "Cid", emote: Slap })
+@7200ms Message(ConnId(2), Phase(Phase { phase: 1 }))
+    -> Event(Phase { server: Game, phase: Select })

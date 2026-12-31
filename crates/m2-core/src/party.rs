@@ -232,6 +232,8 @@ pub enum PartyNotice {
     LeaderAway,
     /// 15: the role is not open, or another has it.
     RoleNotOpen,
+    /// 16: they take no invitations, or no requests to join.
+    Refused,
     /// Any other value.
     Other(u8),
 }
@@ -255,6 +257,7 @@ impl PartyNotice {
             13 => PartyNotice::Ended,
             14 => PartyNotice::LeaderAway,
             15 => PartyNotice::RoleNotOpen,
+            16 => PartyNotice::Refused,
             other => PartyNotice::Other(other),
         }
     }
@@ -311,7 +314,8 @@ mod tests {
             assert_eq!(PartyShare::from_wire(value).to_wire(), value);
         }
         assert!(!PartyRole::GIVEN.contains(&PartyRole::Leader));
-        assert_eq!(PartyNotice::from_wire(16), PartyNotice::Other(16));
+        assert_eq!(PartyNotice::from_wire(16), PartyNotice::Refused);
+        assert_eq!(PartyNotice::from_wire(17), PartyNotice::Other(17));
         assert_eq!(PartyEnd::from_wire(3), PartyEnd::Other(3));
     }
 

@@ -505,6 +505,7 @@ fn notice_line(name: &str, notice: PartyNotice) -> Option<String> {
         PartyNotice::Ended => format!("The request of {name} has ended."),
         PartyNotice::LeaderAway => format!("{name}, the party's leader, is out of the game."),
         PartyNotice::RoleNotOpen => format!("{name} cannot have that role now."),
+        PartyNotice::Refused => format!("{name} takes no party requests."),
         PartyNotice::Other(notice) => format!("Party request, {name}: {notice}."),
     })
 }
@@ -559,6 +560,7 @@ mod tests {
             line: None,
             fall: None,
             attacked: None,
+            emote: None,
         }
     }
 
