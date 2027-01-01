@@ -24,6 +24,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - Quickslots on four pages.
   - A storeroom at its keepers, for all characters of an account.
   - Players' own shops, opened with an item where they stand: a sign, goods from the bag, a price for each.
+  - Duels: asking another player, agreeing, the fight, and revenge for who lost.
   - NPC shops, upgrades at smiths and with scrolls, with the shine and glows of upgraded items, and spirit stones put into the sockets of weapons and armour.
   - Potions' and level-ups' effects.
 - **Skills:**
@@ -51,7 +52,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 **The server (`openm2-server`)**
 - **Accounts:** sign-in through OpenID Connect providers, or, where the operator allows it, with the device's own key (no browser, no internet), with no passwords. Accounts and characters live in Postgres, in a save's folder (one file, for a server on the player's own machine), or in memory for tests.
 - **The world:** monsters and NPCs from a content folder. Spawns, packs, and stones that call packs. Walk masks hold for players and monsters, and moves are checked.
-- **Gameplay:** fights, each class with its own attack, monsters that resist some weapons, rage, harden, call helpers and bring their fallen back, experience and loot shared by damage, levels by quarters, deaths, drops and gold, shops, players' own shops, skills and their effects, teachers, master training, mounts and stables, upgrades, spirit stones in sockets, storerooms, fishing, warps, whispers, friends, parties that share kills, gold and loot, trades, and emotes.
+- **Gameplay:** fights, each class with its own attack, monsters that resist some weapons, rage, harden, call helpers and bring their fallen back, experience and loot shared by damage, levels by quarters, deaths, drops and gold, shops, players' own shops, skills and their effects, teachers, master training, mounts and stables, upgrades, spirit stones in sockets, storerooms, fishing, warps, whispers, friends, parties that share kills, gold and loot, trades, duels, and emotes.
 - **Game masters:** named by the operator (by account, or the owner's device key), with `/level`, `/gold`, `/item`, `/heal`, `/speed`, `/gm on|off`, and their choice of empire. Every player has `/account` and `/where`, which says the map, the point and the way one faces as spawn files write them.
 - **Operations:** OpenTelemetry, a Docker image and a compose file with Postgres that runs a release's image or builds one, and a step-by-step guide for running it (`docs/server.md`). One world per database or save. A ready line and a stop on stdin's close for a program that runs the server.
 
@@ -66,7 +67,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **The release updates itself:** `openm2-setup.exe` installs it for the player alone (or the zip, unzipped anywhere), and its launcher follows the latest GitHub release, a flat channel of the programs only, signed with openm2's own key.
 - **`openm2 release`:** makes keys, writes, signs and verifies manifests.
 - **The bag and the windows:** Shift and a click takes some of a stack, a click on the gold some of it, to put elsewhere, drop or sell; a shop's good is bought several times at once. The game's windows are dragged where the player wants them. Clicks, typing, items put down, worn and used, gold, upgrades and signing in have the client's sounds (`docs/specs/ui.md`, "How many"; `docs/specs/audio.md`, "The interface").
-- **What items do:** an item's tooltip says its attack or defence, what using it gives and what it adds when worn, and the server puts all of it in force but what only fights between players or stamina would use (`docs/specs/server/content.md`, "Bonuses").
+- **What items do:** an item's tooltip says its attack or defence, what using it gives and what it adds when worn, and the server puts all of it in force but what stamina would use (`docs/specs/server/content.md`, "Bonuses").
 - **Build mode:** the owner of a local save, or of a page's world, builds it from the game. B, or the hammer on the taskbar, opens a window with a picture of everything the server's content lets it place (monsters, stones, packs and NPCs, drawn from their models and named from the asset folder) and a list of what is placed, nearest first; a click on a picture picks it, then each click on the ground puts one there, its model following the pointer, with a count, an area, a respawn and a facing; Move, Apply and Delete change or take out what is placed. Its list of the asset folder's items says which classes and what level each needs to be worn, can show only what the builder may wear, and puts them into the bag, onto the ground, into an NPC's shop with a price, among a monster's drops with a chance (and its gold), or among what new characters start with. The server checks every placement against its content, the map, the walls and the builder's reach, puts it in the world at once, and keeps all of it in the save's `world.json` (`docs/specs/server/session.md`, "Build mode"; `docs/specs/protocol/openm2/build.md`).
 
 ## Next
@@ -164,7 +165,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 - **GR2 format 7:** two costume models (`shaman_lord.gr2`, `warrior_rabbit1.gr2`) use Granny's format 7. Read them when a costume needs them.
 - **`MotionDuration`:** in 450 of 5,992 motion scripts it differs from the animation's length, by up to 33 s. openm2 plays the animation's length. Which one the original uses matters for combo timing.
 - **Terrain texture repeat:** a texture with scale s repeats every 3,200 / s cm, chosen by eye (`render.md`, "Terrain").
-- **Attribute bits `0x04`, `0x08`, `0x40`, `0x80`:** `0x04` marks circles on a1's town square and gates (community documentation says no fighting). The others cover outlines or whole maps (`map.md`). openm2 reads none of them.
+- **Attribute bits `0x08`, `0x40`, `0x80`:** they cover outlines or whole maps (`map.md`). openm2 reads none of them.
 - **Trees:** wind, simpler trees far away, and the trees' own shadows.
 - **Map details** (`map.md`):
   - the extra object lines

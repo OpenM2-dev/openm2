@@ -5,6 +5,7 @@
 //! `docs/specs/protocol/openm2/` (session, chat, entities, movement,
 //! inventory, combat, ground-items, shops, skills).
 
+mod duel;
 mod emote;
 mod party;
 mod stall;
@@ -20,6 +21,7 @@ use m2_protocol::profile::openm2::{self as msg, ClientMessage, PROTOCOL, ServerM
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use thiserror::Error;
 
+use crate::duel::{DuelEnd, DuelStage};
 use crate::emote::{Emote, EmoteNotice, Refusals};
 use crate::party::{PartyChange, PartyEnd, PartyNotice, PartyRole, PartyShare};
 use crate::time::{ConnId, Millis};
@@ -1005,6 +1007,26 @@ pub enum Event {
         /// What became of it.
         notice: PartyNotice,
     },
+    /// A duel between us and another player stands so now
+    /// ([`World::duels`]; `duels.md`).
+    Duel {
+        /// The other player.
+        vid: u32,
+        /// Its name.
+        name: String,
+        /// How it stands.
+        stage: DuelStage,
+    },
+    /// A duel between us and another player is over: none of us may hit the
+    /// other.
+    DuelOver {
+        /// The other player.
+        vid: u32,
+        /// Its name.
+        name: String,
+        /// Why.
+        why: DuelEnd,
+    },
     /// A player asks us to trade: answer with [`Command::AnswerTrade`].
     /// [`World::trade_asks`] holds it (`trades.md`).
     TradeAsked {
@@ -1572,6 +1594,12 @@ pub enum Command {
     /// Ask a player we see to trade (in game only, alive, while we trade
     /// with nobody; `trades.md`).
     AskToTrade {
+        /// The player.
+        vid: u32,
+    },
+    /// Ask a player we see for a duel, agree to the one it asked us for, or
+    /// take revenge for the one it won (in game only, alive; `duels.md`).
+    AskToDuel {
         /// The player.
         vid: u32,
     },
@@ -2303,6 +2331,7 @@ impl Session {
                 self.send_in_party("SetPartyShare", true, set, out);
             }
             Command::AskToTrade { vid } => self.ask_to_trade(vid, out),
+            Command::AskToDuel { vid } => self.ask_to_duel(vid, out),
             Command::AnswerTrade { name, accept } => self.answer_trade(name, accept, out),
             Command::Emote { emote, vid } => self.emote(now, emote, vid, out),
             Command::AnswerEmote {
@@ -3859,6 +3888,7 @@ impl Session {
             ServerMessage::PartyRoles(roles) => self.on_party_roles(&roles, out),
             ServerMessage::TradeAsked(asked) => self.on_trade_asked(asked, out),
             ServerMessage::TradeNotice(notice) => self.on_trade_notice(notice, out),
+            ServerMessage::Duel(duel) => self.on_duel(now, duel, out),
             ServerMessage::Trade(trade) => self.on_trade(trade, out),
             ServerMessage::TradeEnded(ended) => self.on_trade_ended(&ended, out),
             ServerMessage::EntityEmote(did) => self.on_entity_emote(now, &did, out),
@@ -4060,12 +4090,13 @@ impl Session {
             self.world.skills.clear();
             self.world.target = None;
             self.world.build = None;
-            // Whispers, friends, the party and the trade are the character's: another
-            // may come.
+            // Whispers, friends, the party, the trade and the duels are the
+            // character's: another may come.
             self.world.party = None;
             self.world.party_asks.clear();
             self.world.trade = None;
             self.world.trade_asks.clear();
+            self.world.duels.clear();
             self.world.emote_asks.clear();
             self.world.whispers.clear();
             self.world.friends.clear();

@@ -13,11 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Content, FREE_SOCKET, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerEmote, AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToJoinParty, ChangeSockets,
-    ClientMessage, CreateCharacter, Emote, InviteToParty, LayItem, LeaveGame, LeaveParty, Loot,
-    LootDrop, PROTOCOL, PartyMember, Place, Placement, RemoveFriend, RemoveFromParty, SendWhisper,
-    ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetRefusals, SetShop, SetStart, ShopOffer,
-    Start, StartItem, Unplace,
+    AnswerEmote, AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToDuel, AskToJoinParty,
+    ChangeSockets, ClientMessage, CreateCharacter, Emote, InviteToParty, LayItem, LeaveGame,
+    LeaveParty, Loot, LootDrop, PROTOCOL, PartyMember, Place, Placement, RemoveFriend,
+    RemoveFromParty, SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetRefusals,
+    SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
 };
 use m2_server_core::{
     AccountId, Config, ConnId, Event, Input, Listener, PartyRoleRule, SignInRefusal,
@@ -153,6 +153,12 @@ enum Action {
     /// Emote: alone, or with the character of another connection.
     Emote(usize, Option<usize>, u8),
     AnswerEmote(usize, usize, u8, bool),
+    /// AskToDuel about the character of another connection, and, with true,
+    /// that one's about this one's: then they fight.
+    Duel(usize, usize, bool),
+    /// Hit on the character of another connection: a swing, or one of a
+    /// skill, used just before.
+    HitPlayer(usize, usize, u8),
     /// SetRefusals.
     Refuse(usize, u8),
     /// LeaveParty, or RemoveFromParty with a member's number.
@@ -354,6 +360,9 @@ fn action() -> impl Strategy<Value = Action> {
             prop::bool::weighted(0.8)
         )
             .prop_map(|(c, n, e, yes)| Action::AnswerEmote(c, n, e, yes)),
+        (0..6usize, 0..6usize, prop::bool::weighted(0.7))
+            .prop_map(|(c, o, both)| Action::Duel(c, o, both)),
+        (0..6usize, 0..6usize, 0..7u8).prop_map(|(c, o, s)| Action::HitPlayer(c, o, s)),
         (0..6usize, 0..64u8).prop_map(|(c, bits)| Action::Refuse(c, bits & (bits >> 1))),
         (0..6usize, proptest::option::of(0..5u16)).prop_map(|(c, m)| Action::LeaveParty(c, m)),
         (0..6usize, 0..5u16, 0..9u8).prop_map(|(c, m, r)| Action::PartyRole(c, m, r)),
@@ -1497,6 +1506,8 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::AskParty(c, ..)
         | Action::Emote(c, ..)
         | Action::AnswerEmote(c, ..)
+        | Action::Duel(c, ..)
+        | Action::HitPlayer(c, ..)
         | Action::Refuse(c, ..)
         | Action::JoinUp(c, ..)
         | Action::AnswerParty(c, ..)
@@ -1670,6 +1681,26 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
                 .and_then(|other| h.clients.get(&other)?.vid);
             let vid = vid.unwrap_or(0);
             h.send(conn, ClientMessage::Emote(Emote { emote, vid }));
+        }
+        Action::Duel(_, other, both) => {
+            let other = pick(other);
+            let vid = |h: &Harness, of: ConnId| h.client(of).vid.unwrap_or_default();
+            let theirs = other.map_or(0, |other| vid(h, other));
+            h.send(conn, ClientMessage::AskToDuel(AskToDuel { vid: theirs }));
+            if let Some(other) = other.filter(|_| both) {
+                let ours = vid(h, conn);
+                h.send(other, ClientMessage::AskToDuel(AskToDuel { vid: ours }));
+            }
+        }
+        Action::HitPlayer(_, other, skill) => {
+            let vid = pick(other).and_then(|other| h.client(other).vid);
+            let vid = vid.unwrap_or_default();
+            if skill == 0 {
+                h.attack(conn, vid);
+            } else {
+                h.use_skill(conn, skill, None);
+                h.skill_hit(conn, skill, vid);
+            }
         }
         Action::AnswerEmote(_, name, emote, accept) => {
             let answer = AnswerEmote {

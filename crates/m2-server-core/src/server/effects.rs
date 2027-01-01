@@ -1,7 +1,8 @@
 //! What skills do besides their damage and the points they raise on their
 //! user (`docs/specs/server/world.md`, "Skill effects"): the
 //! points that change how hits and bites land, the states attack skills
-//! put on monsters, pushes, skills that stay on, and hiding.
+//! put on monsters, pushes, skills that stay on, and hiding. What a hit
+//! does to another player is in `rivals.rs`.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -11,8 +12,8 @@ use m2_protocol::profile::openm2::{
     Affect, Affects, Damage, EntitySkills, EntityUpdate, ServerMessage,
 };
 
-use super::abilities::{DEADLY, magic_chance, resisted, skill_resists};
-use super::combat::{Bite, NORMAL_HIT, against, hit_rating, monster_defence, raised_by};
+use super::abilities::{DEADLY, magic_chance, resisted};
+use super::combat::{Bite, NORMAL_HIT, monster_defence, raised_by};
 use super::grid::within;
 use super::items::{Held, more_by};
 use super::mobs::{ARROW_SHOTS, MAGIC_SHOTS, below, shoots};
@@ -63,19 +64,19 @@ pub(super) const BURNING_HIT: u8 = 128;
 /// (`entities.md`, "State and parts").
 const HIDDEN_BIT: u64 = 1 << 4;
 /// The most of a bite resistance, blocking or dodging takes, in percent.
-const MOST_AVOIDED: i64 = 90;
+pub(super) const MOST_AVOIDED: i64 = 90;
 /// The most casting speed takes off a cooldown, in percent.
 const MOST_CASTING: i64 = 90;
 /// The most the resistance to hits takes, in percent.
-const MOST_RESISTED: i64 = 99;
+pub(super) const MOST_RESISTED: i64 = 99;
 /// One in how many hits gives back health or mana by what the player wears,
 /// and one in how many kills (the original server's source).
-const GIVES_BACK_ONE_IN: u32 = 10;
+pub(super) const GIVES_BACK_ONE_IN: u32 = 10;
 /// How much more experience a kill gives when what the player wears brings
 /// more, in percent (the original server's source).
 const MORE_EXPERIENCE: i64 = 30;
 
-/// A state an attack skill puts on a monster.
+/// A state an attack skill puts on a monster, or on another player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum State {
     /// It loses health every second.
@@ -90,7 +91,7 @@ pub(super) enum State {
 
 impl State {
     /// Each state, with the skill flag that gives it.
-    const ALL: [(State, &'static str); 4] = [
+    pub(super) const ALL: [(State, &'static str); 4] = [
         (State::Poisoned, "attack_poison"),
         (State::Burning, "attack_fire_cont"),
         (State::Slowed, "attack_slow"),
@@ -136,6 +137,15 @@ pub(super) struct Poisoned {
     pub next_tick: Millis,
 }
 
+/// The fire another player's skill set on a player: as [`Poisoned`], and
+/// whose it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Burning {
+    pub until: Millis,
+    pub next_tick: Millis,
+    pub by: ConnId,
+}
+
 /// A skill that stays on: its level, when it costs mana next, and, for an
 /// attack skill, when it hits next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,19 +163,29 @@ fn is_magic(data: &Skill) -> bool {
 
 /// Whether the target's defence takes anything off a skill's damage: off a
 /// melee one's, unless it is magic or goes past the defence by itself.
-fn meets_defence(data: &Skill) -> bool {
+pub(super) fn meets_defence(data: &Skill) -> bool {
     data.kind == SkillKind::Melee && !is_magic(data) && !data.has_flag("penetrate")
 }
 
+/// `damage` less the `resist` percent of it that a player resists, at least
+/// 1 of it.
+pub(super) fn less(damage: u32, resist: i64) -> u32 {
+    if damage > 0 && resist > 0 {
+        share(damage, 100 - resist).max(1)
+    } else {
+        damage
+    }
+}
+
 /// `percent` of `value`, rounded down.
-fn share(value: u32, percent: i64) -> u32 {
+pub(super) fn share(value: u32, percent: i64) -> u32 {
     let part = i64::from(value) * percent.clamp(0, 100) / 100;
     u32::try_from(part).unwrap_or(0)
 }
 
 impl Server {
     /// The rule of `state` in the config.
-    fn rule(&self, state: State) -> StateRule {
+    pub(super) fn rule(&self, state: State) -> StateRule {
         match state {
             State::Poisoned => self.config.poison,
             State::Burning => self.config.burning,
@@ -198,6 +218,7 @@ impl Server {
         self.player(conn).map_or(hidden, |player| {
             [
                 (State::Poisoned, player.poisoned.is_some()),
+                (State::Burning, player.burning.is_some()),
                 (State::Slowed, player.slowed.is_some()),
                 (State::Stunned, player.stunned.is_some()),
             ]
@@ -369,7 +390,7 @@ impl Server {
 
     /// The player on `conn` gains `amount` health, up to its maximum.
     /// Returns what it gained.
-    fn gain_health(&mut self, conn: ConnId, amount: u32) -> u32 {
+    pub(super) fn gain_health(&mut self, conn: ConnId, amount: u32) -> u32 {
         let Some(player) = self.player_mut(conn) else {
             return 0;
         };
@@ -403,7 +424,7 @@ impl Server {
 
     /// The percent more skill `skill` of the player on `conn` does by what
     /// it wears for that skill alone.
-    fn skill_bonus(&self, conn: ConnId, skill: u32) -> i64 {
+    pub(super) fn skill_bonus(&self, conn: ConnId, skill: u32) -> i64 {
         let Ok(skill) = u8::try_from(skill) else {
             return 0;
         };
@@ -416,7 +437,8 @@ impl Server {
         })
     }
 
-    /// One of the player's hits on monster `vid`: it may land critically,
+    /// One of the player's hits on `vid`: on another player it is
+    /// [`Self::strike_rival`]'s. On a monster it may land critically,
     /// ends hiding, gives health back by the player's `hit_hp_recover`, and
     /// may push the monster and throw it down, one it kills too; a skill's
     /// hit may then put its states on the living.
@@ -428,6 +450,10 @@ impl Server {
             blow,
             afar,
         } = strike;
+        if let Some(rival) = self.rival(conn, vid) {
+            self.strike_rival(now, conn, rival, strike);
+            return;
+        }
         let drains = self
             .mobs
             .get(&vid)
@@ -503,7 +529,7 @@ impl Server {
     }
 
     /// The player on `conn` gains health and mana, up to its maxima.
-    fn give_back(&mut self, conn: ConnId, [health, mana]: [u32; 2]) {
+    pub(super) fn give_back(&mut self, conn: ConnId, [health, mana]: [u32; 2]) {
         if health == 0 && mana == 0 {
             return;
         }
@@ -564,8 +590,8 @@ impl Server {
     }
 
     /// The damage of a hit of skill `data` at `level` from the player on
-    /// `conn` on monster `vid`, the `chain`th it hit, and Damage's flags:
-    /// the skill's negative amount, less the monster's defence for a melee
+    /// `conn` on `vid`, the `chain`th it hit, and Damage's flags: the
+    /// skill's negative amount, less the victim's defence for a melee
     /// one that doesn't pierce it (`penetrate`) nor works out magic damage;
     /// its hit rating counts for nothing with `ignore_target_rating`. The
     /// attack of one that shoots arrows is an arrow's from that far.
@@ -577,23 +603,23 @@ impl Server {
         (data, level): (&Skill, u8),
         chain: usize,
     ) -> Option<(u32, u8)> {
-        let content = Arc::clone(&self.content);
         let character = self.fighter(conn)?;
-        let monster = content.monster(self.mobs.get(&vid)?.vnum())?;
         let gear = self.gear(conn);
-        let victim = if data.has_flag("ignore_target_rating") {
+        let victim = self.victim(conn, vid, &gear)?;
+        let there = self.hittable(now, conn, vid)?;
+        let rating = if data.has_flag("ignore_target_rating") {
             0
         } else {
-            hit_rating(monster.stats.dx, monster.level)
+            victim.rating
         };
-        let (attack, roll) = self.player_attack(&character, &gear, victim);
+        let (attack, roll) = self.player_attack(&character, &gear, rating);
         let attack = if data.has_flag(ARROWS) {
-            attack.saturating_mul(self.arrow_reaches(conn, vid, now)) / 100
+            attack.saturating_mul(self.arrow_reaches(conn, there, now)) / 100
         } else {
             attack
         };
         let magic = self.magic_attack(&gear, roll);
-        let defence = monster_defence(monster);
+        let defence = victim.defence;
         let amount = self.work_out(
             data.amount.as_ref(),
             conn,
@@ -611,11 +637,10 @@ impl Server {
         } else {
             raw
         };
-        let raw = skill_resists(data, &gear, &monster.resists)
+        let raw = victim
+            .resists(data)
             .into_iter()
-            .fold(against(&gear, monster, raw), |raw, percent| {
-                raised_by(raw, -i64::from(percent))
-            });
+            .fold(victim.raise(raw), |raw, percent| raised_by(raw, -percent));
         let damage = if meets_defence(data) {
             self.after_defence(raw, defence)
         } else {
@@ -765,7 +790,7 @@ impl Server {
                         break;
                     }
                     let damage = match state {
-                        State::Poisoned => resisted(damage, resists),
+                        State::Poisoned => resisted(damage, resists.into()),
                         _ => damage,
                     };
                     self.mob_hit_flags(vid, by, damage, flags, now);
@@ -876,7 +901,8 @@ impl Server {
     }
 
     /// A hit of an attack skill that stays on (Flame Spirit): on the
-    /// player's target, else the nearest monster fighting it, within the
+    /// player's target it can hit, a player it duels with too, else the
+    /// nearest monster fighting it, within the
     /// skill's `target_range`; nothing when there is none, nor while the
     /// player rides (a job's skills are used on foot, `mounts.rs`), lies or
     /// keeps a shop of its own.
@@ -892,9 +918,8 @@ impl Server {
         let near = |vid: &u32| {
             player.seen.contains(vid)
                 && self
-                    .mobs
-                    .get(vid)
-                    .is_some_and(|mob| mob.can_be_hit() && within(from, mob.position(now), reach))
+                    .hittable(now, conn, *vid)
+                    .is_some_and(|there| within(from, there, reach))
         };
         let target = player.target.filter(|vid| near(vid)).or_else(|| {
             player
@@ -939,9 +964,9 @@ impl Server {
         self.player_states_tick(now);
     }
 
-    /// A monster's bite poisons the player on `conn`, unless it is poisoned
+    /// A bite or a hit poisons the player on `conn`, unless it is poisoned
     /// already: it loses health every second for the rule's time.
-    fn poison_player(&mut self, now: Millis, conn: ConnId) {
+    pub(super) fn poison_player(&mut self, now: Millis, conn: ConnId) {
         let (rule, tick) = (self.config.poison, self.config.state_tick.max(1));
         let Some(player) = self.player_mut(conn).filter(|p| p.poisoned.is_none()) else {
             return;
@@ -953,9 +978,9 @@ impl Server {
         self.send_update(conn);
     }
 
-    /// A monster's bite slows the player on `conn`, unless it is slowed
+    /// A bite or a hit slows the player on `conn`, unless it is slowed
     /// already.
-    fn slow_player(&mut self, now: Millis, conn: ConnId) {
+    pub(super) fn slow_player(&mut self, now: Millis, conn: ConnId) {
         let until = now.plus(self.config.slowness.lasts);
         if let Some(player) = self.player_mut(conn).filter(|p| p.slowed.is_none()) {
             player.slowed = Some(until);
@@ -963,7 +988,7 @@ impl Server {
         }
     }
 
-    /// A monster's bite stuns the player on `conn`, unless it is stunned
+    /// A bite or a hit stuns the player on `conn`, unless it is stunned
     /// already: it stops where it is, and does nothing until that ends. Its
     /// client is told where that is even if it stood: a swing may be
     /// carrying it forward there.
@@ -979,11 +1004,15 @@ impl Server {
         player.swing = None;
         self.stop_fishing(conn);
         self.send_update(conn);
-        self.stand_still(now, conn);
+        // One a hit throws slides on and lies.
+        if !self.slides(conn, now) {
+            self.stand_still(now, conn);
+        }
     }
 
     /// The states on players, a tick: poison takes its part of their most
-    /// health, but never the last of it (openm2), and what is over ends.
+    /// health, but never the last of it (openm2), fire what it does
+    /// ([`Self::burn`]), and what is over ends.
     fn player_states_tick(&mut self, now: Millis) {
         let (rule, tick) = (self.config.poison, self.config.state_tick.max(1));
         let held: Vec<ConnId> = self
@@ -992,7 +1021,10 @@ impl Server {
             .filter(|(_, state)| {
                 state.stage == Stage::Game
                     && state.player.as_ref().is_some_and(|p| {
-                        p.poisoned.is_some() || p.slowed.is_some() || p.stunned.is_some()
+                        p.poisoned.is_some()
+                            || p.burning.is_some()
+                            || p.slowed.is_some()
+                            || p.stunned.is_some()
                     })
             })
             .map(|(conn, _)| *conn)
@@ -1010,6 +1042,7 @@ impl Server {
                     self.hurt_player(conn, damage, POISON_HIT);
                 }
             }
+            self.burn(now, conn);
             self.end_states(conn, Some(now));
         }
     }
@@ -1022,11 +1055,12 @@ impl Server {
             return false;
         };
         let poison = player.poisoned.take_if(|poison| over(poison.until));
+        let fire = player.burning.take_if(|fire| over(fire.until));
         let slowness = player.slowed.take_if(|until| over(*until));
         let stun = player.stunned.take_if(|until| over(*until));
         if slowness.is_some() {
             self.gear_changed(conn);
-        } else if poison.is_some() || stun.is_some() {
+        } else if poison.is_some() || fire.is_some() || stun.is_some() {
             self.send_update(conn);
         } else {
             return false;
@@ -1091,13 +1125,6 @@ impl Server {
                 .saturating_add(worn.of(bonus::RESIST_MAGIC)),
             _ => 0,
         };
-        let less = |damage: u32, resist: i64| {
-            if damage > 0 && resist > 0 {
-                share(damage, 100 - resist).max(1)
-            } else {
-                damage
-            }
-        };
         let mut damage = less(bite.damage, shots.min(MOST_AVOIDED));
         damage = less(
             damage,
@@ -1107,10 +1134,11 @@ impl Server {
         // no defence.
         let magic = monster.battle == MAGIC_SHOTS;
         let odds = |percent: u8| {
+            let percent = i64::from(percent);
             if magic {
                 magic_chance(percent)
             } else {
-                i64::from(percent)
+                percent
             }
         };
         let mut flags = NORMAL_HIT;
@@ -1123,19 +1151,7 @@ impl Server {
             flags |= PIERCING;
         }
         damage = less(damage, worn.of(bonus::RESIST_HITS).min(MOST_RESISTED));
-        let shield = self.boosted(conn, Boost::ManaShield).max(0);
-        if shield > 0 {
-            let part = share(damage, i64::from(self.config.manashield_share));
-            if let Some(player) = self.player_mut(conn) {
-                let sp = u64::from(player.character.sp);
-                let shield = u64::try_from(shield).unwrap_or(u64::MAX);
-                // As much of it as the mana pays, at `shield` percent.
-                let paid = u64::from(part).min(sp.saturating_mul(100) / shield);
-                let cost = (paid.saturating_mul(shield).div_ceil(100)).min(sp);
-                player.character.sp -= u32::try_from(cost).unwrap_or(0);
-                damage -= u32::try_from(paid).unwrap_or(0);
-            }
-        }
+        damage = self.shielded(conn, damage);
         // Who is bitten gets no rest.
         if let Some(player) = self.player_mut(conn) {
             player.stirred = now;
@@ -1167,6 +1183,26 @@ impl Server {
             back,
             stuns,
         }
+    }
+
+    /// What is left of `damage` to the player on `conn` once its mana shield
+    /// took its part, for mana: all of it without one.
+    pub(super) fn shielded(&mut self, conn: ConnId, damage: u32) -> u32 {
+        let shield = self.boosted(conn, Boost::ManaShield).max(0);
+        if shield == 0 {
+            return damage;
+        }
+        let part = share(damage, i64::from(self.config.manashield_share));
+        let Some(player) = self.player_mut(conn) else {
+            return damage;
+        };
+        let sp = u64::from(player.character.sp);
+        let shield = u64::try_from(shield).unwrap_or(u64::MAX);
+        // As much of it as the mana pays, at `shield` percent.
+        let paid = u64::from(part).min(sp.saturating_mul(100) / shield);
+        let cost = (paid.saturating_mul(shield).div_ceil(100)).min(sp);
+        player.character.sp -= u32::try_from(cost).unwrap_or(0);
+        damage - u32::try_from(paid).unwrap_or(0)
     }
 
     /// Ends what skills raised on the player on `conn` and the skills it

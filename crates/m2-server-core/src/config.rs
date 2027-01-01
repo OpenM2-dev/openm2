@@ -37,7 +37,7 @@ pub struct ClassBase {
     pub attack: [u32; 3],
 }
 
-/// A state an attack skill may put on a monster: how likely,
+/// A state an attack skill may put on who it hits: how likely,
 /// how long, how much.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StateRule {
@@ -46,7 +46,7 @@ pub struct StateRule {
     pub chance: u32,
     /// Milliseconds it lasts; a hit that gives it again starts it again.
     pub lasts: u64,
-    /// How much: percent of the monster's maximum health a second for
+    /// How much: percent of the victim's maximum health a second for
     /// poison and fire, percent less movement speed for slowness; nothing
     /// for a stun.
     pub amount: u32,
@@ -274,6 +274,17 @@ pub struct Config {
     pub trade_ask_time: u64,
     /// The most of them waiting for one player's answer at once.
     pub max_trade_asks: usize,
+    /// How long a duel waits for something to happen, in milliseconds
+    /// (`docs/specs/server/duels.md`): a request for its answer, a fight for
+    /// its next hit, its loser for the revenge.
+    pub duel_idle: u64,
+    /// Duels one player may ask for in [`Config::duel_ask_window`]; more are
+    /// refused.
+    pub duel_ask_burst: usize,
+    /// See [`Config::duel_ask_burst`], in milliseconds.
+    pub duel_ask_window: u64,
+    /// The most requests for a duel waiting for one player's answer at once.
+    pub max_duel_asks: usize,
     /// How long after an emote alone a player's next is not shown yet, in
     /// milliseconds.
     pub emote_wait: u64,
@@ -528,6 +539,10 @@ impl Default for Config {
             trade_ask_window: 10_000,
             trade_ask_time: 30_000,
             max_trade_asks: 5,
+            duel_idle: 600_000,
+            duel_ask_burst: 5,
+            duel_ask_window: 10_000,
+            max_duel_asks: 5,
             emote_wait: 1_000,
             emote_reach: 500,
             emote_ask_burst: 5,

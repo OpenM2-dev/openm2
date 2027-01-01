@@ -181,8 +181,9 @@ impl Server {
     /// of what its level needs, at most [`crate::Config::max_death_loss`]
     /// and at most what it has (a level is never lost). What it used
     /// against that ([`Self::use_guard`]) takes the loss once, and stays
-    /// when there is nothing to lose. A line always says which.
-    pub(super) fn pay_for_death(&mut self, now: Millis, conn: ConnId, town: bool) {
+    /// when there is nothing to lose. A death in a duel (`spared`) costs
+    /// nothing anywhere. A line always says which.
+    pub(super) fn pay_for_death(&mut self, now: Millis, conn: ConnId, town: bool, spared: bool) {
         let Some((level, has, guard)) = self
             .player(conn)
             .map(|p| (p.character.level, p.character.exp, p.character.guard))
@@ -194,6 +195,10 @@ impl Server {
         };
         let most = self.config.max_death_loss;
         if level < self.config.death_loss_from || most == 0 {
+            return;
+        }
+        if spared {
+            self.info(conn, "A death in a duel costs no experience.");
             return;
         }
         if town {

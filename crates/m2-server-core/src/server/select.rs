@@ -341,6 +341,7 @@ impl Server {
                 fall: None,
                 buffs: Vec::new(),
                 poisoned: None,
+                burning: None,
                 slowed: None,
                 stunned: None,
                 mount: Mount::default(),
@@ -351,6 +352,8 @@ impl Server {
                 speed: None,
                 refusals: 0,
                 emoted: None,
+                spared: false,
+                told_safe: None,
             });
         }
         self.send_phase(conn, phase::LOADING);

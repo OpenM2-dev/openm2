@@ -1,6 +1,7 @@
 //! What hits do besides their damage (`docs/specs/server/world.md`, "Hits
 //! that push and throw down"): they push monsters away and throw them down,
-//! and monsters' heavy attacks throw players down. The client's motions say
+//! and monsters' heavy attacks, and other players' in a duel, throw players
+//! down. The client's motions say
 //! how far and how long, through the content; the server decides, and tells
 //! everyone who sees it.
 
@@ -68,7 +69,7 @@ pub(super) struct Swing {
     /// From 1; 0 for a step that came out of turn, which does nothing.
     step: u8,
     at: Millis,
-    /// The monsters it did something to: each once.
+    /// Who it did something to: each once.
     struck: Vec<u32>,
 }
 
@@ -80,7 +81,7 @@ const QUICKEST: u64 = 250;
 /// How long after it began a swing's hits do what it does: no swing of the
 /// client's takes longer.
 const SWINGS: u64 = 2_000;
-/// The most monsters one swing does something to.
+/// The most one swing does something to.
 const MOST_STRUCK: usize = 32;
 
 impl Swing {
@@ -100,7 +101,7 @@ impl Swing {
         }
     }
 
-    /// The step whose blow lands on monster `vid` at `now`: once on each,
+    /// The step whose blow lands on `vid` at `now`: once on each,
     /// while the swing lasts.
     fn strikes(&mut self, vid: u32, now: Millis) -> Option<u8> {
         let lands = now.since(self.at) < SWINGS
@@ -135,8 +136,8 @@ fn pushed(vid: u32, to: (i32, i32), slide: u32, fall: Option<Fall>, now: Millis)
 }
 
 impl Server {
-    /// What the swing the player on `conn` last began does to monster
-    /// `vid`, by its race, its weapon and the combo's step.
+    /// What the swing the player on `conn` last began does to `vid`, by its
+    /// race, its weapon and the combo's step.
     pub(super) fn swing_blow(&mut self, conn: ConnId, vid: u32, now: Millis) -> Blow {
         let step = self
             .player_mut(conn)
@@ -154,7 +155,7 @@ impl Server {
         blow().unwrap_or_default()
     }
 
-    /// What the `hit`th hit (from 0) of skill `data` on a monster does: its
+    /// What the `hit`th hit (from 0) of skill `data` on someone does: its
     /// motion's, else, for one with `crush`, a push of
     /// [`crate::Config::crush_reach`] that throws down (`crush_long` twice
     /// as far).
@@ -174,6 +175,12 @@ impl Server {
             push: if far { 2.0 * reach } else { reach },
             throws: true,
         }
+    }
+
+    /// Whether a hit's push still slides the player on `conn`.
+    pub(super) fn slides(&self, conn: ConnId, now: Millis) -> bool {
+        self.player(conn)
+            .is_some_and(|player| remaining(player.walk.filter(|walk| walk.glide), now) > 0)
     }
 
     /// Whether the player on `conn` lies on the ground.
@@ -354,9 +361,7 @@ impl Server {
 
     /// Monster `vid`'s heavy attack lands on the player on `conn`, if the
     /// monster still fights it and it is still in reach: it stops where it
-    /// is and falls. A rider, one using an attack skill, one whose skill
-    /// keeps it on its feet (a grand master's) and one that lies or gets up
-    /// do not.
+    /// is and falls ([`Self::throw_down`]).
     fn throw_player(&mut self, vid: u32, conn: ConnId, now: Millis) {
         let content = Arc::clone(&self.content);
         let Some(mob) = self.mobs.get(&vid) else {
@@ -369,17 +374,46 @@ impl Server {
         if !mob.fights(conn) || mob.held(now).is_some() || self.stage(conn) != Some(Stage::Game) {
             return;
         }
+        let Some(here) = self.player(conn).map(|player| player.position(now)) else {
+            return;
+        };
+        if !within(at, here, reach_to_bite(monster)) || self.passable(here, at).is_err() {
+            return;
+        }
+        self.throw_down(now, conn, at, faces, 0);
+    }
+
+    /// Whether who hits from `from` pushes who is at `here`: near enough
+    /// ([`crate::Config::push_from`]).
+    pub(super) fn near_to_push(&self, from: (i32, i32), here: (i32, i32)) -> bool {
+        within(from, here, self.config.push_from)
+    }
+
+    /// The player on `conn` is thrown down by a hit from `from`, by who
+    /// faces `faces` degrees: it stops and falls where it is, or slides
+    /// there `push` centimetres away, as far as nothing is in the way. A
+    /// rider, one using an attack skill, one whose skill keeps it on its
+    /// feet (a grand master's) and one that lies or gets up do not fall.
+    pub(super) fn throw_down(
+        &mut self,
+        now: Millis,
+        conn: ConnId,
+        from: (i32, i32),
+        faces: u16,
+        push: i32,
+    ) {
         let Some(player) = self.player(conn) else {
             return;
         };
-        let here = player.position(now);
         let steady = player.buffs.iter().any(|buff| {
             level_of(&player.character, buff.skill) >= GRAND_MASTER
-                && content
+                && self
+                    .content
                     .skill(u32::from(buff.skill))
                     .is_some_and(|skill| skill.has_flag(KEEPS_FEET))
         });
-        let Some(falls) = content
+        let Some(falls) = self
+            .content
             .race(player.character.class)
             .and_then(|race| race.falls)
         else {
@@ -391,23 +425,31 @@ impl Server {
             || player.cast.as_ref().is_some_and(|cast| cast.runs(now))
             || player.fall.is_some_and(|fall| fall.down(now))
             || steady
-            || !within(at, here, reach_to_bite(monster))
-            || self.passable(here, at).is_err()
         {
             return;
         }
+        let here = player.position(now);
+        let to = self.pushed_to(from, here, push);
+        let slide = to.map_or(0, |_| self.config.push_time);
         self.stop_fishing(conn);
         let Some(player) = self.player_mut(conn) else {
             return;
         };
         let fall = Fall::new(falls, from_behind(faces, player.angle), now);
+        let there = to.unwrap_or(here);
         player.stop_walking(now);
-        player.character.x = here.0;
-        player.character.y = here.1;
+        player.character.x = there.0;
+        player.character.y = there.1;
+        player.walk = to.map(|_| Walk {
+            from: here,
+            started: now,
+            duration: slide,
+            glide: true,
+        });
         player.moved_at = now;
         player.swing = None;
         player.fall = Some(fall);
-        let message = pushed(player.vid, here, 0, Some(fall), now);
+        let message = pushed(player.vid, there, slide, Some(fall), now);
         self.send(conn, message.clone());
         for watcher in self.watchers_of(conn) {
             self.send(watcher, message.clone());

@@ -131,6 +131,7 @@ fn is_forbidden(message: &ClientMessage) -> bool {
         | ClientMessage::TrainMount(_)
         | ClientMessage::LearnSkillGroup(_)
         | ClientMessage::AskToTrade(_)
+        | ClientMessage::AskToDuel(_)
         | ClientMessage::Emote(_) => true,
         ClientMessage::Hello(_)
         | ClientMessage::TicketLogin(_)

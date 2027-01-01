@@ -217,7 +217,7 @@ Layouts are written in layout pixels. `Ui::set_scale` draws them that many times
 - **Game menu** and **Settings** (centre, Escape or the taskbar's gears): [below](#the-game-menu).
 - **Names** over the characters near ours, players and monsters with their level (`render.md`, "Names over characters"), and **names** over the items on the ground, as labels (`render.md`, "Items on the ground"). Damage numbers are effects in the world (`render.md`, "Our fighting").
 - **Walking:** a left click on the ground walks there; W, A, S and D or the arrow keys run away from the camera, towards it and to its sides (`render.md`, "Walking with the keys").
-- **Fighting:** a left press on a monster goes for it, Space attacks while held (`render.md`, "Our fighting"). A left press on an NPC walks up to it and talks to it ([below](#the-shop)); on another player, chooses it (the target window), for the skills used on others ([below](#skills)). A warp or a goto is drawn as nothing and is never picked: a press on its point is a press on the ground there, and our character walks to it.
+- **Fighting:** a left press on a monster goes for it, Space attacks while held (`render.md`, "Our fighting"). A left press on an NPC walks up to it and talks to it ([below](#the-shop)); on another player, chooses it (the target window), for the skills used on others ([below](#skills)), or goes for it in a duel ([below](#duels)). A warp or a goto is drawn as nothing and is never picked: a press on its point is a press on the ground there, and our character walks to it.
 - While a field has the keyboard, keys are the interface's (F types an `f`, it does not switch the fog; W, A, S and D type letters, they do not walk; Space types a space; Escape closes the chat line, it does not open the game menu). Clicks on the taskbar or the chat line do not walk.
 - `--no-interface` draws the world alone in the game (the screens before it stay).
 
@@ -282,7 +282,7 @@ Letting go on the cell it was picked up from keeps it on the pointer (click, the
 `item_values.rs`: what an item does, a line each, in openm2's own words, under its name and level in the bag, in a shop and in Build mode's two windows (in the first, of the upgrade shown). It is read from the item table (an asset folder's `values` and `bonuses`, [`assets.md`](assets.md), "Items"): a folder imported before `import` 12 says nothing here until it is imported again, which the launcher does by itself.
 - **Its own values:** a weapon's `Attack 25–35` and `Magic attack 15–19`, its bonus counted in; an armour's `Defence 52`; a potion's `Health +300`, `Mana +50`, or in percent; an item that raises a point for a while, `Attack speed +25% for 10 min`; a cure `Cures poison`, a hiding item `Hides you from monsters`.
 - **What it adds worn,** green, and what it takes away (`Movement speed -6%`) in a soft red: `Strength +8`, `Attack speed +15%`, `Critical hits 10%`, `Against animals +10%`, `Cooldowns -20%`…
-- **What does nothing on openm2's server,** grey: `Against ninjas +10% (player fights only)`, `Most stamina +50 (no effect)` ([`server/content.md`](server/content.md), "Bonuses", lists them), and every bonus of what isn't worn yet: costumes, belts. A bonus on one skill says `One skill's damage +5%`: which skill is in the item's name.
+- **What does nothing on openm2's server,** grey: `Most stamina +50 (no effect)` ([`server/content.md`](server/content.md), "Bonuses", lists them), and every bonus of what isn't worn yet: costumes, belts. A bonus on one skill says `One skill's damage +5%`: which skill is in the item's name.
 - These are the client's table's: a server whose content says otherwise goes by its own.
 
 ## The shop
@@ -392,7 +392,15 @@ Under the name of another player we have chosen (`target`, `target.rs`; `ui/game
 - **Add friend** asks it (`Command::AskFriend`), until it is a friend.
 - **The party's** (`target.party`), for a player of our empire: `Invite` when it is in no party and we are in none or lead ours; `Ask to join` when it is in one and we are in none; `Send away` when it is in ours and we lead it. Else none. Once asked it says `Waiting…`, held down, until the answer or the server's notice that there was none.
 - **Trade** asks it to trade (`Command::AskToTrade`, [below](#trading)); `Waiting…` as above. None while we trade.
-- With all four the window is wider: they stand 67 apart.
+- **The duel's** (`target.duel`; `Command::AskToDuel`, [below](#duels)): `Duel` asks for one and `Waiting…` stands there until they agree; `Agree` begins the one they asked us for; `Revenge` begins another after they won. None for one of our party, nor after we won: that revenge is theirs.
+- While we fight the player there are no buttons at all, as in the client's scripts.
+- With more than three the window is wider: they stand 67 apart.
+
+## Duels
+Fighting another player who wants to as well (`crates/m2-client/src/duel.rs`, `target.rs`; the messages: [`protocol/openm2/duels.md`](protocol/openm2/duels.md); the rules: [`server/duels.md`](server/duels.md)):
+- **Asking and answering** are the target window's button (above). The one asked reads `Bob asks you for a duel: choose them and click Agree to fight.` in the chat and as a whisper of Bob's, whose envelope blinks ([above](#whispers)).
+- **While we fight**, the other's name over its head is pink, and it is a foe like a monster: a left press goes for it, Space swings at it, skills take it for their target, and those for others go on us instead. Nobody else sees a difference.
+- **Each turn is a line in the chat:** `You asked Bob for a duel.`, `The duel with Bob begins!`, `You won the duel against Bob.`, `Bob won the duel. You may take revenge.`, `Your duel with Bob is over.`, `Bob left: your duel is over.`, `You are in one party with Bob: your duel is over.`
 
 ## Trading
 Giving items and gold to another player and getting theirs (`crates/m2-client/src/trading.rs`, `ui/trading.ron`; the messages: [`protocol/openm2/trades.md`](protocol/openm2/trades.md); the rules: [`server/trades.md`](server/trades.md)). The window's parts and pictures are the client's, as its scripts lay them out; the names over the sides, the wider gold fields, the word beside their light, and every way of putting in and taking back but carrying an item over are openm2's.

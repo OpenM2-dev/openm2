@@ -43,8 +43,9 @@ base = [4096.0, 8960.0]   # the world position of its top-left corner, metres
 size = [1024.0, 1280.0]   # width and height, metres
 walk = "walk/metin2_map_a1.png"   # optional: its walk mask
 water = "walk/metin2_map_a1.water.png"   # optional: its water mask
+safe = "walk/metin2_map_a1.safe.png"   # optional: its mask of where nobody fights
 ```
-The name is the client's map folder: ASCII letters, digits, `_ - . /`, at most 64, no `..`. Without `walk`, every square of the map is open; without `water`, none is water.
+The name is the client's map folder: ASCII letters, digits, `_ - . /`, at most 64, no `..`. Without `walk`, every square of the map is open; without `water`, none is water; without `safe`, players that duel may fight everywhere.
 
 ### Walk masks
 Where one may walk on a map, in `m2_content::WalkMap`:
@@ -53,6 +54,8 @@ Where one may walk on a map, in `m2_content::WalkMap`:
 - **A path** (`WalkMap::find_path`) goes around blocked squares: A* over squares, eight ways, never cutting a blocked square's corner, inside a box of the start and the end and 32 squares around them, at most **512 squares** on a side; its squares are joined into the fewest legs that keep **30 cm** from blocked squares where they can, each leg clear. No path when the end is blocked or off the map, or when none is found in the box (a clear straight line is then the path, however long).
 - `openm2 play` walks these paths on a mask made the same way from the client's attributes ([`../render.md`](../render.md), "Walking around walls"). The server checks players' moves and walks its monsters with these rules ([`session.md`](session.md), "Moving"; [`world.md`](world.md), "Walls").
 - **Water masks**: the same file in the same folder, `walk/<name>.water.png`, its dark squares water (the client's attribute flag `0x02` under the square's centre). The import writes one for each map with water; the server checks a cast's float and a fire against it (`Content::is_water`), and `play` makes the same mask from its asset folder's attributes to find where to cast.
+
+- **Safe masks**: as the water masks, `walk/<name>.safe.png`, its dark squares where players don't fight each other (the client's attribute flag `0x04`): a town's square. The server lets no hit of a duel land from or into them (`Content::is_safe`; [`duels.md`](duels.md)). Monsters take no notice of them.
 
 ### Monster
 ```toml
@@ -177,7 +180,9 @@ An item's `applies`, `{ kind, value }`, add to its wearer while it is worn, and 
 | 15, 16 | percent chance of a critical and of a piercing hit |
 | 17 to 22 | percent more against half-humans, animals, orcs, mystics, undead, devils |
 | 23, 24 | percent of a hit's damage back as health, as mana |
+| 25 | percent chance a hit on a player burns 50 of its mana |
 | 27, 28 | percent chance to block a close hit, to dodge a shot |
+| 29, 30, 31, 32, 33 | percent off a player's hits with a sword, a two-handed one, a dagger, a bell, a fan |
 | 34, 37 | percent off arrows, off magic |
 | 35, 36, 38, 87, 88, 89 | percent resistance to fire, lightning, wind, ice, earth, darkness |
 | 39 | percent of a close hit reflected |
@@ -189,15 +194,18 @@ An item's `applies`, `{ kind, value }`, add to its wearer while it is worn, and 
 | 51 | percent more damage of one skill: the skill in the highest 8 bits, then a bit that is 1 for more and 0 for less, then how much |
 | 53, 54, 83 | attack, defence, defence again |
 | 55, 56 | magic attack, magic defence |
+| 59, 60, 61, 62 | percent more against warriors, ninjas, suras, shamans: players |
 | 63 | percent more against every monster |
 | 64, 65 | percent more attack, defence |
 | 66 | percent more experience |
 | 69, 70 | percent more most health, most mana |
 | 71, 72 | percent more damage of skills, of hits |
-| 74 | percent off the damage of monsters' bites |
+| 73, 74 | percent off the damage of players' skills, and of monsters' bites and players' hits |
+| 78, 79, 80, 81 | percent off the attack of warriors, ninjas, suras, shamans |
 | 85, 86 | percent more magic attack, attack and magic attack |
+| 90, 91 | percentage points off the chance of a player's critical and piercing hit |
 
-The others do nothing yet: those for fights between players (25 burning mana, 29 to 33 resistances to weapons, 59 to 62 more against a class, 73 skill resistance, 78 to 81 resistances to a class, 90 and 91 resistances to critical and piercing hits), 58 (stamina, which openm2 has not), and 26, 40, 48 to 50, 52, 57, 67, 68, 75 to 77, 82 and 84, which no item of a TMP4 client has. The content keeps them as they are.
+A player is a half-human (17) to the one it duels with ([`duels.md`](duels.md)). The others do nothing yet: 58 (stamina, which openm2 has not), and 26, 40, 48 to 50, 52, 57, 67, 68, 75 to 77, 82 and 84, which no item of a TMP4 client has. The content keeps them as they are.
 
 ### Race
 ```toml
@@ -504,13 +512,13 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Packs:** numbers unique, from 1; the leader and every member a monster of kind `monster`; a member's `count` at least 1; at most 64 monsters in a pack, its leader included (and so at most 64 members).
 - **Groups:** a `monster` or a `pack`, not both; the map exists; the monster exists and is not an npc (NPCs go under `[[npc]]`), or the pack exists; `count` 1 to 1,000; a `radius` or a `size`, not both: `radius` 0 to 500 m, `size` 0 to 8,192 m each way, and for a group of one monster half the rectangle's diagonal at most 500 m (packs may live in larger areas); the whole circle or rectangle inside the map; `respawn` 0 to a day; `rotation` from 0 to below 360.
 - **NPCs:** the map exists; the monster exists and is an npc; the point inside the map; `rotation` as above.
-- **Caps:** 32 MiB per file, 256 MiB, 1,024 spawn files and 1,024 walk masks per folder; 1,024 maps, 65,536 monsters, 131,072 items, 255 skills, 262,144 drops, 65,536 gold drops, 90 starting items, 65,536 goods, 65,536 teachers, 256 soul stones, 256 help items, 65,536 stables, 65,536 smiths, 65,536 keepers, 256 upgrade scrolls, 4,096 upgrade sets, 65,536 packs, 65,536 groups, 65,536 NPCs; at most 200,000 monsters in the world from all groups (a group of packs counts each pack's monsters).
+- **Caps:** 32 MiB per file, 256 MiB, 1,024 spawn files and 1,024 masks per folder; 1,024 maps, 65,536 monsters, 131,072 items, 255 skills, 262,144 drops, 65,536 gold drops, 90 starting items, 65,536 goods, 65,536 teachers, 256 soul stones, 256 help items, 65,536 stables, 65,536 smiths, 65,536 keepers, 256 upgrade scrolls, 4,096 upgrade sets, 65,536 packs, 65,536 groups, 65,536 NPCs; at most 200,000 monsters in the world from all groups (a group of packs counts each pack's monsters).
 - A file that cannot be read gives one problem; references into it are not reported again.
 
 ## The import
-`openm2 content import --client <dir> [--keys <file>] --out <dir> [--name <name>] [--force]` writes `content.toml`, `maps.toml`, `monsters.toml`, `items.toml`, `races.toml`, `skills.toml`, the walk masks in `walk/` and `spawns/imported.toml` from the operator's own client (`--keys` or `OPENM2_KEYS` for the proto keys), with `m2_import::content`, which reads the client through its archives and leaves the writing to its caller:
+`openm2 content import --client <dir> [--keys <file>] --out <dir> [--name <name>] [--force]` writes `content.toml`, `maps.toml`, `monsters.toml`, `items.toml`, `races.toml`, `skills.toml`, the maps' masks in `walk/` and `spawns/imported.toml` from the operator's own client (`--keys` or `OPENM2_KEYS` for the proto keys), with `m2_import::content`, which reads the client through its archives and leaves the writing to its caller:
 - **Maps:** each entry of `atlasinfo.txt`; the size is its areas × the map's area size from its `setting.txt` (cell scale × 128), or 25,600 cm without one. A map the atlas lists again at another place (copies of a dungeon) keeps its first place.
-- **Walk masks:** for each map with a `setting.txt` and attribute files, `walk/<last part of its name>.png` (numbered from `-2` when two maps would share a name, in any case). A square is blocked where the attributes (`attr.atr`) under its centre have flag **`0x01`** ([`map.md`](../formats/map.md), "Attributes"), and where no area or attribute file covers it. Maps without attribute files get no mask. In a TMP4 client: 67 masks, about 700 KB.
+- **Walk masks:** for each map with a `setting.txt` and attribute files, `walk/<last part of its name>.png` (numbered from `-2` when two maps would share a name, in any case). A square is blocked where the attributes (`attr.atr`) under its centre have flag **`0x01`** ([`map.md`](../formats/map.md), "Attributes"), and where no area or attribute file covers it. Maps without attribute files get no mask. In a TMP4 client: 67 masks, about 700 KB. The water and safe masks beside them, from flags `0x02` and `0x04`, only for maps that have any: 30 and 35.
 - **Monsters:** each `mob_proto` record. The name is the locale name, decoded with the locale's codepage (`locale.cfg`); characters the decoding cannot show become `?`, an empty name becomes `monster <number>`. The type becomes `kind`; numbers 6 and 7 (players) and unknown types are left out, as are numbers 0 and above 65,535. AI flag bit 0 becomes `aggressive`, bit 1 `moves = false` (QCX's meaning, `proto.md`). Gold and damage are put in order; speeds are clamped to 0–255; centimetres become metres; a damage multiplier that is not a number becomes 1. The race and immune flags are kept as they are, and the third enchantment becomes `poison`, at most 100 (`proto.md`); each is written only when it is not 0. In a TMP4 client: 222 monsters with a race, 54 with an element (none with fire), 164 that may poison.
 - **Warps' places:** a warp's or goto's name is a word and two whole numbers, metres east and south (`Yongan_Area 4503 9050`): they become its `to`, as the original's server reads them, a point of the world for a warp and of its own map for a goto. A name without them gives none, and the summary counts those. In a TMP4 client: 213 of 217 warps and gotos (four names glue the word to the first number, as `.233 780`).
 - **A stone's calls:** a stone whose attack speed is above 0 and below its move speed holds there the numbers of the groups it calls, from the first up to, not with, the second (QCX), at most 64: they become `calls`, kept where the folder's `packs.toml` has the pack (the summary lists the others, stone by stone), and its speeds are 100. In a TMP4 client: 40 stones, calling 4 to 13 groups each, 215 different numbers (the 72 speeds the import clamped before were theirs).

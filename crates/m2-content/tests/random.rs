@@ -454,6 +454,7 @@ fn content() -> impl Strategy<Value = Parts> {
                         size: [width, height],
                         walk: None,
                         water: None,
+                        safe: None,
                     }],
                     packs: vec![Pack {
                         number: 1,

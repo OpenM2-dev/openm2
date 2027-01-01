@@ -213,6 +213,12 @@ impl Server {
         self.party_of(conn).is_some()
     }
 
+    /// Whether the two players are in one party.
+    pub(super) fn same_party(&self, a: ConnId, b: ConnId) -> bool {
+        let of = |conn| self.party_of(conn).map(|(party, _)| party);
+        of(a).is_some_and(|party| of(b) == Some(party))
+    }
+
     /// What the player on `conn` is in its party and what that gives it
     /// now, if anything.
     pub(super) fn party_bonus(&self, conn: ConnId) -> Option<(u8, u16)> {
@@ -664,6 +670,7 @@ impl Server {
         self.send_party(guest);
         self.send_update(guest);
         self.settle_party(now, id);
+        self.duels_joined_party(guest);
     }
 
     /// LeaveParty: a member leaves; the party ends with its leader, or when

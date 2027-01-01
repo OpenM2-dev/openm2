@@ -32,7 +32,7 @@ use m2_assets::map::{
     PropertyIndex, read_area_objects, read_atlas, read_parsed, read_setting, read_spawn_list,
 };
 use m2_assets::skills::{read_skills, skill_motion_paths};
-use m2_client::walls::walk_and_water;
+use m2_client::walls::{self, Masks};
 use m2_content::{
     Blow, Content, Falls, Formula, Group, Header, IMPORTED_FILES, IMPORTED_SPAWNS, Item, ItemBonus,
     LEADERSHIP, MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE,
@@ -55,7 +55,7 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 7;
+pub const IMPORT: u32 = 8;
 
 /// The items that teach Leadership. The item table gives them the levels
 /// they teach, but not the skill: only their numbers say it.
@@ -262,10 +262,11 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
         anyhow::anyhow!("the imported content breaks the format's rules:\n{errors}")
     })?;
     let summary = format!(
-        "{} maps ({} with a walk mask, {} with water), {} monsters ({with_speed} with a run speed), {} items, {} skills, {} races",
+        "{} maps ({} with a walk mask, {} with water, {} with places to be safe), {} monsters ({with_speed} with a run speed), {} items, {} skills, {} races",
         content.maps().count(),
         content.maps().filter(|map| map.walk.is_some()).count(),
         content.maps().filter(|map| map.water.is_some()).count(),
+        content.maps().filter(|map| map.safe.is_some()).count(),
         content.monsters().count(),
         content.items().count(),
         content.skills().count(),
@@ -777,26 +778,25 @@ fn maps(vfs: &Vfs, tally: &mut Tally) -> Result<(Vec<Map>, BTreeMap<String, Walk
             f64::from(width) * area / 100.0,
             f64::from(height) * area / 100.0,
         ];
-        let (walk, water) = match walk_and_water(vfs, entry.map.as_bytes(), Some(size))
+        let (walk, water, safe) = match walls::masks(vfs, entry.map.as_bytes(), Some(size))
             .with_context(|| format!("reading the attributes of {name}"))?
         {
-            Some((mask, water)) => {
+            Some(Masks { walk, water, safe }) => {
                 let path = walk_path(&name, &walks);
-                walks.insert(path.clone(), mask);
-                // The water mask beside it: `walk/a1.water.png`.
-                let water = water.map(|water| {
-                    let water_path = path.strip_suffix(".png").map_or_else(
-                        || format!("{path}.water.png"),
-                        |stem| format!("{stem}.water.png"),
-                    );
-                    walks.insert(water_path.clone(), water);
-                    water_path
-                });
-                (Some(path), water)
+                walks.insert(path.clone(), walk);
+                // The others beside it: `walk/a1.water.png`.
+                let mut beside = |mask: Option<WalkMap>, of: &str| {
+                    let stem = path.strip_suffix(".png").unwrap_or(&path);
+                    let mask_path = format!("{stem}.{of}.png");
+                    walks.insert(mask_path.clone(), mask?);
+                    Some(mask_path)
+                };
+                let (water, safe) = (beside(water, "water"), beside(safe, "safe"));
+                (Some(path), water, safe)
             }
             None => {
                 tally.without_attributes += 1;
-                (None, None)
+                (None, None, None)
             }
         };
         maps.insert(
@@ -807,6 +807,7 @@ fn maps(vfs: &Vfs, tally: &mut Tally) -> Result<(Vec<Map>, BTreeMap<String, Walk
                 size,
                 walk,
                 water,
+                safe,
             },
         );
     }

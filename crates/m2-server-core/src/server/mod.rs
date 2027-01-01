@@ -18,6 +18,7 @@ mod blows;
 mod bonds;
 mod build;
 mod combat;
+mod duels;
 mod economy;
 mod effects;
 mod emotes;
@@ -33,6 +34,7 @@ mod mobs;
 mod mounts;
 mod parties;
 mod points;
+mod rivals;
 mod select;
 mod shops;
 mod shots;
@@ -43,6 +45,7 @@ mod storerooms;
 mod trades;
 mod training;
 mod upgrades;
+mod victims;
 mod walk;
 mod walls;
 mod warps;
@@ -66,6 +69,7 @@ pub use walk::{walk_duration, walk_time_percent};
 pub use world::MAX_CHAT;
 
 use self::bonds::Bond;
+use self::duels::{Duel, Pair};
 use self::effects::Toggle;
 use self::emotes::EmoteAsk;
 use self::friends::FriendAsk;
@@ -395,6 +399,13 @@ pub enum Event {
         /// The gold it went for.
         gold: u32,
     },
+    /// A player won a duel.
+    DuelWon {
+        /// The winner's number.
+        winner: u32,
+        /// The loser's.
+        loser: u32,
+    },
     /// A player spent a skill point.
     SkillRaised {
         /// Its connection.
@@ -661,6 +672,9 @@ impl fmt::Display for Event {
                 f,
                 "character {from} sold {count} of item {item} to character {to} for {gold} gold"
             ),
+            Event::DuelWon { winner, loser } => {
+                write!(f, "character {winner} won a duel against character {loser}")
+            }
             Event::SkillRaised {
                 conn,
                 character,
@@ -861,15 +875,17 @@ struct Player {
     swing: Option<blows::Swing>,
     /// Until when its bow has no next shot.
     next_shot: Millis,
-    /// How a monster last threw it down.
+    /// How a monster or another player last threw it down.
     fall: Option<blows::Fall>,
     /// What its skills raise for a while.
     buffs: Vec<Buff>,
-    /// The poison of a monster's bite, while it lasts.
+    /// The poison of a monster's bite or a hit, while it lasts.
     poisoned: Option<effects::Poisoned>,
-    /// Until when a monster's bite slows it.
+    /// The fire another player's skill set on it, while it burns.
+    burning: Option<effects::Burning>,
+    /// Until when a monster's bite or a hit slows it.
     slowed: Option<Millis>,
-    /// Until when a monster's bite stuns it.
+    /// Until when a monster's bite or a hit stuns it.
     stunned: Option<Millis>,
     /// Its mount while it is in the game (`mounts.rs`).
     mount: Mount,
@@ -891,6 +907,11 @@ struct Player {
     refusals: u8,
     /// When it last did an emote alone.
     emoted: Option<Millis>,
+    /// It died in a duel: that costs it nothing.
+    spared: bool,
+    /// When it was last told that it can't fight where it or its rival
+    /// stands.
+    told_safe: Option<Millis>,
 }
 
 impl Player {
@@ -946,6 +967,9 @@ struct Conn {
     /// When it asked someone for an emote together, within the last
     /// [`Config::emote_ask_window`].
     emote_asked_at: Vec<Millis>,
+    /// When it asked someone for a duel, within the last
+    /// [`Config::duel_ask_window`].
+    duel_asked_at: Vec<Millis>,
 }
 
 /// Who waits for a store request's answer.
@@ -1040,6 +1064,9 @@ pub struct Server {
     /// The requests for an emote together waiting for their answers, by the
     /// asked character's and the asker's numbers.
     emote_asks: BTreeMap<(u32, u32), EmoteAsk>,
+    /// The duels asked for, fought, and lost with a revenge to take, by who
+    /// they are between.
+    duels: BTreeMap<Pair, Duel>,
     /// Failed sign-ins and tickets, by where they came from.
     failures: BTreeMap<IpAddr, Vec<Millis>>,
     next_save: Millis,
@@ -1155,6 +1182,7 @@ impl Server {
             keepers: BTreeMap::new(),
             last_stall: 0,
             emote_asks: BTreeMap::new(),
+            duels: BTreeMap::new(),
             failures: BTreeMap::new(),
             next_save,
             vids: BTreeMap::new(),
@@ -1289,6 +1317,7 @@ impl Server {
                 asked_at: Vec::new(),
                 party_asked_at: Vec::new(),
                 trade_asked_at: Vec::new(),
+                duel_asked_at: Vec::new(),
                 emote_asked_at: Vec::new(),
             },
         );
@@ -1340,6 +1369,7 @@ impl Server {
             }
             ClientMessage::SetPartyShare(set) => self.set_party_share(now, conn, set.share),
             ClientMessage::AskToTrade(ask) => self.ask_to_trade(now, conn, ask.vid),
+            ClientMessage::AskToDuel(ask) => self.ask_to_duel(now, conn, ask.vid),
             ClientMessage::AnswerTrade(answer) => self.answer_trade(now, conn, answer),
             ClientMessage::OfferItem(offer) => self.offer_item(now, conn, offer),
             ClientMessage::TakeBackItem(back) => self.take_back_item(now, conn, back.place),
@@ -1508,6 +1538,7 @@ impl Server {
         self.expire_friend_asks(now);
         self.party_tick(now);
         self.trade_tick(now);
+        self.duel_tick(now);
         self.emote_tick(now);
         self.regenerate(now);
         self.mount_tick(now);
@@ -1559,6 +1590,7 @@ impl Server {
         self.friends_left(conn);
         self.party_left_game(now, conn);
         self.trade_left_game(conn);
+        self.duels_left_game(conn);
         self.stall_left_game(conn);
         self.emotes_left_game(conn);
         if let Some(name) = self

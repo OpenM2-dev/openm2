@@ -192,8 +192,9 @@ impl Server {
         }
         // Who lies on the ground gets up to walk, and does nothing else.
         // (Its client stops it when it hears of the fall, for a walk that
-        // was on its way here.)
-        if self.lies(conn, now) && m.kind != WALK {
+        // was on its way here.) One that still slides doesn't get up: a walk
+        // from before the hit would leave it behind the push.
+        if self.lies(conn, now) && (m.kind != WALK || self.slides(conn, now)) {
             if m.kind != WAIT {
                 self.event(Event::Ignored {
                     conn,
@@ -367,7 +368,8 @@ impl Server {
                 continue;
             };
             player.repace = false;
-            if player.pace == pace || remaining(player.walk, now) == 0 {
+            let walk = player.walk.filter(|walk| !walk.glide);
+            if player.pace == pace || remaining(walk, now) == 0 {
                 continue;
             }
             let (from, to) = (player.position(now), player.at());

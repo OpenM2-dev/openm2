@@ -29,6 +29,11 @@ pub struct Map {
     /// if it has water: a walk mask's format, its dark squares water.
     #[serde(default)]
     pub water: Option<String>,
+    /// Its mask of where players don't fight each other, a PNG in the folder
+    /// (`walk/metin2_map_a1.safe.png`), if it has such places: a walk mask's
+    /// format, its dark squares safe.
+    #[serde(default)]
+    pub safe: Option<String>,
 }
 
 impl Map {
@@ -2233,8 +2238,8 @@ pub struct Parts {
     pub packs: Vec<Pack>,
     /// The spawn files, by name (`a1` for `spawns/a1.toml`).
     pub spawns: BTreeMap<String, SpawnFile>,
-    /// The walk masks and water masks the maps name, by path
-    /// (`walk/a1.png`, `walk/a1.water.png`).
+    /// The masks the maps name, by path (`walk/a1.png`,
+    /// `walk/a1.water.png`, `walk/a1.safe.png`).
     pub walks: BTreeMap<String, WalkMap>,
 }
 
@@ -2364,6 +2369,8 @@ pub struct Content {
     pub(crate) walks: BTreeMap<String, WalkMap>,
     /// The maps' water masks, by map name.
     pub(crate) waters: BTreeMap<String, WalkMap>,
+    /// The maps' masks of where nobody fights, by map name.
+    pub(crate) safe: BTreeMap<String, WalkMap>,
     pub(crate) fishing: Fishing,
     pub(crate) storerooms: Storerooms,
 }
@@ -2398,10 +2405,28 @@ impl Content {
     /// Whether world point `at` (centimetres) is on water: on a map whose
     /// water mask has the square under it.
     pub fn is_water(&self, at: (i32, i32)) -> bool {
+        self.is_marked(&self.waters, at)
+    }
+
+    /// The mask of the squares of the map called `name` where players don't
+    /// fight each other, if it has any: its set squares.
+    pub fn safe_mask(&self, name: &str) -> Option<&WalkMap> {
+        self.safe.get(name)
+    }
+
+    /// Whether players don't fight each other at world point `at`
+    /// (centimetres): on a map whose safe mask has the square under it.
+    pub fn is_safe(&self, at: (i32, i32)) -> bool {
+        self.is_marked(&self.safe, at)
+    }
+
+    /// Whether the mask in `masks` of the map at world point `at` has the
+    /// square under it.
+    fn is_marked(&self, masks: &BTreeMap<String, WalkMap>, at: (i32, i32)) -> bool {
         let Some(map) = self.map_at(at) else {
             return false;
         };
-        let Some(mask) = self.waters.get(&map.name) else {
+        let Some(mask) = masks.get(&map.name) else {
             return false;
         };
         let (left, top) = map.origin_cm();
@@ -2749,6 +2774,7 @@ impl fmt::Debug for Content {
             .field("npcs", &self.npcs.len())
             .field("walks", &self.walks.len())
             .field("waters", &self.waters.len())
+            .field("safe", &self.safe.len())
             .field("fishing", &!self.fishing.is_empty())
             .field("keepers", &self.storerooms.keepers.len())
             .finish()

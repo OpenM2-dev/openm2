@@ -821,8 +821,8 @@ impl Server {
     }
 
     /// A Hit naming skill `hit.skill`: one hit of the skill the
-    /// player is using. It counts while the skill's use lasts, on a monster
-    /// or stone it sees within reach (the larger of
+    /// player is using. It counts while the skill's use lasts, on one it sees
+    /// and can hit ([`Self::hittable`]) within reach (the larger of
     /// [`crate::Config::attack_reach`] and the skill's target and splash
     /// ranges), on at most the skill's `max_hit` monsters (at least one)
     /// and [`crate::Config::skill_hits`] times on each, no sooner than
@@ -878,18 +878,13 @@ impl Server {
             .attack_reach
             .max(data.target_range_cm())
             .max(data.splash_range_cm());
-        let Some(mob) = self.mobs.get(&vid) else {
+        let Some(there) = self.hittable(now, conn, vid) else {
+            self.tell_it_is_safe(now, conn, vid);
             return;
         };
-        if !mob.can_be_hit()
-            || !within(from, mob.position(now), reach)
-            || mob
-                .last_hit_by(conn)
-                .is_some_and(|last| now.since(last) < self.config.hit_gap)
-        {
+        if !within(from, there, reach) || self.too_soon(now, conn, vid) {
             return;
         }
-        let there = mob.position(now);
         let shoots = data.has_flag(ARROWS);
         if shoots && self.gear(conn).arrow.is_none() {
             return;
@@ -907,8 +902,8 @@ impl Server {
         }
     }
 
-    /// Skill `data` at `level`, in use by the player on `conn`, hits
-    /// monster `vid` for `percent` of its damage. The use counts it.
+    /// Skill `data` at `level`, in use by the player on `conn`, hits `vid`
+    /// for `percent` of its damage. The use counts it.
     pub(super) fn skill_lands(
         &mut self,
         now: Millis,

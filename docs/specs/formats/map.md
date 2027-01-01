@@ -88,10 +88,10 @@ Every file of the client has exactly these sizes.
 - **Meaning**, from `openm2 map attr`'s pictures of the flags over the areas' own pictures (`minimap.dds`) and its counts against `water.wtr`, on `metin2_map_a1` and `metin2_map_c1`:
   - **`0x01` blocked:** mountains and cliffs, deep water, every building's footprint, tree trunks and the map's edges; bridges and piers across blocked water stay open. openm2 blocks these squares.
   - **`0x02` water:** every square with it lies under a water layer (all of them on both maps); deep water has `0x01` too, shallow water not.
-  - **`0x04`:** a few thousand squares in circles: the town's square and the gates on a1. Community documentation calls it a no-fight zone; not confirmed, and not used.
+  - **`0x04` no fighting:** where players don't fight each other (the client's source). A few thousand squares in circles: the town's square and the gates on a1; 35 of a TMP4 client's maps have some.
   - **`0x08`, `0x40`, `0x80`:** not on a1. On c1, `0x40` is on every square, and `0x08` with `0x80` cover a coarser outline of the outside that takes in the bridges; on many maps almost every square has `0xC8` or `0xC9`. They cannot mean blocked; their meaning is unknown and openm2 does not read them.
 - **The server's copy:** Quantum Core X `007c7a6` reads its own file per map (`server_attr`: LZO-compressed blocks of 32-bit flags, not the client's `attr.atr`) and names `0x01` blocked, `0x02` water, `0x04` no fighting and `0x80` a building. It refuses a jump into a blocked or building square, and keeps monsters out of them; it does not check walks.
-- `openm2 content import` turns the attributes into walk masks ([`../server/content.md`](../server/content.md), "Walk masks").
+- `openm2 content import` turns these three into masks ([`../server/content.md`](../server/content.md), "Walk masks").
 
 ### Water (`water.wtr`)
 - One byte per cell (128 × 128): the water layer the cell is under, or `0xFF` for none. A layer number past the layer count is none too.

@@ -365,6 +365,11 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 73,
         secrets: &[],
     },
+    MessageSpec {
+        name: "AskToDuel",
+        id: 74,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -822,6 +827,11 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "StallClosed",
         id: 92,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Duel",
+        id: 93,
         secrets: &[],
     },
 ];
@@ -3875,6 +3885,33 @@ impl Message for BuyFromStall {
     const NAME: &'static str = "BuyFromStall";
 }
 
+/// Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskToDuel {
+    /// The player.
+    pub vid: u32,
+}
+
+impl Decode for AskToDuel {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AskToDuel {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AskToDuel {
+    const ID: u16 = 74;
+    const NAME: &'static str = "AskToDuel";
+}
+
 /// The server speaks the client's protocol: the session goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
@@ -6916,6 +6953,45 @@ impl Message for StallClosed {
     const NAME: &'static str = "StallClosed";
 }
 
+/// How a duel between us and another player stands now: each time that changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Duel {
+    /// The other player, in sight or not.
+    pub vid: u32,
+    /// Its name.
+    pub name: String,
+    /// 0 there is none any more, 1 we asked for it, 2 they asked us, 3 we fight: each may hit the other, 4 they won and we may take revenge, 5 we won and they may.
+    pub stage: u8,
+    /// Why there is none any more: 1 neither did anything about it for too long, 2 they left the game, 3 we are in one party now. 0 otherwise.
+    pub why: u8,
+}
+
+impl Decode for Duel {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            name: r.string(24)?,
+            stage: Decode::decode(r)?,
+            why: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for Duel {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        w.string(&self.name, 24)?;
+        self.stage.encode(w)?;
+        self.why.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for Duel {
+    const ID: u16 = 93;
+    const NAME: &'static str = "Duel";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -7065,6 +7141,8 @@ pub enum ClientMessage {
     CloseStall(CloseStall),
     /// Buys what lies in a place of the player's shop we look at (StallOpened).
     BuyFromStall(BuyFromStall),
+    /// Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it.
+    AskToDuel(AskToDuel),
 }
 
 impl ClientMessage {
@@ -7144,6 +7222,7 @@ impl ClientMessage {
             71 => OpenStall::from_bytes(bytes).map(Self::OpenStall),
             72 => CloseStall::from_bytes(bytes).map(Self::CloseStall),
             73 => BuyFromStall::from_bytes(bytes).map(Self::BuyFromStall),
+            74 => AskToDuel::from_bytes(bytes).map(Self::AskToDuel),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7223,6 +7302,7 @@ impl ClientMessage {
             Self::OpenStall(m) => m.to_bytes(),
             Self::CloseStall(m) => m.to_bytes(),
             Self::BuyFromStall(m) => m.to_bytes(),
+            Self::AskToDuel(m) => m.to_bytes(),
         }
     }
 
@@ -7301,6 +7381,7 @@ impl ClientMessage {
             Self::OpenStall(_) => OpenStall::ID,
             Self::CloseStall(_) => CloseStall::ID,
             Self::BuyFromStall(_) => BuyFromStall::ID,
+            Self::AskToDuel(_) => AskToDuel::ID,
         }
     }
 
@@ -7379,6 +7460,7 @@ impl ClientMessage {
             Self::OpenStall(_) => OpenStall::NAME,
             Self::CloseStall(_) => CloseStall::NAME,
             Self::BuyFromStall(_) => BuyFromStall::NAME,
+            Self::AskToDuel(_) => AskToDuel::NAME,
         }
     }
 
@@ -7457,6 +7539,7 @@ impl ClientMessage {
             Self::OpenStall(m) => Self::OpenStall(m.clone()),
             Self::CloseStall(m) => Self::CloseStall(m.clone()),
             Self::BuyFromStall(m) => Self::BuyFromStall(m.clone()),
+            Self::AskToDuel(m) => Self::AskToDuel(m.clone()),
         }
     }
 }
@@ -7648,6 +7731,8 @@ pub enum ServerMessage {
     StallSold(StallSold),
     /// The player's shop we look at is closed.
     StallClosed(StallClosed),
+    /// How a duel between us and another player stands now: each time that changes.
+    Duel(Duel),
 }
 
 impl ServerMessage {
@@ -7746,6 +7831,7 @@ impl ServerMessage {
             90 => StallOpened::from_bytes(bytes).map(Self::StallOpened),
             91 => StallSold::from_bytes(bytes).map(Self::StallSold),
             92 => StallClosed::from_bytes(bytes).map(Self::StallClosed),
+            93 => Duel::from_bytes(bytes).map(Self::Duel),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7844,6 +7930,7 @@ impl ServerMessage {
             Self::StallOpened(m) => m.to_bytes(),
             Self::StallSold(m) => m.to_bytes(),
             Self::StallClosed(m) => m.to_bytes(),
+            Self::Duel(m) => m.to_bytes(),
         }
     }
 
@@ -7941,6 +8028,7 @@ impl ServerMessage {
             Self::StallOpened(_) => StallOpened::ID,
             Self::StallSold(_) => StallSold::ID,
             Self::StallClosed(_) => StallClosed::ID,
+            Self::Duel(_) => Duel::ID,
         }
     }
 
@@ -8038,6 +8126,7 @@ impl ServerMessage {
             Self::StallOpened(_) => StallOpened::NAME,
             Self::StallSold(_) => StallSold::NAME,
             Self::StallClosed(_) => StallClosed::NAME,
+            Self::Duel(_) => Duel::NAME,
         }
     }
 
@@ -8135,6 +8224,7 @@ impl ServerMessage {
             Self::StallOpened(m) => Self::StallOpened(m.clone()),
             Self::StallSold(m) => Self::StallSold(m.clone()),
             Self::StallClosed(m) => Self::StallClosed(m.clone()),
+            Self::Duel(m) => Self::Duel(m.clone()),
         }
     }
 }

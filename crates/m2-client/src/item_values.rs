@@ -66,9 +66,6 @@ pub(crate) fn bonus_lines(items: &Items, vnum: u32) -> Vec<(String, Colour)> {
                 let colour = if amount < 0 { PENALTY } else { BONUS };
                 lines.push((line, colour));
             }
-            Some((line, Works::BetweenPlayers)) => {
-                lines.push((format!("{line} (player fights only)"), NOTHING));
-            }
             Some((line, Works::Here | Works::Nowhere)) => {
                 lines.push((format!("{line} (no effect)"), NOTHING));
             }
@@ -169,8 +166,6 @@ fn lasts(seconds: i64) -> String {
 enum Works {
     /// In the world, alone or not.
     Here,
-    /// Only when players fight each other, which they can't yet.
-    BetweenPlayers,
     /// Nowhere: openm2 has nothing it adds to.
     Nowhere,
 }
@@ -178,6 +173,7 @@ enum Works {
 /// Bonus `kind` of `n` in words, and where it works; `None` for a number
 /// no bonus has.
 fn bonus_line(kind: u8, n: i32) -> Option<(String, Works)> {
+    let less = -i64::from(n);
     let here = match kind {
         bonus::MAX_HEALTH => format!("Most health {n:+}"),
         bonus::MAX_MANA => format!("Most mana {n:+}"),
@@ -187,7 +183,7 @@ fn bonus_line(kind: u8, n: i32) -> Option<(String, Works)> {
         bonus::DEXTERITY => format!("Dexterity {n:+}"),
         bonus::ATTACK_SPEED => format!("Attack speed {n:+}%"),
         bonus::MOVE_SPEED => format!("Movement speed {n:+}%"),
-        bonus::CASTING_SPEED => format!("Cooldowns {:+}%", -i64::from(n)),
+        bonus::CASTING_SPEED => format!("Cooldowns {less:+}%"),
         bonus::HEALTH_REGEN => format!("Health comes back {n:+}%"),
         bonus::MANA_REGEN => format!("Mana comes back {n:+}%"),
         bonus::POISON => format!("Poisons {n}% of the time"),
@@ -217,7 +213,7 @@ fn bonus_line(kind: u8, n: i32) -> Option<(String, Works)> {
         bonus::RESIST_EARTH => format!("Earth resistance {n}%"),
         bonus::RESIST_DARK => format!("Darkness resistance {n}%"),
         bonus::RESIST_POISON => format!("Poison resistance {n}%"),
-        bonus::RESIST_HITS => format!("Damage from hits {:+}%", -i64::from(n)),
+        bonus::RESIST_HITS => format!("Damage from hits {less:+}%"),
         bonus::REFLECT => format!("Reflects {n}% of close hits"),
         bonus::MORE_EXPERIENCE => format!("{n}% of kills give more experience"),
         bonus::EXPERIENCE_PERCENT => format!("Experience {n:+}%"),
@@ -237,42 +233,35 @@ fn bonus_line(kind: u8, n: i32) -> Option<(String, Works)> {
         bonus::SKILL => format!("One skill's damage {:+}%", bonus::one_skill(n).1),
         bonus::SKILL_DAMAGE => format!("Skill damage {n:+}%"),
         bonus::HIT_DAMAGE => format!("Hit damage {n:+}%"),
+        // These count in fights between players.
+        bonus::MANA_BURN => format!("Burns mana {n}% of the time"),
+        bonus::RESIST_SWORDS => format!("Sword resistance {n}%"),
+        bonus::RESIST_TWO_HANDED => format!("Two-handed resistance {n}%"),
+        bonus::RESIST_DAGGERS => format!("Dagger resistance {n}%"),
+        bonus::RESIST_BELLS => format!("Bell resistance {n}%"),
+        bonus::RESIST_FANS => format!("Fan resistance {n}%"),
+        bonus::AGAINST_WARRIORS => format!("Against warriors {n:+}%"),
+        bonus::AGAINST_NINJAS => format!("Against ninjas {n:+}%"),
+        bonus::AGAINST_SURAS => format!("Against suras {n:+}%"),
+        bonus::AGAINST_SHAMANS => format!("Against shamans {n:+}%"),
+        bonus::RESIST_SKILLS => format!("Damage from skills {less:+}%"),
+        bonus::RESIST_WARRIORS => format!("Damage from warriors {less:+}%"),
+        bonus::RESIST_NINJAS => format!("Damage from ninjas {less:+}%"),
+        bonus::RESIST_SURAS => format!("Damage from suras {less:+}%"),
+        bonus::RESIST_SHAMANS => format!("Damage from shamans {less:+}%"),
+        bonus::RESIST_CRITICAL => format!("Critical hits on you {less:+}%"),
+        bonus::RESIST_PIERCING => format!("Piercing hits on you {less:+}%"),
         _ => return elsewhere(kind, n),
     };
     Some((here, Works::Here))
 }
 
-/// The bonuses that do nothing in openm2's world yet: those for fights
-/// between players, and those of what openm2 has not.
+/// The bonuses that do nothing in openm2's world: those of what it has not.
 fn elsewhere(kind: u8, n: i32) -> Option<(String, Works)> {
-    let less = -i64::from(n);
-    let between = match kind {
-        25 => format!("Burns mana {n}% of the time"),
-        29 => format!("Sword resistance {n}%"),
-        30 => format!("Two-handed resistance {n}%"),
-        31 => format!("Dagger resistance {n}%"),
-        32 => format!("Bell resistance {n}%"),
-        33 => format!("Fan resistance {n}%"),
-        59 => format!("Against warriors {n:+}%"),
-        60 => format!("Against ninjas {n:+}%"),
-        61 => format!("Against suras {n:+}%"),
-        62 => format!("Against shamans {n:+}%"),
-        73 => format!("Damage from skills {less:+}%"),
-        78 => format!("Damage from warriors {less:+}%"),
-        79 => format!("Damage from ninjas {less:+}%"),
-        80 => format!("Damage from suras {less:+}%"),
-        81 => format!("Damage from shamans {less:+}%"),
-        90 => format!("Critical hits on you {less:+}%"),
-        91 => format!("Piercing hits on you {less:+}%"),
-        _ => {
-            let nowhere = match kind {
-                58 => format!("Most stamina {n:+}"),
-                _ => return None,
-            };
-            return Some((nowhere, Works::Nowhere));
-        }
-    };
-    Some((between, Works::BetweenPlayers))
+    match kind {
+        58 => Some((format!("Most stamina {n:+}"), Works::Nowhere)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -323,7 +312,7 @@ mod tests {
                 line("Magic attack 15\u{2013}19", TOOLTIP_DETAIL),
                 line("Attack speed +17%", BONUS),
                 line("Movement speed -2%", PENALTY),
-                line("Against ninjas +10% (player fights only)", NOTHING),
+                line("Against ninjas +10%", BONUS),
             ]
         );
     }
@@ -369,10 +358,7 @@ mod tests {
             ring(bonus::RESIST_HITS, -5),
             line("Damage from hits +5%", PENALTY)
         );
-        assert_eq!(
-            ring(90, -5),
-            line("Critical hits on you +5% (player fights only)", NOTHING)
-        );
+        assert_eq!(ring(90, -5), line("Critical hits on you +5%", PENALTY));
         let bent = ItemRecord {
             kind: WEAPON,
             values: [0, -4, 6, 10, 20, -5],

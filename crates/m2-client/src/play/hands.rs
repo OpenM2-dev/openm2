@@ -12,7 +12,6 @@ use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
 use super::{CLICK_SLOP, Client, OUR_SHOP, Picked, REEL_GAP, TURN};
-use crate::fight::can_fight;
 use crate::screens::Screen;
 use crate::steer::Way;
 use crate::walls;
@@ -232,7 +231,7 @@ impl Client<'_> {
                 game.gatherer.go_for(vid);
             }
             Picked::Entity(vid) => match world.entities.get(&vid) {
-                Some(entity) if can_fight(entity) => {
+                Some(entity) if world.can_fight(entity) => {
                     game.gatherer.stop();
                     game.talker.stop();
                     game.fighter.press_on(vid);
@@ -400,7 +399,7 @@ impl Client<'_> {
         let target = self.world_now().and_then(|(world, _)| {
             world
                 .target
-                .filter(|vid| world.entities.get(vid).is_some_and(can_fight))
+                .filter(|vid| world.entities.get(vid).is_some_and(|e| world.can_fight(e)))
         });
         self.game.gatherer.stop();
         self.game.talker.stop();

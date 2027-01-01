@@ -478,10 +478,12 @@ fn client(folder: &Folder) {
     }
     .write()
     .unwrap();
-    // Square (3, 2) blocked; (7, 5) water and flags that do not block.
+    // Square (3, 2) blocked; (7, 5) water and flags that do not block; (9, 6)
+    // where nobody fights.
     let mut flags = vec![0u8; 256 * 256];
     flags[2 * 256 + 3] = 0x01;
     flags[5 * 256 + 7] = 0x02 | 0x08 | 0x40 | 0x80;
+    flags[6 * 256 + 9] = 0x04;
     let attributes = AttrMap {
         grid: Grid::new(256, 256, flags).unwrap(),
     }
@@ -740,7 +742,7 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     );
     assert!(
         stdout.contains(
-            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 6 items, 5 skills, 1 races"
+            "3 maps (1 with a walk mask, 1 with water, 1 with places to be safe), 6 monsters (1 with a run speed), 6 items, 5 skills, 1 races"
         ),
         "{stdout}"
     );
@@ -807,6 +809,14 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     assert!(content.is_water((460_000 + 750, 960_000 + 550)));
     assert!(!content.is_water((460_000 + 350, 960_000 + 250)));
     assert_eq!(content.map("bare_map").unwrap().water, None);
+
+    // And the mask of where nobody fights: flag 0x04.
+    assert_eq!(map.safe.as_deref(), Some("walk/test_map.safe.png"));
+    let safe = content.safe_mask("test_map").unwrap();
+    assert_eq!((safe.blocked_squares(), safe.is_blocked(9, 6)), (1, true));
+    assert!(content.is_safe((460_000 + 950, 960_000 + 650)));
+    assert!(!content.is_safe((460_000 + 750, 960_000 + 550)));
+    assert_eq!(content.map("bare_map").unwrap().safe, None);
 
     // The spawn lists: in map order (big_map first), then the lists'.
     let groups = content.groups();

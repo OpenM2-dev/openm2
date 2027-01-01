@@ -19,7 +19,6 @@ use super::Requests;
 use super::report::Names;
 use super::run::{Errand, Missed, Player, Runner, Turn};
 use super::steps::{Press, Target};
-use crate::fight::can_fight;
 use crate::ground::Gatherer;
 use crate::net::Connection;
 use crate::play::PlayArgs;
@@ -266,7 +265,10 @@ impl Player for Alone {
         let target = at.or_else(|| self.now.as_ref().and_then(|(world, _)| world.target));
         let foe = target.and_then(|vid| {
             let (world, _) = self.now.as_ref()?;
-            let foe = world.entities.get(&vid).filter(|foe| can_fight(foe))?;
+            let foe = world
+                .entities
+                .get(&vid)
+                .filter(|foe| world.can_fight(foe))?;
             Some((vid, foe.track.point(now)))
         });
         let angle = foe.map_or(me.angle, |(_, there)| here.angle_to(there));
@@ -348,7 +350,7 @@ impl Swings {
             return out;
         };
         let (Some(foe), Some(me)) = (
-            world.entities.get(&vid).filter(|foe| can_fight(foe)),
+            world.entities.get(&vid).filter(|foe| world.can_fight(foe)),
             world.my_entity().filter(|me| !me.dead),
         ) else {
             self.foe = None;

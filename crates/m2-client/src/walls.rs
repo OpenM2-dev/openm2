@@ -18,6 +18,8 @@ use crate::map_folder::AssetMap;
 pub(crate) const BLOCKED: u8 = 0x01;
 /// The attribute flag of water.
 pub(crate) const WATER: u8 = 0x02;
+/// The attribute flag of a place where players don't fight each other.
+const SAFE: u8 = 0x04;
 
 /// How finely a straight line is followed to find where it stops being
 /// clear, in centimetres.
@@ -27,18 +29,23 @@ const STEP: f64 = 25.0;
 /// gets us nowhere: we are as near as we can get.
 pub(crate) const NOWHERE: f64 = 10.0;
 
-/// The walk mask of the client's map in `folder`, a square a metre: blocked
-/// where the attributes under the square's centre have `BLOCKED`, or where
-/// no area or attribute file covers it; and its water mask: set where they
-/// have `WATER`, `None` for a map without any. `size` is
+/// A map's masks, a square a metre.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Masks {
+    /// Set where nobody walks: where the attributes under the square's
+    /// centre have `BLOCKED`, or where no area or attribute file covers it.
+    pub walk: WalkMap,
+    /// Set where they have `WATER`; `None` for a map without any.
+    pub water: Option<WalkMap>,
+    /// Set where they have `SAFE`; `None` for a map without any.
+    pub safe: Option<WalkMap>,
+}
+
+/// The masks of the client's map in `folder`. `size` is
 /// the map's width and height in metres (as `maps.toml` gives it), or `None`
 /// for its own areas. `None` when the map has no settings or no attribute
 /// files at all, or is too large for a mask.
-pub fn walk_and_water(
-    vfs: &Vfs,
-    folder: &[u8],
-    size: Option<[f64; 2]>,
-) -> Result<Option<(WalkMap, Option<WalkMap>)>> {
+pub fn masks(vfs: &Vfs, folder: &[u8], size: Option<[f64; 2]>) -> Result<Option<Masks>> {
     let Ok(setting) = read_setting(vfs, folder) else {
         return Ok(None);
     };
@@ -53,12 +60,18 @@ pub fn walk_and_water(
     let Some(walk) = mask(setting.size, area, size, &attributes, BLOCKED, true) else {
         return Ok(None);
     };
-    let water = mask(setting.size, area, size, &attributes, WATER, false)
-        .filter(|water| water.blocked_squares() > 0);
-    Ok(Some((walk, water)))
+    let where_set = |flag| {
+        mask(setting.size, area, size, &attributes, flag, false)
+            .filter(|mask| mask.blocked_squares() > 0)
+    };
+    Ok(Some(Masks {
+        walk,
+        water: where_set(WATER),
+        safe: where_set(SAFE),
+    }))
 }
 
-/// The walk mask of an asset folder's map, as [`walk_and_water`] makes the
+/// The walk mask of an asset folder's map, as [`masks`] makes the
 /// client's: from its areas' `attributes.png`.
 pub(crate) fn asset_walk_map(map: &AssetMap<'_>) -> Result<Option<WalkMap>> {
     let [areas_w, areas_h] = map.file.size;

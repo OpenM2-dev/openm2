@@ -98,6 +98,7 @@ pub(crate) mod ids {
     pub const TARGET_FRIEND: &str = "target.friend";
     pub const TARGET_PARTY: &str = "target.party";
     pub const TARGET_TRADE: &str = "target.trade";
+    pub const TARGET_DUEL: &str = "target.duel";
     pub const RESTART: &str = "restart";
     pub const RESTART_HERE: &str = "restart.here";
     pub const RESTART_TOWN: &str = "restart.town";
@@ -827,7 +828,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 592] = [
+    pub const ALL: [&str; 593] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -1357,6 +1358,7 @@ pub(crate) mod ids {
         TARGET_FRIEND,
         TARGET_PARTY,
         TARGET_TRADE,
+        TARGET_DUEL,
         SKILLS_SUPPORT,
         SKILLS_SUPPORT_MARK,
         SKILLS_SUPPORT_COVER,

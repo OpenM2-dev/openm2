@@ -22,6 +22,7 @@
     clippy::panic
 )]
 
+pub mod duel;
 pub mod emote;
 pub mod party;
 pub mod session;
@@ -29,6 +30,7 @@ pub mod time;
 pub mod trade;
 pub mod world;
 
+pub use duel::{Duel, DuelEnd, DuelStage};
 pub use emote::{EMOTE_ASKS, Emote, EmoteAsk, EmoteNotice, Emoting, Refusals};
 pub use party::{
     PARTY_ASKS, Party, PartyAsk, PartyChange, PartyEnd, PartyMember, PartyNotice, PartyRole,

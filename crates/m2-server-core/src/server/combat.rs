@@ -13,6 +13,7 @@ use super::grid::within;
 use super::items::Gear;
 use super::mobs::{MAGIC_SHOTS, below};
 use super::points::attack_grade;
+use super::victims::Victim;
 use super::{Event, Server, Stage};
 use crate::store::Character;
 use crate::time::{ConnId, Millis};
@@ -53,14 +54,6 @@ const ELEMENT_SHARE: i64 = 30;
 /// `value` and `percent` of it more, or less below 0, down to nothing.
 pub(super) fn raised_by(value: i64, percent: i64) -> i64 {
     value.saturating_mul(100 + percent.max(-100)) / 100
-}
-
-/// What the player's items add against `monster` to an attack before its
-/// defence: the best of the bonuses against its races, then the one against
-/// every monster.
-pub(super) fn against(gear: &Gear, monster: &Monster, attack: i64) -> i64 {
-    let attack = raised_by(attack, gear.bonuses.against(monster));
-    raised_by(attack, gear.bonuses.of(bonus::AGAINST_MONSTERS))
 }
 
 /// A monster's defence: its level, vitality and defence (QCX).
@@ -146,19 +139,13 @@ impl Server {
         }
     }
 
-    /// The damage a player's hit does to a monster: its attack, with what
-    /// its items add against it, less the monster's defence (QCX), and less
-    /// what the monster resists of its weapon.
-    pub(super) fn player_damage(
-        &mut self,
-        character: &Character,
-        gear: &Gear,
-        monster: &Monster,
-    ) -> u32 {
-        let victim = hit_rating(monster.stats.dx, monster.level);
-        let (attack, _) = self.player_attack(character, gear, victim);
-        let damage = self.after_defence(against(gear, monster, attack), monster_defence(monster));
-        resisted(damage, gear.weapon_resist(&monster.resists))
+    /// The damage a player's hit does to `victim`: its attack, with what the
+    /// items of both raise, less the victim's defence (QCX), and less what
+    /// it resists of the weapon.
+    fn player_damage(&mut self, character: &Character, gear: &Gear, victim: &Victim) -> u32 {
+        let (attack, _) = self.player_attack(character, gear, victim.rating);
+        let damage = self.after_defence(victim.raise(attack), victim.defence);
+        resisted(damage, victim.weapon)
     }
 
     /// The damage a monster's bite does to a player: its grade is twice its
@@ -268,12 +255,11 @@ impl Server {
     }
 
     /// Hit: one of the player's hits reached `vid`. It counts only when
-    /// the player lives, the target is a monster or stone it sees and that
-    /// lives, within
-    /// [`crate::Config::attack_reach`], and the player's last hit on it was
-    /// at least [`crate::Config::hit_gap`] ago (openm2: QCX checks none of
-    /// this). Anything else is ignored. With a bow in hand it is a shot
-    /// ([`Self::shoot`]).
+    /// the player lives, the target is one it sees and can hit
+    /// ([`Self::hittable`]), within [`crate::Config::attack_reach`], and the
+    /// player's last hit on it was at least [`crate::Config::hit_gap`] ago
+    /// (openm2: QCX checks none of this). Anything else is ignored. With a
+    /// bow in hand it is a shot ([`Self::shoot`]).
     pub(super) fn hit(&mut self, now: Millis, conn: ConnId, hit: Hit) {
         if self.stage(conn) != Some(Stage::Game) {
             self.close(now, conn, "a game message outside the game");
@@ -306,26 +292,20 @@ impl Server {
         let Some(character) = self.fighter(conn) else {
             return;
         };
-        let Some(mob) = self.mobs.get(&vid) else {
-            // No fights between players.
+        let Some(there) = self.hittable(now, conn, vid) else {
+            self.tell_it_is_safe(now, conn, vid);
             return;
         };
-        if !mob.can_be_hit()
-            || !within(from, mob.position(now), self.config.attack_reach)
-            || mob
-                .last_hit_by(conn)
-                .is_some_and(|last| now.since(last) < self.config.hit_gap)
-        {
+        if !within(from, there, self.config.attack_reach) || self.too_soon(now, conn, vid) {
             return;
         }
-        let content = std::sync::Arc::clone(&self.content);
-        let Some(monster) = content.monster(mob.vnum()) else {
+        let Some(victim) = self.victim(conn, vid, &gear) else {
             return;
         };
         if let Some(player) = self.player_mut(conn) {
             player.attacks(now);
         }
-        let damage = self.player_damage(&character, &gear, monster);
+        let damage = self.player_damage(&character, &gear, &victim);
         let strike = Strike {
             damage,
             flags: NORMAL_HIT,
@@ -334,6 +314,13 @@ impl Server {
             afar: false,
         };
         self.strike(now, conn, vid, strike);
+    }
+
+    /// Whether the player on `conn` hit `vid` less than
+    /// [`crate::Config::hit_gap`] ago.
+    pub(super) fn too_soon(&self, now: Millis, conn: ConnId, vid: u32) -> bool {
+        self.last_hit_on(conn, vid)
+            .is_some_and(|last| now.since(last) < self.config.hit_gap)
     }
 
     /// The player on `conn` takes `damage` with Damage's `flags`: Damage
@@ -359,7 +346,8 @@ impl Server {
         dead
     }
 
-    /// The player on `conn` died: it stops where it is, and it and the
+    /// The player on `conn` died: it stops where it is (or where a hit's
+    /// push takes it), and it and the
     /// players that see it get EntityDied. The monsters fighting it give it
     /// up at their next step.
     pub(super) fn fall(&mut self, conn: ConnId, now: Millis) {
@@ -372,7 +360,11 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        let here = player.position(now);
+        // One a hit throws lies where it slides to.
+        let here = match player.walk {
+            Some(walk) if walk.glide => player.at(),
+            _ => player.position(now),
+        };
         let before = std::mem::replace(&mut player.seen_from, here);
         player.walk = None;
         player.cast = None;
@@ -435,13 +427,14 @@ impl Server {
         player.next_regen = now.plus(regen);
         player.moved_at = now;
         player.stirred = now;
+        let spared = std::mem::take(&mut player.spared);
         if let (true, Some(start)) = (town, start) {
             player.walk = None;
             player.character.x = start.x;
             player.character.y = start.y;
         }
         self.show_again(now, conn, &watched_before);
-        self.pay_for_death(now, conn, town);
+        self.pay_for_death(now, conn, town, spared);
         self.send_points(conn);
         self.provoke_near(conn, now);
     }

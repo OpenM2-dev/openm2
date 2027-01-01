@@ -10,31 +10,32 @@
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
     AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy,
-    AskFriend, AskToJoinParty, AskToTrade, BuyFromStall, CLIENT_MESSAGES, CanBuild, Cast,
-    ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated, CharacterList,
-    CharacterMove, CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CloseStall,
-    CloseStoreroom, CloseTrade, CreateCharacter, Damage, DropGold, DropItem, Emote, EmoteAsked,
-    EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect, EntityEmote, EntityInfo, EntityMount,
-    EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityStall, EntityUpdate,
-    Fishing, Flight, Friend, FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem,
-    GroundItemAdd, GroundItemRemove, Hello, Hit, InviteToParty, ItemBonus, ItemBoost, ItemBoosts,
-    ItemOwnership, ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LeaveParty,
-    LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot,
-    MountCost, MountOffer, MountState, MoveItem, MoveRefused, OfferGold, OfferItem, OpenStall,
-    Party, PartyAsked, PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth,
-    PartyMemberLeft, PartyNotice, PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable,
-    Placeables, Placed, Placement, PointValue, Points, PointsChanged, Pong, Projectile, Provider,
-    ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus,
-    ReelIn, Refused, RemoveFriend, RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES,
-    SelectCharacter, SendChat, SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare,
-    SetQuickSlot, SetRefusals, SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood,
-    ShopOffer, ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup,
-    SkillState, Skills, SocketOffer, StableOpened, StallClosed, StallGood, StallOffer, StallOpened,
-    StallSetUp, StallSold, Start, StartItem, StartSignIn, StoreroomClosed, StoreroomOpened,
-    SwapQuickSlots, TakeBackItem, Talk, TargetHealth, TeacherOpened, TicketLogin, Trade,
-    TradeAsked, TradeEnded, TradeItem, TradeNotice, TradeSide, TrainMount, Unplace, Unplaced,
-    Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill,
-    UseSkill, Wearable, Wearables, Welcome, Whisper, WhisperRefused,
+    AskFriend, AskToDuel, AskToJoinParty, AskToTrade, BuyFromStall, CLIENT_MESSAGES, CanBuild,
+    Cast, ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated,
+    CharacterList, CharacterMove, CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage,
+    CloseStall, CloseStoreroom, CloseTrade, CreateCharacter, Damage, DropGold, DropItem, Duel,
+    Emote, EmoteAsked, EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect, EntityEmote,
+    EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn,
+    EntityStall, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged, FriendNotice,
+    Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit, InviteToParty,
+    ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem, LearnSkillGroup,
+    LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME,
+    MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem, MoveRefused,
+    OfferGold, OfferItem, OpenStall, Party, PartyAsked, PartyEnded, PartyMember,
+    PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles, PartyShare,
+    Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue, Points,
+    PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared, QuickSlotSet,
+    QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend, RemoveFromParty,
+    Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
+    ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals, SetShop,
+    SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
+    ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
+    StableOpened, StallClosed, StallGood, StallOffer, StallOpened, StallSetUp, StallSold, Start,
+    StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots, TakeBackItem, Talk,
+    TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded, TradeItem,
+    TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost, UpgradeOffer,
+    UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable, Wearables, Welcome,
+    Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -2346,11 +2347,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=73).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=74).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=92).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=93).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -3128,6 +3129,14 @@ fn stall_message() -> impl Strategy<Value = ServerMessage> {
         any::<(u32, u8)>()
             .prop_map(|(stall, place)| ServerMessage::StallSold(StallSold { stall, place })),
         any::<u32>().prop_map(|stall| ServerMessage::StallClosed(StallClosed { stall })),
+        (any::<(u32, u8, u8)>(), text(24)).prop_map(|((vid, stage, why), name)| {
+            ServerMessage::Duel(Duel {
+                vid,
+                name,
+                stage,
+                why,
+            })
+        }),
     ]
 }
 
@@ -3661,6 +3670,7 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
             any::<u8>().prop_map(|refusals| ClientMessage::SetRefusals(SetRefusals { refusals })),
             Just(ClientMessage::CloseStoreroom(CloseStoreroom)),
             Just(ClientMessage::CloseStall(CloseStall)),
+            any::<u32>().prop_map(|vid| ClientMessage::AskToDuel(AskToDuel { vid })),
             any::<(u32, u8)>().prop_map(|(stall, place)| {
                 ClientMessage::BuyFromStall(BuyFromStall { stall, place })
             }),
@@ -4067,6 +4077,32 @@ fn a_players_shop_as_others_see_it_and_buy_from_it() {
         0x07, 0x00, 0x00, 0x00, // stall = 7
     ];
     check_s2c(ServerMessage::StallClosed(StallClosed { stall: 7 }), &wire);
+}
+
+#[test]
+fn a_duel() {
+    let wire = [
+        0x05, // frame length = 5
+        0x4A, // id = 74
+        0x10, 0x27, 0x00, 0x00, // vid = 10000
+    ];
+    let ask = AskToDuel { vid: 10_000 };
+    check_c2s(ClientMessage::AskToDuel(ask), &wire);
+    let wire = [
+        0x0C, // frame length = 12
+        0x5D, // id = 93
+        0x10, 0x27, 0x00, 0x00, // vid = 10000
+        0x03, 0x00, b'B', b'o', b'b', // name = "Bob"
+        0x04, // stage = 4 (we may take revenge)
+        0x00, // why = 0
+    ];
+    let lost = Duel {
+        vid: 10_000,
+        name: "Bob".to_owned(),
+        stage: 4,
+        why: 0,
+    };
+    check_s2c(ServerMessage::Duel(lost), &wire);
 }
 
 #[test]

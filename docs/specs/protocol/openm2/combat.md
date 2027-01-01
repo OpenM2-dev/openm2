@@ -16,7 +16,7 @@ The client leads its own attacks, as it leads its walks: it plays the motion and
 
 What the server does with them:
 - CharacterMove `kind` 2 and 3: passed on to the players around ([`movement.md`](movement.md)).
-- Hit: it checks the hit (the player in the game, alive and not lying on the ground, a living monster or stone it sees, within 5 m, not too soon after its last hit on it) and ignores one that breaks a rule, without an answer ([`server/world.md`](../../server/world.md), "Hits"). There are no fights between players.
+- Hit: it checks the hit (the player in the game, alive and not lying on the ground, a living monster or stone it sees, or a player it duels with ([`duels.md`](duels.md)), within 5 m, not too soon after its last hit on it) and ignores one that breaks a rule, without an answer ([`server/world.md`](../../server/world.md), "Hits").
 - A hit that counts: **Damage** to the attacker and TargetHealth to everyone looking at the target. The target fights back or dies.
 
 **openm2:** `openm2 play` swings with `kind` 3 and the step (1 to 4) with a weapon, `kind` 2 bare-handed, and sends Hit when the motion's hit data touches a monster ([`render.md`](../../render.md), "Our fighting"); `openm2 bot` hits 200 ms after each step, without motion data.
@@ -50,7 +50,7 @@ A hit may push what it hits away and throw it down. The server decides both and 
 What pushes, how far, and who falls: [`server/world.md`](../../server/world.md), "Hits that push and throw down".
 
 ## Damage
-- **Damage** carries the entity hit (`vid`), `flags` and `amount`, the health taken. It goes to the attacker and, when a player is hit, to that player.
+- **Damage** carries the entity hit (`vid`), `flags` and `amount`, the health taken. It goes to the attacker and, when a player is hit, to that player; in a duel to both.
 - `flags` may be combined: 1 normal, 2 poison, 4 dodged, 8 blocked, 16 piercing, 32 critical, 64 a heal (`amount` the health given), 128 burning. openm2's server sends 1, 2 (a poisoned monster's loss), 4 (a shot dodged, with 0), 8 (a melee bite blocked, with 0), 16 (a hit or a bite that pierces), 32 (a critical one, doubled), 64 (a skill's heal, to the healer and the healed) and 128 (a burning monster's loss).
 - How much a hit takes is the server's rule ([`server/world.md`](../../server/world.md), "Damage").
 
@@ -97,4 +97,4 @@ The client turns it into a `Flight` event (`FlightKind::Experience`) when it see
 - `Command::Target { vid }`, `Attack { angle, combo }`, `Hit { vid, skill }` and `Restart { town }` work in the game only (an `Ignored` event otherwise); `Attack` and `Hit` not while we are dead or lie on the ground. `Lunge { to, millis }`, right after `Attack`, is the swing's step forward.
 
 ## Not covered yet
-- Fights between players. Skills (Hit with a skill number, CharacterMove with bit 7) are in [`skills.md`](skills.md).
+- Fights between players that did not agree to them. Skills (Hit with a skill number, CharacterMove with bit 7) are in [`skills.md`](skills.md).

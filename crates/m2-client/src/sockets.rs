@@ -333,11 +333,11 @@ mod tests {
         );
         assert_eq!(
             texts(BLADE, [OLD_WAR, 0, 0]),
-            ["War Stone+0: Against warriors +5% (player fights only)"]
+            ["War Stone+0: Against warriors +5%"]
         );
         let lines = socket_lines(&items(), BLADE, [KEEN, PIECE, OLD_WAR]);
-        assert_ne!(lines[0].1, NOTHING);
-        assert_eq!((lines[1].1, lines[2].1), (NOTHING, NOTHING));
+        assert_eq!(lines[1].1, NOTHING);
+        assert!(lines[0].1 != NOTHING && lines[2].1 != NOTHING);
         // One the assets don't have goes by its number.
         assert_eq!(texts(BLADE, [77, 0, 0]), ["item 77: No effect"]);
         // A pole's points and bait are no stones.

@@ -152,6 +152,7 @@ World {
     party_asks: [],
     trade: None,
     trade_asks: [],
+    duels: {},
     emote_asks: [],
     path: None,
     build: None,
