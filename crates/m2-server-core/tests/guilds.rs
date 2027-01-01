@@ -11,18 +11,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Content, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AnswerGuild, ClientMessage, DisbandGuild, FoundGuild, GuildMember, GuildPost, GuildRank,
-    InviteToGuild, LeaveGame, LeaveGuild, PostToGuild, RemoveFromGuild, RemoveGuildPost,
-    ServerMessage, SetGuildMark, SetGuildRank, SetMemberRank, SetRefusals,
+    AcceptTrade, AnswerGuild, AnswerTrade, AskToTrade, BuyFromStall, ClientMessage, DisbandGuild,
+    DropGold, FoundGuild, GuildMember, GuildPost, GuildRank, InviteToGuild, LeaveGame, LeaveGuild,
+    OfferGold, OpenStall, PostToGuild, RemoveFromGuild, RemoveGuildPost, ServerMessage,
+    SetGuildMark, SetGuildRank, SetMemberRank, SetRefusals, ShopBuy, StallOffer, Talk,
 };
-use m2_server_core::{Config, ConnId, Event, Input, StoreRequest, StoredGuild};
+use m2_server_core::{Config, ConnId, Event, Input, StoreRequest, StoredGuild, StoredItem};
 use proptest::prelude::*;
 use support::{EPOCH, Harness};
 
 /// Shinsoo's start.
 const START: (i32, i32) = (475_000, 966_100);
-/// The registrar's vid: the only NPC.
+/// The registrar's vid, and that of an NPC with a shop.
 const REGISTRAR: u32 = 1;
+const GROCER: u32 = 2;
+/// Items: one that opens a shop of a player's own, and a potion.
+const BUNDLE: u32 = 2001;
+const DROP: u32 = 3004;
 /// What founding takes.
 const LEVEL: u8 = 7;
 const COST: u32 = 300;
@@ -67,7 +72,15 @@ fn content() -> Content {
         ),
         (
             "monsters.toml",
-            "format = 1\n\n[[monster]]\nvnum = 1001\nname = \"Warden Ode\"\nkind = \"npc\"\nmoves = false\n",
+            "format = 1\n\n[[monster]]\nvnum = 1001\nname = \"Warden Ode\"\nkind = \"npc\"\nmoves = false\n\n[[monster]]\nvnum = 1002\nname = \"Grocer Ilsa\"\nkind = \"npc\"\nmoves = false\n",
+        ),
+        (
+            "items.toml",
+            "format = 1\n\n[[item]]\nvnum = 2001\nname = \"Market Bundle\"\nkind = 3\nsubtype = 10\nflags = 4\nstall = 777\n\n[[item]]\nvnum = 3004\nname = \"Red Drop\"\nkind = 3\nflags = 4\nbuy_price = 5\nvalues = [100, 0, 0, 0, 0, 0]\n",
+        ),
+        (
+            "shops.toml",
+            "format = 1\n\n[[good]]\nnpc = 1002\nitem = 3004\n",
         ),
         (
             "guild.toml",
@@ -75,7 +88,7 @@ fn content() -> Content {
         ),
         (
             "spawns/field.toml",
-            "format = 1\n\n[[npc]]\nmap = \"test_map\"\nat = [152, 61]\nmonster = 1001\n",
+            "format = 1\n\n[[npc]]\nmap = \"test_map\"\nat = [152, 61]\nmonster = 1001\n\n[[npc]]\nmap = \"test_map\"\nat = [153, 61]\nmonster = 1002\n",
         ),
     ] {
         sources.insert(path, text).unwrap();
@@ -973,6 +986,9 @@ fn a_login_waits_until_what_a_guild_cost_is_stored() {
     h.hold_saves = true;
     found(&mut h, ann, "Dragons");
     h.close(ann);
+    // Her save as she left is kept back: on its own it would take her gold
+    // for a guild that isn't there.
+    assert_eq!((h.held.len(), guild_writes(&h)), (1, 1));
     let again = h.join("Ann");
     let listed = |h: &Harness| {
         let list = |(to, message): &(ConnId, ServerMessage)| {
@@ -980,12 +996,196 @@ fn a_login_waits_until_what_a_guild_cost_is_stored() {
         };
         h.sent.iter().any(list)
     };
-    h.release_saves();
+    // The guild is there, and paid for. Then that save goes, and is waited
+    // for too.
+    h.land(0, true);
+    assert_eq!((stored(&h).len(), stored_gold(&h, "Ann")), (1, 700));
+    assert_eq!((h.held.len(), guild_writes(&h)), (1, 0));
+    assert!(!listed(&h));
+    h.land(0, true);
     assert!(listed(&h));
     h.select(again, 0);
     h.enter(again);
     assert_eq!(h.point(again, GOLD), 700);
     assert_eq!(members(&h, again), [member("Ann", 1, true)]);
+}
+
+#[test]
+fn who_left_before_its_guild_was_stored_pays_with_it() {
+    let mut h = harness();
+    let ann = player(&mut h, "Ann");
+    h.hold_saves = true;
+    found(&mut h, ann, "Dragons");
+    // Whatever would save her alone waits for the guild: gold dropped, the
+    // save of everyone now and then, and leaving.
+    h.send(ann, ClientMessage::DropGold(DropGold { amount: 100 }));
+    for _ in 0..40 {
+        h.pong(ann);
+        h.wait(8_000);
+        h.tick();
+    }
+    h.close(ann);
+    let again = h.join("Ann");
+    assert_eq!((h.held.len(), guild_writes(&h)), (1, 1));
+    // The write fails: the guild comes with what she had as she left.
+    h.land(0, false);
+    assert_eq!(stored_gold(&h, "Ann"), 1_000);
+    assert!(h.server.owes_storage());
+    h.pong(again);
+    h.wait(5_000);
+    h.tick();
+    assert_eq!((h.held.len(), guild_writes(&h)), (1, 1));
+    h.land(0, true);
+    assert_eq!((stored(&h).len(), stored_gold(&h, "Ann")), (1, 600));
+    assert!(h.held.is_empty() && !h.server.owes_storage());
+    h.select(again, 0);
+    h.enter(again);
+    assert_eq!(h.point(again, GOLD), 600);
+}
+
+#[test]
+fn who_founds_two_in_a_row_pays_for_both() {
+    let mut h = harness();
+    let ann = player(&mut h, "Ann");
+    h.hold_saves = true;
+    found(&mut h, ann, "Dragons");
+    h.send(ann, ClientMessage::DisbandGuild(DisbandGuild));
+    found(&mut h, ann, "Wolves");
+    h.close(ann);
+    // The first write has the first alone; the second is still owed for.
+    h.land(0, true);
+    assert_eq!((stored(&h).len(), stored_gold(&h, "Ann")), (1, 700));
+    assert_eq!((h.held.len(), guild_writes(&h)), (1, 1));
+    h.land(0, true);
+    assert_eq!(
+        stored(&h),
+        [("Wolves".to_owned(), vec![("Ann".to_owned(), 1)])]
+    );
+    assert_eq!(stored_gold(&h, "Ann"), 400);
+    assert!(h.held.is_empty());
+}
+
+/// The last info line `conn` got.
+fn last_line(h: &Harness, conn: ConnId) -> Option<&str> {
+    h.sent.iter().rev().find_map(|(to, message)| match message {
+        ServerMessage::Chat(chat) if *to == conn && chat.kind == 1 => Some(chat.text.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn nothing_changes_hands_with_who_still_owes_for_a_guild() {
+    let wait = Some("Not now: try again in a moment.");
+    let mut h = harness();
+    let bob = player(&mut h, "Bob");
+    let ann = player(&mut h, "Ann");
+    h.hold_saves = true;
+    found(&mut h, ann, "Dragons");
+    let other = vid(&h, bob);
+    h.send(ann, ClientMessage::AskToTrade(AskToTrade { vid: other }));
+    let answer = AnswerTrade {
+        name: "Ann".to_owned(),
+        accept: true,
+    };
+    h.send(bob, ClientMessage::AnswerTrade(answer));
+    h.send(ann, ClientMessage::OfferGold(OfferGold { gold: 50 }));
+    let accept = |h: &mut Harness| {
+        for conn in [ann, bob] {
+            let turn = h.sent.iter().rev().find_map(|(to, message)| match message {
+                ServerMessage::Trade(trade) if *to == conn => Some(trade.turn),
+                _ => None,
+            });
+            let turn = turn.unwrap();
+            h.send(conn, ClientMessage::AcceptTrade(AcceptTrade { turn }));
+        }
+    };
+    accept(&mut h);
+    assert_eq!((last_line(&h, ann), last_line(&h, bob)), (wait, wait));
+    assert_eq!((h.point(ann, GOLD), h.point(bob, GOLD)), (700, 1_000));
+    // Once the guild is stored, the same trade is done.
+    h.land(0, true);
+    accept(&mut h);
+    assert_eq!((h.point(ann, GOLD), h.point(bob, GOLD)), (650, 1_050));
+    h.release_saves();
+    assert_eq!(
+        (stored_gold(&h, "Ann"), stored_gold(&h, "Bob")),
+        (650, 1_050)
+    );
+}
+
+#[test]
+fn a_players_shop_sells_nothing_to_who_still_owes_for_a_guild() {
+    let mut h = harness();
+    let item = |slot, vnum, count| StoredItem {
+        slot,
+        vnum,
+        count,
+        sockets: [0; 3],
+    };
+    let bob = player(&mut h, "Bob");
+    h.close(bob);
+    let mut all = h.store.characters.values_mut();
+    let (_, character) = all.find(|(_, c)| c.name == "Bob").unwrap();
+    character.items = vec![item(0, BUNDLE, 1), item(1, DROP, 5)];
+    let bob = enters(&mut h, "Bob");
+    let goods = vec![StallOffer {
+        place: 0,
+        slot: 1,
+        vnum: DROP,
+        count: 5,
+        price: 40,
+    }];
+    let name = "Drops".to_owned();
+    h.send(
+        bob,
+        ClientMessage::OpenStall(OpenStall {
+            slot: 0,
+            name,
+            goods,
+        }),
+    );
+    let ann = player(&mut h, "Ann");
+    h.hold_saves = true;
+    found(&mut h, ann, "Dragons");
+    let seller = vid(&h, bob);
+    h.send(ann, ClientMessage::Talk(Talk { vid: seller }));
+    let stall = h.sent.iter().rev().find_map(|(to, message)| match message {
+        ServerMessage::StallOpened(opened) if *to == ann => Some(opened.stall),
+        _ => None,
+    });
+    let buy = BuyFromStall {
+        stall: stall.unwrap(),
+        place: 0,
+    };
+    h.send(ann, ClientMessage::BuyFromStall(buy.clone()));
+    assert_eq!(h.point(ann, GOLD), 700);
+    let wait = "Not now: try again in a moment.";
+    assert_eq!(last_line(&h, ann), Some(wait));
+    assert_ne!(last_line(&h, bob), Some(wait));
+    h.land(0, true);
+    h.send(ann, ClientMessage::BuyFromStall(buy));
+    assert_eq!(h.point(ann, GOLD), 660);
+}
+
+#[test]
+fn a_registrar_takes_the_place_of_a_shop_only_with_an_offer() {
+    let mut h = harness();
+    let ann = player(&mut h, "Ann");
+    let talk = |h: &mut Harness, vid| h.send(ann, ClientMessage::Talk(Talk { vid }));
+    let buy = |h: &mut Harness| {
+        h.send(ann, ClientMessage::ShopBuy(ShopBuy { position: 0 }));
+        h.point(ann, GOLD)
+    };
+    talk(&mut h, GROCER);
+    assert_eq!(buy(&mut h), 995);
+    talk(&mut h, REGISTRAR);
+    assert_eq!(buy(&mut h), 995, "the offer closed it");
+    found(&mut h, ann, "Dragons");
+    // In a guild it is only told so: the shop stays open.
+    talk(&mut h, GROCER);
+    talk(&mut h, REGISTRAR);
+    assert_eq!(notice(&h, ann), said("", IN_GUILD));
+    assert_eq!(buy(&mut h), 690);
 }
 
 // Anything at all.
@@ -1062,6 +1262,34 @@ fn plain(mut guilds: Vec<StoredGuild>) -> Vec<StoredGuild> {
     guilds
 }
 
+/// What storage holds at any time is paid for, and nothing was paid for
+/// that it never held, but for guilds that ended before it could:
+/// `founded` are all there were, by number and who founded each, and `held`
+/// the places there of those storage ever had.
+fn check_paid(h: &Harness, founded: &[(u32, String)], held: &mut BTreeSet<usize>) {
+    // A number is used again only once a server starts without its guild.
+    let places = |guilds: Vec<StoredGuild>| -> BTreeSet<usize> {
+        let place = |id| founded.iter().rposition(|(guild, _)| *guild == id);
+        guilds.iter().filter_map(|guild| place(guild.id)).collect()
+    };
+    held.extend(places(h.store.guilds()));
+    let there = places(h.server.guilds());
+    for name in NAMES {
+        let theirs = |place: &usize| founded[*place].1 == name;
+        let least = held.iter().filter(|place| theirs(place)).count();
+        let ended = (0..founded.len())
+            .filter(theirs)
+            .filter(|place| !held.contains(place) && !there.contains(place));
+        let most = least + ended.count();
+        let paid = (1_000 - stored_gold(h, name)) / COST;
+        let paid = usize::try_from(paid).unwrap();
+        assert!(
+            (least..=most).contains(&paid),
+            "{name}: {least} {paid} {most}"
+        );
+    }
+}
+
 /// Everyone in the game knows its guild as the server has it, nobody is in
 /// two, each has one leader, and each sees the others in theirs.
 fn check(h: &Harness, playing: &BTreeMap<usize, ConnId>) {
@@ -1128,7 +1356,8 @@ fn run(acts: &[Act]) {
         playing.insert(who, player(&mut h, name));
     }
     h.hold_saves = true;
-    let mut founded = 0;
+    let mut founded = Vec::new();
+    let mut held = BTreeSet::new();
     for act in acts {
         let on = |who: &usize| playing.get(who).copied();
         match act {
@@ -1136,10 +1365,16 @@ fn run(acts: &[Act]) {
                 if let Some(conn) = on(who) {
                     let before = h.events.len();
                     found(&mut h, conn, GUILDS[*name]);
-                    founded += h.events[before..]
-                        .iter()
-                        .filter(|e| matches!(e, Event::GuildJoined { founded: true, .. }))
-                        .count();
+                    for event in &h.events[before..] {
+                        if let Event::GuildJoined {
+                            guild,
+                            founded: true,
+                            ..
+                        } = event
+                        {
+                            founded.push((*guild, NAMES[*who].to_owned()));
+                        }
+                    }
                 }
             }
             Act::Invite(who, other) => {
@@ -1229,6 +1464,7 @@ fn run(acts: &[Act]) {
             }
         }
         check(&h, &playing);
+        check_paid(&h, &founded, &mut held);
     }
     // In the end storage has what the server has, and every guild was paid
     // for once.
@@ -1238,7 +1474,7 @@ fn run(acts: &[Act]) {
     settle(&mut h, &BTreeMap::new());
     assert_eq!(plain(h.store.guilds()), plain(h.server.guilds()));
     let gold: u32 = NAMES.iter().map(|name| stored_gold(&h, name)).sum();
-    assert_eq!(gold, 6_000 - COST * u32::try_from(founded).unwrap());
+    assert_eq!(gold, 6_000 - COST * u32::try_from(founded.len()).unwrap());
 }
 
 proptest! {

@@ -23,6 +23,13 @@ pub(super) struct Bond {
     again: Option<Millis>,
 }
 
+impl Bond {
+    /// Whether a save of it failed and waits to be made again.
+    pub fn waits(&self) -> bool {
+        self.again.is_some()
+    }
+}
+
 impl Server {
     /// Saves two players that traded, both or neither: they, and whoever
     /// either is bound to already, are saved together from now on until

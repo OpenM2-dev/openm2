@@ -10,7 +10,8 @@ Not built: a guild's own level and skills, its gold, its land, and wars.
 - **Registrars** are NPCs, named in `guild.toml`. Talking to one offers a guild to a player in none (GuildOffer: what it takes), and tells one in a guild so. Without that file nobody founds any; the guilds stored stay.
 - **FoundGuild** is taken near a registrar (`Config::shop_reach`), from a living player. Checked, in this order: it is in no guild; its level (`level`, 40); the name; that no other guild has it, whatever its case; its gold (`gold`, 200,000). Not while it trades (`Finish or close your trade first.`).
 - **The name** is 2 to 12 ASCII letters and digits, as a character's.
-- The gold goes and the founder leads the guild. Both are stored together ("Storage"): no crash leaves a guild unpaid, or paid for and not there.
+- The gold goes and the founder leads the guild. Both are stored together ("Storage"): no crash leaves a guild unpaid, or paid for and not there. Until then, usually a moment, the founder's trades and its purchases at players' shops come to nothing (`Not now: try again in a moment.`).
+- An offer takes the place of an NPC's shop or the storeroom open. One in a guild is only told so, and what is open stays.
 
 ## Members
 - At most `members` (32) of them, all of the leader's empire; a character is in one guild at most. Two characters of one account may be in different ones.
@@ -46,6 +47,6 @@ Everything a member asks of its guild, chat apart, counts towards 30 in 10 s (`g
 ## Storage
 - The server holds every guild from its start on, its members in the game or not, and writes each change out after the step that made it ([`storage.md`](storage.md), "Guilds").
 - **One write at a time**, with everything that changed since the last: storage has all guilds as they were at one moment, and never a character in two. A write that fails is tried again after `Config::save_again`, with what changed meanwhile, and once more as the server stops.
-- Who founded one is stored in the same write as its guild, with the gold gone.
+- **Who founded one** is stored in the same write as its guild, with the gold gone, and in no other until that one is stored ([`storage.md`](storage.md), "Saved together").
 
-`tests/guilds.rs` plays random sessions of several players, with writes that are late or fail and servers that start again: after each step all members are told the same, each guild has one leader, nobody is in two, and what storage holds is a state the guilds were in.
+`tests/guilds.rs` plays random sessions of several players, with writes that are late or fail and servers that start again: after each step all members are told the same, each guild has one leader, nobody is in two, and storage holds each guild it ever had paid for and nothing paid for that it never had; in the end it holds what the server does.

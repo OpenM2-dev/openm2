@@ -626,6 +626,13 @@ impl Server {
             return;
         };
         let [first, second] = &trade.sides;
+        if self.guild_binds([first.conn, second.conn]) {
+            for side in &trade.sides {
+                self.info(side.conn, "Not now: try again in a moment.");
+            }
+            self.keep_what_is_there(id);
+            return;
+        }
         let after = [(first, second), (second, first)].map(|(us, them)| self.after_trade(us, them));
         let [Ok(first_after), Ok(second_after)] = after else {
             for ((us, them), refusal) in [(first, second), (second, first)].into_iter().zip(after) {

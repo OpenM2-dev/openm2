@@ -4,7 +4,7 @@ Players that belong together for as long as they want: founding a guild, invitin
 
 ## A guild
 - It has a number (`guild`), by which EntityInfo and EntityUpdate say whose a player is ([`entities.md`](entities.md)), a name, a mark or none, 15 ranks, its members and a board. It is stored: it stays when everyone leaves the game and when the server starts again.
-- A **member** (`GuildMember`) has a number in the guild (`member`) while the server runs, given to nobody else. The list comes in the numbers' order.
+- A **member** (`GuildMember`) has a number in the guild (`member`) while the server runs. Numbers run on, so one that left passes its own on only after all 65,535 were given; the client has heard of its leaving long before. The list comes in the numbers' order.
 
 | Field | Meaning |
 |---|---|
@@ -19,7 +19,7 @@ Players that belong together for as long as they want: founding a guild, invitin
 **GuildShown** (`guild`, `name`, `mark`) comes before the first EntityInfo or EntityUpdate that names that guild, once while we are in the game, and again when its mark changes. So a name over a head is there as soon as the player is.
 
 ## Founding
-- **GuildOffer** (`vid`, `level`, `gold`): the NPC we talked to lets us found a guild, from that level on and for that gold.
+- **GuildOffer** (`vid`, `level`, `gold`): the NPC we talked to lets us found a guild, from that level on and for that gold. The server has forgotten any shop open, so the client closes it.
 - **FoundGuild** (`vid`, `name`): founds it there, with a name of 2 to 12 letters and digits. Guild comes, or GuildNotice says why not.
 
 ## Inviting

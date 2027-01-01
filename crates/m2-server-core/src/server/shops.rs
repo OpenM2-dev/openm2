@@ -114,11 +114,7 @@ impl Server {
             return;
         }
         if content.guilds().is_registrar(vnum) {
-            self.close_storeroom(now, conn);
-            if let Some(player) = self.player_mut(conn) {
-                player.shop = None;
-            }
-            self.offer_guild(conn, vid);
+            self.offer_guild(now, conn, vid);
             return;
         }
         if self.is_stable(vnum) {

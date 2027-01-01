@@ -11,11 +11,12 @@
 //!   (`marks.rs`).
 //! - What else happens to it is a line in the chat ([`guild_line`]).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use m2_core::{
     Command, Event, GUILD_LEADER, GUILD_POST, Guild, GuildAsk, GuildChange, GuildEnd, GuildMember,
-    GuildNotice, GuildRights, KnownGuild, World,
+    GuildNotice, GuildRank, GuildRights, KnownGuild, World,
 };
 use m2_ui::{Colour, Length, Ui};
 
@@ -85,11 +86,45 @@ struct Offer {
     gold: u32,
 }
 
-/// Rights asked for a rank that the server hasn't given it yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AskedRights {
-    rank: u8,
-    rights: GuildRights,
+/// The leader's changes to ranks. One goes out at a time, and the next once
+/// the rank is as the last one made it: a change sets a rank's name and
+/// rights together, so each must begin from what the others made of it.
+#[derive(Debug, Default)]
+struct RankEdits {
+    /// The rank changed by the one under way, and what it is to be.
+    sent: Option<(u8, GuildRank)>,
+    /// What others are to be, by their numbers.
+    wanted: BTreeMap<u8, GuildRank>,
+}
+
+impl RankEdits {
+    /// What rank `number` of `guild` is once all changes are made.
+    fn to_be(&self, guild: &Guild, number: u8) -> Option<GuildRank> {
+        let sent = self.sent.iter().find(|(rank, _)| *rank == number);
+        self.wanted
+            .get(&number)
+            .or(sent.map(|(_, rank)| rank))
+            .or(guild.rank(number))
+            .cloned()
+    }
+
+    /// The change to send now, if it is time for one.
+    fn next(&mut self, guild: &Guild) -> Option<Command> {
+        if let Some((number, rank)) = &self.sent {
+            if guild.rank(*number) != Some(rank) {
+                return None;
+            }
+            self.sent = None;
+        }
+        while let Some((rank, to)) = self.wanted.pop_first() {
+            if guild.rank(rank) != Some(&to) {
+                self.sent = Some((rank, to.clone()));
+                let GuildRank { name, rights } = to;
+                return Some(Command::SetGuildRank { rank, name, rights });
+            }
+        }
+        None
+    }
 }
 
 /// The pictures to pick a mark from, while the window with them is open.
@@ -116,7 +151,7 @@ pub(crate) struct GuildWindow {
     giving: Option<u16>,
     /// The rank being renamed.
     renaming: Option<u8>,
-    asked: Option<AskedRights>,
+    edits: RankEdits,
     /// The messages of the board's rows.
     posts: Vec<u32>,
     question: Option<Question>,
@@ -136,7 +171,7 @@ impl GuildWindow {
             picked: None,
             giving: None,
             renaming: None,
-            asked: None,
+            edits: RankEdits::default(),
             posts: Vec::new(),
             question: None,
             offer: None,
@@ -427,14 +462,8 @@ impl GuildWindow {
                 let name = field(ui, ids::GUILD_RENAME_NAME);
                 let rank = self.renaming;
                 self.stop_renaming(ui);
-                let guild = self.guild.as_ref()?;
-                let now = rank.and_then(|rank| Some((rank, guild.rank(rank)?)));
-                now.filter(|(_, now)| !name.is_empty() && now.name != name)
-                    .map(|(rank, now)| Command::SetGuildRank {
-                        rank,
-                        name,
-                        rights: self.rights_to_be(rank, now.rights),
-                    })
+                let rank = rank.filter(|_| !name.is_empty());
+                rank.and_then(|rank| self.edit_rank(rank, |to| to.name = name))
             }
             _ => return None,
         })
@@ -501,28 +530,28 @@ impl GuildWindow {
         self.renaming = Some(place as u8 + 1);
     }
 
-    /// What rank `rank`, with `now`, may do once the server has answered.
-    fn rights_to_be(&self, rank: u8, now: GuildRights) -> GuildRights {
-        let asked = self.asked.filter(|asked| asked.rank == rank);
-        asked.map_or(now, |asked| asked.rights)
+    /// The leader changes rank `number`: what to send, if that is at once.
+    fn edit_rank(&mut self, number: u8, edit: impl FnOnce(&mut GuildRank)) -> Option<Command> {
+        let guild = self.guild.as_ref().filter(|guild| guild.leads())?;
+        let mut rank = self.edits.to_be(guild, number)?;
+        edit(&mut rank);
+        self.edits.wanted.insert(number, rank);
+        self.edits.next(guild)
     }
 
-    /// Turns a right of rank `rank` over. A rank's rights go out all
-    /// together, so a click before the last one's answer goes by what that
-    /// one asked for.
+    /// Turns a right of rank `rank` over.
     fn change_right(
         &mut self,
         rank: u8,
         right: fn(&mut GuildRights) -> &mut bool,
     ) -> Option<Command> {
-        let guild = self.guild.as_ref().filter(|guild| guild.leads())?;
-        let now = guild.rank(rank).filter(|_| rank != GUILD_LEADER)?;
-        let mut rights = self.rights_to_be(rank, now.rights);
-        let it = right(&mut rights);
-        *it = !*it;
-        let name = now.name.clone();
-        self.asked = Some(AskedRights { rank, rights });
-        Some(Command::SetGuildRank { rank, name, rights })
+        if rank == GUILD_LEADER {
+            return None;
+        }
+        self.edit_rank(rank, |to| {
+            let it = right(&mut to.rights);
+            *it = !*it;
+        })
     }
 
     // The mark.
@@ -620,9 +649,9 @@ impl GuildWindow {
 
     /// Hears what the windows answer to.
     pub fn on_event(&mut self, ui: &mut Ui, event: &Event) {
-        // Whatever it refuses us, rights asked for may be it.
-        if matches!(event, Event::GuildNotice { .. }) {
-            self.asked = None;
+        // Whatever it refuses us, a rank's change may be it.
+        if matches!(event, Event::GuildNotice { name, .. } if name.is_empty()) {
+            self.edits = RankEdits::default();
         }
         match event {
             Event::GuildOffered { vid, level, gold } => {
@@ -648,8 +677,14 @@ impl GuildWindow {
     }
 
     /// Writes the guild into its windows, and asks the question of who has
-    /// waited longest.
-    pub fn update(&mut self, ui: &mut Ui, world: &World, pictures: &mut MarkPictures) {
+    /// waited longest. What to send, if a change to a rank waited for its
+    /// turn.
+    pub fn update(
+        &mut self,
+        ui: &mut Ui,
+        world: &World,
+        pictures: &mut MarkPictures,
+    ) -> Option<Command> {
         pictures.follow(ui, &world.guilds);
         self.guild.clone_from(&world.guild);
         let known = self.guild.as_ref().and_then(|g| world.guilds.get(&g.id));
@@ -667,7 +702,8 @@ impl GuildWindow {
                 self.close(ui);
             }
             self.picked = None;
-            return;
+            self.edits = RankEdits::default();
+            return None;
         };
         if self
             .picked
@@ -683,26 +719,21 @@ impl GuildWindow {
         }
         if !guild.leads() {
             self.stop_renaming(ui);
+            self.edits = RankEdits::default();
         }
-        // Answered: the rank has the rights asked for.
-        let rights = |rank| guild.rank(rank).map(|rank| rank.rights);
-        if self
-            .asked
-            .is_some_and(|asked| rights(asked.rank) == Some(asked.rights))
-        {
-            self.asked = None;
-        }
+        let next = self.edits.next(&guild);
         self.update_marks(ui, pictures);
         if !ui.is_visible(ids::GUILD) {
-            return;
+            return next;
         }
         match self.tab {
             Tab::Info => self.show_info(ui, &guild, known, pictures),
             Tab::Board => self.show_board(ui, &guild),
             Tab::Members => self.show_members(ui, &guild),
-            Tab::Ranks => show_ranks(ui, &guild),
+            Tab::Ranks => show_ranks(ui, &guild, &self.edits),
         }
         self.show_giving(ui, &guild);
+        next
     }
 
     fn update_question(&mut self, ui: &mut Ui, world: &World) {
@@ -888,14 +919,13 @@ fn right_to_announce(rights: &mut GuildRights) -> &mut bool {
     &mut rights.announce
 }
 
-fn show_ranks(ui: &mut Ui, guild: &Guild) {
+/// Writes the ranks into their tab, as the leader's changes make them.
+fn show_ranks(ui: &mut Ui, guild: &Guild, edits: &RankEdits) {
     let leads = guild.leads();
-    for (place, rank) in guild
-        .ranks
-        .iter()
-        .enumerate()
-        .take(ids::GUILD_RENAMES.len())
-    {
+    for place in 0..ids::GUILD_RENAMES.len() {
+        let Some(rank) = edits.to_be(guild, place as u8 + 1) else {
+            continue;
+        };
         ui.set_text(
             button(&ids::GUILD_RANK_NAMES, place),
             &printable(&rank.name),
@@ -1066,7 +1096,7 @@ fn notice_line(name: &str, ours: bool, notice: GuildNotice) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use m2_core::{GUILD_RANKS, GuildPost, GuildRank};
+    use m2_core::{GUILD_RANKS, GuildPost};
     use m2_ui::{Fonts, Layout, Skins, UiEvent};
 
     use super::*;
@@ -1164,9 +1194,10 @@ mod tests {
     }
 
     impl Game {
-        fn update(&mut self, world: &World) {
-            self.window.update(&mut self.ui, world, &mut self.pictures);
+        fn update(&mut self, world: &World) -> Option<Command> {
+            let sent = self.window.update(&mut self.ui, world, &mut self.pictures);
             self.ui.layout(1280.0, 800.0);
+            sent
         }
 
         /// Clicks the middle of `id`, as the pointer would, which a button
@@ -1180,7 +1211,7 @@ mod tests {
             let events = self.ui.take_events();
             assert_eq!(events, [UiEvent::Clicked(id.to_owned())]);
             let actions = self.window.clicked(&mut self.ui, id).expect(id);
-            self.update(world);
+            assert_eq!(self.update(world), None, "only an answer lets one go");
             let command = |action| match action {
                 FriendAction::Command(command) => command,
                 FriendAction::Whisper(name) => panic!("whisper to {name}"),
@@ -1470,38 +1501,16 @@ mod tests {
             (&ids::GUILD_ANNOUNCES, 4),
         ] {
             // Each turns its own right over, and no other.
-            let sent = game.click(&world, buttons[1]);
-            assert_eq!(sent, [set(2, "Rank 2", second ^ bit)]);
-            assert_eq!(game.click(&world, buttons[4]), [set(5, "Rank 5", bit)]);
+            for (place, name, now) in [(1, "Rank 2", second), (4, "Rank 5", 0)] {
+                let mut game = open(&world);
+                game.click(&world, ids::GUILD_TAB_RANKS);
+                let rank = place as u8 + 1;
+                let sent = game.click(&world, buttons[place]);
+                assert_eq!(sent, [set(rank, name, now ^ bit)]);
+            }
             // The leader's stay.
             assert!(!game.shows(buttons[0]));
         }
-        // Two clicks before the first is answered: the second keeps it.
-        game.click(&world, ids::GUILD_INVITES[6]);
-        let both = game.click(&world, ids::GUILD_REMOVES[6]);
-        assert_eq!(both, [set(7, "Rank 7", 3)]);
-        // So does a new name.
-        game.click(&world, ids::GUILD_RENAMES[6]);
-        game.ui.set_text(ids::GUILD_RENAME_NAME, "Smiths");
-        let named = game.window.submitted(&mut game.ui, ids::GUILD_RENAME_NAME);
-        assert_eq!(named, Some(Some(set(7, "Smiths", 3))));
-        assert_eq!(
-            game.click(&world, ids::GUILD_INVITES[7]),
-            [set(8, "Rank 8", 1)]
-        );
-        // Answered, or refused, what the rank has counts again.
-        let mut after = world.clone();
-        after.guild.as_mut().unwrap().ranks[7].rights = GuildRights::from_wire(1);
-        game.update(&after);
-        let third = game.click(&after, ids::GUILD_ANNOUNCES[7]);
-        assert_eq!(third, [set(8, "Rank 8", 5)]);
-        let refused = Event::GuildNotice {
-            name: String::new(),
-            notice: GuildNotice::TooMany,
-        };
-        game.window.on_event(&mut game.ui, &refused);
-        let again = game.click(&after, ids::GUILD_REMOVES[7]);
-        assert_eq!(again, [set(8, "Rank 8", 3)]);
         // A new name, over the old one, chosen whole.
         game.click(&world, ids::GUILD_RENAMES[2]);
         let (field, row) = (
@@ -1528,6 +1537,103 @@ mod tests {
         game.update(&other);
         assert!(!game.shows(ids::GUILD_RENAME) && !game.shows(ids::GUILD_RENAMES[2]));
         assert!(!game.shows(ids::GUILD_INVITES[1]) && game.shows(ids::GUILD_INVITES_ON[1]));
+    }
+
+    /// The server's answer to `sent`, in `world`.
+    fn answered(world: &mut World, sent: Command) {
+        let Command::SetGuildRank { rank, name, rights } = sent else {
+            panic!("{sent:?}");
+        };
+        let ranks = &mut world.guild.as_mut().unwrap().ranks;
+        ranks[usize::from(rank) - 1] = GuildRank { name, rights };
+    }
+
+    #[test]
+    fn changes_to_ranks_all_hold_however_late_the_answers() {
+        // Names and rights of ranks 3 and 4, changed in turn: a right of one
+        // and its name, both ranks and the first again, a right turned over
+        // twice and then another.
+        let invite = |place: usize| ids::GUILD_INVITES[place];
+        let (remove, rename) = (ids::GUILD_REMOVES[2], ids::GUILD_RENAMES[2]);
+        for (clicks, third, fourth) in [
+            ([rename, invite(2), remove, invite(2)], ("Scouts", 2), 0),
+            ([invite(2), invite(3), remove, rename], ("Scouts", 3), 1),
+            ([invite(2), invite(2), remove, invite(3)], ("Rank 3", 2), 1),
+        ] {
+            // An answer comes after each click that its bit says.
+            for late in 0..16 {
+                let mut world = world(1);
+                let mut game = open(&world);
+                let mut under_way: Vec<Command> = Vec::new();
+                game.update(&world);
+                game.window.show_tab(&mut game.ui, Tab::Ranks);
+                game.update(&world);
+                for (at, button) in clicks.into_iter().enumerate() {
+                    under_way.extend(game.click(&world, button));
+                    if button == rename {
+                        game.ui.set_text(ids::GUILD_RENAME_NAME, "Scouts");
+                        let named = game.window.submitted(&mut game.ui, ids::GUILD_RENAME_NAME);
+                        under_way.extend(named.unwrap());
+                        game.update(&world);
+                    }
+                    assert!(under_way.len() <= 1, "one at a time");
+                    if late >> at & 1 == 1
+                        && let Some(sent) = under_way.pop()
+                    {
+                        answered(&mut world, sent);
+                        under_way.extend(game.update(&world));
+                    }
+                }
+                // What is asked for shows at once, and is so in the end.
+                assert_eq!(game.text(ids::GUILD_RANK_NAMES[2]), third.0);
+                assert_eq!(game.shows(ids::GUILD_REMOVES_ON[2]), third.1 & 2 != 0);
+                while let Some(sent) = under_way.pop() {
+                    answered(&mut world, sent);
+                    under_way.extend(game.update(&world));
+                }
+                let ranks = &world.guild.as_ref().unwrap().ranks;
+                let rank = |place: usize| {
+                    let GuildRank { name, rights } = &ranks[place];
+                    (name.as_str(), rights.to_wire())
+                };
+                assert_eq!((rank(2), rank(3)), (third, ("Rank 4", fourth)), "{late}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_the_server_refuses_is_forgotten_with_those_after_it() {
+        let world = world(1);
+        let mut game = open(&world);
+        game.click(&world, ids::GUILD_TAB_RANKS);
+        assert_eq!(game.click(&world, ids::GUILD_INVITES[2]).len(), 1);
+        assert_eq!(game.click(&world, ids::GUILD_REMOVES[3]), []);
+        assert!(game.shows(ids::GUILD_INVITES_ON[2]) && game.shows(ids::GUILD_REMOVES_ON[3]));
+        // Of a player, it is about something else.
+        let notice = |name: &str, notice| Event::GuildNotice {
+            name: name.to_owned(),
+            notice,
+        };
+        let declined = notice("Bob", GuildNotice::Declined);
+        game.window.on_event(&mut game.ui, &declined);
+        game.update(&world);
+        assert!(game.shows(ids::GUILD_INVITES_ON[2]));
+        let refused = notice("", GuildNotice::TooMany);
+        game.window.on_event(&mut game.ui, &refused);
+        assert_eq!(game.update(&world), None);
+        assert!(!game.shows(ids::GUILD_INVITES_ON[2]) && !game.shows(ids::GUILD_REMOVES_ON[3]));
+        // The next one begins from what the rank has.
+        let sent = game.click(&world, ids::GUILD_REMOVES[2]);
+        let rights = GuildRights::from_wire(2);
+        let name = "Rank 3".to_owned();
+        assert_eq!(
+            sent,
+            [Command::SetGuildRank {
+                rank: 3,
+                name,
+                rights
+            }]
+        );
     }
 
     #[test]

@@ -469,6 +469,10 @@ impl Server {
             self.send(conn, ServerMessage::StallClosed(closed));
             return;
         }
+        if self.guild_binds([conn, owner]) {
+            self.info(conn, "Not now: try again in a moment.");
+            return;
+        }
         let bought = good.ok_or(SOLD).and_then(|good| {
             let after = self.after_sale(conn, owner, good)?;
             Ok((good, after))

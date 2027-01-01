@@ -15,7 +15,7 @@ use m2_core::{
     Trade, WhisperKind,
 };
 use m2_net::{Controller, NetConfig};
-use m2_server::store::Store;
+use m2_server::store::{FileStore, Store};
 use support::{As, Harness};
 
 fn server() -> (Harness, Store) {
@@ -1050,8 +1050,9 @@ impl Controller for Founder {
     }
 }
 
-#[test]
-fn two_players_found_a_guild_join_it_and_end_it() {
+/// A world where a guild costs 300 at the NPC beside Jinno's start, from
+/// level 1, and new characters have 500.
+fn guild_content() -> m2_content::Content {
     let mut sources = m2_content::Sources::new();
     for (path, text) in [
         ("content.toml", "format = 1\nname = \"guilds\"\n"),
@@ -1075,7 +1076,12 @@ fn two_players_found_a_guild_join_it_and_end_it() {
     ] {
         sources.insert(path, text).unwrap();
     }
-    let content = m2_content::parse(&sources).unwrap();
+    m2_content::parse(&sources).unwrap()
+}
+
+#[test]
+fn two_players_found_a_guild_join_it_and_end_it() {
+    let content = guild_content();
     let mut harness = Harness::new();
     let store = harness.memory();
     harness.start_with(store.clone(), content, m2_server_core::Config::default());
@@ -1146,4 +1152,75 @@ fn two_players_found_a_guild_join_it_and_end_it() {
     gold.sort();
     assert_eq!(gold, [("Alice".to_owned(), 200), ("Bob".to_owned(), 500)]);
     assert!(memory.guilds().is_empty());
+}
+
+/// Alice founds a guild, as the save's folder stops taking writes, and
+/// leaves.
+struct Hasty {
+    blocked: std::path::PathBuf,
+}
+
+impl Controller for Hasty {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EntityAppeared {
+                vid,
+                kind: EntityKind::Npc,
+                ..
+            } => vec![Command::Talk { vid: *vid }],
+            Event::GuildOffered { vid, .. } => {
+                // The save is written through a file of this name.
+                std::fs::create_dir(&self.blocked).unwrap();
+                let name = "Wolves".to_owned();
+                vec![Command::FoundGuild { vid: *vid, name }]
+            }
+            Event::GuildJoined { .. } => vec![Command::Logout],
+            _ => Vec::new(),
+        }
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn what_a_save_missed_is_written_as_the_server_stops() {
+    let dir = std::env::temp_dir().join(format!("openm2-save-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::File(FileStore::open(&dir).unwrap());
+    let core = m2_server_core::Config {
+        save_again: 300,
+        ..m2_server_core::Config::default()
+    };
+    let mut harness = Harness::new();
+    harness.start_with(store, guild_content(), core);
+    let blocked = dir.join("world.json.tmp");
+    let mut config = support::config();
+    config.character = CharacterChoice::Create(
+        NewCharacter::new("Alice", CharacterClass::WarriorMale, Empire::Jinno).unwrap(),
+    );
+    let mut session = Session::new(config);
+    let hasty = Hasty {
+        blocked: blocked.clone(),
+    };
+    harness.run(&mut session, "alice", hasty);
+    assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
+    let world = || std::fs::read_to_string(dir.join("world.json")).unwrap();
+    assert!(!world().contains("Wolves"), "nothing could be written");
+    // The folder takes writes again only once the server is stopping.
+    let free = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(1_500));
+        std::fs::remove_dir(&blocked).unwrap();
+    });
+    harness.stop();
+    free.join().unwrap();
+    let store = FileStore::open(&dir).unwrap();
+    let guilds = harness.runtime.block_on(store.guilds());
+    assert_eq!(guilds.len(), 1);
+    assert_eq!(guilds[0].name, "Wolves");
+    let characters = harness.runtime.block_on(store.characters());
+    assert_eq!(characters[0].1.gold, 200);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

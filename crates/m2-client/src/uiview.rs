@@ -917,11 +917,11 @@ fn fill_guild(args: &UiArgs, ui: &mut Ui) -> Result<()> {
         }));
     let mut window = GuildWindow::new();
     let mut pictures = MarkPictures::default();
-    window.update(ui, &world, &mut pictures);
+    let _ = window.update(ui, &world, &mut pictures);
     if world.guild.is_some() {
         window.toggle(ui);
         window.clicked(ui, &format!("guild.tab_{}", args.guild_tab));
-        window.update(ui, &world, &mut pictures);
+        let _ = window.update(ui, &world, &mut pictures);
     }
     Ok(())
 }

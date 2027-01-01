@@ -65,7 +65,9 @@ use rand_core::{Rng as _, SeedableRng as _};
 use secrecy::SecretBox;
 
 pub use auth::valid_provider_id;
-pub use guilds::{GUILD_MARK, GUILD_POSTS, GUILD_RANKS, valid_guild_name, valid_rank_name};
+pub use guilds::{
+    GUILD_MARK, GUILD_POSTS, GUILD_RANKS, valid_guild_name, valid_guild_post, valid_rank_name,
+};
 pub use select::{MAX_CHARACTERS, valid_character_name};
 pub use walk::{walk_duration, walk_time_percent};
 pub use world::MAX_CHAT;
@@ -1299,6 +1301,12 @@ impl Server {
             .count()
     }
 
+    /// Whether something that storage failed to keep waits to be handed to
+    /// it again, by a tick once it is time: a server that stops waits for it.
+    pub fn owes_storage(&self) -> bool {
+        self.guilds_wait() || self.bonds.values().any(|bond| bond.waits())
+    }
+
     /// Handles one input at time `now` and returns what to do.
     pub fn step(&mut self, now: Millis, input: Input) -> Vec<Effect> {
         match input {
@@ -1739,20 +1747,32 @@ impl Server {
     /// Saves a player in game: where it stands, how long it has played,
     /// its points, items and quickslots; each save counts one more. One
     /// whose trade isn't in storage yet is saved with whom it traded
-    /// (`bonds.rs`).
+    /// (`bonds.rs`), one that paid for a guild that isn't with that guild
+    /// (`guilds.rs`).
     pub(super) fn save(&mut self, now: Millis, conn: ConnId) {
         let account = self.conns.get(&conn).and_then(|c| c.account.as_ref());
         if let Some(bond) = account.and_then(|a| self.bonded.get(&a.id)).copied() {
             self.save_bond(now, bond);
             return;
         }
-        let Some(save) = self.save_of(now, conn) else {
-            return;
-        };
+        let save = self.save_of(now, conn);
+        if let Some(save) = save.and_then(|save| self.hold_for_guild(save)) {
+            self.store_save(save);
+        }
+    }
+
+    /// Asks storage to keep `save`, a character's on its own.
+    fn store_save(&mut self, save: Save) {
         let account = save.account;
         *self.saving.entry(account).or_default() += 1;
         let what = StoreRequest::SaveCharacter { save };
         self.store(Waiter::Save(account), what);
+    }
+
+    /// The account the connection is signed in to.
+    fn account_of(&self, conn: ConnId) -> Option<AccountId> {
+        let account = self.conns.get(&conn)?.account.as_ref()?;
+        Some(account.id)
     }
 
     /// Asks storage for something no connection waits for.
@@ -1791,8 +1811,8 @@ impl Server {
         })
     }
 
-    /// A save of `account` landed: once none is under way, and its trades
-    /// are in storage, the connections waiting for its characters get them.
+    /// A save of `account` landed: once none is under way the connections
+    /// waiting for its characters get them.
     fn saved(&mut self, account: AccountId) {
         let Some(count) = self.saving.get_mut(&account) else {
             return;
@@ -1802,7 +1822,21 @@ impl Server {
             return;
         }
         self.saving.remove(&account);
-        if self.bonded.contains_key(&account) {
+        self.load_deferred(account);
+    }
+
+    /// Whether what storage has of `account` may still be behind: a save of
+    /// it is under way, or a trade or a guild it paid for isn't stored yet.
+    fn unstored(&self, account: AccountId) -> bool {
+        self.saving.contains_key(&account)
+            || self.bonded.contains_key(&account)
+            || self.owes_guild(account)
+    }
+
+    /// The connections waiting for `account`'s characters get them, once
+    /// storage has them as they are.
+    fn load_deferred(&mut self, account: AccountId) {
+        if self.unstored(account) {
             return;
         }
         for conn in self.deferred.remove(&account).unwrap_or_default() {
@@ -1818,10 +1852,10 @@ impl Server {
     }
 
     /// Loads `account`'s characters for `conn`, after any save of that
-    /// account under way: the last session's save lands first, and a trade
-    /// that isn't in storage yet.
+    /// account under way: the last session's save lands first, and a trade or
+    /// a guild that isn't in storage yet.
     fn load_characters(&mut self, conn: ConnId, account: AccountId) {
-        if self.saving.contains_key(&account) || self.bonded.contains_key(&account) {
+        if self.unstored(account) {
             self.deferred.entry(account).or_default().push(conn);
             return;
         }

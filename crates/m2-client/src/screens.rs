@@ -1049,7 +1049,8 @@ impl PlayInterface {
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
-                    self.guild.update(&mut self.ui, world, &mut self.marks);
+                    let change = self.guild.update(&mut self.ui, world, &mut self.marks);
+                    self.actions.extend(change.map(Action::Command));
                     self.party.update(&mut self.ui, world);
                     let here = world
                         .my_entity()

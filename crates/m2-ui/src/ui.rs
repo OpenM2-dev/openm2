@@ -1636,8 +1636,13 @@ impl PlacedLabel {
                 icon,
                 ..
             } => {
-                let left = icon.map_or(*lead_x, |(_, rect)| rect.x);
-                Rect::new(left, *y, right - left, line_height(*size))
+                let (top, bottom) = (*y, y + line_height(*size));
+                let Some((_, icon)) = icon else {
+                    return Rect::new(*lead_x, top, right - lead_x, bottom - top);
+                };
+                // The picture may be taller than the line.
+                let (top, bottom) = (top.min(icon.y), bottom.max(icon.y + icon.h));
+                Rect::new(icon.x, top, right - icon.x, bottom - top)
             }
         }
     }

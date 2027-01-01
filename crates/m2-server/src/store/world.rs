@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use m2_content::{Start, StartItem};
 use m2_server_core::rules::{
     GUILD_MARK, GUILD_POSTS, GUILD_RANKS, MAX_CHARACTERS, valid_character_name, valid_guild_name,
-    valid_rank_name,
+    valid_guild_post, valid_rank_name,
 };
 use m2_server_core::{
     Account, AccountId, Character, Economy, Grown, KeptDrop, KeptGood, Loot, PlaceKind, Placement,
@@ -240,6 +240,9 @@ impl GuildRow {
         let mut posts = BTreeSet::new();
         if self.posts.len() > GUILD_POSTS || !self.posts.iter().all(|post| posts.insert(post.id)) {
             return bad("board is not at most 12 messages, each with a number of its own");
+        }
+        if !self.posts.iter().all(|post| valid_guild_post(&post.text)) {
+            return bad("board has a message that is not 1 to 50 characters");
         }
         let Some(mark) = mark_of(&self.mark) else {
             return bad("mark is not 16 by 12 pixels");
@@ -1285,6 +1288,8 @@ mod tests {
         let member = &guild.members[0];
         assert_eq!((member.name.as_str(), member.level), ("Hero", 1));
         assert!(guild.posts[0].announcement);
+        let longest = a_guild().replace("\"Hi\"", &format!("\"{}\"", "ă".repeat(50)));
+        assert!(parse(with_guilds(&longest).as_bytes()).is_ok());
         assert_eq!(guild.posts[0].name, "Hero");
         assert_eq!((guild.mark.len(), &guild.mark[..2]), (768, &[10, 255][..]));
         assert_eq!(WorldFile::of(&data).format, FORMAT);
@@ -1338,6 +1343,12 @@ mod tests {
                 one("\"character\": 1", "\"character\": 2"),
             ),
             ("no such writer", one("\"writer\": 1", "\"writer\": 2")),
+            ("a message without text", one("\"Hi\"", "\"\"")),
+            (
+                "a message of 51 characters",
+                one("\"Hi\"", &format!("\"{}\"", "ă".repeat(51))),
+            ),
+            ("a message of two lines", one("\"Hi\"", "\"Hi\\nall\"")),
             ("a mark cut short", one("0aff", "0a")),
             ("a mark that isn't hex", one("0aff", "0agf")),
             ("two of a number", with_guilds(&format!("{good}, {good}"))),

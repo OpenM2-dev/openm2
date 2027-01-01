@@ -956,6 +956,19 @@ fn a_labels_icon_is_before_its_text() {
     assert!(picture[2] < letters && letters - picture[2] < 5.0);
     assert_eq!(ui.label_at(picture[0] + 1.0, 300.0), Some(0));
     assert_eq!(ui.label_at(picture[0] - 1.0, 300.0), None);
+    // In small letters it is taller than their line, and found all over.
+    let small = Label {
+        size: 8.0,
+        ..named("@mark1")
+    };
+    ui.set_labels(vec![small]);
+    let (picture, _) = boxes(&mut ui);
+    let picture = picture.unwrap();
+    assert_eq!((picture[1], picture[3]), (294.0, 306.0));
+    for y in [294.5, 305.5] {
+        assert_eq!(ui.label_at(picture[0] + 1.0, y), Some(0), "{y}");
+    }
+    assert_eq!(ui.label_at(picture[0] + 1.0, 293.0), None);
 }
 
 /// With the built-in font: a sign's board is drawn around its text, centred

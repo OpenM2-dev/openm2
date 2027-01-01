@@ -4030,6 +4030,10 @@ impl Session {
             ServerMessage::TradeNotice(notice) => self.on_trade_notice(notice, out),
             ServerMessage::Duel(duel) => self.on_duel(now, duel, out),
             ServerMessage::GuildOffer(msg::GuildOffer { vid, level, gold }) => {
+                // The server has forgotten any shop open.
+                if self.world.shop.take().is_some() {
+                    out.push(Effect::Event(Event::ShopClosed));
+                }
                 out.push(Effect::Event(Event::GuildOffered { vid, level, gold }));
             }
             ServerMessage::GuildShown(shown) => self.on_guild_shown(shown),

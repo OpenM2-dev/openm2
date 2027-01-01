@@ -16,7 +16,8 @@ use super::emotes::refusals;
 use super::grid::within;
 use super::{Event, Server, Stage, Waiter};
 use crate::store::{
-    AccountId, StoreError, StoreRequest, StoredGuild, StoredGuildMember, StoredPost, StoredRank,
+    AccountId, Save, StoreError, StoreRequest, StoredGuild, StoredGuildMember, StoredPost,
+    StoredRank,
 };
 use crate::time::{ConnId, Millis};
 
@@ -122,7 +123,8 @@ pub(super) struct Guild {
     /// Its members by their numbers, given as they joined or as the server
     /// started.
     members: BTreeMap<u16, Member>,
-    /// The last number given.
+    /// The last number given. They run on, so that one that left passes its
+    /// own on only after all others were given.
     last: u16,
     /// The board, the oldest first.
     posts: Vec<StoredPost>,
@@ -153,13 +155,25 @@ pub(super) struct Writes {
     changed: BTreeSet<GuildId>,
     /// Those disbanded since.
     gone: BTreeSet<GuildId>,
-    /// Who paid for a guild since: stored with it, so that it is never
-    /// there unpaid, nor paid for and not there.
-    payers: BTreeSet<ConnId>,
+    /// Who paid for a guild that isn't stored yet. Its saves wait here and
+    /// go into the guilds' writes alone, so that storage never has a guild
+    /// unpaid, nor one paid for and not there. Its characters are not loaded
+    /// again meanwhile.
+    unpaid: BTreeMap<AccountId, Payment>,
     /// The write under way, and what is in it.
     under_way: Option<Batch>,
     /// When to write again, after a write that failed.
     again: Option<Millis>,
+}
+
+/// What an account owes storage for a guild it founded.
+#[derive(Debug, Default)]
+struct Payment {
+    /// Its last save since, which is its last word once its character left
+    /// the game.
+    held: Option<Save>,
+    /// Whether the write under way has all it paid for.
+    written: bool,
 }
 
 /// What one write holds.
@@ -167,9 +181,9 @@ pub(super) struct Writes {
 struct Batch {
     changed: BTreeSet<GuildId>,
     gone: BTreeSet<GuildId>,
-    payers: BTreeSet<ConnId>,
-    /// The accounts of the payers' characters in it.
-    accounts: Vec<AccountId>,
+    /// The accounts of those who paid, with how often the character in it
+    /// was saved by then.
+    paid: BTreeMap<AccountId, u64>,
 }
 
 /// Whether `name` may be a guild's: 2 to 12 letters and digits.
@@ -184,6 +198,12 @@ pub fn valid_rank_name(name: &str) -> bool {
         && name
             .split(' ')
             .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Whether `text` may be a message on a board: 1 to 50 characters, none
+/// that is a control character.
+pub fn valid_guild_post(text: &str) -> bool {
+    (1..=MAX_POST).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
 /// The ranks a new guild has.
@@ -551,11 +571,17 @@ impl Server {
 
     // Founding.
 
-    /// Registrar `vid` was talked to: who is in no guild may found one.
-    pub(super) fn offer_guild(&mut self, conn: ConnId, vid: u32) {
+    /// Registrar `vid` was talked to: who is in no guild may found one, in
+    /// place of any shop or storeroom open. Who is in one is told so, and
+    /// what is open stays, as at a smith.
+    pub(super) fn offer_guild(&mut self, now: Millis, conn: ConnId, vid: u32) {
         if self.guild_of(conn).is_some() {
             self.guild_notice(conn, "", notice::IN_GUILD);
             return;
+        }
+        self.close_storeroom(now, conn);
+        if let Some(player) = self.player_mut(conn) {
+            player.shop = None;
         }
         let rules = self.content.guilds().rules();
         let offer = GuildOffer {
@@ -596,8 +622,8 @@ impl Server {
         // One whose trade isn't in storage yet is stored with whom it
         // traded, and not with a guild.
         let bound = || {
-            let account = self.conns.get(&conn).and_then(|c| c.account.as_ref());
-            account.is_some_and(|account| self.bonded.contains_key(&account.id))
+            let account = self.account_of(conn);
+            account.is_some_and(|account| self.bonded.contains_key(&account))
         };
         if self.guild_of(conn).is_some() {
             Some(notice::IN_GUILD)
@@ -663,7 +689,10 @@ impl Server {
                 mark: Vec::new(),
             },
         );
-        self.guild_writes.payers.insert(conn);
+        if let Some(account) = self.account_of(conn) {
+            let payment = self.guild_writes.unpaid.entry(account).or_default();
+            payment.written = false;
+        }
         self.join_guild(conn, id, LEADER);
     }
 
@@ -1038,11 +1067,9 @@ impl Server {
             return;
         };
         let text = post.text.trim();
-        let fits = (1..=MAX_POST).contains(&text.chars().count());
         let writer = self.named(conn);
         let guild = self.guilds.get_mut(&id);
-        let (true, Some((writer, name)), Some(guild)) =
-            (fits && !text.chars().any(char::is_control), writer, guild)
+        let (true, Some((writer, name)), Some(guild)) = (valid_guild_post(text), writer, guild)
         else {
             self.event(Event::Ignored {
                 conn,
@@ -1197,20 +1224,22 @@ impl Server {
     // Storage.
 
     /// Hands storage what changed since the last write, once that has
-    /// landed: every guild that changed and who paid for one, all at once.
+    /// landed: every guild that changed and who still owes for one, all at
+    /// once.
     /// Called after every step.
     pub(super) fn write_guilds(&mut self, now: Millis) {
         let writes = &mut self.guild_writes;
         let waits = writes.under_way.is_some() || writes.again.is_some_and(|again| now < again);
-        if waits || (writes.changed.is_empty() && writes.gone.is_empty()) {
+        let nothing =
+            writes.changed.is_empty() && writes.gone.is_empty() && writes.unpaid.is_empty();
+        if waits || nothing {
             return;
         }
         writes.again = None;
         let mut batch = Batch {
             changed: std::mem::take(&mut writes.changed),
             gone: std::mem::take(&mut writes.gone),
-            payers: std::mem::take(&mut writes.payers),
-            accounts: Vec::new(),
+            paid: BTreeMap::new(),
         };
         let guilds: Vec<StoredGuild> = batch
             .changed
@@ -1218,18 +1247,20 @@ impl Server {
             .filter_map(|id| Some(self.guilds.get(id)?.to_store(*id)))
             .collect();
         let mut saves = Vec::new();
-        for conn in &batch.payers {
-            let account = self.conns.get(conn).and_then(|c| c.account.as_ref());
-            // One that left is stored as it left, and one that traded since
-            // with whom it traded.
-            let alone = account.is_some_and(|account| !self.bonded.contains_key(&account.id));
-            if alone
-                && self.stage(*conn) == Some(Stage::Game)
-                && let Some(save) = self.save_of(now, *conn)
-            {
-                *self.saving.entry(save.account).or_default() += 1;
-                batch.accounts.push(save.account);
-                saves.push(save);
+        let unpaid: Vec<AccountId> = self.guild_writes.unpaid.keys().copied().collect();
+        for account in unpaid {
+            // As it is now in the game, else as it left.
+            let playing = self.online.get(&account).copied();
+            let playing = playing.filter(|conn| self.stage(*conn) == Some(Stage::Game));
+            let fresh = playing.and_then(|conn| self.save_of(now, conn));
+            let Some(payment) = self.guild_writes.unpaid.get_mut(&account) else {
+                continue;
+            };
+            payment.held = fresh.or(payment.held.take());
+            payment.written = true;
+            if let Some(save) = &payment.held {
+                batch.paid.insert(account, save.character.saves);
+                saves.push(save.clone());
             }
         }
         let what = StoreRequest::SaveGuilds {
@@ -1241,30 +1272,69 @@ impl Server {
         self.store(Waiter::Guilds, what);
     }
 
-    /// The write under way landed, or failed: what was in it is written
-    /// again then ([`crate::Config::save_again`]).
+    /// Whether `account` paid for a guild that isn't stored yet.
+    pub(super) fn owes_guild(&self, account: AccountId) -> bool {
+        self.guild_writes.unpaid.contains_key(&account)
+    }
+
+    /// Whether nothing may change hands between `both` now: what one paid
+    /// for a guild isn't stored yet, and would be with what the other gets.
+    pub(super) fn guild_binds(&self, both: [ConnId; 2]) -> bool {
+        both.into_iter().any(|conn| {
+            let account = self.account_of(conn);
+            account.is_some_and(|account| self.owes_guild(account))
+        })
+    }
+
+    /// Keeps `save` back when its account paid for a guild that isn't
+    /// stored yet: the guilds' next write has it. Else gives it back.
+    pub(super) fn hold_for_guild(&mut self, save: Save) -> Option<Save> {
+        let Some(payment) = self.guild_writes.unpaid.get_mut(&save.account) else {
+            return Some(save);
+        };
+        payment.held = Some(save);
+        None
+    }
+
+    /// The write under way landed: who paid for a guild in it owes nothing
+    /// any more, and what was kept back of it since is saved. Or it failed:
+    /// what was in it is written again then ([`crate::Config::save_again`]).
     pub(super) fn guilds_saved(&mut self, now: Millis, result: Result<(), StoreError>) {
-        let Some(batch) = self.guild_writes.under_way.take() else {
+        let writes = &mut self.guild_writes;
+        let Some(batch) = writes.under_way.take() else {
             return;
         };
         if let Err(error) = result {
-            self.event(Event::StoreFailed {
-                what: "keep the guilds",
-                error: error.0,
-            });
-            let writes = &mut self.guild_writes;
             let there = batch
                 .changed
                 .into_iter()
                 .filter(|id| self.guilds.contains_key(id));
             writes.changed.extend(there);
             writes.gone.extend(batch.gone);
-            writes.payers.extend(batch.payers);
             writes.again = Some(now.plus(self.config.save_again));
+            self.event(Event::StoreFailed {
+                what: "keep the guilds",
+                error: error.0,
+            });
+            return;
         }
-        for account in batch.accounts {
-            self.saved(account);
+        for (account, saves) in batch.paid {
+            // One that founded another since still owes that.
+            let writes = &mut self.guild_writes;
+            if writes.unpaid.get(&account).is_none_or(|p| !p.written) {
+                continue;
+            }
+            let held = writes.unpaid.remove(&account).and_then(|p| p.held);
+            match held.filter(|save| save.character.saves > saves) {
+                Some(save) => self.store_save(save),
+                None => self.load_deferred(account),
+            }
         }
+    }
+
+    /// Whether a write of guilds failed and waits to be made again.
+    pub(super) fn guilds_wait(&self) -> bool {
+        self.guild_writes.again.is_some()
     }
 
     /// The server is stopping: what a write that failed held is written once

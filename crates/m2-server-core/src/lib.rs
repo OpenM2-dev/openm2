@@ -47,6 +47,6 @@ pub use time::{ConnId, Millis};
 pub mod rules {
     pub use crate::server::{
         GUILD_MARK, GUILD_POSTS, GUILD_RANKS, MAX_CHARACTERS, MAX_CHAT, valid_character_name,
-        valid_guild_name, valid_provider_id, valid_rank_name,
+        valid_guild_name, valid_guild_post, valid_provider_id, valid_rank_name,
     };
 }

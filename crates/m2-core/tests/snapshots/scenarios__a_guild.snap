@@ -56,7 +56,10 @@ expression: s.log
     -> Event(Ignored { what: "RemoveGuildPost", why: "we are in no guild" })
 @110ms Command(SetGuildMark { mark: [] })
     -> Event(Ignored { what: "SetGuildMark", why: "we are in no guild" })
+@190ms Message(ConnId(2), ShopOpened(ShopOpened { vid: 901, goods: [ShopGood { position: 0, vnum: 27001, price: 50, count: 5 }] }))
+    -> Event(ShopOpened { vid: 901 })
 @200ms Message(ConnId(2), GuildOffer(GuildOffer { vid: 901, level: 40, gold: 200000 }))
+    -> Event(ShopClosed)
     -> Event(GuildOffered { vid: 901, level: 40, gold: 200000 })
 @210ms Command(FoundGuild { vid: 901, name: "Wolves" })
     -> Send { conn: ConnId(2), message: FoundGuild(FoundGuild { vid: 901, name: "Wolves" }) }

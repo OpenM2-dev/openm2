@@ -508,11 +508,13 @@ async fn serve(
     core.step(Input::Shutdown);
     let _ = tokio::time::timeout(STOP_TIMEOUT, async {
         // An answer may ask for another write: the last of them is read
-        // after its task is done.
-        while !core.tasks.is_empty() || !messages.is_empty() {
+        // after its task is done. What storage failed to keep is handed to
+        // it again by a tick, once it is time.
+        while !core.tasks.is_empty() || !messages.is_empty() || core.server.owes_storage() {
             tokio::select! {
                 Some(message) = messages.recv() => core.message(message),
-                Some(_) = core.tasks.join_next() => {}
+                _ = ticker.tick(), if core.server.owes_storage() => core.step(Input::Tick),
+                Some(_) = core.tasks.join_next(), if !core.tasks.is_empty() => {}
             }
         }
     })

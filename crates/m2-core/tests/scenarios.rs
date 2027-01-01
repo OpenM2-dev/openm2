@@ -4812,7 +4812,15 @@ fn a_guild_joined_and_left() {
         level: 40,
         gold: 200_000,
     };
+    // In place of a shop, which the server has forgotten.
+    let shop = msg::ShopOpened {
+        vid: 901,
+        goods: vec![good(0, 27_001, 50, 5)],
+    };
+    s.message(190, GAME, ServerMessage::ShopOpened(shop));
+    assert!(s.session.world().shop.is_some());
     s.message(200, GAME, ServerMessage::GuildOffer(offer));
+    assert!(s.session.world().shop.is_none());
     let found = |name: &str| Command::FoundGuild {
         vid: 901,
         name: name.to_owned(),
