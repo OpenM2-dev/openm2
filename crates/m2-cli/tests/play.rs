@@ -28,6 +28,7 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use m2_content::WalkMap;
 use m2_core::Point;
@@ -979,6 +980,9 @@ fn skill_script() -> Vec<Step> {
 
 fn game_script() -> Vec<Step> {
     let mut steps = into_the_world();
+    // Our spawn, the last of them, comes well after the phase: the walk
+    // waits for it, which would end it.
+    steps.insert(steps.len() - 1, Step::Sleep(Duration::from_millis(300)));
     steps.extend([
         spawn(WOLF_VID, 0, 102, WOLF_AT),
         // 2 m at 300 cm/s (the run speed MainCharacter gave), then the wait

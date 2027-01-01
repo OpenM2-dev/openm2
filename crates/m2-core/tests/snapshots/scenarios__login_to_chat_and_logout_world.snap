@@ -54,6 +54,7 @@ World {
             ),
         },
     ),
+    placed: false,
     channel: Some(
         1,
     ),

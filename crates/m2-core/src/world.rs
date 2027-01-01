@@ -1619,6 +1619,9 @@ pub struct World {
     pub selected: Option<u8>,
     /// Our character, once loading started.
     pub me: Option<Me>,
+    /// Whether our character's spawn has come since: until then it stands
+    /// where loading put it, and the spawn ends a walk begun before it.
+    pub placed: bool,
     /// Channel number.
     pub channel: Option<u8>,
     /// The server's clock, from when we entered the game.

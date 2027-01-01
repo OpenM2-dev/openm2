@@ -3194,7 +3194,10 @@ impl Game {
     /// scripted walk once the last one ended; notes when the walks are done
     /// (from then on, fighting may move us).
     fn walk(&mut self, world: &World, now: Millis, remote: &Remote) {
-        let Some(me) = world.my_entity() else { return };
+        // Our spawn ends a walk: the first waits for it.
+        let Some(me) = world.my_entity().filter(|_| world.placed) else {
+            return;
+        };
         for text in self.says.drain(..) {
             remote.send(Command::Chat {
                 kind: ChatKind::Talk,

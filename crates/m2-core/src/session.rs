@@ -4502,6 +4502,7 @@ impl Session {
     /// Our character arrives while loading; we then tell the server we are ready.
     fn on_main_character(&mut self, main: &msg::MainCharacter, out: &mut Vec<Effect>) {
         let class = u16::from(main.class);
+        self.world.placed = false;
         self.world.me = Some(Me {
             vid: main.vid,
             name: main.name.clone(),
@@ -4560,6 +4561,7 @@ impl Session {
         if self.is_me(spawn.vid) {
             // The server put us here (entering, or a jump): a walk ends.
             self.end_walk();
+            self.world.placed = true;
         }
         let old = self.world.entities.remove(&spawn.vid);
         let entity = Entity {
