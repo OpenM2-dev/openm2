@@ -309,7 +309,9 @@ fn my_point(s: &Script, at: u64) -> Point {
 fn walking_among_entities() {
     let mut s = in_game();
     // Our own spawn and info, a wolf that walks 5 m east in a second.
+    assert!(!s.session.world().placed);
     s.message(140, GAME, spawn(MY_VID, 6, 3, START, 150));
+    assert!(s.session.world().placed);
     let info = EntityInfo {
         vid: MY_VID,
         name: "Alice".to_owned(),

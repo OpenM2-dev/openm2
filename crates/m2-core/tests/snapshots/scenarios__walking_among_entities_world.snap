@@ -39,6 +39,7 @@ World {
             ),
         },
     ),
+    placed: true,
     channel: None,
     clock: Some(
         ServerClock {
