@@ -1032,6 +1032,69 @@ fn a_book_teaches_from_one_level_to_another() {
     }
 }
 
+/// Items a player opens a shop of its own with.
+#[test]
+fn an_item_opens_a_players_shop() {
+    let items = |rest: &str| {
+        let mut sources = Sources::new();
+        sources
+            .insert("content.toml", "format = 1\nname = \"stalls\"\n")
+            .unwrap();
+        let text = format!(
+            "format = 1\n\n[[item]]\nvnum = 2501\nname = \"Market Bundle\"\nkind = 3\nsubtype = 10\n{rest}"
+        );
+        sources.insert("items.toml", &text).unwrap();
+        sources
+    };
+    for (rest, lasts) in [
+        ("stall = 30000\n", false),
+        ("stall = 30000\nstall_lasts = true\n", true),
+    ] {
+        let content = parse(&items(rest)).unwrap();
+        assert_eq!(content.item_use(2501), Some(ItemUse::Stall));
+        let item = content.item(2501).unwrap();
+        assert_eq!((item.stall, item.stall_lasts), (30_000, lasts));
+        let files = content.to_files(Header::Plain);
+        assert_eq!(parse(&sources_of(files)).unwrap(), content);
+    }
+    assert_eq!(parse(&items("")).unwrap().item_use(2501), None);
+    // It has no other use, and lasts only as one that opens a shop.
+    assert_eq!(
+        errors(&items("stall = 30000\nwear_flags = 1\n")).trim(),
+        "items.toml:3:1: it opens a player's shop, but is worn: such an item has no other use"
+    );
+    assert_eq!(
+        errors(&items("stall_lasts = true\n")).trim(),
+        "items.toml:3:1: stall_lasts without a stall: it opens no player's shop"
+    );
+    // Nor is it one that helps training: using it would do that instead.
+    for training in [
+        "[stones]\nitems = [2501]\nchance = 50\n",
+        "[[help]]\nitem = 2501\nskip_wait = true\n",
+    ] {
+        let mut sources = items("stall = 30000\n");
+        let text = format!("format = 1\n\n{training}");
+        sources.insert("training.toml", &text).unwrap();
+        let told = errors(&sources);
+        let why =
+            "item 2501 is an item that opens a player's shop: a training item has no other use";
+        assert!(told.contains(why), "{told}");
+    }
+    // What may not be given is not sold by players either, nor what its own
+    // flag keeps out.
+    for (flags, sold) in [
+        (0, true),
+        (8_192, false),
+        (65_536, false),
+        (131_072, true),
+        (128, true),
+    ] {
+        let content = parse(&items(&format!("anti_flags = {flags}\n"))).unwrap();
+        let item = content.item(2501).unwrap();
+        assert_eq!(item.may_be_sold_by_players(), sold, "{flags}");
+    }
+}
+
 #[test]
 fn written_files_read_back_the_same() {
     let content = parse(&folder()).unwrap();

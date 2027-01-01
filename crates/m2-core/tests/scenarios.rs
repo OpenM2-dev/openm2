@@ -13,9 +13,9 @@ use m2_core::{
     GOLD_POINT, GOLD_VNUM, GroundItem, Input, ItemBoost, Leg, LoginRefusal, Millis, MoveKind,
     NewCharacter, Pace, PartyRole, PartyShare, PlaceKind, Point, QuickSlot, QuickSlotKind, Refusal,
     Refusals, ServerKind, Session, SessionConfig, SessionError, ShopGood, ShopRefusal, Skill,
-    SkillChoice, SocketOffer, SocketWork, Stage, Storeroom, Teacher, Track, UpgradeCost,
-    UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal, Window,
-    group_skills, skill_motion, skill_of_motion, walk_duration, walk_time_percent,
+    SkillChoice, SocketOffer, SocketWork, Stage, StallOffer, StallSign, Storeroom, Teacher, Track,
+    UpgradeCost, UpgradeFailure, UpgradeOffer, WHISPER_CONVERSATIONS, WhisperKind, WhisperRefusal,
+    Window, group_skills, skill_motion, skill_of_motion, walk_duration, walk_time_percent,
 };
 use m2_protocol::profile::openm2::{
     self as msg, Affects, Channel, Character, CharacterCreateFailed, CharacterCreated,
@@ -2113,7 +2113,7 @@ fn many_purchases_go_out_over_a_few_seconds() {
     open(&mut s, 200, SHOPKEEPER);
     let buy = |s: &mut Script, at, position, times: usize| -> usize {
         (0..times)
-            .map(|_| sent(&command(s, at, Command::Buy { position })).len())
+            .map(|_| sent(&command(s, at, buy(position, None))).len())
             .sum()
     };
     let places = |effects: &[Effect]| -> Vec<u8> {
@@ -2173,10 +2173,10 @@ fn buying_and_selling_in_a_shop() {
     );
     assert_eq!(
         command(&mut s, 200, Command::Talk { vid: WOLF }),
-        ignored("Talk", "only NPCs are talked to")
+        ignored("Talk", "neither an NPC nor a player's shop")
     );
     assert_eq!(
-        command(&mut s, 200, Command::Buy { position: 0 }),
+        command(&mut s, 200, buy(0, None)),
         ignored("Buy", "no shop is open")
     );
     let effects = command(&mut s, 210, Command::Talk { vid: SHOPKEEPER });
@@ -2230,11 +2230,11 @@ fn buying_and_selling_in_a_shop() {
         (5, "it costs more than our gold"),
     ] {
         assert_eq!(
-            command(&mut s, 300, Command::Buy { position }),
+            command(&mut s, 300, buy(position, None)),
             ignored("Buy", why)
         );
     }
-    let effects = command(&mut s, 310, Command::Buy { position: 0 });
+    let effects = command(&mut s, 310, buy(0, None));
     let buy = ShopBuy { position: 0 };
     assert_eq!(sent(&effects), vec![ClientMessage::ShopBuy(buy)]);
     // What we bought and our gold come back as ItemSet and PointsChanged.
@@ -2456,6 +2456,369 @@ fn a_storeroom_opens_takes_items_and_closes() {
     assert_eq!(
         sent(&effects),
         vec![ClientMessage::CloseStoreroom(msg::CloseStoreroom)]
+    );
+}
+
+/// Buys what lies at `position` of a shop, a player's numbered `stall`.
+fn buy(position: u8, stall: Option<u32>) -> Command {
+    Command::Buy { position, stall }
+}
+
+/// Bob beside us, with a shop open, and what it sells.
+const BOB: u32 = 30_005;
+
+fn stall_sign(vid: u32, name: &str) -> ServerMessage {
+    ServerMessage::EntityStall(msg::EntityStall {
+        vid,
+        look: 30_000,
+        name: name.to_owned(),
+    })
+}
+
+fn stall_opened(stall: u32, vid: u32) -> ServerMessage {
+    let good = |place, vnum, count, price| msg::StallGood {
+        place,
+        vnum,
+        count,
+        price,
+        sockets: [28_430, 1, 0],
+        bonuses: vec![
+            msg::ItemBonus { kind: 7, value: 5 },
+            msg::ItemBonus { kind: 0, value: 0 },
+        ],
+    };
+    ServerMessage::StallOpened(msg::StallOpened {
+        stall,
+        vid,
+        // The last two lie nowhere, or are nothing.
+        goods: vec![
+            good(2, 19, 1, 300),
+            good(39, 27_001, 20, 50),
+            good(40, 19, 1, 1),
+            good(3, 0, 0, 1),
+        ],
+    })
+}
+
+#[test]
+fn our_own_shop_takes_the_place_of_the_one_we_looked_at() {
+    let mut s = in_game();
+    let me = s.session.world().me.as_ref().unwrap().vid;
+    let near = Point::new(START.x + 200, START.y);
+    s.message(141, GAME, spawn(BOB, 6, 0, near, 0));
+    s.message(142, GAME, stall_opened(7, BOB));
+    assert!(s.session.world().shop.is_some());
+    // His opening another changes nothing.
+    s.message(143, GAME, stall_sign(BOB, "Wares"));
+    assert!(s.session.world().shop.is_some());
+    let effects = s.message(150, GAME, stall_sign(me, "Ours"));
+    assert!(effects.contains(&Effect::Event(Event::ShopClosed)));
+    assert_eq!(s.session.world().shop, None);
+}
+
+#[test]
+fn another_players_shop_is_seen_looked_at_and_bought_from() {
+    let mut s = in_game();
+    let near = Point::new(START.x + 200, START.y);
+    s.message(141, GAME, spawn(BOB, 6, 0, near, 0));
+    s.message(141, GAME, gold(320));
+    let talk = Command::Talk { vid: BOB };
+    let not_open = ignored("Talk", "neither an NPC nor a player's shop");
+    assert_eq!(command(&mut s, 150, talk.clone()), not_open);
+    assert_eq!(
+        s.message(150, GAME, stall_sign(999, "Wares")),
+        ignored("EntityStall", "no such entity")
+    );
+    let (vid, open) = (BOB, true);
+    assert_eq!(
+        s.message(150, GAME, stall_sign(BOB, "Wares")),
+        vec![Effect::Event(Event::StallShown { vid, open })]
+    );
+    let sign = |s: &Script| s.session.world().entities[&BOB].stall.clone();
+    let wares = StallSign {
+        look: 30_000,
+        name: "Wares".to_owned(),
+    };
+    assert_eq!(sign(&s), Some(wares));
+    assert_eq!(
+        sent(&command(&mut s, 160, talk)),
+        vec![ClientMessage::Talk(msg::Talk { vid: BOB })]
+    );
+
+    // It takes the place of a teacher, as an NPC's shop does.
+    let teacher = msg::TeacherOpened {
+        vid: BOB,
+        job: 0,
+        group: 1,
+        level: 5,
+    };
+    s.message(165, GAME, ServerMessage::TeacherOpened(teacher));
+    assert_eq!(
+        s.message(170, GAME, stall_opened(7, BOB)),
+        vec![
+            Effect::Event(Event::TeacherClosed),
+            Effect::Event(Event::ShopOpened { vid: BOB }),
+        ]
+    );
+    let shop = s.session.world().shop.clone().unwrap();
+    assert_eq!(shop.goods.keys().copied().collect::<Vec<_>>(), [2, 39]);
+    let good = ShopGood {
+        vnum: 19,
+        price: 300,
+        count: 1,
+    };
+    assert_eq!(shop.goods[&2], good);
+    let stall = shop.stall.unwrap();
+    assert_eq!(stall.number, 7);
+    assert_eq!(stall.items[&2].sockets, [28_430, 1, 0]);
+    assert_eq!(stall.items[&2].bonuses, [(7, 5)]);
+
+    // A purchase names the shop; it buys nothing from us.
+    s.message(171, GAME, item(4, 27_001, 20));
+    assert_eq!(
+        sent(&command(&mut s, 180, buy(2, Some(7)))),
+        vec![ClientMessage::BuyFromStall(msg::BuyFromStall {
+            stall: 7,
+            place: 2
+        })]
+    );
+    // One seen in the shop before this one, or at an NPC, is not made.
+    for seen in [Some(6), None] {
+        assert_eq!(
+            command(&mut s, 180, buy(2, seen)),
+            ignored("Buy", "it was seen in another shop")
+        );
+    }
+    let sell = Command::Sell {
+        slot: 4,
+        count: None,
+    };
+    assert_eq!(
+        command(&mut s, 181, sell),
+        ignored("Sell", "a player's shop buys nothing")
+    );
+    for (reason, refusal) in [
+        (3, ShopRefusal::Sold),
+        (4, ShopRefusal::OwnerTooRich),
+        (9, ShopRefusal::Other(9)),
+    ] {
+        let refused = ServerMessage::ShopRefused(msg::ShopRefused { reason });
+        assert_eq!(
+            s.message(182, GAME, refused),
+            vec![Effect::Event(Event::ShopRefused(refusal))]
+        );
+    }
+
+    // What is sold is gone from it, and what is said of another shop is not
+    // about it.
+    let sold = |stall, place| ServerMessage::StallSold(msg::StallSold { stall, place });
+    assert_eq!(
+        s.message(190, GAME, sold(6, 2)),
+        ignored("StallSold", "we look at no such shop")
+    );
+    assert_eq!(
+        s.message(190, GAME, sold(7, 2)),
+        vec![Effect::Event(Event::StallSold { place: 2 })]
+    );
+    let shop = s.session.world().shop.clone().unwrap();
+    assert_eq!(shop.goods.len(), 1);
+    assert_eq!(shop.stall.unwrap().items.len(), 1);
+    assert_eq!(
+        command(&mut s, 191, buy(2, Some(7))),
+        ignored("Buy", "nothing in that place")
+    );
+    let closed = |stall| ServerMessage::StallClosed(msg::StallClosed { stall });
+    assert_eq!(s.message(200, GAME, closed(6)), vec![]);
+    assert_eq!(
+        s.message(200, GAME, closed(7)),
+        vec![Effect::Event(Event::StallClosed { vid: BOB })]
+    );
+    assert_eq!(s.session.world().shop, None);
+    // Closed by us, the server hears; its own word after that is nothing
+    // new.
+    s.message(210, GAME, stall_opened(8, BOB));
+    assert_eq!(
+        sent(&command(&mut s, 220, Command::CloseShop)),
+        vec![ClientMessage::ShopClose(msg::ShopClose)]
+    );
+    assert_eq!(s.message(221, GAME, closed(8)), vec![]);
+
+    // The sign goes as he closes it, and with a spawn: EntityStall follows
+    // one of a player that still has it open.
+    let open = false;
+    assert_eq!(
+        s.message(230, GAME, stall_sign(BOB, "")),
+        vec![Effect::Event(Event::StallShown { vid, open })]
+    );
+    assert_eq!(sign(&s), None);
+    // What he was doing is over as it opens.
+    s.message(231, GAME, emote(BOB, 1, 0, Point::new(0, 0), 0));
+    assert!(s.session.world().entities[&BOB].emote.is_some());
+    s.message(231, GAME, stall_sign(BOB, "Wares"));
+    assert!(s.session.world().entities[&BOB].emote.is_none());
+    s.message(232, GAME, spawn(BOB, 6, 0, near, 0));
+    assert_eq!(sign(&s), None);
+    // He leaves with it open: so does what we look at.
+    s.message(240, GAME, stall_opened(9, BOB));
+    let left = ServerMessage::EntityRemove(EntityRemove { vid: BOB });
+    let effects = s.message(241, GAME, left);
+    assert!(effects.contains(&Effect::Event(Event::ShopClosed)));
+}
+
+#[test]
+fn our_own_shop_opens_keeps_us_there_and_closes() {
+    let mut s = in_game();
+    let me = s.session.world().me.as_ref().unwrap().vid;
+    let set_up = |slot| ServerMessage::StallSetUp(msg::StallSetUp { slot });
+    assert_eq!(
+        s.message(150, GAME, set_up(5)),
+        vec![Effect::Event(Event::StallSetUp { slot: 5 })]
+    );
+    assert_eq!(
+        s.message(150, GAME, set_up(90)),
+        ignored("StallSetUp", "not a slot of the bag")
+    );
+    // It takes the place of what is open at an NPC.
+    let shop = ShopOpened {
+        vid: 999,
+        goods: Vec::new(),
+    };
+    s.message(151, GAME, ServerMessage::ShopOpened(shop));
+    assert_eq!(
+        s.message(152, GAME, set_up(5)),
+        vec![
+            Effect::Event(Event::ShopClosed),
+            Effect::Event(Event::StallSetUp { slot: 5 }),
+        ]
+    );
+    assert_eq!(s.session.world().shop, None);
+    for opened in [
+        ServerMessage::TeacherOpened(TeacherOpened {
+            vid: 999,
+            job: 0,
+            group: 1,
+            level: 5,
+        }),
+        ServerMessage::StableOpened(msg::StableOpened {
+            vid: 999,
+            next: None,
+        }),
+    ] {
+        s.message(153, GAME, opened);
+        assert_eq!(s.message(154, GAME, set_up(5)).len(), 2);
+    }
+    let world = s.session.world();
+    assert!(world.teacher.is_none() && world.stable.is_none());
+    let offer = StallOffer {
+        place: 7,
+        slot: 0,
+        vnum: 27_001,
+        count: 20,
+        price: 50,
+    };
+    let open = |name: &str, goods: usize| Command::OpenStall {
+        slot: 5,
+        name: name.to_owned(),
+        goods: vec![offer; goods],
+    };
+    for (name, goods, why) in [
+        ("  ", 1, "its name is empty, or too long"),
+        (&"a".repeat(26), 1, "its name is empty, or too long"),
+        ("Wares", 0, "it sells nothing, or too much"),
+        ("Wares", 41, "it sells nothing, or too much"),
+    ] {
+        assert_eq!(
+            command(&mut s, 160, open(name, goods)),
+            ignored("OpenStall", why)
+        );
+    }
+    // The spaces around it are not sent: 25 letters are all the message has
+    // room for.
+    let name = "é".repeat(25);
+    let spaced = format!("{}{name} ", " ".repeat(100));
+    assert_eq!(
+        sent(&command(&mut s, 170, open(&spaced, 1))),
+        vec![ClientMessage::OpenStall(msg::OpenStall {
+            slot: 5,
+            name,
+            goods: vec![msg::StallOffer {
+                place: 7,
+                slot: 0,
+                vnum: 27_001,
+                count: 20,
+                price: 50,
+            }],
+        })]
+    );
+    assert_eq!(
+        command(&mut s, 171, Command::CloseStall),
+        ignored("CloseStall", "we have no shop open")
+    );
+
+    // Walking as it opens, we stop there, and go nowhere from then on.
+    move_to(&mut s, 200, Point::new(START.x + 1_000, START.y));
+    assert!(!s.session.world().keeps_stall());
+    let effects = s.message(400, GAME, stall_sign(me, "Wares"));
+    let stopped =
+        |message: &ClientMessage| matches!(message, ClientMessage::CharacterMove(m) if m.kind == 0);
+    assert!(sent(&effects).iter().any(stopped), "{effects:?}");
+    assert!(s.session.world().keeps_stall());
+    let at = my_point(&s, 500);
+    let why = "our own shop is open";
+    assert_eq!(
+        move_to(&mut s, 500, Point::new(START.x, START.y)),
+        ignored("MoveTo", why)
+    );
+    let angle = 90;
+    let attack = Command::Attack { angle, combo: 0 };
+    assert_eq!(command(&mut s, 500, attack), ignored("Attack", why));
+    assert_eq!(
+        command(&mut s, 500, Command::Cast { angle }),
+        ignored("Cast", why)
+    );
+    let skill = Command::UseSkill {
+        skill: 1,
+        angle,
+        target: None,
+        motion: None,
+        to: None,
+    };
+    assert_eq!(command(&mut s, 500, skill), ignored("UseSkill", why));
+    assert_eq!(my_point(&s, 900), at);
+
+    // We look at it as at another's, and buy nothing the server gives.
+    assert_eq!(
+        sent(&command(&mut s, 510, Command::Talk { vid: me })),
+        vec![ClientMessage::Talk(msg::Talk { vid: me })]
+    );
+    s.message(520, GAME, stall_opened(7, me));
+    assert!(s.session.world().shop.is_some());
+    assert_eq!(
+        sent(&command(&mut s, 530, Command::CloseStall)),
+        vec![ClientMessage::CloseStall(msg::CloseStall)]
+    );
+    assert!(s.session.world().keeps_stall());
+    s.message(540, GAME, stall_sign(me, ""));
+    assert!(!s.session.world().keeps_stall());
+    assert!(!sent(&move_to(&mut s, 550, START)).is_empty());
+
+    // None opens in a trade.
+    let side = msg::TradeSide {
+        gold: 0,
+        accepted: false,
+        items: Vec::new(),
+    };
+    let trade = msg::Trade {
+        vid: BOB,
+        name: "Bob".to_owned(),
+        turn: 1,
+        ours: side.clone(),
+        theirs: side,
+    };
+    s.message(600, GAME, ServerMessage::Trade(trade));
+    assert_eq!(
+        command(&mut s, 610, open("Wares", 1)),
+        ignored("OpenStall", "we are in a trade")
     );
 }
 

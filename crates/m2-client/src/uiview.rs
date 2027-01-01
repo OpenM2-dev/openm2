@@ -361,6 +361,7 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
     if !args.good.is_empty() {
         let mut shop = Shop {
             vid: 0,
+            stall: None,
             goods: Default::default(),
         };
         for text in &args.good {

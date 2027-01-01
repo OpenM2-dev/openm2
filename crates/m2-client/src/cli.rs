@@ -306,9 +306,22 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
             line!("{at} shop: not enough gold");
         }
         Event::ShopRefused(ShopRefusal::BagFull) => line!("{at} shop: no room in the bag"),
+        Event::ShopRefused(ShopRefusal::Sold) => line!("{at} shop: sold already"),
+        Event::ShopRefused(ShopRefusal::OwnerTooRich) => {
+            line!("{at} shop: its owner can carry no more gold");
+        }
         Event::ShopRefused(ShopRefusal::Other(reason)) => {
             line!("{at} shop: refused (reason {reason})");
         }
+        Event::StallSetUp { slot } => {
+            line!("{at} the item in slot {slot} opens a shop of our own");
+        }
+        Event::StallShown { vid, open } => {
+            let what = if *open { "opened" } else { "closed" };
+            line!("{at} vid {vid} {what} a shop of its own");
+        }
+        Event::StallSold { place } => line!("{at} place {place} of the shop is sold"),
+        Event::StallClosed { vid } => line!("{at} the shop of player vid {vid} closed"),
         Event::TeacherOpened { vid } => line!("{at} the teacher vid {vid} opened"),
         Event::TeacherClosed => line!("{at} the teacher closed"),
         Event::SkillChoiceOpened { slot } => {

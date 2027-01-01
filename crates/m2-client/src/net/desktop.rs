@@ -102,6 +102,7 @@ impl Connection {
         let shared = Arc::new(Mutex::new(Shared::new(args.agent)));
         let mut publisher = Publisher {
             shared: Arc::clone(&shared),
+            events: Vec::new(),
             browser: !args.no_browser,
         };
         let thread = thread::Builder::new()

@@ -252,6 +252,17 @@ fields = [
 ]
 
 [[struct]]
+name = "StallOffer"
+doc = "An item a player puts into its own shop as it opens."
+fields = [
+  { name = "place", type = "u8", doc = "Its place there, 0 to 39: five across, eight down. A tall item covers the places below." },
+  { name = "slot", type = "u16", doc = "The bag's slot it lies in: the whole stack is sold at once." },
+  { name = "vnum", type = "u32", doc = "Item number, as the player saw it lie there." },
+  { name = "count", type = "u8", doc = "How many, as the player saw." },
+  { name = "price", type = "u32", doc = "Gold for the whole stack." },
+]
+
+[[struct]]
 name = "TradeItem"
 doc = "An item put into a trade."
 fields = [
@@ -454,9 +465,9 @@ fields = [
 name = "Talk"
 dir = "c2s"
 id = 20
-doc = "Talks to an NPC near us; its shop opens if it has one."
+doc = "Talks to an NPC near us, whose shop opens if it has one, or looks at the shop a player near us keeps, or at our own."
 fields = [
-  { name = "vid", type = "u32", doc = "The NPC." },
+  { name = "vid", type = "u32", doc = "The NPC, or the player." },
 ]
 
 [[message]]
@@ -482,7 +493,7 @@ fields = [
 name = "ShopClose"
 dir = "c2s"
 id = 23
-doc = "Closes the open shop."
+doc = "Closes the open shop, an NPC's or a player's; our own stays open to others."
 
 [[message]]
 name = "UseSkill"
@@ -919,8 +930,47 @@ dir = "c2s"
 id = 70
 doc = "Closes the open storeroom."
 
+[[message]]
+name = "OpenStall"
+dir = "c2s"
+id = 71
+doc = "Opens a shop of our own where we stand, with the item that set it up (StallSetUp). EntityStall says it is open; a chat line says why not."
+fields = [
+  { name = "slot", type = "u16", doc = "The bag's slot of that item." },
+  { name = "name", type = "string<100>", doc = "What its sign says: 1 to 25 characters." },
+  { name = "goods", type = "list<StallOffer; 40>", doc = "What it sells." },
+]
+
+[[message]]
+name = "CloseStall"
+dir = "c2s"
+id = 72
+doc = "Closes our own shop: what it did not sell is ours to use again."
+
+[[message]]
+name = "BuyFromStall"
+dir = "c2s"
+id = 73
+doc = "Buys what lies in a place of the player's shop we look at (StallOpened)."
+fields = [
+  { name = "stall", type = "u32", doc = "That shop's number: a purchase meant for one that closed buys nothing from the next." },
+  { name = "place", type = "u8", doc = "The place." },
+]
+
 # ---------------------------------------------------------------------------
 # Server → client
+
+[[struct]]
+name = "StallGood"
+doc = "An item in a player's shop."
+fields = [
+  { name = "place", type = "u8", doc = "Its place, 0 to 39: five across, eight down. A tall item covers the places below." },
+  { name = "vnum", type = "u32", doc = "Item number." },
+  { name = "count", type = "u8", doc = "How many: they are sold together." },
+  { name = "price", type = "u32", doc = "Gold for all of them." },
+  { name = "sockets", type = "[u32; 3]", doc = "Its sockets, as in ItemSet." },
+  { name = "bonuses", type = "list<ItemBonus; 7>", doc = "Its bonuses, as in ItemSet." },
+]
 
 [[message]]
 name = "Welcome"
@@ -1234,7 +1284,7 @@ dir = "s2c"
 id = 30
 doc = "The shop refused a purchase; nothing changed."
 fields = [
-  { name = "reason", type = "u8", doc = "1 not enough gold, 2 no room in the bag." },
+  { name = "reason", type = "u8", doc = "1 not enough gold, 2 no room in the bag; of a player's shop also 3 it is sold already, 4 its owner can carry no more gold." },
 ]
 
 [[message]]
@@ -1828,3 +1878,53 @@ name = "StoreroomClosed"
 dir = "s2c"
 id = 87
 doc = "Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it."
+
+[[message]]
+name = "StallSetUp"
+dir = "s2c"
+id = 88
+doc = "We used an item that opens a shop of our own: the client asks for its name, its goods and their prices, then sends OpenStall."
+fields = [
+  { name = "slot", type = "u16", doc = "The bag's slot of that item." },
+]
+
+[[message]]
+name = "EntityStall"
+dir = "s2c"
+id = 89
+doc = "A player opens a shop of its own where it stands, or closes it; our own character too. A player coming into view with one open gets it after its EntitySpawn."
+fields = [
+  { name = "vid", type = "u32", doc = "The player." },
+  { name = "look", type = "u16", doc = "What stands there in its place: a monster's number." },
+  { name = "name", type = "string<100>", doc = "What its sign says; empty when it is closed." },
+]
+
+[[message]]
+name = "StallOpened"
+dir = "s2c"
+id = 90
+doc = "We look at a player's shop we talked to, or at our own, in place of any shop open."
+fields = [
+  { name = "stall", type = "u32", doc = "The shop's number: no other gets it while the server runs." },
+  { name = "vid", type = "u32", doc = "The player." },
+  { name = "goods", type = "list<StallGood; 40>", doc = "What it still sells." },
+]
+
+[[message]]
+name = "StallSold"
+dir = "s2c"
+id = 91
+doc = "Something was sold from the player's shop we look at: its place is empty."
+fields = [
+  { name = "stall", type = "u32", doc = "The shop's number." },
+  { name = "place", type = "u8", doc = "The place." },
+]
+
+[[message]]
+name = "StallClosed"
+dir = "s2c"
+id = 92
+doc = "The player's shop we look at is closed."
+fields = [
+  { name = "stall", type = "u32", doc = "The shop's number." },
+]

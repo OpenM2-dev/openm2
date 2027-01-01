@@ -675,7 +675,10 @@ impl Bot {
         let mut commands = Vec::new();
         for position in self.buys.drain(..) {
             println!("{} buying place {position}", stamp(now));
-            commands.push(Command::Buy { position });
+            commands.push(Command::Buy {
+                position,
+                stall: None,
+            });
         }
         for slot in self.sells.drain(..) {
             println!("{} selling slot {slot}", stamp(now));

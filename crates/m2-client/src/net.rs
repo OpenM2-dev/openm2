@@ -150,6 +150,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::EntityEffect { .. }
         | Event::GroundItemAppeared { .. }
         | Event::ShopRefused(_)
+        | Event::StallSetUp { .. }
+        | Event::StallClosed { .. }
         | Event::UpgradeDone { .. }
         | Event::SkillGroupChanged { .. }
         | Event::WhisperRefused { .. }
@@ -180,6 +182,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::GroundItemLeft { .. }
         | Event::ShopOpened { .. }
         | Event::ShopClosed
+        | Event::StallShown { .. }
+        | Event::StallSold { .. }
         | Event::TeacherOpened { .. }
         | Event::TeacherClosed
         | Event::SkillChoiceOpened { .. }
@@ -221,6 +225,9 @@ pub(crate) fn handed_on(event: &Event) -> bool {
 /// `--no-browser`).
 struct Publisher {
     shared: Arc<Mutex<Shared>>,
+    /// What the window reacts to, until the world it changed is published:
+    /// both show at once.
+    events: Vec<Event>,
     /// Opens the system's browser for a sign-in.
     #[cfg(not(target_arch = "wasm32"))]
     browser: bool,
@@ -248,10 +255,8 @@ impl Controller for Publisher {
         // party's and a trade's become chat lines), the world's actors flinch at damage, walks end
         // where the server put us back, monsters' shots and the experience
         // of kills fly.
-        if handed_on(event)
-            && let Ok(mut shared) = self.shared.lock()
-        {
-            shared.events.push(event.clone());
+        if handed_on(event) {
+            self.events.push(event.clone());
         }
         Vec::new()
     }
@@ -263,6 +268,7 @@ impl Controller for Publisher {
     fn on_update(&mut self, now: Millis, session: &Session) {
         if let Ok(mut shared) = self.shared.lock() {
             shared.world.clone_from(session.world());
+            shared.events.append(&mut self.events);
             shared.stage = session.stage();
             shared.clock = Some((now, Instant::now()));
             shared.error = session.error().map(ToString::to_string);
@@ -389,6 +395,25 @@ mod tests {
             ["a", "key"]
         );
         assert_eq!(ids(providers_of(Ok(answer), false).unwrap()), ["a"]);
+    }
+
+    #[test]
+    fn an_event_shows_with_the_world_it_changed() {
+        let shared = Arc::new(Mutex::new(Shared::new(false)));
+        let mut publisher = Publisher {
+            shared: Arc::clone(&shared),
+            events: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            browser: false,
+        };
+        let session = Session::new(SessionConfig::provider("a").unwrap());
+        let set_up = Event::StallSetUp { slot: 2 };
+        publisher.on_event(Millis(1), &set_up);
+        assert_eq!(snapshot(&shared).unwrap().events, []);
+        publisher.on_update(Millis(1), &session);
+        assert_eq!(snapshot(&shared).unwrap().events, [set_up]);
+        publisher.on_update(Millis(2), &session);
+        assert_eq!(snapshot(&shared).unwrap().events, [], "once");
     }
 
     #[test]

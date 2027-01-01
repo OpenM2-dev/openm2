@@ -110,12 +110,13 @@ impl Server {
     }
 
     /// Whether the player on `conn` can do an emote: alive, on its feet and
-    /// not on a mount, and using no attack skill.
+    /// not on a mount, using no attack skill and keeping no stall.
     fn may_emote(&self, conn: ConnId, now: Millis) -> bool {
         let up = !self.riding(conn) && !self.lies(conn, now) && !self.stunned(conn, now);
-        up && self.player(conn).is_some_and(|player| {
-            player.alive() && !player.cast.as_ref().is_some_and(|cast| cast.runs(now))
-        })
+        up && !self.keeps_stall(conn)
+            && self.player(conn).is_some_and(|player| {
+                player.alive() && !player.cast.as_ref().is_some_and(|cast| cast.runs(now))
+            })
     }
 
     /// Emote: one for a player alone is shown at once, one for two is asked

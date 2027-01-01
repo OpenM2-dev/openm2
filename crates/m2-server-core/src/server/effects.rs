@@ -878,9 +878,10 @@ impl Server {
     /// A hit of an attack skill that stays on (Flame Spirit): on the
     /// player's target, else the nearest monster fighting it, within the
     /// skill's `target_range`; nothing when there is none, nor while the
-    /// player rides (a job's skills are used on foot, `mounts.rs`) or lies.
+    /// player rides (a job's skills are used on foot, `mounts.rs`), lies or
+    /// keeps a shop of its own.
     fn spirit_hit(&mut self, now: Millis, conn: ConnId, data: &Skill, level: u8) {
-        if self.riding(conn) || self.helpless(conn, now) {
+        if self.riding(conn) || self.helpless(conn, now) || self.keeps_stall(conn) {
             return;
         }
         let reach = self.config.attack_reach.max(data.target_range_cm());

@@ -64,6 +64,7 @@ bag: 3 of 90 slots; worn: 1; quickslots: 0; skills: 0
 - **Our party** is a line a member, by its number in it, with who invites us or asks to join: `party: 1 "Ann" (you) lv 30 leader, 100% health, vid 57, experience +12%`. Its board is told only when asked for.
 - **Our trade** is a line for whom it is with and one for each side, its items by their places, its gold and whether it was accepted, and who asks for one: `trade: they give 1 Glaive+9 x1, 1500 gold; accepted`.
 - **Our storeroom**, while it is open, is a line of its pages and what lies in it by slot, 45 a page: `in the open storeroom: pages 3; 0 Glaive+9; 7 Red Potion (S) x50`. An item goes in with `drag inventory.bag 7 to storeroom.places 0`. A step names a cell of the page that shows, 0 to 44: for slot 52, `click storeroom.page2` first, then cell 7 (52 − 45). The bag's slots and pages are the same.
+- **Players' own shops:** who keeps one says so on its line, `78 player "Ann" lv 30, its shop "Potions, cheap!" open, -3,-1`, and so does ours: `you: … your shop "Potions, cheap!" open`. `talk 78` looks at it, with our own number at our own; its goods are the shop's, bought with `buy PLACE` or by clicks. One of our own opens through its windows: `use SLOT`, `fill stall_name.value TEXT`, `click stall_name.ok`, for each good `rclick inventory.bag SLOT`, `fill amount.value GOLD` and `click amount.ok`, then `click stall.ok`.
 - **Who asks for an emote together** is a line: `emote: "Bob" wants to kiss you.`
 - **Changes:** a `do` replies only with what changed since the agent was last told: lines that differ, a window's widgets that differ, what is gone. Someone who only walks about is no news. Then what happened meanwhile: damage (summed for each), deaths, chat, refusals; the newest 25.
 
@@ -87,7 +88,7 @@ Each step is done before the next begins. The first that fails ends the list, an
 | `camera yaw=DEG pitch=DEG distance=M` | the camera, for a picture | turned |
 | `walk EAST,SOUTH`, `goto X,Y` | walks, around walls | arrived; fails if it ends over 1 m short |
 | `attack N\|nearest` | goes for a foe and fights it | it is dead or gone; fails after 90 s |
-| `talk N\|nearest` | goes to an NPC and talks to it | its window opened, or 2 s passed |
+| `talk N\|nearest` | goes to an NPC, or a player that keeps a shop, and talks to it | its window opened, or 2 s passed |
 | `pickup N\|nearest` | goes to an item and picks it up | it left the ground; fails 2 s after reaching it |
 | `target N\|nearest` | makes someone the target | asked |
 | `skill S [N\|nearest]` | uses a skill; some run up to the foe first | the server was asked; fails, saying why, if it came to nothing before |

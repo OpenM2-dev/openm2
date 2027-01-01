@@ -337,6 +337,8 @@ fn item(vnum: u32) -> impl Strategy<Value = Item> {
                     socket_percent,
                     specular,
                     teaches: 0,
+                    stall: 0,
+                    stall_lasts: false,
                 }
             },
         )

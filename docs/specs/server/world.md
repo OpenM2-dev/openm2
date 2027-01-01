@@ -130,7 +130,7 @@ A player's hits from afar (`server/shots.rs`): a bow's arrows, skills that land 
 - One with `use_arrow_damage` needs a bow and arrows when it is used, else `This skill needs a bow and arrows.` and nothing is spent. Each of its hits uses an arrow, and its `atk` is an arrow's from where the target is.
 - One with `splash` hits around its target too: the monsters within `splash_range` that it hasn't hit yet, the nearest first, until it has hit `max_hit` (16 for one without). They take `splash_damage` of what they would as its target, however soon after the player's last hit on them: `Config::hit_gap` limits what clients tell, and these hits, like a burst's, are the server's own.
 
-**Skills that burst around their user** (`attack` and `selfonly` with `point = "hp"`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left, rides or is stunned by then bursts nothing.
+**Skills that burst around their user** (`attack` and `selfonly` with `point = "hp"`, but not `toggle`): the server hits by itself, `lands` seconds after the use, the monsters within `splash_range` of where the user is then, as above. What the client tells for them is ignored (openm2). One who died, left, rides, is stunned or keeps a shop of its own by then bursts nothing.
 
 **Who sees it:** the players that see the shooter get **Projectile** {the shooter, the target, where it is} for each shot that leaves; the shooter's own client shows its shots itself.
 
@@ -374,7 +374,7 @@ What skills do besides their damage and the speeds and grades they raise (openm2
 
   - Poison and fire take their health every second from the hit (at least 1) as hits of the player who gave them, to that player (Damage) and the players looking at the monster (TargetHealth): the monster turns on it, and a kill is its. A state ends early when its giver leaves the game or no longer sees the monster, and when the monster dies.
 - **How a skill's hit lands:** the skill's `blows` say how each of its hits pushes and throws down ("Hits that push and throw down"). When they don't push, `crush` pushes 2 m (`Config::crush_reach`) and `crush_long` twice as far, and both throw down. `penetrate`: the monster's defence counts for nothing (Damage flags 17). `ignore_target_rating`: the monster's hit rating counts as 0.
-- **Skills that stay on** (flag `toggle`): a use turns the skill on, with its cooldown and mana as any use; the next use turns it off, at once and for nothing. While on, what it raises lasts without a duration, and every 5 s (`Config::toggle_every`) it costs its `duration_sp_cost`, worked out at its level; when the mana doesn't pay, it ends, with `Not enough mana: Enchanted Blade ends.` An attack skill that stays on (Flame Spirit) hits every 2 s (`Config::spirit_every`): the user's target when it is a monster within the skill's `target_range` (else `Config::attack_reach`), else the nearest monster fighting the user within it; its damage as a skill hit's, and the hit lands as above. It doesn't hit while its user rides, as a job's skills are used on foot ("Mounts"); its mana is still taken.
+- **Skills that stay on** (flag `toggle`): a use turns the skill on, with its cooldown and mana as any use; the next use turns it off, at once and for nothing. While on, what it raises lasts without a duration, and every 5 s (`Config::toggle_every`) it costs its `duration_sp_cost`, worked out at its level; when the mana doesn't pay, it ends, with `Not enough mana: Enchanted Blade ends.` An attack skill that stays on (Flame Spirit) hits every 2 s (`Config::spirit_every`): the user's target when it is a monster within the skill's `target_range` (else `Config::attack_reach`), else the nearest monster fighting the user within it; its damage as a skill hit's, and the hit lands as above. It doesn't hit while its user rides, as a job's skills are used on foot ("Mounts"), nor while the user keeps a shop of its own ([`stalls.md`](stalls.md)); its mana is still taken.
 
 ## Training
 Past a master's, skills train with items (openm2: QCX has none of it, and the original's numbers are not known). The numbers are `training.toml`'s ([`content.md`](content.md), "Training"), with openm2's own by default.
@@ -443,7 +443,7 @@ As the original's, checked by the server where the original trusts its client ([
 
 ## Not yet
 - Passive skills but Leadership, horse and guild skills, prerequisites, raised points kept over a logout, monsters' own skills, the skill table's splash damage and second amounts where the second point is `NONE`, and what the original shows while a skill cools down.
-- Players' own shops, items that may not be sold, quests at NPCs.
+- Items that may not be sold to NPCs, quests at NPCs.
 - Costumes, bonuses of one copy of an item, the sockets of jewellery, golden sockets. The worn bonuses that only fights between players or stamina would use do nothing ([`content.md`](content.md), "Bonuses").
 - No fights between players.
 - Walls are only the walk masks' blocked squares: no slopes, and an aggressive monster that cannot reach a player turns on it again each time it looks around (`docs/roadmap.md`, "Open questions").

@@ -55,11 +55,17 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 6;
+pub const IMPORT: u32 = 7;
 
 /// The items that teach Leadership. The item table gives them the levels
 /// they teach, but not the skill: only their numbers say it.
 const LEADERSHIP_BOOKS: RangeInclusive<u32> = 50_301..=50_303;
+
+/// The items a player opens a shop of its own with, and whether each is kept
+/// as it opens: again, only their numbers say it.
+const STALL_ITEMS: [(u32, bool); 2] = [(50_200, false), (71_049, true)];
+/// What such a shop looks like: the client's stall, by its monster's number.
+const STALL_LOOK: u16 = 30_000;
 
 /// The AI flags of a monster's abilities, and openm2's own numbers for a
 /// table that marks an ability and gives no number: clients' tables don't.
@@ -1477,6 +1483,7 @@ fn bonuses(values: &[TypeValue]) -> Vec<ItemBonus> {
 /// One item table record.
 fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
     let fallback = format!("item {}", record.vnum);
+    let stall = STALL_ITEMS.iter().find(|(vnum, _)| *vnum == record.vnum);
     Item {
         vnum: record.vnum,
         name: name(record.locale_name.as_bytes(), codepage, fallback, tally),
@@ -1503,6 +1510,8 @@ fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
         } else {
             0
         },
+        stall: stall.map_or(0, |_| STALL_LOOK),
+        stall_lasts: stall.is_some_and(|(_, lasts)| *lasts),
     }
 }
 

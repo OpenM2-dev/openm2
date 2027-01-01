@@ -42,6 +42,11 @@ const DIMMED: Colour = [110, 110, 110, 255];
 const NO_ICON: Colour = [150, 120, 70, 255];
 /// Behind tooltips when the skin file names no tooltip skin.
 const TOOLTIP_BACK: Colour = [0, 0, 0, 200];
+/// Space beside a label's text on its board, and the least a board measures
+/// each way: its corners take that much, in layout pixels.
+const BOARD_SIDE: f32 = 10.0;
+/// See [`BOARD_SIDE`].
+const BOARD_LEAST: f32 = 32.0;
 /// Space between a tooltip's edge and its text, in pixels.
 const TOOLTIP_PADDING: f32 = 6.0;
 /// Where a tooltip starts from the pointer, in pixels.
@@ -93,6 +98,9 @@ pub struct Label {
     /// A picture in place of the text and the lead, when its look has its
     /// image; without the image, the text shows.
     pub image: Option<LabelImage>,
+    /// A panel's look drawn behind the text and the lead, as a sign: around
+    /// them, centred on the label's point.
+    pub board: Option<String>,
 }
 
 /// A picture a [`Label`] shows: centred on the label's point across,
@@ -1596,15 +1604,20 @@ enum PlacedLabel {
         x: f32,
         y: f32,
         right: f32,
+        /// The board behind it, if it has one.
+        board: Option<Rect>,
     },
 }
 
 impl PlacedLabel {
-    /// The box it covers: the picture's, or the line's, lead and text
-    /// together.
+    /// The box it covers: the picture's, the board's, or the line's, lead
+    /// and text together.
     fn rect(&self) -> Rect {
         match self {
             Self::Picture(_, rect) => *rect,
+            Self::Text {
+                board: Some(rect), ..
+            } => *rect,
             Self::Text {
                 size,
                 lead_x,
@@ -1752,8 +1765,16 @@ impl Painter<'_> {
                     .sprite(rect, &sprite, [255, 255, 255, alpha], None);
             }
             Some(PlacedLabel::Text {
-                size, lead_x, x, y, ..
+                size,
+                lead_x,
+                x,
+                y,
+                board,
+                ..
             }) => {
+                if let (Some(rect), Some(look)) = (board, &label.board) {
+                    self.skin(rect, look);
+                }
                 let off = self.hairline();
                 let lead = label.lead.as_ref().filter(|(text, _)| !text.is_empty());
                 let pieces = lead
@@ -1806,12 +1827,23 @@ impl Painter<'_> {
         });
         let (lead_x, x) = label_starts(label.at.0, lead_width, width);
         let y = (label.at.1 - line_height(size) / 2.0).round();
+        let right = x + width.round();
+        let board = label.board.as_ref().map(|_| {
+            let side = self.px(BOARD_SIDE).round();
+            let least = self.px(BOARD_LEAST);
+            let height = least.max(line_height(size)).round();
+            let width = (right - lead_x + 2.0 * side).max(least).round();
+            let left = (label.at.0 - width / 2.0).round();
+            let top = (label.at.1 - height / 2.0).round();
+            Rect::new(left, top, width, height)
+        });
         Some(PlacedLabel::Text {
             size,
             lead_x,
             x,
             y,
-            right: x + width.round(),
+            right,
+            board,
         })
     }
 

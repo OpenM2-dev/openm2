@@ -248,6 +248,19 @@ impl Server {
         true
     }
 
+    /// The player on `conn` is without its mount from now on, on foot: what
+    /// it does next, it does alone.
+    pub(super) fn leave_mount(&mut self, now: Millis, conn: ConnId) {
+        let Some(mount) = self.player(conn).map(|player| player.mount) else {
+            return;
+        };
+        if mount.riding || mount.summoned.is_some() {
+            self.dismount(now, conn);
+            self.send_away(conn);
+            self.send_mount(conn);
+        }
+    }
+
     /// EntityMount for the player on `conn` (its vid `vid`) to it and the
     /// players that see it.
     fn tell_mount(&mut self, conn: ConnId, vid: u32, look: u16) {

@@ -521,6 +521,12 @@ fn write_item(out: &mut String, i: &Item) {
     if i.teaches != 0 {
         let _ = writeln!(out, "teaches = {}", i.teaches);
     }
+    if i.stall != 0 {
+        let _ = writeln!(out, "stall = {}", i.stall);
+    }
+    if i.stall_lasts {
+        let _ = writeln!(out, "stall_lasts = true");
+    }
 }
 
 fn write_race(out: &mut String, race: &Race) {

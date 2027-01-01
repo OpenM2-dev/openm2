@@ -28,10 +28,10 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 17 | PickUp | Picks up an item from the ground. |
 | 18 | DropItem | Drops some of the item in a slot of the bag where our character stands. |
 | 19 | DropGold | Drops some of our gold where our character stands. |
-| 20 | Talk | Talks to an NPC near us; its shop opens if it has one. |
+| 20 | Talk | Talks to an NPC near us, whose shop opens if it has one, or looks at the shop a player near us keeps, or at our own. |
 | 21 | ShopBuy | Buys what lies in a place of the open shop. |
 | 22 | ShopSell | Sells some of the item in a slot of the bag to the open shop. |
-| 23 | ShopClose | Closes the open shop. |
+| 23 | ShopClose | Closes the open shop, an NPC's or a player's; our own stays open to others. |
 | 24 | UseSkill | Uses one of our skills, after the CharacterMove with its motion. |
 | 25 | RaiseSkill | Spends a skill point on one of our skills. |
 | 26 | Restart | Comes back to life after dying, where we fell or in town. |
@@ -79,6 +79,9 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 68 | AnswerEmote | Answers a player that asked us to do an emote with it (EmoteAsked). |
 | 69 | SetRefusals | Which requests of other players the server refuses for us, until we leave the game: none as we enter it. |
 | 70 | CloseStoreroom | Closes the open storeroom. |
+| 71 | OpenStall | Opens a shop of our own where we stand, with the item that set it up (StallSetUp). EntityStall says it is open; a chat line says why not. |
+| 72 | CloseStall | Closes our own shop: what it did not sell is ours to use again. |
+| 73 | BuyFromStall | Buys what lies in a place of the player's shop we look at (StallOpened). |
 
 ## Server → client
 
@@ -170,6 +173,11 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 85 | EmoteNotice | What became of a request to do an emote together, ours or one to us, or why we do none. |
 | 86 | StoreroomOpened | A keeper NPC we talked to opens our account's storeroom, in place of what we knew of it: an ItemSet of window 3 follows for each item in it. |
 | 87 | StoreroomClosed | Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it. |
+| 88 | StallSetUp | We used an item that opens a shop of our own: the client asks for its name, its goods and their prices, then sends OpenStall. |
+| 89 | EntityStall | A player opens a shop of its own where it stands, or closes it; our own character too. A player coming into view with one open gets it after its EntitySpawn. |
+| 90 | StallOpened | We look at a player's shop we talked to, or at our own, in place of any shop open. |
+| 91 | StallSold | Something was sold from the player's shop we look at: its place is empty. |
+| 92 | StallClosed | The player's shop we look at is closed. |
 
 ## Message layouts
 
@@ -337,11 +345,11 @@ Drops some of our gold where our character stands.
 
 ### Talk (id 20, client → server)
 
-Talks to an NPC near us; its shop opens if it has one.
+Talks to an NPC near us, whose shop opens if it has one, or looks at the shop a player near us keeps, or at our own.
 
 | Field | Type | Description |
 |---|---|---|
-| `vid` | `u32` | The NPC. |
+| `vid` | `u32` | The NPC, or the player. |
 
 ### ShopBuy (id 21, client → server)
 
@@ -362,7 +370,7 @@ Sells some of the item in a slot of the bag to the open shop.
 
 ### ShopClose (id 23, client → server)
 
-Closes the open shop.
+Closes the open shop, an NPC's or a player's; our own stays open to others.
 
 No fields.
 
@@ -760,6 +768,31 @@ Closes the open storeroom.
 
 No fields.
 
+### OpenStall (id 71, client → server)
+
+Opens a shop of our own where we stand, with the item that set it up (StallSetUp). EntityStall says it is open; a chat line says why not.
+
+| Field | Type | Description |
+|---|---|---|
+| `slot` | `u16` | The bag's slot of that item. |
+| `name` | `string<100>` | What its sign says: 1 to 25 characters. |
+| `goods` | `list<StallOffer; 40>` | What it sells. |
+
+### CloseStall (id 72, client → server)
+
+Closes our own shop: what it did not sell is ours to use again.
+
+No fields.
+
+### BuyFromStall (id 73, client → server)
+
+Buys what lies in a place of the player's shop we look at (StallOpened).
+
+| Field | Type | Description |
+|---|---|---|
+| `stall` | `u32` | That shop's number: a purchase meant for one that closed buys nothing from the next. |
+| `place` | `u8` | The place. |
+
 ### Welcome (id 1, server → client)
 
 The server speaks the client's protocol: the session goes on.
@@ -1045,7 +1078,7 @@ The shop refused a purchase; nothing changed.
 
 | Field | Type | Description |
 |---|---|---|
-| `reason` | `u8` | 1 not enough gold, 2 no room in the bag. |
+| `reason` | `u8` | 1 not enough gold, 2 no room in the bag; of a player's shop also 3 it is sold already, 4 its owner can carry no more gold. |
 
 ### QuickSlotSet (id 31, server → client)
 
@@ -1583,6 +1616,51 @@ Our storeroom is closed: we closed it, were too far from its keeper, died, or di
 
 No fields.
 
+### StallSetUp (id 88, server → client)
+
+We used an item that opens a shop of our own: the client asks for its name, its goods and their prices, then sends OpenStall.
+
+| Field | Type | Description |
+|---|---|---|
+| `slot` | `u16` | The bag's slot of that item. |
+
+### EntityStall (id 89, server → client)
+
+A player opens a shop of its own where it stands, or closes it; our own character too. A player coming into view with one open gets it after its EntitySpawn.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player. |
+| `look` | `u16` | What stands there in its place: a monster's number. |
+| `name` | `string<100>` | What its sign says; empty when it is closed. |
+
+### StallOpened (id 90, server → client)
+
+We look at a player's shop we talked to, or at our own, in place of any shop open.
+
+| Field | Type | Description |
+|---|---|---|
+| `stall` | `u32` | The shop's number: no other gets it while the server runs. |
+| `vid` | `u32` | The player. |
+| `goods` | `list<StallGood; 40>` | What it still sells. |
+
+### StallSold (id 91, server → client)
+
+Something was sold from the player's shop we look at: its place is empty.
+
+| Field | Type | Description |
+|---|---|---|
+| `stall` | `u32` | The shop's number. |
+| `place` | `u8` | The place. |
+
+### StallClosed (id 92, server → client)
+
+The player's shop we look at is closed.
+
+| Field | Type | Description |
+|---|---|---|
+| `stall` | `u32` | The shop's number. |
+
 ## Structs
 
 ### Character
@@ -1824,6 +1902,18 @@ A member of our party.
 | `bonus` | `u16` | What its role gives it now: attack, health, seconds of its skills, mana, percent of attack speed or defence; 0 without one, or away from the leader. |
 | `experience` | `u8` | The percent of experience more it gets from the party's kills now; 0 away from the leader. |
 
+### StallOffer
+
+An item a player puts into its own shop as it opens.
+
+| Field | Type | Description |
+|---|---|---|
+| `place` | `u8` | Its place there, 0 to 39: five across, eight down. A tall item covers the places below. |
+| `slot` | `u16` | The bag's slot it lies in: the whole stack is sold at once. |
+| `vnum` | `u32` | Item number, as the player saw it lie there. |
+| `count` | `u8` | How many, as the player saw. |
+| `price` | `u32` | Gold for the whole stack. |
+
 ### TradeItem
 
 An item put into a trade.
@@ -1846,3 +1936,16 @@ What one player puts into a trade.
 | `gold` | `u32` | The gold. |
 | `accepted` | `bool` | True once the player accepted the trade as it is. |
 | `items` | `list<TradeItem; 12>` | The items, by place. |
+
+### StallGood
+
+An item in a player's shop.
+
+| Field | Type | Description |
+|---|---|---|
+| `place` | `u8` | Its place, 0 to 39: five across, eight down. A tall item covers the places below. |
+| `vnum` | `u32` | Item number. |
+| `count` | `u8` | How many: they are sold together. |
+| `price` | `u32` | Gold for all of them. |
+| `sockets` | `[u32; 3]` | Its sockets, as in ItemSet. |
+| `bonuses` | `list<ItemBonus; 7>` | Its bonuses, as in ItemSet. |

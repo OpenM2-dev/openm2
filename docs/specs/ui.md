@@ -255,6 +255,7 @@ Layouts are written in layout pixels. `Ui::set_scale` draws them that many times
 | Shift and a left click on a stack (bag, worn or storeroom) | asks [how many](#how-many) to pick up; nothing for a single item |
 | right click on an item of the bag while we trade | it goes into the trade, or comes back from it ([below](#trading)) |
 | right click on an item of the bag or the storeroom while that is open | it goes over to the other ([below](#the-storeroom)) |
+| right click on an item of the bag while we set up a shop of our own | goes into it for a price, or comes out of it ([below](#a-shop-of-our-own)) |
 | left click on our gold | asks [how much](#how-many) of it to pick up; while something is carried, that is put back |
 | left click on a slot while carrying, or letting go there after dragging | a bag or worn item: a move (`Command::MoveItem`, as many as are carried), which wears it or takes it off when one end is a worn slot; onto a quickslot: the quickslot holds that bag slot (`SetQuickSlot`); a quickslot onto another: they swap (`SwapQuickSlots`); put back where it came from, or anything else: nothing |
 | left click on the world while carrying | a quickslot is emptied (`ClearQuickSlot`); an item of the bag, or gold, is put back and the drop question asks whether to drop as much as was carried ("The in-game interface"); a worn item is put back; no walk |
@@ -262,7 +263,7 @@ Layouts are written in layout pixels. `Ui::set_scale` draws them that many times
 | 1 to 4, F1 to F4 | use the quickslots of the page shown: an item, a skill or an emote |
 | Shift and 1 to 4 | show quickslot page 1 to 4 |
 | Alt (held) | the quickslot bar shows the next page |
-| Escape | closes the game menu or the Settings window, else the question how many, else the shop's question, else stops Build mode's placing, moving or laying, else closes its second window, else its window, else answers No to the friend question, then to the party's, then to the one about a trade, else the drop question or the one before forgetting, or puts back what the pointer carries, else closes the trade, else the shop, else the storeroom, else the teacher, else the soul stone's window, else the stable, else the upgrade, else the spirit stone's window, else the party's role buttons and menu, else the whisper window, else the friends list (its name field first), else the inventory, else the character window, else the atlas, else opens the game menu |
+| Escape | closes the game menu or the Settings window, else the question how many, else the shop's question, else stops Build mode's placing, moving or laying, else closes its second window, else its window, else answers No to the friend question, then to the party's, then to the one about a trade, else the drop question or the one before forgetting, or puts back what the pointer carries, else gives up a shop of our own being set up, else closes the trade, else the shop, else the storeroom, else the teacher, else the soul stone's window, else the stable, else the upgrade, else the spirit stone's window, else the party's role buttons and menu, else the whisper window, else the friends list (its name field first), else the inventory, else the character window, else the atlas, else opens the game menu |
 | C, K | open the character window on its Character or Skills tab, or close it ([The character window](#the-character-window)) |
 | B | opens or closes Build mode's window, while the server lets us build ([Build mode](#build-mode)) |
 
@@ -274,6 +275,7 @@ Letting go on the cell it was picked up from keeps it on the pointer (click, the
 - **Our gold** (`How much gold?`): it hangs on the pointer as the item table's gold; let go over the world the drop question asks. A slot takes none: it is put back.
 - **Gold for a trade** ([below](#trading)): `How much gold?` too, but it goes straight into the trade, and 0 is an answer.
 - **A good of a shop** ([below](#the-shop)): how many times to buy it.
+- **A price** ([below](#a-shop-of-our-own)): `Price`, or `Price for all 20`, with `gold` beside the field. It offers what the item went for last time, else nothing, so that Enter alone sells nothing for 1 gold.
 - As the client's scripts have it (Shift and a click, a click on the gold), but for these, openm2's: gold of 1,000 and more can be dropped too, buying several times, the count kept when it goes onto a stack, and the field's text to type over.
 
 ### An item's values
@@ -292,7 +294,18 @@ Letting go on the cell it was picked up from keeps it on the pointer (click, the
 - **Buying several times** (openm2's): Shift and a click on an item asks [how many](#how-many) (`How many?`, or `How many times 200?` for one sold by the 200), at most as often as our gold pays for and the bag takes, and 50 at once; then the question asks `Buy 3 × 200 Wooden Arrow for 600 gold?`, and Buy sends `Command::Buy` that many times (the session spreads more than the server takes, [`protocol/openm2/shops.md`](protocol/openm2/shops.md), "Buying"). Where only one can be bought, it asks as without Shift.
 - **Selling:** an item of the bag, or part of a stack ([how many](#how-many)), carried onto the shop (put down on it, or dragged and let go over it) is put back and the question asks `Sell Sword+0 for 100 gold?`, or for a stack `Sell 5 Red Potion (S) at 30 gold each?` (the item table's sell price; what the shop pays is the server's: openm2's pays it for each, [`protocol/openm2/shops.md`](protocol/openm2/shops.md), "Selling"). Sell sends `Command::Sell` with as many as were carried. A worn item: `Take it off before selling it.`
 - **Closing:** the shop's X or Escape (after the question and what the pointer carries) closes it (`Command::CloseShop`); so does walking farther than 10 m from the NPC, or the NPC leaving. The question goes with the shop, or when what it asks about leaves its place.
+- **A player's shop** ([`protocol/openm2/stalls.md`](protocol/openm2/stalls.md)) shows in the same window: a left press on what stands there, or on its sign, walks up to it and looks at it. The title is its sign's name; over a good, all the bag would tell of the item (values, bonuses, stones), and its price. Each is bought once and whole, so Shift asks nothing, and it buys nothing: `Players' shops buy nothing.` What was sold leaves its place, and the question about it goes. Its own refusals: `That is sold already.`, `The owner of this shop cannot carry that much more gold.` When its owner closes it: `That shop has closed.`
 - The distances are openm2's choices, inside the server's: it talks within 5 m and trades within 12 m ([`protocol/openm2/shops.md`](protocol/openm2/shops.md)).
+
+## A shop of our own
+What we sell from our bag where we stand (`crates/m2-client/ui/stall.ron`, `stall.rs`; the messages: [`protocol/openm2/stalls.md`](protocol/openm2/stalls.md); the rules: [`server/stalls.md`](server/stalls.md)). An item that opens one, used, asks for a name, then for goods, as the client's scripts have it.
+
+- **Its name** (`stall_name`, centre): up to 25 characters; OK or Enter goes on, an empty one stays. Cancel, the X or Escape gives the shop up.
+- **Its goods** (`stall`, where a shop's window is, the inventory beside it): the name, 40 places, Open and Cancel. An item of the bag put down there, or dragged and let go over it, asks its [price](#how-many), and lies there at that place, or at the first with room when it has none there; the whole stack is sold at once. openm2's: a right click on an item of the bag puts it in as well, and another takes it out. A click on a good takes it out; put in again it moves, or gets another price. What is in it lies dimmed in the bag.
+- **What stays out** says why: `Take it off before selling it.`, `What opens your shop cannot be sold in it.`, `A whole stack is sold at once: split it in your bag.`, `There is no more room in your shop.` What may not be sold at all is the server's to say.
+- **Open** asks the server (`Command::OpenStall`), with nothing in it `Put something into your shop first.` The window goes once the shop is there; when it could not open it stays, for another try. Cancel, the X and Escape close it, and so do a trade, a shop or the storeroom opening, our death, and the item that opens it leaving its slot. A good whose slot changed, or whose stones did, is out of it: it is worth another price. Over a good the pointer shows the item and its price.
+- **While it is open** the stall stands in our place, its sign over it ([`render.md`](render.md), "Playing"), and we walk, fight and use nothing: `Close your shop first.` A press on the stall or its sign shows what is left, in the shop's window, with **Close shop** under it, which asks `Close your shop?` The window's X closes only the window.
+- Checked by the tests of `stall.rs`, `shop.rs`, `amount.rs` and `screens.rs` (named, filled, opened and closed by clicks), and in the game by two agents.
 
 ## The storeroom
 What our account keeps with an NPC, for all its characters (`crates/m2-client/ui/storeroom.ron`, `storeroom.rs`; the messages: [`protocol/openm2/storerooms.md`](protocol/openm2/storerooms.md); the rules: [`server/storerooms.md`](server/storerooms.md)). Its places and moving items are the inventory's (`inventory.rs`), whose slots they are like.
@@ -516,7 +529,7 @@ Checked by the tests of `screens.rs` (Escape and the gears open it, the sliders,
 - The atlas's marks for party members, and on the minimap for those out of view; on both, for guild areas and quest waypoints (the client's `waypoint*.sub`, `mini_waypoint*.sub`, `guildarea01.sub`), the atlas's names and tooltips, zooming the minimap with the wheel, the original's coordinates or time under the minimap.
 - The costume window, the rest of an item's tooltip (description, what a shop pays for it).
 - Passive skills; the original character window's quests page; the original's teacher dialog (a quest's pages, by what is known).
-- Players' own shops, quest dialogs with NPCs.
+- Quest dialogs with NPCs. Hiding the signs of players' own shops.
 - Deleting characters, choosing a look ("shape") at creation, the original's empire screen (a map of the three kingdoms), choosing a server or channel, remembering the account name, the loading screen's pictures.
 - Input methods (IME); choosing part of a field's text (copying takes it all), and the clipboard in `view ui`'s window.
 - Smoother upscaling of the art (a pixel-art upscaler when it is loaded).

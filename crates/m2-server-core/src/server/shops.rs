@@ -10,21 +10,27 @@ use m2_protocol::profile::openm2::{
 
 use super::grid::within;
 use super::items::{BAG, Held, item_set};
+use super::stalls::StallId;
 use super::{Holder, Server, Stage};
 use crate::time::{ConnId, Millis};
 
 /// The shop a player has open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct OpenShop {
-    /// The NPC's vid.
-    pub(super) vid: u32,
-    /// The NPC's number: whose goods.
-    pub(super) vnum: u32,
+pub(super) enum OpenShop {
+    /// An NPC's.
+    Npc {
+        /// The NPC's vid.
+        vid: u32,
+        /// The NPC's number: whose goods.
+        vnum: u32,
+    },
+    /// A player's, its own too (`stalls.rs`).
+    Stall(StallId),
 }
 
 /// ShopRefused's reasons.
-const NOT_ENOUGH_GOLD: u8 = 1;
-const BAG_FULL: u8 = 2;
+pub(super) const NOT_ENOUGH_GOLD: u8 = 1;
+pub(super) const BAG_FULL: u8 = 2;
 
 /// What a shop sells, place by place.
 pub(super) fn shop_goods(goods: &[m2_content::ShopGood]) -> Vec<msg::ShopGood> {
@@ -49,14 +55,20 @@ impl Server {
     /// how it upgrades, a keeper (`storeroom.toml`) opens the storeroom; an
     /// NPC with a shop opens it, in place of any shop open before; any other
     /// does nothing. What opens closes a storeroom open at another NPC. While
-    /// it trades with another player, a line says to end that first.
-    /// Anything else is ignored.
+    /// it trades with another player, or keeps a stall of its own, a line
+    /// says to end that first. To a player that keeps a stall, or to itself:
+    /// it looks at that ([`Server::look_at_stall`]). Anything else is
+    /// ignored.
     pub(super) fn talk(&mut self, now: Millis, conn: ConnId, talk: Talk) {
         if self.stage(conn) != Some(Stage::Game) {
             self.close(now, conn, "a game message outside the game");
             return;
         }
         let vid = talk.vid;
+        if let Some(Holder::Player(owner)) = self.vids.get(&vid).copied() {
+            self.look_at_stall(now, conn, owner);
+            return;
+        }
         let Some(player) = self.player(conn) else {
             return;
         };
@@ -76,6 +88,10 @@ impl Server {
         let vnum = mob.vnum();
         if self.is_trading(conn) {
             self.info(conn, "Finish or close your trade first.");
+            return;
+        }
+        if self.keeps_stall(conn) {
+            self.info(conn, "Close your shop first.");
             return;
         }
         let content = Arc::clone(&self.content);
@@ -124,7 +140,7 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        player.shop = Some(OpenShop { vid, vnum });
+        player.shop = Some(OpenShop::Npc { vid, vnum });
         let opened = ShopOpened { vid, goods };
         self.send(conn, ServerMessage::ShopOpened(opened));
     }
@@ -134,13 +150,15 @@ impl Server {
     /// is forgotten (openm2: QCX keeps it however far the player walks).
     fn shop_near(&mut self, now: Millis, conn: ConnId) -> Option<u32> {
         let player = self.player(conn)?;
-        let shop = player.shop?;
+        let OpenShop::Npc { vid, vnum } = player.shop? else {
+            return None;
+        };
         let from = player.position(now);
-        let near = self.mobs.get(&shop.vid).is_some_and(|mob| {
-            mob.vnum() == shop.vnum && within(from, mob.position(now), self.config.shop_reach)
+        let near = self.mobs.get(&vid).is_some_and(|mob| {
+            mob.vnum() == vnum && within(from, mob.position(now), self.config.shop_reach)
         });
         if near {
-            return Some(shop.vnum);
+            return Some(vnum);
         }
         if let Some(player) = self.player_mut(conn) {
             player.shop = None;

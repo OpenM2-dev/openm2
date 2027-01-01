@@ -321,6 +321,22 @@ fn client(folder: &Folder) {
                 values: [30, 40, 0, 0, 0, 0],
                 ..ItemRecord::default()
             },
+            // What opens a player's shop: used up, and not.
+            ItemRecord {
+                vnum: 50_200,
+                locale_name: RawStr::from("Market Bundle"),
+                kind: 3,
+                subtype: 10,
+                size: 1,
+                ..ItemRecord::default()
+            },
+            ItemRecord {
+                vnum: 71_049,
+                locale_name: RawStr::from("Silk Bundle"),
+                kind: 16,
+                size: 1,
+                ..ItemRecord::default()
+            },
             ItemRecord::default(),
         ],
     };
@@ -724,7 +740,7 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     );
     assert!(
         stdout.contains(
-            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 4 items, 5 skills, 1 races"
+            "3 maps (1 with a walk mask, 1 with water), 6 monsters (1 with a run speed), 6 items, 5 skills, 1 races"
         ),
         "{stdout}"
     );
@@ -905,6 +921,13 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     let lessons = content.item(50_303).unwrap().manual().unwrap();
     assert_eq!((lessons.skill, lessons.from, lessons.to), (121, 30, 40));
     assert_eq!(content.item(50_304).unwrap().manual(), None);
+    let stall = |vnum| {
+        let item = content.item(vnum).unwrap();
+        (item.stall, item.stall_lasts)
+    };
+    assert_eq!(stall(50_200), (30_000, false));
+    assert_eq!(stall(71_049), (30_000, true));
+    assert_eq!(stall(50_304), (0, false));
 
     let warrior = content.race(0).unwrap();
     assert_eq!(warrior.run_speed, 4.5);

@@ -17,7 +17,7 @@ use m2_protocol::profile::openm2::{
 };
 
 use super::items::Held;
-use super::shops::shop_goods;
+use super::shops::{OpenShop, shop_goods};
 use super::{Effect, Server, Stage, Waiter};
 use crate::store::{Economy, KeptDrop, KeptGood, Loot, RequestId, StoreRequest};
 use crate::time::{ConnId, Millis};
@@ -466,8 +466,10 @@ impl Server {
             .conns
             .keys()
             .filter_map(|conn| {
-                let shop = self.player(*conn)?.shop?;
-                (shop.vnum == npc).then_some((*conn, shop.vid))
+                let OpenShop::Npc { vid, vnum } = self.player(*conn)?.shop? else {
+                    return None;
+                };
+                (vnum == npc).then_some((*conn, vid))
             })
             .collect();
         for (conn, vid) in open {

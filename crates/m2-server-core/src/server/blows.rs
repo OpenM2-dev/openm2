@@ -387,6 +387,7 @@ impl Server {
         };
         if !player.alive()
             || player.mount.riding
+            || self.keeps_stall(conn)
             || player.cast.as_ref().is_some_and(|cast| cast.runs(now))
             || player.fall.is_some_and(|fall| fall.down(now))
             || steady

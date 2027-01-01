@@ -13,6 +13,10 @@
 //! - An item of the bag put on the shop, or part of a stack, asks before
 //!   selling it.
 //! - The X, Escape or walking away closes the shop.
+//! - A player's shop (`docs/specs/protocol/openm2/stalls.md`) shows in the
+//!   same window, under what its sign says: it sells each good once, whole,
+//!   and buys nothing. Our own sells us nothing either; its button closes
+//!   the shop itself, after a question.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,14 +25,15 @@ use m2_assets::items::Items;
 use m2_content::MAX_STACK;
 use m2_core::{
     BAG_SLOTS, ChatKind, Command, EntityKind, GOLD_POINT, Item, Millis, Point, SHOP_PLACES,
-    ShopGood, ShopRefusal, Window, World,
+    ShopGood, ShopRefusal, Stall, Window, World,
 };
-use m2_ui::{Colour, SlotItem, Ui};
+use m2_ui::{Colour, Length, SlotItem, Ui};
 
 use crate::ground::STAND;
 use crate::interface::{chat_colour, ids, text};
-use crate::inventory::{PAGE_CELLS, grouped};
+use crate::inventory::{PAGE_CELLS, grouped, item_lines};
 use crate::item_values::value_lines;
+use crate::stall::price_line;
 use crate::walls::{self, Walls};
 
 /// We talk to an NPC once our character is this close to it, in
@@ -47,6 +52,14 @@ const MOST_TIMES: u32 = 50;
 const BAG_COLUMNS: u16 = 5;
 
 /// Colour of an item's name in its tooltip, and of the other lines.
+/// The window's size (`shop.ron`), and how much taller the button of our own
+/// makes it.
+const WIDTH: f32 = 176.0;
+/// See [`WIDTH`].
+const HEIGHT: f32 = 312.0;
+/// See [`WIDTH`].
+const END_HEIGHT: f32 = 32.0;
+
 const NAME_COLOUR: Colour = [255, 225, 150, 255];
 const DETAIL_COLOUR: Colour = [220, 220, 220, 255];
 
@@ -194,14 +207,19 @@ pub(crate) fn nearest_npc(
 enum Trade {
     /// Buying what lies in a place of the shop, as it was when asked, so
     /// many times.
+    /// A player's shop is told by its number: another one may have the same
+    /// in that place, with other stones in it.
     Buy {
         position: u8,
         good: ShopGood,
         times: u32,
+        stall: Option<u32>,
     },
     /// Selling so many of the item in a slot of the bag, as it was when
     /// asked.
     Sell { slot: u16, vnum: u32, count: u8 },
+    /// Closing our own shop.
+    Close,
 }
 
 /// The shop window's state between frames.
@@ -210,6 +228,10 @@ pub(crate) struct ShopWindow {
     /// The NPC whose shop is shown, to tell when one opens.
     open: Option<u32>,
     goods: BTreeMap<u8, ShopGood>,
+    /// What a player's shop has besides.
+    stall: Option<Stall>,
+    /// It is our own.
+    own: bool,
     /// The question's trade.
     asking: Option<Trade>,
     /// The world's bag and gold as last seen.
@@ -225,6 +247,8 @@ impl ShopWindow {
             items: Items::default(),
             open: None,
             goods: BTreeMap::new(),
+            stall: None,
+            own: false,
             asking: None,
             bag: BTreeMap::new(),
             gold: 0,
@@ -246,6 +270,8 @@ impl ShopWindow {
     pub fn reset(&mut self, ui: &mut Ui) {
         self.open = None;
         self.goods.clear();
+        self.stall = None;
+        self.own = false;
         self.asking = None;
         ui.set_visible(ids::SHOP, false);
         ui.set_visible(ids::TRADE, false);
@@ -254,6 +280,11 @@ impl ShopWindow {
     /// True while a shop is shown.
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// Whether it is a shop of our own.
+    pub fn is_own(&self) -> bool {
+        self.own
     }
 
     /// Escape on the question: closes it. False if there was none.
@@ -270,11 +301,14 @@ impl ShopWindow {
     }
 
     /// How many times `good` can be bought from its place at once: as our
-    /// gold pays for and the bag takes, at most [`MOST_TIMES`]. None when it
-    /// is no longer there.
+    /// gold pays for and the bag takes, at most [`MOST_TIMES`], and once from
+    /// a player. None when it is no longer there.
     pub fn most_times(&self, position: u8, good: ShopGood) -> u32 {
         if self.goods.get(&position) != Some(&good) {
             return 0;
+        }
+        if self.stall.is_some() {
+            return 1;
         }
         let paid = self.gold.checked_div(good.price).unwrap_or(MOST_TIMES);
         let taken = self.room(good.vnum) / u32::from(good.count.max(1));
@@ -292,6 +326,9 @@ impl ShopWindow {
     /// The question before buying `good` from its place `times` times, or
     /// what stands in the way, in the chat.
     pub fn ask_buy_times(&mut self, ui: &mut Ui, position: u8, good: ShopGood, times: u32) {
+        if self.own {
+            return;
+        }
         if u64::from(good.price) * u64::from(times) > u64::from(self.gold) {
             notice(ui, "You do not have enough gold.");
         } else if self.room(good.vnum) < times.saturating_mul(u32::from(good.count)) {
@@ -302,6 +339,7 @@ impl ShopWindow {
                 position,
                 good,
                 times,
+                stall: self.number(),
             });
         }
     }
@@ -311,6 +349,10 @@ impl ShopWindow {
         let Some(item) = self.bag.get(&(Window::Inventory, slot)) else {
             return;
         };
+        if self.stall.is_some() {
+            notice(ui, "Players' shops buy nothing.");
+            return;
+        }
         if slot >= BAG_SLOTS {
             notice(ui, "Take it off before selling it.");
             return;
@@ -322,7 +364,14 @@ impl ShopWindow {
         });
     }
 
-    /// The question's answer (`yes`: buy or sell), if what it asked about
+    /// The button of our own shop: the question whether to close it.
+    pub fn ask_close(&mut self) {
+        if self.own {
+            self.asking = Some(Trade::Close);
+        }
+    }
+
+    /// The question's answer (`yes`: buy, sell or close), if what it asked about
     /// is still there: a purchase as often as it was asked for, or a sale.
     pub fn answer(&mut self, ui: &mut Ui, yes: bool) -> Vec<Command> {
         let Some(asked) = self.asking.take() else {
@@ -334,8 +383,14 @@ impl ShopWindow {
         }
         match asked {
             Trade::Buy {
-                position, times, ..
-            } => (0..times).map(|_| Command::Buy { position }).collect(),
+                position,
+                times,
+                stall,
+                ..
+            } => (0..times)
+                .map(|_| Command::Buy { position, stall })
+                .collect(),
+            Trade::Close => vec![Command::CloseStall],
             Trade::Sell { slot, count, .. } => {
                 self.sounds.push(InterfaceSound::Gold);
                 let there = self
@@ -357,18 +412,33 @@ impl ShopWindow {
             match refusal {
                 ShopRefusal::NotEnoughGold => "You do not have enough gold.",
                 ShopRefusal::BagFull => "There is no room in your bag.",
+                ShopRefusal::Sold => "That is sold already.",
+                ShopRefusal::OwnerTooRich => {
+                    "The owner of this shop cannot carry that much more gold."
+                }
                 ShopRefusal::Other(_) => "The shop will not sell it.",
             },
         );
     }
 
+    /// The number of the player's shop shown; none for an NPC's.
+    fn number(&self) -> Option<u32> {
+        self.stall.as_ref().map(|stall| stall.number)
+    }
+
     fn still_there(&self, asked: Trade) -> bool {
         match asked {
-            Trade::Buy { position, good, .. } => self.goods.get(&position) == Some(&good),
+            Trade::Buy {
+                position,
+                good,
+                stall,
+                ..
+            } => self.number() == stall && self.goods.get(&position) == Some(&good),
             Trade::Sell { slot, vnum, .. } => self
                 .bag
                 .get(&(Window::Inventory, slot))
                 .is_some_and(|item| item.vnum == vnum),
+            Trade::Close => self.own,
         }
     }
 
@@ -505,26 +575,31 @@ impl ShopWindow {
                 };
                 (text, "Sell")
             }
+            Trade::Close => ("Close your shop?".to_owned(), "Close"),
         }
     }
 
     /// The lines shown over a place of the shop: name, count, the item's
     /// values, price.
     fn tooltip(&self, cell: usize) -> Option<Vec<(String, Colour)>> {
-        let good = self.goods.get(&u8::try_from(cell).ok()?)?;
+        let place = u8::try_from(cell).ok()?;
+        let good = self.goods.get(&place)?;
+        if let Some(item) = self.stall.as_ref().and_then(|s| s.items.get(&place)) {
+            let mut lines = item_lines(&self.items, item);
+            lines.push(price_line(good.price));
+            return Some(lines);
+        }
         let mut lines = vec![(self.name(good.vnum), NAME_COLOUR)];
         if good.count > 1 {
             lines.push((format!("{} pieces", good.count), DETAIL_COLOUR));
         }
         lines.extend(value_lines(&self.items, good.vnum));
-        lines.push((
-            format!("Price: {} gold", grouped(good.price)),
-            DETAIL_COLOUR,
-        ));
+        lines.push(price_line(good.price));
         Some(lines)
     }
 
-    /// Writes the open shop (titled `title`, its NPC's name), the question
+    /// Writes the open shop (titled `title`, its NPC's name, or the sign of a
+    /// player's), the question
     /// and the tooltip into the windows. True when a shop opened since the
     /// last call: the inventory opens beside it.
     pub fn update(&mut self, ui: &mut Ui, world: &World, title: Option<String>) -> bool {
@@ -537,7 +612,14 @@ impl ShopWindow {
             Some(shop) => self.goods.clone_from(&shop.goods),
             None => self.goods.clear(),
         }
+        self.stall = shop.and_then(|shop| shop.stall.clone());
+        let me = world.me.as_ref().map(|me| me.vid);
+        self.own = self.stall.is_some() && self.open == me;
         ui.set_visible(ids::SHOP, shop.is_some());
+        let height = HEIGHT + if self.own { END_HEIGHT } else { 0.0 };
+        let size = (Length::Px(WIDTH), Length::Px(height));
+        ui.set_size(ids::SHOP, size);
+        ui.set_visible(ids::SHOP_END, self.own);
         if opened {
             ui.raise(ids::SHOP);
             ui.set_text(ids::SHOP_TITLE, title.as_deref().unwrap_or("Shop"));
@@ -653,6 +735,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         }
     }
 
@@ -711,6 +794,7 @@ mod tests {
         ];
         world.shop = Some(Shop {
             vid: SHOPKEEPER,
+            stall: None,
             goods: goods.into_iter().collect(),
         });
         world
@@ -758,6 +842,123 @@ mod tests {
             talker.frame(&world, Millis(40), None),
             vec![Command::Talk { vid: SHOPKEEPER }]
         );
+    }
+
+    /// [`world`] with the shop a player's, numbered 7: a sword with a stone in
+    /// it for 100 in place 5, and potions in place 0 for 50.
+    fn stall_world(vid: u32) -> World {
+        let mut world = world();
+        let sword = Item {
+            sockets: [28_430, 1, 0],
+            ..item(10, 1)
+        };
+        let shop = world.shop.as_mut().unwrap();
+        shop.vid = vid;
+        shop.goods.get_mut(&5).unwrap().price = 100;
+        shop.stall = Some(Stall {
+            number: 7,
+            items: [(0, item(27001, 5)), (5, sword)].into(),
+        });
+        world
+    }
+
+    #[test]
+    fn a_players_shop_sells_each_good_once_and_buys_nothing() {
+        let (mut ui, mut window) = (ui(), window());
+        let mut world = stall_world(SHOPKEEPER);
+        assert!(window.update(&mut ui, &world, Some("Wares".to_owned())));
+        assert_eq!(ui.text(ids::SHOP_TITLE), Some("Wares"));
+        assert!(!window.is_own() && !ui.is_visible(ids::SHOP_END));
+        let good = window.good_at(0).unwrap().1;
+        assert_eq!(window.most_times(0, good), 1, "four times for our gold");
+        window.ask_buy(&mut ui, 5);
+        window.update(&mut ui, &world, None);
+        assert_eq!(ui.text(ids::TRADE_TEXT), Some("Buy Sword+0 for 100 gold?"));
+        // Sold to somebody else meanwhile: the question goes.
+        let mut sold = world.clone();
+        sold.shop.as_mut().unwrap().goods.remove(&5);
+        window.update(&mut ui, &sold, None);
+        assert!(!ui.is_visible(ids::TRADE));
+        window.update(&mut ui, &world, None);
+        window.ask_buy(&mut ui, 5);
+        assert_eq!(
+            window.answer(&mut ui, true),
+            vec![Command::Buy {
+                position: 5,
+                stall: Some(7)
+            }]
+        );
+        // Another shop with the same there for as much, but another stone in
+        // it: the question was about the first.
+        window.ask_buy(&mut ui, 5);
+        let mut other = world.clone();
+        let stall = other.shop.as_mut().unwrap().stall.as_mut().unwrap();
+        stall.number = 8;
+        stall.items.get_mut(&5).unwrap().sockets = [1, 1, 0];
+        window.update(&mut ui, &other, None);
+        assert!(!ui.is_visible(ids::TRADE));
+        assert_eq!(window.answer(&mut ui, true), vec![]);
+        window.update(&mut ui, &world, None);
+        // What the pointer is over is told as the item it is.
+        let lines = window.tooltip(5).unwrap();
+        let lines: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
+        assert_eq!(lines.first(), Some(&"Sword+0"));
+        assert_eq!(lines.last(), Some(&"Price: 100 gold"));
+        window.ask_sell(&mut ui, 3, 5);
+        assert_eq!(window.asking, None);
+        let last = |ui: &Ui| ui.lines(ids::CHAT_LOG).last().copied().map(str::to_owned);
+        assert_eq!(last(&ui).as_deref(), Some("Players' shops buy nothing."));
+        window.ask_close();
+        assert_eq!(window.asking, None);
+        for (refusal, line) in [
+            (ShopRefusal::Sold, "That is sold already."),
+            (
+                ShopRefusal::OwnerTooRich,
+                "The owner of this shop cannot carry that much more gold.",
+            ),
+        ] {
+            ShopWindow::refused(&mut ui, refusal);
+            assert_eq!(last(&ui).as_deref(), Some(line));
+        }
+        world.shop = None;
+        window.update(&mut ui, &world, None);
+        assert!(!ui.is_visible(ids::SHOP));
+    }
+
+    #[test]
+    fn our_own_shop_is_closed_from_its_window() {
+        let (mut ui, mut window) = (ui(), window());
+        let mut world = stall_world(ME);
+        window.update(&mut ui, &world, None);
+        assert!(window.is_own() && ui.is_visible(ids::SHOP_END));
+        ui.layout(1280.0, 800.0);
+        let (goods, end) = (ids::SHOP_GOODS, ids::SHOP_END);
+        let below = |ui: &Ui| ui.rect(end).unwrap().y - ui.rect(goods).unwrap().bottom();
+        assert!(below(&ui) >= 0.0, "its button is clear of the goods");
+        // It sells us nothing.
+        window.ask_buy(&mut ui, 0);
+        assert_eq!(window.asking, None);
+        window.ask_close();
+        window.update(&mut ui, &world, None);
+        assert_eq!(ui.text(ids::TRADE_TEXT), Some("Close your shop?"));
+        assert_eq!(ui.text(ids::TRADE_YES), Some("Close"));
+        assert_eq!(window.answer(&mut ui, false), vec![]);
+        window.ask_close();
+        assert_eq!(window.answer(&mut ui, true), vec![Command::CloseStall]);
+        // An NPC's in its place, or none: so goes the question.
+        window.ask_close();
+        window.update(&mut ui, &super::tests::world(), None);
+        assert!(!ui.is_visible(ids::TRADE));
+        window.update(&mut ui, &world, None);
+        window.ask_close();
+        world.shop = None;
+        window.update(&mut ui, &world, None);
+        assert!(!ui.is_visible(ids::TRADE) && !window.is_own());
+        // An NPC's is as tall as ever.
+        window.update(&mut ui, &super::tests::world(), None);
+        ui.layout(1280.0, 800.0);
+        assert_eq!(ui.rect(ids::SHOP).unwrap().h, HEIGHT);
+        assert!(!ui.is_visible(ids::SHOP_END));
     }
 
     #[test]
@@ -833,7 +1034,13 @@ mod tests {
             Some("Buy 5 Red Potion (S) for 50 gold?")
         );
         assert_eq!(ui.text(ids::TRADE_YES), Some("Buy"));
-        assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
+        assert_eq!(
+            window.answer(&mut ui, true),
+            [Command::Buy {
+                position: 0,
+                stall: None
+            }]
+        );
         assert!(!ui.is_visible(ids::TRADE));
         // Cancel and Escape buy nothing.
         window.ask_buy(&mut ui, 0);
@@ -902,7 +1109,13 @@ mod tests {
         );
         assert_eq!(
             window.answer(&mut ui, true),
-            vec![Command::Buy { position: 0 }; 3]
+            vec![
+                Command::Buy {
+                    position: 0,
+                    stall: None
+                };
+                3
+            ]
         );
         // Our gold went meanwhile.
         window.ask_buy_times(&mut ui, position, good, 5);
@@ -949,7 +1162,13 @@ mod tests {
         let (position, good) = window.good_at(0).unwrap();
         assert_eq!(window.most_times(position, good), 1, "five at a time");
         window.ask_buy(&mut ui, 0);
-        assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
+        assert_eq!(
+            window.answer(&mut ui, true),
+            [Command::Buy {
+                position: 0,
+                stall: None
+            }]
+        );
         // Not onto a stack whose sockets hold something.
         let short = (Window::Inventory, 40);
         world.items.get_mut(&short).unwrap().sockets = [0, 0, 1];

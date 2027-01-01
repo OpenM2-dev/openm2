@@ -40,6 +40,7 @@ An item is 1 to 3 cells tall: its size in the item table ([`formats/proto.md`](.
   - a worn item comes off to the first free place of the bag;
   - an item that can be worn goes on at its position, and what was worn there goes back to the bag;
   - a potion gives back health and mana, and one is used up;
+  - an item that opens a shop of our own asks for its name and goods ([`stalls.md`](stalls.md));
   - anything else does nothing.
 - **A change on the body** is answered with EntityUpdate (what we wear and our speeds) to us and to the players that see us, then PointsChanged, then an ItemSet clearing each slot an item left and one for each slot it went to.
 - **A potion** is answered with its ItemSet, then PointsChanged, then EntityEffect for the health and the mana it gave back, to us and the players that see us ([`entities.md`](entities.md), "Effects").

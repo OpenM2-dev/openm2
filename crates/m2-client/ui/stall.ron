@@ -1,0 +1,57 @@
+// A shop of our own in `openm2 play`: its name, then what it sells and for
+// how much, before it opens. Once it is open it shows as any shop does
+// (shop.ron). Skins are in skin.ron; the format is in docs/specs/ui.md ("A
+// shop of our own"). The ids are what `play` fills in (src/interface.rs,
+// `ids`).
+(
+    windows: [
+        (
+            id: "stall_name",
+            anchor: Center,
+            pos: (0, -60),
+            size: (230, 104),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    // stops short of the X
+                    (pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "Name of your shop", align: Center)),
+                    // over the X drawn in the bar's right end
+                    (id: "stall_name.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                (pos: (16, 42), size: (Fill(16), 22), kind: Panel(skin: "field"), children: [
+                    (id: "stall_name.value", pos: (4, 2), size: (Fill(4), 18), kind: Edit(max_chars: 25)),
+                ]),
+                (id: "stall_name.ok", anchor: Bottom, pos: (-34, 14), size: (61, 21), kind: Button(skin: "button", text: "OK")),
+                (id: "stall_name.cancel", anchor: Bottom, pos: (34, 14), size: (61, 21), kind: Button(skin: "button", text: "Cancel")),
+            ],
+        ),
+        (
+            // Left of the inventory, which opens with it.
+            id: "stall",
+            anchor: Right,
+            pos: (192, -108),
+            size: (176, 366),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    // stops short of the X
+                    (pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "Open your shop", align: Center, size: 11)),
+                    // over the X drawn in the bar's right end
+                    (id: "stall.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                (pos: (8, 36), size: (160, 20), kind: Panel(skin: "field"), children: [
+                    (id: "stall.name", pos: (4, 1), size: (Fill(4), 18), kind: Text(text: "", align: Center, size: 11)),
+                ]),
+                // What it will sell: 40 places, 5 wide and 8 high, as a
+                // shop's.
+                (id: "stall.goods", anchor: Top, pos: (0, 62), size: (160, 256), kind: Slots(skin: "slot", columns: 5, rows: 8)),
+                (id: "stall.ok", anchor: Bottom, pos: (-39, 14), size: (61, 21), kind: Button(skin: "button", text: "Open")),
+                (id: "stall.cancel", anchor: Bottom, pos: (39, 14), size: (61, 21), kind: Button(skin: "button", text: "Cancel")),
+            ],
+        ),
+    ],
+)
