@@ -76,6 +76,10 @@ impl Names<'_> {
     /// What an entity is, and its name: the server's in quotes, a monster's
     /// from the table.
     fn entity(&self, entity: &Entity) -> String {
+        let shop = match &entity.stall {
+            Some(stall) => format!(", its shop {} open", quoted(&stall.name)),
+            None => String::new(),
+        };
         let kind = match entity.kind {
             EntityKind::Monster => "monster",
             EntityKind::Npc => "npc",
@@ -93,14 +97,14 @@ impl Names<'_> {
             } else {
                 String::new()
             };
-            return format!("{kind} {}{level}", quoted(&info.name));
+            return format!("{kind} {}{level}{shop}", quoted(&info.name));
         }
         match self
             .monsters
             .and_then(|monsters| monsters.get(u32::from(entity.race)))
         {
             Some(info) => format!("{kind} {} lv {}", text(info.name.as_bytes()), info.level),
-            None => format!("{kind} {}", entity.race),
+            None => format!("{kind} {}{shop}", entity.race),
         }
     }
 }
@@ -818,6 +822,9 @@ fn you(world: &World, me: &Entity, here: Point, map: Option<&(String, Point)>) -
         let _ = write!(line, " on {name}");
     }
     line.push_str(&fares(me));
+    if let Some(stall) = &me.stall {
+        let _ = write!(line, ", your shop {} open", quoted(&stall.name));
+    }
     line
 }
 
@@ -1087,8 +1094,17 @@ impl News {
             Event::ShopRefused(why) => match why {
                 ShopRefusal::NotEnoughGold => "the shop: not enough gold".to_owned(),
                 ShopRefusal::BagFull => "the shop: no room in the bag".to_owned(),
+                ShopRefusal::Sold => "the shop: it is sold already".to_owned(),
+                ShopRefusal::OwnerTooRich => {
+                    "the shop: its owner can carry no more gold".to_owned()
+                }
                 ShopRefusal::Other(reason) => format!("the shop refused (reason {reason})"),
             },
+            Event::StallSetUp { slot } => {
+                format!("the item in slot {slot} opens a shop of your own")
+            }
+            Event::StallSold { place } => format!("place {place} of the shop is sold"),
+            Event::StallClosed { .. } => "the shop closed".to_owned(),
             Event::CreateRefused { error } => {
                 SessionError::CreateRefused { error: *error }.to_string()
             }
@@ -1125,6 +1141,7 @@ impl News {
             | Event::GroundItemLeft { .. }
             | Event::ShopOpened { .. }
             | Event::ShopClosed
+            | Event::StallShown { .. }
             | Event::TeacherOpened { .. }
             | Event::TeacherClosed
             | Event::SkillChoiceClosed
@@ -1254,6 +1271,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         }
     }
 
@@ -1603,6 +1621,7 @@ mod tests {
         );
         world.shop = Some(Shop {
             vid: 8,
+            stall: None,
             goods: [(
                 2,
                 ShopGood {
@@ -1634,6 +1653,47 @@ mod tests {
         ] {
             assert!(told.lines().any(|told| told == line), "{line}: {told}");
         }
+    }
+
+    #[test]
+    fn who_keeps_a_shop_is_told_and_what_becomes_of_one() {
+        let mut world = world();
+        let sign = |name: &str| {
+            Some(m2_core::StallSign {
+                look: 30_000,
+                name: name.to_owned(),
+            })
+        };
+        let mut bob = entity(9, EntityKind::Player, 0, (110_400, 120_000));
+        bob.stall = sign("\"cheap\"\npotions");
+        world.entities.insert(9, bob);
+        let told = report_of(&world, &[]).whole(&mut Told::default());
+        assert!(
+            told.contains(" 9 player 0, its shop \"'cheap'?potions\" open, 4,0"),
+            "{told}"
+        );
+        assert!(!told.contains("your shop"), "{told}");
+        world.entities.get_mut(&1).unwrap().stall = sign("Blades");
+        let told = report_of(&world, &[]).whole(&mut Told::default());
+        assert!(told.contains(", your shop \"Blades\" open\n"), "{told}");
+
+        let mut news = News::default();
+        for event in [
+            Event::StallSetUp { slot: 5 },
+            Event::StallShown { vid: 9, open: true },
+            Event::StallSold { place: 13 },
+            Event::ShopRefused(ShopRefusal::Sold),
+            Event::ShopRefused(ShopRefusal::OwnerTooRich),
+            Event::StallClosed { vid: 9 },
+        ] {
+            news.note(&event, Some(&world), &Names::default());
+        }
+        assert_eq!(
+            news.tell(),
+            "the item in slot 5 opens a shop of your own\nplace 13 of the shop is sold\n\
+             the shop: it is sold already\nthe shop: its owner can carry no more gold\n\
+             the shop closed"
+        );
     }
 
     #[test]

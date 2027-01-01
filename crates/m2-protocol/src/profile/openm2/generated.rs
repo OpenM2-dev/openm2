@@ -350,6 +350,21 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 70,
         secrets: &[],
     },
+    MessageSpec {
+        name: "OpenStall",
+        id: 71,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "CloseStall",
+        id: 72,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "BuyFromStall",
+        id: 73,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -782,6 +797,31 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "StoreroomClosed",
         id: 87,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "StallSetUp",
+        id: 88,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "EntityStall",
+        id: 89,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "StallOpened",
+        id: 90,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "StallSold",
+        id: 91,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "StallClosed",
+        id: 92,
         secrets: &[],
     },
 ];
@@ -1532,6 +1572,44 @@ impl Encode for PartyMember {
     }
 }
 
+/// An item a player puts into its own shop as it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallOffer {
+    /// Its place there, 0 to 39: five across, eight down. A tall item covers the places below.
+    pub place: u8,
+    /// The bag's slot it lies in: the whole stack is sold at once.
+    pub slot: u16,
+    /// Item number, as the player saw it lie there.
+    pub vnum: u32,
+    /// How many, as the player saw.
+    pub count: u8,
+    /// Gold for the whole stack.
+    pub price: u32,
+}
+
+impl Decode for StallOffer {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            place: Decode::decode(r)?,
+            slot: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            price: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for StallOffer {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.place.encode(w)?;
+        self.slot.encode(w)?;
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        self.price.encode(w)?;
+        Ok(())
+    }
+}
+
 /// An item put into a trade.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TradeItem {
@@ -1600,6 +1678,48 @@ impl Encode for TradeSide {
         self.gold.encode(w)?;
         self.accepted.encode(w)?;
         w.list(&self.items, 12, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+/// An item in a player's shop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallGood {
+    /// Its place, 0 to 39: five across, eight down. A tall item covers the places below.
+    pub place: u8,
+    /// Item number.
+    pub vnum: u32,
+    /// How many: they are sold together.
+    pub count: u8,
+    /// Gold for all of them.
+    pub price: u32,
+    /// Its sockets, as in ItemSet.
+    pub sockets: [u32; 3],
+    /// Its bonuses, as in ItemSet.
+    pub bonuses: Vec<ItemBonus>,
+}
+
+impl Decode for StallGood {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            place: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+            count: Decode::decode(r)?,
+            price: Decode::decode(r)?,
+            sockets: Decode::decode(r)?,
+            bonuses: r.list(7, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for StallGood {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.place.encode(w)?;
+        self.vnum.encode(w)?;
+        self.count.encode(w)?;
+        self.price.encode(w)?;
+        self.sockets.encode(w)?;
+        w.list(&self.bonuses, 7, |w, x| x.encode(w))?;
         Ok(())
     }
 }
@@ -2186,10 +2306,10 @@ impl Message for DropGold {
     const NAME: &'static str = "DropGold";
 }
 
-/// Talks to an NPC near us; its shop opens if it has one.
+/// Talks to an NPC near us, whose shop opens if it has one, or looks at the shop a player near us keeps, or at our own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Talk {
-    /// The NPC.
+    /// The NPC, or the player.
     pub vid: u32,
 }
 
@@ -2271,7 +2391,7 @@ impl Message for ShopSell {
     const NAME: &'static str = "ShopSell";
 }
 
-/// Closes the open shop.
+/// Closes the open shop, an NPC's or a player's; our own stays open to others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShopClose;
 
@@ -3668,6 +3788,93 @@ impl Message for CloseStoreroom {
     const NAME: &'static str = "CloseStoreroom";
 }
 
+/// Opens a shop of our own where we stand, with the item that set it up (StallSetUp). EntityStall says it is open; a chat line says why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenStall {
+    /// The bag's slot of that item.
+    pub slot: u16,
+    /// What its sign says: 1 to 25 characters.
+    pub name: String,
+    /// What it sells.
+    pub goods: Vec<StallOffer>,
+}
+
+impl Decode for OpenStall {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            slot: Decode::decode(r)?,
+            name: r.string(100)?,
+            goods: r.list(40, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for OpenStall {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.slot.encode(w)?;
+        w.string(&self.name, 100)?;
+        w.list(&self.goods, 40, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for OpenStall {
+    const ID: u16 = 71;
+    const NAME: &'static str = "OpenStall";
+}
+
+/// Closes our own shop: what it did not sell is ours to use again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloseStall;
+
+impl Decode for CloseStall {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for CloseStall {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for CloseStall {
+    const ID: u16 = 72;
+    const NAME: &'static str = "CloseStall";
+}
+
+/// Buys what lies in a place of the player's shop we look at (StallOpened).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuyFromStall {
+    /// That shop's number: a purchase meant for one that closed buys nothing from the next.
+    pub stall: u32,
+    /// The place.
+    pub place: u8,
+}
+
+impl Decode for BuyFromStall {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            stall: Decode::decode(r)?,
+            place: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for BuyFromStall {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.stall.encode(w)?;
+        self.place.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for BuyFromStall {
+    const ID: u16 = 73;
+    const NAME: &'static str = "BuyFromStall";
+}
+
 /// The server speaks the client's protocol: the session goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
@@ -4649,7 +4856,7 @@ impl Message for ShopOpened {
 /// The shop refused a purchase; nothing changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShopRefused {
-    /// 1 not enough gold, 2 no room in the bag.
+    /// 1 not enough gold, 2 no room in the bag; of a player's shop also 3 it is sold already, 4 its owner can carry no more gold.
     pub reason: u8,
 }
 
@@ -6554,6 +6761,161 @@ impl Message for StoreroomClosed {
     const NAME: &'static str = "StoreroomClosed";
 }
 
+/// We used an item that opens a shop of our own: the client asks for its name, its goods and their prices, then sends OpenStall.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallSetUp {
+    /// The bag's slot of that item.
+    pub slot: u16,
+}
+
+impl Decode for StallSetUp {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            slot: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for StallSetUp {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.slot.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for StallSetUp {
+    const ID: u16 = 88;
+    const NAME: &'static str = "StallSetUp";
+}
+
+/// A player opens a shop of its own where it stands, or closes it; our own character too. A player coming into view with one open gets it after its EntitySpawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntityStall {
+    /// The player.
+    pub vid: u32,
+    /// What stands there in its place: a monster's number.
+    pub look: u16,
+    /// What its sign says; empty when it is closed.
+    pub name: String,
+}
+
+impl Decode for EntityStall {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            look: Decode::decode(r)?,
+            name: r.string(100)?,
+        })
+    }
+}
+
+impl Encode for EntityStall {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        self.look.encode(w)?;
+        w.string(&self.name, 100)?;
+        Ok(())
+    }
+}
+
+impl Message for EntityStall {
+    const ID: u16 = 89;
+    const NAME: &'static str = "EntityStall";
+}
+
+/// We look at a player's shop we talked to, or at our own, in place of any shop open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallOpened {
+    /// The shop's number: no other gets it while the server runs.
+    pub stall: u32,
+    /// The player.
+    pub vid: u32,
+    /// What it still sells.
+    pub goods: Vec<StallGood>,
+}
+
+impl Decode for StallOpened {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            stall: Decode::decode(r)?,
+            vid: Decode::decode(r)?,
+            goods: r.list(40, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for StallOpened {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.stall.encode(w)?;
+        self.vid.encode(w)?;
+        w.list(&self.goods, 40, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for StallOpened {
+    const ID: u16 = 90;
+    const NAME: &'static str = "StallOpened";
+}
+
+/// Something was sold from the player's shop we look at: its place is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallSold {
+    /// The shop's number.
+    pub stall: u32,
+    /// The place.
+    pub place: u8,
+}
+
+impl Decode for StallSold {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            stall: Decode::decode(r)?,
+            place: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for StallSold {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.stall.encode(w)?;
+        self.place.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for StallSold {
+    const ID: u16 = 91;
+    const NAME: &'static str = "StallSold";
+}
+
+/// The player's shop we look at is closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallClosed {
+    /// The shop's number.
+    pub stall: u32,
+}
+
+impl Decode for StallClosed {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            stall: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for StallClosed {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.stall.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for StallClosed {
+    const ID: u16 = 92;
+    const NAME: &'static str = "StallClosed";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -6595,13 +6957,13 @@ pub enum ClientMessage {
     DropItem(DropItem),
     /// Drops some of our gold where our character stands.
     DropGold(DropGold),
-    /// Talks to an NPC near us; its shop opens if it has one.
+    /// Talks to an NPC near us, whose shop opens if it has one, or looks at the shop a player near us keeps, or at our own.
     Talk(Talk),
     /// Buys what lies in a place of the open shop.
     ShopBuy(ShopBuy),
     /// Sells some of the item in a slot of the bag to the open shop.
     ShopSell(ShopSell),
-    /// Closes the open shop.
+    /// Closes the open shop, an NPC's or a player's; our own stays open to others.
     ShopClose(ShopClose),
     /// Uses one of our skills, after the CharacterMove with its motion.
     UseSkill(UseSkill),
@@ -6697,6 +7059,12 @@ pub enum ClientMessage {
     SetRefusals(SetRefusals),
     /// Closes the open storeroom.
     CloseStoreroom(CloseStoreroom),
+    /// Opens a shop of our own where we stand, with the item that set it up (StallSetUp). EntityStall says it is open; a chat line says why not.
+    OpenStall(OpenStall),
+    /// Closes our own shop: what it did not sell is ours to use again.
+    CloseStall(CloseStall),
+    /// Buys what lies in a place of the player's shop we look at (StallOpened).
+    BuyFromStall(BuyFromStall),
 }
 
 impl ClientMessage {
@@ -6773,6 +7141,9 @@ impl ClientMessage {
             68 => AnswerEmote::from_bytes(bytes).map(Self::AnswerEmote),
             69 => SetRefusals::from_bytes(bytes).map(Self::SetRefusals),
             70 => CloseStoreroom::from_bytes(bytes).map(Self::CloseStoreroom),
+            71 => OpenStall::from_bytes(bytes).map(Self::OpenStall),
+            72 => CloseStall::from_bytes(bytes).map(Self::CloseStall),
+            73 => BuyFromStall::from_bytes(bytes).map(Self::BuyFromStall),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -6849,6 +7220,9 @@ impl ClientMessage {
             Self::AnswerEmote(m) => m.to_bytes(),
             Self::SetRefusals(m) => m.to_bytes(),
             Self::CloseStoreroom(m) => m.to_bytes(),
+            Self::OpenStall(m) => m.to_bytes(),
+            Self::CloseStall(m) => m.to_bytes(),
+            Self::BuyFromStall(m) => m.to_bytes(),
         }
     }
 
@@ -6924,6 +7298,9 @@ impl ClientMessage {
             Self::AnswerEmote(_) => AnswerEmote::ID,
             Self::SetRefusals(_) => SetRefusals::ID,
             Self::CloseStoreroom(_) => CloseStoreroom::ID,
+            Self::OpenStall(_) => OpenStall::ID,
+            Self::CloseStall(_) => CloseStall::ID,
+            Self::BuyFromStall(_) => BuyFromStall::ID,
         }
     }
 
@@ -6999,6 +7376,9 @@ impl ClientMessage {
             Self::AnswerEmote(_) => AnswerEmote::NAME,
             Self::SetRefusals(_) => SetRefusals::NAME,
             Self::CloseStoreroom(_) => CloseStoreroom::NAME,
+            Self::OpenStall(_) => OpenStall::NAME,
+            Self::CloseStall(_) => CloseStall::NAME,
+            Self::BuyFromStall(_) => BuyFromStall::NAME,
         }
     }
 
@@ -7074,6 +7454,9 @@ impl ClientMessage {
             Self::AnswerEmote(m) => Self::AnswerEmote(m.clone()),
             Self::SetRefusals(m) => Self::SetRefusals(m.clone()),
             Self::CloseStoreroom(m) => Self::CloseStoreroom(m.clone()),
+            Self::OpenStall(m) => Self::OpenStall(m.clone()),
+            Self::CloseStall(m) => Self::CloseStall(m.clone()),
+            Self::BuyFromStall(m) => Self::BuyFromStall(m.clone()),
         }
     }
 }
@@ -7255,6 +7638,16 @@ pub enum ServerMessage {
     StoreroomOpened(StoreroomOpened),
     /// Our storeroom is closed: we closed it, were too far from its keeper, died, or did something else that closes it.
     StoreroomClosed(StoreroomClosed),
+    /// We used an item that opens a shop of our own: the client asks for its name, its goods and their prices, then sends OpenStall.
+    StallSetUp(StallSetUp),
+    /// A player opens a shop of its own where it stands, or closes it; our own character too. A player coming into view with one open gets it after its EntitySpawn.
+    EntityStall(EntityStall),
+    /// We look at a player's shop we talked to, or at our own, in place of any shop open.
+    StallOpened(StallOpened),
+    /// Something was sold from the player's shop we look at: its place is empty.
+    StallSold(StallSold),
+    /// The player's shop we look at is closed.
+    StallClosed(StallClosed),
 }
 
 impl ServerMessage {
@@ -7348,6 +7741,11 @@ impl ServerMessage {
             85 => EmoteNotice::from_bytes(bytes).map(Self::EmoteNotice),
             86 => StoreroomOpened::from_bytes(bytes).map(Self::StoreroomOpened),
             87 => StoreroomClosed::from_bytes(bytes).map(Self::StoreroomClosed),
+            88 => StallSetUp::from_bytes(bytes).map(Self::StallSetUp),
+            89 => EntityStall::from_bytes(bytes).map(Self::EntityStall),
+            90 => StallOpened::from_bytes(bytes).map(Self::StallOpened),
+            91 => StallSold::from_bytes(bytes).map(Self::StallSold),
+            92 => StallClosed::from_bytes(bytes).map(Self::StallClosed),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7441,6 +7839,11 @@ impl ServerMessage {
             Self::EmoteNotice(m) => m.to_bytes(),
             Self::StoreroomOpened(m) => m.to_bytes(),
             Self::StoreroomClosed(m) => m.to_bytes(),
+            Self::StallSetUp(m) => m.to_bytes(),
+            Self::EntityStall(m) => m.to_bytes(),
+            Self::StallOpened(m) => m.to_bytes(),
+            Self::StallSold(m) => m.to_bytes(),
+            Self::StallClosed(m) => m.to_bytes(),
         }
     }
 
@@ -7533,6 +7936,11 @@ impl ServerMessage {
             Self::EmoteNotice(_) => EmoteNotice::ID,
             Self::StoreroomOpened(_) => StoreroomOpened::ID,
             Self::StoreroomClosed(_) => StoreroomClosed::ID,
+            Self::StallSetUp(_) => StallSetUp::ID,
+            Self::EntityStall(_) => EntityStall::ID,
+            Self::StallOpened(_) => StallOpened::ID,
+            Self::StallSold(_) => StallSold::ID,
+            Self::StallClosed(_) => StallClosed::ID,
         }
     }
 
@@ -7625,6 +8033,11 @@ impl ServerMessage {
             Self::EmoteNotice(_) => EmoteNotice::NAME,
             Self::StoreroomOpened(_) => StoreroomOpened::NAME,
             Self::StoreroomClosed(_) => StoreroomClosed::NAME,
+            Self::StallSetUp(_) => StallSetUp::NAME,
+            Self::EntityStall(_) => EntityStall::NAME,
+            Self::StallOpened(_) => StallOpened::NAME,
+            Self::StallSold(_) => StallSold::NAME,
+            Self::StallClosed(_) => StallClosed::NAME,
         }
     }
 
@@ -7717,6 +8130,11 @@ impl ServerMessage {
             Self::EmoteNotice(m) => Self::EmoteNotice(m.clone()),
             Self::StoreroomOpened(m) => Self::StoreroomOpened(m.clone()),
             Self::StoreroomClosed(m) => Self::StoreroomClosed(m.clone()),
+            Self::StallSetUp(m) => Self::StallSetUp(m.clone()),
+            Self::EntityStall(m) => Self::EntityStall(m.clone()),
+            Self::StallOpened(m) => Self::StallOpened(m.clone()),
+            Self::StallSold(m) => Self::StallSold(m.clone()),
+            Self::StallClosed(m) => Self::StallClosed(m.clone()),
         }
     }
 }

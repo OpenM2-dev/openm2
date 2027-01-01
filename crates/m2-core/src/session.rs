@@ -7,6 +7,7 @@
 
 mod emote;
 mod party;
+mod stall;
 mod storeroom;
 mod trade;
 
@@ -29,8 +30,8 @@ use crate::world::{
     FishingStep, FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item, ItemBoost, Me,
     Mount, MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS, QuickSlot,
     QuickSlotKind, SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, SocketOffer,
-    SocketWork, Stable, Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer, WORN_FROM,
-    WORN_SLOTS, WhisperKind, WhisperLine, WhisperRefusal, Window, World, skill_motion,
+    SocketWork, Stable, StallOffer, Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer,
+    WORN_FROM, WORN_SLOTS, WhisperKind, WhisperLine, WhisperRefusal, Window, World, skill_motion,
 };
 
 /// A connection that sends nothing for this long is given up.
@@ -778,14 +779,39 @@ pub enum Event {
         /// Its id.
         vid: u32,
     },
-    /// An NPC's shop opened (`shops.md`); [`World::shop`] holds what it
-    /// sells.
+    /// An NPC's shop opened (`shops.md`), or a player's (`stalls.md`);
+    /// [`World::shop`] holds what it sells.
     ShopOpened {
-        /// The NPC.
+        /// The NPC, or the player.
         vid: u32,
     },
-    /// The shop closed: we closed it, or its NPC left.
+    /// The shop closed: we closed it, or whose it is left.
     ShopClosed,
+    /// We used an item that opens a shop of our own (`stalls.md`): the
+    /// player is asked for its name and goods ([`Command::OpenStall`]).
+    StallSetUp {
+        /// The slot of the bag the item lies in.
+        slot: u16,
+    },
+    /// A player opened a shop of its own, or closed it; we too:
+    /// [`Entity::stall`].
+    StallShown {
+        /// The player.
+        vid: u32,
+        /// Whether it is open now.
+        open: bool,
+    },
+    /// Something was sold from the player's shop we look at.
+    StallSold {
+        /// The place that is empty now.
+        place: u8,
+    },
+    /// The player's shop we looked at closed: its player closed it, or it is
+    /// too far away.
+    StallClosed {
+        /// The player.
+        vid: u32,
+    },
     /// The server refused a purchase.
     ShopRefused(ShopRefusal),
     /// A teacher NPC shows what it teaches (`skills.md`); [`World::teacher`]
@@ -1073,6 +1099,10 @@ pub enum ShopRefusal {
     NotEnoughGold,
     /// 2: no room in our bag.
     BagFull,
+    /// 3: it is sold already (a player's shop).
+    Sold,
+    /// 4: the player whose shop it is can carry no more gold.
+    OwnerTooRich,
     /// Any other value.
     Other(u8),
 }
@@ -1083,6 +1113,8 @@ impl ShopRefusal {
         match value {
             1 => ShopRefusal::NotEnoughGold,
             2 => ShopRefusal::BagFull,
+            3 => ShopRefusal::Sold,
+            4 => ShopRefusal::OwnerTooRich,
             other => ShopRefusal::Other(other),
         }
     }
@@ -1258,9 +1290,11 @@ pub enum Command {
         amount: u32,
     },
     /// Talk to an NPC near us (in game only; `shops.md`): its shop opens if
-    /// it has one. Walking up to it first is the caller's business.
+    /// it has one. Or to a player with a shop of its own open, ourselves
+    /// too: we look at that. Walking up to it first is the caller's
+    /// business.
     Talk {
-        /// The NPC.
+        /// The NPC, or the player.
         vid: u32,
     },
     /// Buy what lies in a place of the open shop. What we got comes back
@@ -1276,8 +1310,21 @@ pub enum Command {
         /// How many, 1 to the stack's count; `None` for all of it.
         count: Option<u8>,
     },
-    /// Close the open shop.
+    /// Close the open shop. Our own, we only look at no more.
     CloseShop,
+    /// Open a shop of our own where we stand (in game only; `stalls.md`),
+    /// after [`Event::StallSetUp`]. [`Event::StallShown`] says it is open; a
+    /// line of the server's says why it isn't.
+    OpenStall {
+        /// The slot of the bag with the item that opens it.
+        slot: u16,
+        /// What its sign says: 1 to [`crate::MAX_SIGN`] characters.
+        name: String,
+        /// What it sells.
+        goods: Vec<StallOffer>,
+    },
+    /// Close our own shop.
+    CloseStall,
     /// Learn the skill group of the teacher open (in game only;
     /// `skills.md`). The server checks the job, the level and the group;
     /// the group comes back in [`World::skill_group`].
@@ -1930,6 +1977,10 @@ impl Session {
             out.push(ignored("MoveTo", STUNNED));
             return;
         }
+        if me.stall.is_some() {
+            out.push(ignored("MoveTo", stall::KEEPS_STALL));
+            return;
+        }
         let from = me.track.point(now);
         let mut ahead: VecDeque<Point> = path.into_iter().skip_while(|&p| p == from).collect();
         let Some(to) = ahead.pop_front() else {
@@ -2044,6 +2095,10 @@ impl Session {
                 out.push(ignored("Attack", STUNNED));
                 return;
             }
+            Some(me) if me.stall.is_some() => {
+                out.push(ignored("Attack", stall::KEEPS_STALL));
+                return;
+            }
             Some(_) => {}
         }
         let kind = if combo == 0 {
@@ -2112,6 +2167,10 @@ impl Session {
         }
         if self.stunned() {
             out.push(ignored("UseSkill", STUNNED));
+            return;
+        }
+        if self.world.keeps_stall() {
+            out.push(ignored("UseSkill", stall::KEEPS_STALL));
             return;
         }
         // A job's skill on foot; a horseback skill (told its motion) riding
@@ -2360,6 +2419,8 @@ impl Session {
                     self.close_shop(out);
                 }
             }
+            Command::OpenStall { slot, name, goods } => self.open_stall(slot, name, goods, out),
+            Command::CloseStall => self.close_stall(out),
             Command::LearnSkillGroup { vid } => {
                 if self.world.teacher.is_some_and(|teacher| teacher.vid == vid) {
                     let message = ClientMessage::LearnSkillGroup(msg::LearnSkillGroup { vid });
@@ -2707,7 +2768,8 @@ impl Session {
         self.send(ClientMessage::DropGold(msg::DropGold { amount }), out);
     }
 
-    /// Talks to an NPC (`shops.md`). Only NPCs we know are asked for.
+    /// Talks to an NPC (`shops.md`), or to a player with a shop of its own
+    /// (`stalls.md`). Only those we know are asked for.
     fn talk(&mut self, vid: u32, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Talk", why));
@@ -2715,8 +2777,8 @@ impl Session {
         }
         match self.world.entities.get(&vid) {
             None => out.push(ignored("Talk", "no such entity")),
-            Some(entity) if entity.kind != EntityKind::Npc => {
-                out.push(ignored("Talk", "only NPCs are talked to"));
+            Some(entity) if entity.kind != EntityKind::Npc && entity.stall.is_none() => {
+                out.push(ignored("Talk", "neither an NPC nor a player's shop"));
             }
             Some(_) => self.send(ClientMessage::Talk(msg::Talk { vid }), out),
         }
@@ -2766,7 +2828,15 @@ impl Session {
             && let Some((_, position)) = self.buys.pop_front()
         {
             self.bought.push_back(now);
-            self.send(ClientMessage::ShopBuy(msg::ShopBuy { position }), out);
+            let stall = self.world.shop.as_ref().and_then(|s| s.stall.as_ref());
+            let buy = match stall.map(|stall| stall.number) {
+                Some(stall) => ClientMessage::BuyFromStall(msg::BuyFromStall {
+                    stall,
+                    place: position,
+                }),
+                None => ClientMessage::ShopBuy(msg::ShopBuy { position }),
+            };
+            self.send(buy, out);
         }
     }
 
@@ -2777,8 +2847,12 @@ impl Session {
             out.push(ignored("Sell", why));
             return;
         }
-        if self.world.shop.is_none() {
+        let Some(shop) = &self.world.shop else {
             out.push(ignored("Sell", "no shop is open"));
+            return;
+        };
+        if shop.stall.is_some() {
+            out.push(ignored("Sell", "a player's shop buys nothing"));
             return;
         }
         if slot >= BAG_SLOTS {
@@ -2843,6 +2917,10 @@ impl Session {
             }
             Some(me) if me.line.is_some() => {
                 out.push(ignored("Cast", "our line is out already"));
+                return;
+            }
+            Some(me) if me.stall.is_some() => {
+                out.push(ignored("Cast", stall::KEEPS_STALL));
                 return;
             }
             Some(_) => {}
@@ -3128,16 +3206,8 @@ impl Session {
         out.push(Effect::Event(Event::TeacherOpened { vid }));
     }
 
-    /// A shop opened: what it sells, by place (`shops.md`). It takes the
-    /// place of any teacher open.
+    /// A shop opened: what it sells, by place (`shops.md`).
     fn on_shop_opened(&mut self, opened: &msg::ShopOpened, out: &mut Vec<Effect>) {
-        if self.world.teacher.is_some() {
-            self.close_teacher(out);
-        }
-        self.close_any_offer(out);
-        if self.world.stable.is_some() {
-            self.close_stable(out);
-        }
         let goods = opened
             .goods
             .iter()
@@ -3151,8 +3221,26 @@ impl Session {
                 (good.position, item)
             })
             .collect();
-        let vid = opened.vid;
-        self.world.shop = Some(Shop { vid, goods });
+        let shop = Shop {
+            vid: opened.vid,
+            goods,
+            stall: None,
+        };
+        self.open_shop(shop, out);
+    }
+
+    /// `shop` is the one we look at now. It takes the place of any teacher,
+    /// stable or offer open.
+    fn open_shop(&mut self, shop: Shop, out: &mut Vec<Effect>) {
+        if self.world.teacher.is_some() {
+            self.close_teacher(out);
+        }
+        self.close_any_offer(out);
+        if self.world.stable.is_some() {
+            self.close_stable(out);
+        }
+        let vid = shop.vid;
+        self.world.shop = Some(shop);
         self.shops += 1;
         out.push(Effect::Event(Event::ShopOpened { vid }));
     }
@@ -3774,6 +3862,11 @@ impl Session {
             ServerMessage::StableOpened(opened) => self.on_stable_opened(opened, out),
             ServerMessage::StoreroomOpened(opened) => self.on_storeroom_opened(&opened, out),
             ServerMessage::StoreroomClosed(_) => self.on_storeroom_closed(out),
+            ServerMessage::StallSetUp(set_up) => self.on_stall_set_up(&set_up, out),
+            ServerMessage::EntityStall(stall) => self.on_entity_stall(now, stall, out),
+            ServerMessage::StallOpened(opened) => self.on_stall_opened(opened, out),
+            ServerMessage::StallSold(sold) => self.on_stall_sold(&sold, out),
+            ServerMessage::StallClosed(closed) => self.on_stall_closed(&closed, out),
             ServerMessage::Affects(affects) => self.on_affects(now, &affects, out),
             ServerMessage::Fishing(fishing) => self.on_fishing(&fishing, out),
             ServerMessage::ItemBoosts(boosts) => self.on_item_boosts(now, &boosts, out),
@@ -4246,6 +4339,7 @@ impl Session {
                 fall: None,
                 attacked: None,
                 emote: None,
+                stall: None,
             },
         );
         let Some(link) = &mut self.link else { return };
@@ -4299,6 +4393,8 @@ impl Session {
             fall: None,
             attacked: None,
             emote: None,
+            // EntityStall follows the spawn of a player with a shop open.
+            stall: None,
         };
         out.push(Effect::Event(Event::EntityAppeared {
             vid: entity.vid,

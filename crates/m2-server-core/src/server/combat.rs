@@ -366,6 +366,7 @@ impl Server {
         self.stop_fishing(conn);
         self.trade_died(conn);
         self.close_storeroom(now, conn);
+        self.close_stall(conn);
         self.mount_fell(now, conn);
         let watchers = self.watchers_of(conn);
         let Some(player) = self.player_mut(conn) else {

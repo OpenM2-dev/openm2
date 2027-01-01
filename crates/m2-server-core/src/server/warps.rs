@@ -46,8 +46,8 @@ impl Server {
 
     /// Every [`WARP_EVERY`], each warp takes the living players in the
     /// game within [`WARP_REACH`] of it to its place, each player by one
-    /// warp; not those with a shop or the storeroom open (as the original,
-    /// which takes nobody busy with a trade).
+    /// warp; not those with a shop, the storeroom or a stall of their own
+    /// open: nobody busy with one is taken.
     pub(super) fn warp_tick(&mut self, now: Millis) {
         if now < self.next_warps {
             return;
@@ -65,7 +65,8 @@ impl Server {
                     continue;
                 };
                 let near = within(player.position(now), warp.at, WARP_REACH);
-                let busy = player.shop.is_some() || player.storeroom.is_open();
+                let busy =
+                    player.shop.is_some() || player.storeroom.is_open() || self.keeps_stall(conn);
                 if near && player.alive() && !busy {
                     taken.insert(conn, warp.to);
                 }

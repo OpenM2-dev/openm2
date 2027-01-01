@@ -488,7 +488,22 @@ pub struct Entity {
     /// Players: the emote it was last told to do, until it moves or does
     /// something else ([`World::emoting`] says whether it does it now).
     pub emote: Option<Emoting>,
+    /// Players: the shop of its own it has open, which stands there in its
+    /// place (`stalls.md`).
+    pub stall: Option<StallSign>,
 }
+
+/// A player's shop as those around it see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StallSign {
+    /// What stands there: a monster's number.
+    pub look: u16,
+    /// What its sign says.
+    pub name: String,
+}
+
+/// The most characters on the sign of a player's shop.
+pub const MAX_SIGN: usize = 25;
 
 /// An entity thrown down by a hit (`combat.md`, "Hits that push and throw
 /// down").
@@ -826,14 +841,41 @@ pub struct ShopGood {
     pub count: u8,
 }
 
-/// An NPC's shop, open on screen.
+/// A shop open on screen: an NPC's, or a player's, our own too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shop {
-    /// The NPC whose shop it is.
+    /// The NPC or the player whose shop it is.
     pub vid: u32,
     /// What it sells, by place (below [`SHOP_PLACES`]); empty places are
     /// left out.
     pub goods: BTreeMap<u8, ShopGood>,
+    /// What a player's shop has besides; `None` for an NPC's.
+    pub stall: Option<Stall>,
+}
+
+/// What an open shop of a player's has besides its goods
+/// (`docs/specs/protocol/openm2/stalls.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stall {
+    /// Its number on the server: a purchase names it.
+    pub number: u32,
+    /// Its goods as the items they are, sockets and bonuses too, by place.
+    pub items: BTreeMap<u8, Item>,
+}
+
+/// An item we put into a shop of our own as it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StallOffer {
+    /// Its place there, below [`SHOP_PLACES`].
+    pub place: u8,
+    /// The bag's slot it lies in.
+    pub slot: u16,
+    /// What lay there as we put it in: the server sells nothing else.
+    pub vnum: u32,
+    /// How many.
+    pub count: u8,
+    /// Gold for all of them.
+    pub price: u32,
 }
 
 /// A teacher NPC we talked to, showing what it teaches
@@ -1591,7 +1633,8 @@ pub struct World {
     pub quickslots: BTreeMap<u8, QuickSlot>,
     /// Items on the ground near us, by vid.
     pub ground: BTreeMap<u32, GroundItem>,
-    /// The shop we are looking at, until we close it or its NPC leaves.
+    /// The shop we are looking at, until we close it, its NPC or player
+    /// leaves, or its player closes it.
     pub shop: Option<Shop>,
     /// The teacher we are looking at, until we close it, its NPC leaves or
     /// a shop opens.
@@ -1664,6 +1707,11 @@ impl World {
     pub fn my_entity(&self) -> Option<&Entity> {
         let me = self.me.as_ref()?;
         self.entities.get(&me.vid)
+    }
+
+    /// Whether our character has a shop of its own open.
+    pub fn keeps_stall(&self) -> bool {
+        self.my_entity().is_some_and(|me| me.stall.is_some())
     }
 
     /// Whether our character rides its mount.

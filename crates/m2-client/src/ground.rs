@@ -304,6 +304,7 @@ mod tests {
                 fall: None,
                 attacked: None,
                 emote: None,
+                stall: None,
             },
         );
         world.ground.insert(

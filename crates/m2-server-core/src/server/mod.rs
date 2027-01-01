@@ -38,6 +38,7 @@ mod shops;
 mod shots;
 mod skills;
 mod sockets;
+mod stalls;
 mod storerooms;
 mod trades;
 mod training;
@@ -76,6 +77,7 @@ use self::mounts::Mount;
 use self::parties::{Party, PartyAsk, PartyId};
 use self::shops::OpenShop;
 use self::skills::{Buff, Cast};
+use self::stalls::{Stall, StallId};
 use self::storerooms::Storeroom;
 use self::trades::{Trade, TradeAsk, TradeId};
 use self::walk::Walk;
@@ -373,6 +375,26 @@ pub enum Event {
         /// The gold each gave.
         gold: [u32; 2],
     },
+    /// A player opened a stall.
+    StallOpened {
+        /// Its connection.
+        conn: ConnId,
+        /// The character's number.
+        character: u32,
+        /// How many goods it sells.
+        goods: usize,
+    },
+    /// Something was sold from a player's stall.
+    StallSold {
+        /// The owner's number, and the buyer's.
+        characters: [u32; 2],
+        /// The item.
+        item: u32,
+        /// How many.
+        count: u8,
+        /// The gold it went for.
+        gold: u32,
+    },
     /// A player spent a skill point.
     SkillRaised {
         /// Its connection.
@@ -622,6 +644,23 @@ impl fmt::Display for Event {
                     gave(from_b, *gold_b)
                 )
             }
+            Event::StallOpened {
+                conn,
+                character,
+                goods,
+            } => write!(
+                f,
+                "{conn}: character {character} opened its shop with {goods} goods"
+            ),
+            Event::StallSold {
+                characters: [from, to],
+                item,
+                count,
+                gold,
+            } => write!(
+                f,
+                "character {from} sold {count} of item {item} to character {to} for {gold} gold"
+            ),
             Event::SkillRaised {
                 conn,
                 character,
@@ -992,6 +1031,12 @@ pub struct Server {
     /// The requests to trade waiting for their answers, by the asked
     /// character's number and the asker's.
     trade_asks: BTreeMap<(u32, u32), TradeAsk>,
+    /// The open stalls, by their numbers.
+    stalls: BTreeMap<StallId, Stall>,
+    /// The stall of each player that keeps one.
+    keepers: BTreeMap<ConnId, StallId>,
+    /// The last stall number given.
+    last_stall: StallId,
     /// The requests for an emote together waiting for their answers, by the
     /// asked character's and the asker's numbers.
     emote_asks: BTreeMap<(u32, u32), EmoteAsk>,
@@ -1106,6 +1151,9 @@ impl Server {
             trading: BTreeMap::new(),
             last_trade: 0,
             trade_asks: BTreeMap::new(),
+            stalls: BTreeMap::new(),
+            keepers: BTreeMap::new(),
+            last_stall: 0,
             emote_asks: BTreeMap::new(),
             failures: BTreeMap::new(),
             next_save,
@@ -1263,6 +1311,10 @@ impl Server {
             self.info(conn, "That is in your trade.");
             return;
         }
+        if self.stall_forbids(conn, &message) {
+            self.info(conn, "Close your shop first.");
+            return;
+        }
         match message {
             ClientMessage::Hello(_) => self.close(now, conn, "a Hello after the Hello"),
             ClientMessage::TicketLogin(login) => self.ticket_login(now, conn, login),
@@ -1298,6 +1350,9 @@ impl Server {
             ClientMessage::AnswerEmote(answer) => self.answer_emote(now, conn, answer),
             ClientMessage::SetRefusals(set) => self.set_refusals(now, conn, set.refusals),
             ClientMessage::CloseStoreroom(_) => self.storeroom_closed(now, conn),
+            ClientMessage::OpenStall(open) => self.open_stall(now, conn, &open),
+            ClientMessage::CloseStall(_) => self.stall_closed(now, conn),
+            ClientMessage::BuyFromStall(buy) => self.buy_from_stall(now, conn, buy),
             ClientMessage::Pong(_) => {}
             ClientMessage::SetTarget(target) => self.set_target(now, conn, target),
             ClientMessage::Hit(hit) => self.hit(now, conn, hit),
@@ -1504,6 +1559,7 @@ impl Server {
         self.friends_left(conn);
         self.party_left_game(now, conn);
         self.trade_left_game(conn);
+        self.stall_left_game(conn);
         self.emotes_left_game(conn);
         if let Some(name) = self
             .player(conn)

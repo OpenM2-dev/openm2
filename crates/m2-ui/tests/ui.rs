@@ -803,6 +803,7 @@ fn labels_are_kept_until_replaced_and_are_only_text() {
         size: 0.0,
         lead: None,
         image: None,
+        board: None,
     };
     let named = Label {
         text: "Wild Dog".to_owned(),
@@ -836,6 +837,7 @@ fn a_labels_picture_stands_on_its_line_and_the_text_shows_without_it() {
             size: (64.0, 33.0),
             alpha: 128,
         }),
+        board: None,
     };
     ui.set_labels(vec![label]);
     // Without its image the text shows: no fonts here, so nothing.
@@ -876,6 +878,7 @@ fn the_label_under_a_point_is_the_last_drawn_there() {
             size,
             alpha: 255,
         }),
+        board: None,
     };
     // 368 to 432 across, 275 to 308 down (as drawn above); a smaller one
     // drawn over its right half, 400 to 440 and 288 to 308.
@@ -903,6 +906,54 @@ fn the_label_under_a_point_is_the_last_drawn_there() {
     assert_eq!(ui.label_at(100.0, 100.0), None);
 }
 
+/// With the built-in font: a sign's board is drawn around its text, centred
+/// on its point and as large as its corners at least, and found all over.
+#[test]
+fn a_labels_board_is_around_its_text() {
+    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), Fonts::built_in());
+    let sign = |text: &str| Label {
+        at: (400.0, 300.0),
+        text: text.to_owned(),
+        colour: [255, 255, 255, 255],
+        size: 0.0,
+        lead: None,
+        image: None,
+        board: Some("dark".to_owned()),
+    };
+    // The board is one quad of plain colour, first, under the text.
+    let board = |ui: &mut Ui| -> [f32; 4] {
+        let list = ui.draw(800.0, 600.0).0.clone();
+        let corners: Vec<[f32; 2]> = list.vertices[..4].iter().map(|v| v.pos).collect();
+        let across = corners.iter().map(|p| p[0]);
+        let down = corners.iter().map(|p| p[1]);
+        [
+            across.clone().fold(f32::MAX, f32::min),
+            down.clone().fold(f32::MAX, f32::min),
+            across.fold(f32::MIN, f32::max),
+            down.fold(f32::MIN, f32::max),
+        ]
+    };
+    ui.set_labels(vec![sign("I")]);
+    assert_eq!(board(&mut ui), [384.0, 284.0, 416.0, 316.0]);
+    ui.set_labels(vec![sign("Blades and stones, cheap")]);
+    let wide = board(&mut ui);
+    assert_eq!((wide[1], wide[3]), (284.0, 316.0));
+    let middle = (wide[0] + wide[2]) / 2.0;
+    assert!(
+        (middle - 400.0).abs() <= 1.0 && wide[2] - wide[0] > 100.0,
+        "{wide:?}"
+    );
+    // Anywhere on it, not only on the text, and nowhere beside it.
+    assert_eq!(ui.label_at(wide[0] + 2.0, 286.0), Some(0));
+    assert_eq!(ui.label_at(wide[2] - 2.0, 314.0), Some(0));
+    assert_eq!(ui.label_at(wide[0] - 2.0, 300.0), None);
+    assert_eq!(ui.label_at(400.0, 318.0), None);
+    // As large as the windows.
+    ui.set_scale(2.0);
+    ui.set_labels(vec![sign("I")]);
+    assert_eq!(board(&mut ui), [368.0, 268.0, 432.0, 332.0]);
+}
+
 /// With the built-in font: a name's line is found where it is drawn, its
 /// lead too.
 #[test]
@@ -915,6 +966,7 @@ fn a_labels_line_of_text_is_found_where_it_is_drawn() {
         size: 0.0,
         lead: Some(("Lv 1 ".to_owned(), [235, 205, 110, 255])),
         image: None,
+        board: None,
     };
     ui.set_labels(vec![named]);
     let list = ui.draw(800.0, 600.0).0.clone();

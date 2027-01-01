@@ -21,8 +21,9 @@ use super::{Event, Player, Server, Stage};
 use crate::time::{ConnId, Millis};
 
 /// A side's places: [`COLUMNS`] across and three down.
-pub(super) const PLACES: u8 = 12;
+const PLACES: u8 = 12;
 const COLUMNS: u8 = 4;
+const SIDE: [u8; 2] = [COLUMNS, PLACES];
 
 /// TradeNotice's notices (`trades.md`).
 mod notice {
@@ -149,13 +150,13 @@ impl Side {
     /// Whether an item of `size` may lie at `place`: all its places on this
     /// side, and free.
     fn fits(&self, content: &Content, place: u8, size: u16) -> bool {
-        let Some(covers) = covered(place, size) else {
+        let Some(covers) = covered(SIDE, place, size) else {
             return false;
         };
         let taken: Vec<u8> = self
             .items
             .iter()
-            .filter_map(|(place, item)| covered(*place, size_of(content, item.held.vnum)))
+            .filter_map(|(place, item)| covered(SIDE, *place, size_of(content, item.held.vnum)))
             .flatten()
             .collect();
         covers.iter().all(|place| !taken.contains(place))
@@ -172,14 +173,14 @@ impl Side {
     }
 }
 
-/// The places an item of `size` covers from `place` down, if a side has
-/// them all.
-fn covered(place: u8, size: u16) -> Option<Vec<u8>> {
+/// The places an item of `size` covers from `place` down, if a grid of so
+/// many `columns` and `places` has them all.
+pub(super) fn covered([columns, places]: [u8; 2], place: u8, size: u16) -> Option<Vec<u8>> {
     let size = u8::try_from(size).ok()?;
     (0..size)
         .map(|k| {
-            let down = k.checked_mul(COLUMNS)?.checked_add(place)?;
-            (down < PLACES).then_some(down)
+            let down = k.checked_mul(columns)?.checked_add(place)?;
+            (down < places).then_some(down)
         })
         .collect()
 }
@@ -217,9 +218,11 @@ impl Server {
         Some((character.id, character.name.clone()))
     }
 
-    /// Whether the player on `conn` may trade: alive, in no trade.
+    /// Whether the player on `conn` may trade: alive, in no trade, with no
+    /// stall of its own open.
     fn may_trade(&self, conn: ConnId) -> bool {
-        !self.is_trading(conn) && self.player(conn).is_some_and(Player::alive)
+        let busy = self.is_trading(conn) || self.keeps_stall(conn);
+        !busy && self.player(conn).is_some_and(Player::alive)
     }
 
     /// Whether two players are near enough to trade
@@ -819,15 +822,15 @@ fn closed_by(side: usize) -> [u8; 2] {
 
 #[cfg(test)]
 mod tests {
-    use super::covered;
+    use super::{SIDE, covered};
 
     #[test]
     fn tall_items_cover_the_places_below_on_their_side() {
-        assert_eq!(covered(1, 3), Some(vec![1, 5, 9]));
-        assert_eq!(covered(5, 2), Some(vec![5, 9]));
-        assert_eq!(covered(11, 1), Some(vec![11]));
-        assert_eq!(covered(5, 3), None);
-        assert_eq!(covered(12, 1), None);
-        assert_eq!(covered(255, 1), None);
+        assert_eq!(covered(SIDE, 1, 3), Some(vec![1, 5, 9]));
+        assert_eq!(covered(SIDE, 5, 2), Some(vec![5, 9]));
+        assert_eq!(covered(SIDE, 11, 1), Some(vec![11]));
+        assert_eq!(covered(SIDE, 5, 3), None);
+        assert_eq!(covered(SIDE, 12, 1), None);
+        assert_eq!(covered(SIDE, 255, 1), None);
     }
 }

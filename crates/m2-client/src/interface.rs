@@ -45,6 +45,8 @@ pub(crate) const SHOP: &str = include_str!("../ui/shop.ron");
 pub(crate) const TEACHER: &str = include_str!("../ui/teacher.ron");
 /// The window of an item that trains a skill we choose (a soul stone).
 pub(crate) const CHOOSE_SKILL: &str = include_str!("../ui/choose_skill.ron");
+/// A shop of our own being set up: its name, then its goods.
+pub(crate) const STALL: &str = include_str!("../ui/stall.ron");
 /// Our account's storeroom, open at its keeper.
 pub(crate) const STOREROOM: &str = include_str!("../ui/storeroom.ron");
 /// A stable NPC's window: our mount and the level it trains it to next.
@@ -174,6 +176,7 @@ pub(crate) mod ids {
     pub const SHOP_TITLE: &str = "shop.title";
     pub const SHOP_CLOSE: &str = "shop.close";
     pub const SHOP_GOODS: &str = "shop.goods";
+    pub const SHOP_END: &str = "shop.end";
     pub const TRADE: &str = "trade";
     pub const TRADE_TEXT: &str = "trade.text";
     pub const TRADE_YES: &str = "trade.yes";
@@ -238,6 +241,18 @@ pub(crate) mod ids {
         "choose_skill.train4",
         "choose_skill.train5",
     ];
+    // stall.ron
+    pub const STALL_NAME: &str = "stall_name";
+    pub const STALL_NAME_VALUE: &str = "stall_name.value";
+    pub const STALL_NAME_OK: &str = "stall_name.ok";
+    pub const STALL_NAME_CANCEL: &str = "stall_name.cancel";
+    pub const STALL_NAME_CLOSE: &str = "stall_name.close";
+    pub const STALL: &str = "stall";
+    pub const STALL_SIGN: &str = "stall.name";
+    pub const STALL_GOODS: &str = "stall.goods";
+    pub const STALL_OK: &str = "stall.ok";
+    pub const STALL_CANCEL: &str = "stall.cancel";
+    pub const STALL_CLOSE: &str = "stall.close";
     // storeroom.ron
     pub const STOREROOM: &str = "storeroom";
     pub const STOREROOM_CLOSE: &str = "storeroom.close";
@@ -812,7 +827,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 580] = [
+    pub const ALL: [&str; 592] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -878,6 +893,18 @@ pub(crate) mod ids {
         SHOP_TITLE,
         SHOP_CLOSE,
         SHOP_GOODS,
+        SHOP_END,
+        STALL_NAME,
+        STALL_NAME_VALUE,
+        STALL_NAME_OK,
+        STALL_NAME_CANCEL,
+        STALL_NAME_CLOSE,
+        STALL,
+        STALL_SIGN,
+        STALL_GOODS,
+        STALL_OK,
+        STALL_CANCEL,
+        STALL_CLOSE,
         TRADE,
         TRADE_TEXT,
         TRADE_YES,
@@ -2183,6 +2210,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         };
         let mut world = World {
             me: Some(Me {

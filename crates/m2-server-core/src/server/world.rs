@@ -183,6 +183,13 @@ impl Server {
             }
             return;
         }
+        // Who keeps a stall stays there until it closes it.
+        if self.keeps_stall(conn) {
+            if m.kind != WAIT {
+                self.refuse_move(now, conn, "keeping a shop");
+            }
+            return;
+        }
         // Who lies on the ground gets up to walk, and does nothing else.
         // (Its client stops it when it hears of the fall, for a walk that
         // was on its way here.)
@@ -452,6 +459,7 @@ impl Server {
                 self.show_skills(from, to);
                 self.show_line(from, to);
                 self.show_fall(from, to, now);
+                self.show_stall(from, to);
             }
         }
     }

@@ -71,6 +71,7 @@ mod skills;
 mod sockets;
 pub mod source;
 mod stable;
+mod stall;
 mod steer;
 mod storeroom;
 pub mod surface;

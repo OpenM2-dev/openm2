@@ -1,4 +1,5 @@
-// An NPC's shop in `openm2 play`, and the question before buying or selling.
+// An NPC's shop in `openm2 play`, or a player's, and the question before buying,
+// selling, or closing our own.
 // Skins are in skin.ron; the format is in docs/specs/ui.md ("The shop"). The
 // ids are what `play` fills in (crates/m2-cli/src/interface.rs, `ids`).
 (
@@ -21,10 +22,12 @@
                 ]),
                 // The shop's 40 places, 5 wide and 8 high.
                 (id: "shop.goods", anchor: Top, pos: (0, 44), size: (160, 256), kind: Slots(skin: "slot", columns: 5, rows: 8)),
+                // Our own shop's, which is taller by it (shop.rs).
+                (id: "shop.end", anchor: Bottom, pos: (0, 12), size: (88, 21), hidden: true, kind: Button(skin: "large_button", text: "Close shop")),
             ],
         ),
         (
-            // Before buying from the shop or selling to it.
+            // Before buying from the shop, selling to it, or closing our own.
             id: "trade",
             anchor: Center,
             pos: (0, -140),

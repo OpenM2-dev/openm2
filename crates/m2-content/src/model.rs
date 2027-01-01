@@ -557,6 +557,14 @@ pub struct Item {
     /// doesn't say it: the import knows the books of Leadership.
     #[serde(default)]
     pub teaches: u8,
+    /// The look of the shop of its own a player opens with it, a monster's
+    /// number in the players' asset folders; 0 for an item that opens none.
+    /// The client's table doesn't say it: the import knows the items.
+    #[serde(default)]
+    pub stall: u16,
+    /// Whether it is kept as such a shop opens; else one of it is used up.
+    #[serde(default)]
+    pub stall_lasts: bool,
 }
 
 /// The skill whose level opens the roles of a party's members (the client's
@@ -642,10 +650,11 @@ const LEVEL_LIMIT: u8 = 1;
 const ANTI_FEMALE: u32 = 1;
 const ANTI_MALE: u32 = 2;
 const ANTI_CLASS: [u32; 4] = [4, 8, 16, 32];
-/// What may not be dropped, what may not be given to another player, and
-/// what may not go into a storeroom.
+/// What may not be dropped, what may not be given to another player, what
+/// may not be sold in a player's shop, and what may not go into a storeroom.
 const ANTI_DROP: u32 = 128;
 const ANTI_GIVE: u32 = 8_192;
+const ANTI_STALL: u32 = 65_536;
 const ANTI_STORE: u32 = 131_072;
 
 /// Where items are worn: position `n` is the bag's cell 90 + `n`
@@ -1006,6 +1015,12 @@ impl Item {
     /// given.
     pub fn may_be_traded(&self) -> bool {
         self.anti_flags & ANTI_GIVE == 0
+    }
+
+    /// Whether a player may sell it in a shop of its own: no anti flag says
+    /// it may not be sold there, or given.
+    pub fn may_be_sold_by_players(&self) -> bool {
+        self.anti_flags & (ANTI_GIVE | ANTI_STALL) == 0
     }
 
     /// Whether it may go into a storeroom: no anti flag says it may not.
@@ -1986,6 +2001,8 @@ pub enum ItemUse {
     Guard,
     /// It is put onto an item with sockets, and does this to them.
     Sockets(SocketWork),
+    /// Its user opens a shop of its own with it.
+    Stall,
 }
 
 /// A point an item to use raises for a while ([`Item::boost`]).
@@ -2041,6 +2058,7 @@ impl ItemUse {
             ItemUse::Sockets(SocketWork::PutIn) => "a spirit stone",
             ItemUse::Sockets(SocketWork::TakeOut) => "an item that takes stones out",
             ItemUse::Sockets(SocketWork::Clear) => "an item that clears sockets",
+            ItemUse::Stall => "an item that opens a player's shop",
         }
     }
 }
@@ -2774,6 +2792,9 @@ pub(crate) fn item_own_use(item: &Item) -> Option<ItemUse> {
     }
     if let Some(manual) = item.manual() {
         return Some(ItemUse::Manual(manual));
+    }
+    if item.stall != 0 {
+        return Some(ItemUse::Stall);
     }
     item.socket_work().map(ItemUse::Sockets)
 }

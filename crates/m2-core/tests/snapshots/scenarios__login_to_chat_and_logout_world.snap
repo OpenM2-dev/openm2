@@ -108,6 +108,7 @@ World {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         },
     },
     target: None,

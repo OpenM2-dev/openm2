@@ -32,8 +32,8 @@ use crate::emotes::{EmoteWindow, emote_line};
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME, GpuInterface,
     Hud, INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
-    SOCKETS, STABLE, STOREROOM, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui,
-    printable, ui_key,
+    SOCKETS, STABLE, STALL, STOREROOM, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids,
+    new_ui, printable, ui_key,
 };
 use crate::inventory::{Carried, Inventory, Spot};
 use crate::menu::GameMenu;
@@ -47,6 +47,7 @@ use crate::shop::ShopWindow;
 use crate::skills::SkillWindow;
 use crate::sockets::SocketWindow;
 use crate::stable::StableWindow;
+use crate::stall::{MOST_PRICE, StallWindow};
 use crate::storeroom::StoreroomWindow;
 use crate::target::TargetButtons;
 use crate::teacher::TeacherWindow;
@@ -181,6 +182,8 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::MINIMAP_CLOSED,
         ids::SHOP,
         ids::TRADE,
+        ids::STALL_NAME,
+        ids::STALL,
         ids::STOREROOM,
         ids::CHARACTER,
         ids::MENU,
@@ -218,6 +221,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             INVENTORY,
             AMOUNT,
             SHOP,
+            STALL,
             STOREROOM,
             TEACHER,
             CHOOSE_SKILL,
@@ -445,6 +449,8 @@ pub(crate) struct PlayInterface {
     inventory: Inventory,
     amount: AmountWindow,
     shop: ShopWindow,
+    /// A shop of our own being set up.
+    stall: StallWindow,
     teacher: TeacherWindow,
     skill_choice: SkillChoiceWindow,
     stable: StableWindow,
@@ -527,6 +533,7 @@ impl PlayInterface {
             inventory: Inventory::new(),
             amount: AmountWindow::default(),
             shop: ShopWindow::new(),
+            stall: StallWindow::new(),
             teacher: TeacherWindow::new(),
             skill_choice: SkillChoiceWindow::new(),
             stable: StableWindow::new(),
@@ -625,6 +632,7 @@ impl PlayInterface {
     /// inventory and the shop.
     pub fn set_items(&mut self, items: Items) {
         self.shop.set_items(items.clone());
+        self.stall.set_items(items.clone());
         self.trading.set_items(items.clone());
         self.stable.set_items(items.clone());
         self.upgrade.set_items(items.clone());
@@ -829,6 +837,7 @@ impl PlayInterface {
             self.inventory.reset(&mut self.ui);
             self.amount.close(&mut self.ui);
             self.shop.reset(&mut self.ui);
+            self.stall.reset(&mut self.ui);
             self.teacher.reset(&mut self.ui);
             self.skill_choice.reset(&mut self.ui);
             self.stable.reset(&mut self.ui);
@@ -967,6 +976,8 @@ impl PlayInterface {
                 self.hud.update(&mut self.ui, world);
                 if self.game_windows {
                     self.inventory.set_skills(self.skills.shown(world));
+                    self.stall.update(&mut self.ui, world);
+                    self.inventory.set_wares(self.stall.slots());
                     self.inventory.update(&mut self.ui, world);
                     self.character.update(&mut self.ui, world);
                     self.skills.set_clock(unix_now());
@@ -976,7 +987,10 @@ impl PlayInterface {
                         .shop
                         .as_ref()
                         .and_then(|shop| world.entities.get(&shop.vid))
-                        .map(|npc| self.hud.name_of(npc));
+                        .map(|whose| match &whose.stall {
+                            Some(stall) => printable(&stall.name),
+                            None => self.hud.name_of(whose),
+                        });
                     if self.shop.update(&mut self.ui, world, title) {
                         self.open_inventory();
                     }
@@ -1050,6 +1064,7 @@ impl PlayInterface {
             Counted::Offer if self.trading.is_open() => Some(self.inventory.gold()),
             Counted::Stack { .. } | Counted::Gold | Counted::Offer => None,
             Counted::Buy { position, good } => Some(self.shop.most_times(position, good)),
+            Counted::Price(ware) => self.stall.is_there(ware).then_some(MOST_PRICE),
         };
         self.amount.follow(&mut self.ui, most);
     }
@@ -1072,6 +1087,7 @@ impl PlayInterface {
             Some((Counted::Buy { position, good }, times)) => {
                 self.shop.ask_buy_times(&mut self.ui, position, good, times);
             }
+            Some((Counted::Price(ware), price)) => self.stall.price(ware, price),
             None => {}
         }
         self.ui.blur();
@@ -1086,6 +1102,7 @@ impl PlayInterface {
         sounds.append(&mut self.sounds);
         sounds.extend(self.inventory.take_sounds());
         sounds.extend(self.shop.take_sounds());
+        sounds.extend(self.stall.take_sounds());
         sounds.extend(self.trading.take_sounds());
         sounds
     }
@@ -1099,6 +1116,12 @@ impl PlayInterface {
         match event {
             Event::ShopRefused(refusal) if self.screen == Screen::Game => {
                 ShopWindow::refused(&mut self.ui, *refusal);
+            }
+            Event::StallSetUp { slot } if self.screen == Screen::Game && self.game_windows => {
+                self.stall.begin(&mut self.ui, *slot);
+            }
+            Event::StallClosed { .. } if self.screen == Screen::Game && !self.shop.is_own() => {
+                self.notice("That shop has closed.");
             }
             // A refusal shows in its conversation when it is open, else in
             // the chat.
@@ -1518,7 +1541,8 @@ impl PlayInterface {
     /// Settings window), else the question how many, else the shop's
     /// question, else puts back what the
     /// pointer carries or closes the drop question or the one before
-    /// forgetting, else closes the trade, else the shop, else the storeroom, else the
+    /// forgetting, else gives up the shop of our own being set up, else
+    /// closes the trade, else the shop, else the storeroom, else the
     /// teacher, else the skill choice, else the inventory, else the character window, else the
     /// atlas, else opens the menu. True if it was one of them.
     fn game_key(&mut self, key: &winit::keyboard::Key) -> bool {
@@ -1593,6 +1617,9 @@ impl PlayInterface {
                 }
                 if self.inventory.busy() {
                     return self.inventory.cancel(&mut self.ui);
+                }
+                if self.stall.cancel(&mut self.ui) {
+                    return true;
                 }
                 if self.trading.is_open() {
                     self.actions.push(Action::Command(Command::CloseTrade));
@@ -1864,6 +1891,29 @@ impl PlayInterface {
                         self.actions.extend(command.map(Action::Command));
                     }
                 }
+                UiEvent::SlotPressed { ref id, cell, .. } if id == ids::STALL_GOODS => {
+                    self.stall_pressed(cell);
+                }
+                UiEvent::SlotReleased { ref id, cell } if id == ids::STALL_GOODS => {
+                    // An item dragged from the bag let go over it.
+                    if self.inventory.holding() {
+                        self.stall_pressed(cell);
+                    }
+                }
+                UiEvent::SlotPressed {
+                    ref id,
+                    cell,
+                    button: PointerButton::Secondary,
+                } if id == ids::INVENTORY_BAG
+                    && self.stall.is_open()
+                    && !self.inventory.holding() =>
+                {
+                    if let Some(((_, slot), _, count)) = self.inventory.stack_at(id, cell)
+                        && !self.stall.take_out_slot(slot)
+                    {
+                        self.put_ware((slot, count), None);
+                    }
+                }
                 UiEvent::SlotPressed { ref id, cell, .. } if id == ids::SHOP_GOODS => {
                     // What the pointer carries goes onto the shop: sold
                     // after a question. Else a click on a place buys it,
@@ -1936,6 +1986,8 @@ impl PlayInterface {
                         self.close_chat();
                     } else if id == ids::AMOUNT_VALUE {
                         self.amount.close(&mut self.ui);
+                    } else if id == ids::STALL_NAME_VALUE {
+                        self.stall.cancel(&mut self.ui);
                     } else if id == ids::CREATE_NAME {
                         self.cancel_create();
                     } else if id == ids::WHISPER_INPUT {
@@ -2052,6 +2104,18 @@ impl PlayInterface {
                 }
             }
             ids::SHOP_CLOSE => self.actions.push(Action::Command(Command::CloseShop)),
+            ids::SHOP_END => self.shop.ask_close(),
+            ids::STALL_NAME_OK => self.name_stall(),
+            ids::STALL_NAME_CANCEL
+            | ids::STALL_NAME_CLOSE
+            | ids::STALL_CANCEL
+            | ids::STALL_CLOSE => {
+                self.stall.cancel(&mut self.ui);
+            }
+            ids::STALL_OK => {
+                let command = self.stall.open(&mut self.ui);
+                self.actions.extend(command.map(Action::Command));
+            }
             ids::STOREROOM_CLOSE | ids::STOREROOM_EXIT => {
                 self.actions.push(Action::Command(Command::CloseStoreroom));
             }
@@ -2106,6 +2170,39 @@ impl PlayInterface {
         }
     }
 
+    /// The name of a shop of our own given: its window, beside the bag.
+    fn name_stall(&mut self) {
+        if self.stall.named(&mut self.ui) {
+            self.open_inventory();
+        }
+    }
+
+    /// A press on the shop of our own being set up, or a drag let go there:
+    /// what the pointer carries goes in for a price, and with nothing on it
+    /// the item there comes out.
+    fn stall_pressed(&mut self, cell: usize) {
+        if !self.inventory.holding() {
+            self.stall.take_out(cell);
+        } else if let Some(item) = self.inventory.put_back() {
+            self.put_ware(item, Some(cell));
+        }
+    }
+
+    /// Asks what an item of the bag (its slot, and how many of it) is to
+    /// cost in the shop of our own being set up, at `cell` of it.
+    fn put_ware(&mut self, item: (u16, u8), cell: Option<usize>) {
+        if let Some((ware, price)) = self.stall.put(&mut self.ui, item, cell) {
+            self.amount
+                .ask(&mut self.ui, Counted::Price(ware), MOST_PRICE);
+            // Without a price to offer none stands there: Enter sells nothing
+            // for 1 gold.
+            let offered = (price > 0).then(|| price.to_string());
+            let offered = offered.unwrap_or_default();
+            self.ui.set_text(ids::AMOUNT_VALUE, &offered);
+            self.ui.choose_text(ids::AMOUNT_VALUE);
+        }
+    }
+
     /// A press on a side of the trade, or a drag let go there: onto ours what
     /// the pointer carries goes in, and with nothing on it the item there
     /// comes back; anywhere else what it carries goes back to its place.
@@ -2140,6 +2237,7 @@ impl PlayInterface {
             }
             ids::CREATE_NAME => self.create(),
             ids::AMOUNT_VALUE => self.answer_amount(),
+            ids::STALL_NAME_VALUE => self.name_stall(),
             ids::CHAT_INPUT => {
                 self.close_chat();
                 self.ui.set_text(ids::CHAT_INPUT, "");
@@ -2465,6 +2563,7 @@ mod tests {
             INVENTORY,
             AMOUNT,
             SHOP,
+            STALL,
             STOREROOM,
             TEACHER,
             CHOOSE_SKILL,
@@ -3995,6 +4094,7 @@ mod tests {
         };
         world.shop = Some(m2_core::Shop {
             vid: 9,
+            stall: None,
             goods: [(11, good)].into(),
         });
         interface.follow(Progress::Playing, &world);
@@ -4062,6 +4162,216 @@ mod tests {
         interface.follow(Progress::Playing, &world);
         interface.follow(Progress::Playing, &world);
         assert!(!interface.ui.is_visible(ids::AMOUNT));
+    }
+
+    /// A right click on cell `cell` of the 5 wide grid `id`.
+    fn right_click_cell(interface: &mut PlayInterface, id: &str, cell: u16) -> Vec<Action> {
+        interface.ui.layout(1280.0, 800.0);
+        let rect = interface.ui.rect(id).unwrap();
+        interface.ui.pointer_moved(
+            rect.x + 16.0 + 32.0 * f32::from(cell % 5),
+            rect.y + 16.0 + 32.0 * f32::from(cell / 5),
+        );
+        interface.ui.press_secondary();
+        interface.take_actions()
+    }
+
+    #[test]
+    fn a_shop_of_our_own_is_named_filled_opened_and_closed() {
+        let mut interface = interface();
+        let mut world = trading();
+        let me = m2_core::Me {
+            vid: 1,
+            name: "Alice".to_owned(),
+            class: 0,
+            empire: Empire::Shinsoo,
+            position: (0, 0, 0),
+        };
+        world.me = Some(me);
+        let at = m2_core::Point::new(0, 0);
+        let entity = crate::play::preview_entity(0, 0, at, Millis(0));
+        let player = m2_core::Entity {
+            vid: 1,
+            kind: m2_core::EntityKind::Player,
+            ..entity
+        };
+        world.entities.insert(1, player);
+        let bundle = m2_core::Item {
+            vnum: 50_200,
+            ..world.items[&(Window::Inventory, 7)].clone()
+        };
+        world.items.insert((Window::Inventory, 2), bundle);
+        let next = |interface: &mut PlayInterface, world: &World| {
+            interface.follow(Progress::Playing, world);
+        };
+        next(&mut interface, &world);
+        interface.on_event(&Event::StallSetUp { slot: 2 });
+        assert!(interface.ui.is_visible(ids::STALL_NAME));
+        // The keys go into its name, not to the game's windows; Escape gives
+        // it up.
+        type_text(&mut interface, "i");
+        assert!(!interface.ui.is_visible(ids::INVENTORY));
+        press(&mut interface, NamedKey::Escape);
+        interface.take_actions();
+        assert!(!interface.ui.is_visible(ids::STALL_NAME));
+        interface.on_event(&Event::StallSetUp { slot: 2 });
+        type_text(&mut interface, "Red potions");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        next(&mut interface, &world);
+        assert!(interface.ui.is_visible(ids::STALL) && interface.ui.is_visible(ids::INVENTORY));
+        assert_eq!(interface.ui.text(ids::STALL_SIGN), Some("Red potions"));
+
+        // A right click in the bag asks the price, and uses nothing.
+        assert!(right_click_cell(&mut interface, ids::INVENTORY_BAG, 6).is_empty());
+        assert_eq!(
+            interface.ui.text(ids::AMOUNT_TITLE),
+            Some("Price for all 40")
+        );
+        // None is offered: Enter alone sells nothing.
+        assert_eq!(interface.ui.text(ids::AMOUNT_VALUE), Some(""));
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        next(&mut interface, &world);
+        assert!(interface.ui.slot(ids::STALL_GOODS, 0).is_none());
+        right_click_cell(&mut interface, ids::INVENTORY_BAG, 6);
+        type_text(&mut interface, "80");
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        next(&mut interface, &world);
+        assert_eq!(interface.ui.slot(ids::STALL_GOODS, 0).unwrap().count, 40);
+        // It lies dimmed in the bag. One dragged there from the bag.
+        next(&mut interface, &world);
+        assert!(interface.ui.slot(ids::INVENTORY_BAG, 6).unwrap().dimmed);
+        assert!(!interface.ui.slot(ids::INVENTORY_BAG, 7).unwrap().dimmed);
+        click_cell(&mut interface, ids::INVENTORY_BAG, 7, false);
+        next(&mut interface, &world);
+        click_cell(&mut interface, ids::STALL_GOODS, 13, false);
+        assert_eq!(interface.ui.text(ids::AMOUNT_TITLE), Some("Price"));
+        // Offered at what one of the 40 costs.
+        assert_eq!(interface.ui.text(ids::AMOUNT_VALUE), Some("2"));
+        click(&mut interface, ids::AMOUNT_OK);
+        // Another right click takes the 40 out, and one in the shop the
+        // other; asked for again, they are back.
+        right_click_cell(&mut interface, ids::INVENTORY_BAG, 6);
+        next(&mut interface, &world);
+        assert!(interface.ui.slot(ids::STALL_GOODS, 0).is_none());
+        assert!(interface.ui.slot(ids::STALL_GOODS, 13).is_some());
+        click_cell(&mut interface, ids::STALL_GOODS, 13, false);
+        next(&mut interface, &world);
+        assert!(interface.ui.slot(ids::STALL_GOODS, 13).is_none());
+        right_click_cell(&mut interface, ids::INVENTORY_BAG, 6);
+        assert_eq!(interface.ui.text(ids::AMOUNT_VALUE), Some("80"));
+        press(&mut interface, NamedKey::Enter);
+        interface.take_actions();
+        let sent = commands(click(&mut interface, ids::STALL_OK));
+        let offer = m2_core::StallOffer {
+            place: 0,
+            slot: 6,
+            vnum: 27_001,
+            count: 40,
+            price: 80,
+        };
+        let open = Command::OpenStall {
+            slot: 2,
+            name: "Red potions".to_owned(),
+            goods: vec![offer],
+        };
+        assert_eq!(sent, [open]);
+        // Until the server opens it the window stays, for another try.
+        next(&mut interface, &world);
+        assert!(interface.ui.is_visible(ids::STALL));
+        let sign = m2_core::StallSign {
+            look: 30_000,
+            name: "Red potions".to_owned(),
+        };
+        world.entities.get_mut(&1).unwrap().stall = Some(sign);
+        next(&mut interface, &world);
+        assert!(!interface.ui.is_visible(ids::STALL));
+
+        // Looked at, it shows under its sign, and its button closes it.
+        let good = m2_core::ShopGood {
+            vnum: 27_001,
+            price: 80,
+            count: 40,
+        };
+        world.shop = Some(m2_core::Shop {
+            vid: 1,
+            stall: Some(m2_core::Stall {
+                number: 3,
+                items: Default::default(),
+            }),
+            goods: [(0, good)].into(),
+        });
+        next(&mut interface, &world);
+        assert_eq!(interface.ui.text(ids::SHOP_TITLE), Some("Red potions"));
+        assert!(click_cell(&mut interface, ids::SHOP_GOODS, 0, true).is_empty());
+        assert!(!interface.ui.is_visible(ids::AMOUNT));
+        click(&mut interface, ids::SHOP_END);
+        next(&mut interface, &world);
+        assert_eq!(
+            commands(click(&mut interface, ids::TRADE_YES)),
+            [Command::CloseStall]
+        );
+        let last = |interface: &PlayInterface| {
+            let lines = interface.ui.lines(ids::CHAT_LOG);
+            lines.last().copied().map(str::to_owned)
+        };
+        let before = last(&interface);
+        interface.on_event(&Event::StallClosed { vid: 1 });
+        assert_eq!(last(&interface), before, "we know");
+        // Another player's: a line says so.
+        world.shop.as_mut().unwrap().vid = 9;
+        next(&mut interface, &world);
+        interface.on_event(&Event::StallClosed { vid: 9 });
+        assert_eq!(last(&interface).as_deref(), Some("That shop has closed."));
+    }
+
+    #[test]
+    fn escape_gives_up_a_shop_being_set_up() {
+        let mut interface = interface();
+        let mut world = trading();
+        let at = m2_core::Point::new(0, 0);
+        let entity = crate::play::preview_entity(0, 0, at, Millis(0));
+        world.me = Some(m2_core::Me {
+            vid: entity.vid,
+            name: "Alice".to_owned(),
+            class: 0,
+            empire: Empire::Shinsoo,
+            position: (0, 0, 0),
+        });
+        world.entities.insert(entity.vid, entity);
+        interface.follow(Progress::Playing, &world);
+        for close in [ids::STALL_CLOSE, ids::STALL_CANCEL, ""] {
+            interface.on_event(&Event::StallSetUp { slot: 7 });
+            type_text(&mut interface, "Wares");
+            click(&mut interface, ids::STALL_NAME_OK);
+            interface.follow(Progress::Playing, &world);
+            assert!(interface.ui.is_visible(ids::STALL));
+            if close.is_empty() {
+                // The question for a price first, then the shop.
+                right_click_cell(&mut interface, ids::INVENTORY_BAG, 6);
+                interface.follow(Progress::Playing, &world);
+                assert!(interface.ui.is_visible(ids::AMOUNT));
+                press(&mut interface, NamedKey::Escape);
+                interface.take_actions();
+                interface.follow(Progress::Playing, &world);
+                assert!(!interface.ui.is_visible(ids::AMOUNT));
+                assert!(interface.ui.is_visible(ids::STALL));
+                press(&mut interface, NamedKey::Escape);
+                interface.take_actions();
+            } else {
+                click(&mut interface, close);
+            }
+            interface.follow(Progress::Playing, &world);
+            assert!(!interface.ui.is_visible(ids::STALL), "{close:?}");
+            assert!(interface.ui.is_visible(ids::INVENTORY));
+        }
+        for close in [ids::STALL_NAME_CLOSE, ids::STALL_NAME_CANCEL] {
+            interface.on_event(&Event::StallSetUp { slot: 7 });
+            click(&mut interface, close);
+            assert!(!interface.ui.is_visible(ids::STALL_NAME));
+        }
     }
 
     #[test]
@@ -4481,6 +4791,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         };
         world.entities.insert(1, me);
         interface.follow(Progress::Playing, &world);

@@ -93,8 +93,9 @@ pub(super) type Quick = Option<(u8, u8)>;
 #[derive(Debug, Clone, Default)]
 pub(super) struct Bag {
     items: BTreeMap<u16, Held>,
-    /// The places whose items are in a trade (`trades.rs`): what takes from
-    /// the bag or adds to its stacks by itself passes them over.
+    /// The places whose items are in a trade (`trades.rs`) or in a stall
+    /// (`stalls.rs`): what takes from the bag or adds to its stacks by itself
+    /// passes them over.
     held: BTreeSet<u16>,
 }
 
@@ -307,17 +308,17 @@ impl Bag {
         self.items.iter().map(|(slot, held)| (*slot, *held))
     }
 
-    /// The item at `slot` is in a trade.
+    /// The item at `slot` is in a trade, or in a stall.
     pub fn hold(&mut self, slot: u16) {
         self.held.insert(slot);
     }
 
-    /// Whether the item at `slot` is in a trade.
+    /// Whether the item at `slot` is in a trade, or in a stall.
     pub fn holds(&self, slot: u16) -> bool {
         self.held.contains(&slot)
     }
 
-    /// The item at `slot` is in no trade any more.
+    /// The item at `slot` is in no trade or stall any more.
     pub fn release(&mut self, slot: u16) {
         self.held.remove(&slot);
     }
@@ -862,7 +863,8 @@ impl Server {
     /// item that helps training helps (`training.rs`), the mount's call
     /// calls the mount or sends it away, mount food feeds it (`mounts.rs`),
     /// an upgrade scroll says it goes onto an item (`upgrades.rs`), and so
-    /// does a spirit stone (`sockets.rs`);
+    /// does a spirit stone (`sockets.rs`), one that opens a stall sets it up
+    /// (`stalls.rs`);
     /// anything else does nothing: each item has one use
     /// (`Content::item_use`). Refusals are silent unless the bag is full or
     /// a line says why.
@@ -919,6 +921,7 @@ impl Server {
             Some(ItemUse::Cure) => self.use_cure(conn, slot, held),
             Some(ItemUse::Guard) => self.use_guard(now, conn, slot, held),
             Some(ItemUse::Sockets(work)) => self.say_where_it_goes(conn, held, work),
+            Some(ItemUse::Stall) => self.set_up_stall(now, conn, slot),
             None => {}
         }
     }
@@ -1313,6 +1316,8 @@ mod tests {
             socket_percent: 0,
             specular: 0,
             teaches: 0,
+            stall: 0,
+            stall_lasts: false,
         };
         Content::build(Parts {
             name: "bag".to_owned(),

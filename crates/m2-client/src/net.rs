@@ -150,6 +150,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::EntityEffect { .. }
         | Event::GroundItemAppeared { .. }
         | Event::ShopRefused(_)
+        | Event::StallSetUp { .. }
+        | Event::StallClosed { .. }
         | Event::UpgradeDone { .. }
         | Event::SkillGroupChanged { .. }
         | Event::WhisperRefused { .. }
@@ -180,6 +182,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::GroundItemLeft { .. }
         | Event::ShopOpened { .. }
         | Event::ShopClosed
+        | Event::StallShown { .. }
+        | Event::StallSold { .. }
         | Event::TeacherOpened { .. }
         | Event::TeacherClosed
         | Event::SkillChoiceOpened { .. }

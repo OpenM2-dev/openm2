@@ -57,7 +57,7 @@ const LEVEL_LIMIT: u8 = 1;
 /// Colour of an item's name in its tooltip.
 pub(crate) const NAME_COLOUR: Colour = [255, 225, 150, 255];
 /// Colour of the other tooltip lines.
-const DETAIL_COLOUR: Colour = [220, 220, 220, 255];
+pub(crate) const DETAIL_COLOUR: Colour = [220, 220, 220, 255];
 
 /// The worn slots: node id, wear position (`inventory.md`, "Worn items")
 /// and what the slot is for.
@@ -167,6 +167,8 @@ pub(crate) struct Inventory {
     gold: u32,
     /// The slots whose items are in our trade: they lie there, dimmed.
     offered: BTreeSet<u16>,
+    /// Those whose items are in the shop of our own we set up, likewise.
+    wares: BTreeSet<u16>,
     /// The pages of our storeroom while it is open, else 0, how many of them
     /// take items, and the one that shows.
     store_pages: u16,
@@ -205,6 +207,7 @@ impl Inventory {
             quick: BTreeMap::new(),
             gold: 0,
             offered: BTreeSet::new(),
+            wares: BTreeSet::new(),
             store_pages: 0,
             store_takes: 0,
             store_page: 0,
@@ -349,6 +352,7 @@ impl Inventory {
         self.quick.clear();
         self.gold = 0;
         self.offered.clear();
+        self.wares.clear();
         self.store_pages = 0;
         self.store_takes = 0;
         self.store_page = 0;
@@ -919,9 +923,10 @@ impl Inventory {
 
     /// The item at `spot` as it lies there while the pointer carries
     /// `held` (a slot, and how many of its stack): dimmed when all of it is
-    /// carried or it is in our trade, else what is left of it.
+    /// carried or it is in our trade or shop, else what is left of it.
     fn lying(&self, spot: Spot, item: &Item, held: Option<(Spot, Option<u8>)>) -> SlotItem {
-        if spot.0 == Window::Inventory && self.offered.contains(&spot.1) {
+        let given = self.offered.contains(&spot.1) || self.wares.contains(&spot.1);
+        if spot.0 == Window::Inventory && given {
             return self.slot_item(item, true);
         }
         match held.filter(|(from, _)| *from == spot) {
@@ -948,6 +953,11 @@ impl Inventory {
             count: amount,
             ..self.slot_item(&gold, false)
         }
+    }
+
+    /// The slots whose items are in the shop of our own we set up.
+    pub fn set_wares(&mut self, slots: BTreeSet<u16>) {
+        self.wares = slots;
     }
 
     /// Writes the bag's open page, the worn items, the quickslots, gold, the

@@ -857,6 +857,23 @@ fn check_item(ctx: &mut Ctx<'_>, item: &Located<Item>) {
             );
         }
     }
+    if i.stall != 0
+        && let Some(other) = item_own_use(i).filter(|own| *own != ItemUse::Stall)
+    {
+        ctx.error(
+            loc,
+            format!(
+                "it opens a player's shop, but is {}: such an item has no other use",
+                other.what()
+            ),
+        );
+    }
+    if i.stall_lasts && i.stall == 0 {
+        ctx.error(
+            loc,
+            "stall_lasts without a stall: it opens no player's shop",
+        );
+    }
 }
 
 fn check_race(ctx: &mut Ctx<'_>, race: &Located<Race>) {

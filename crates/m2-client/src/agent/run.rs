@@ -814,8 +814,9 @@ impl Runner {
         let (world, at) = in_game(player)?;
         alive(&world)?;
         let Some(vid) = now.vid else {
-            let vid = whom(&world, at, who, |entity| entity.kind == EntityKind::Npc)
-                .ok_or("there is no NPC near")?;
+            let talks =
+                |entity: &m2_core::Entity| entity.kind == EntityKind::Npc || entity.stall.is_some();
+            let vid = whom(&world, at, who, talks).ok_or("there is no NPC near")?;
             if !world.entities.contains_key(&vid) {
                 return Err(format!("{vid} is not near"));
             }
@@ -1103,6 +1104,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         }
     }
 
@@ -1434,6 +1436,29 @@ mod tests {
         let told = heard.borrow();
         assert!(text(&told[0]).contains("the player gave the game back"));
         assert_eq!(player.did.last().map(String::as_str), Some("say hi"));
+    }
+
+    #[test]
+    fn the_nearest_to_talk_to_may_be_a_player_that_keeps_a_shop() {
+        let (mut runner, asks, heard) = runner();
+        let mut player = Fake::in_game();
+        let world = player.world.as_mut().unwrap();
+        // Nearer than the NPC: one that keeps a shop, and nearer one that
+        // keeps none.
+        let mut keeper = someone(10, EntityKind::Player, 50);
+        keeper.stall = Some(m2_core::StallSign {
+            look: 30_000,
+            name: "Blades".to_owned(),
+        });
+        world.entities.insert(10, keeper);
+        world
+            .entities
+            .insert(11, someone(11, EntityKind::Player, 20));
+        ask(&asks, &heard, steps(&["talk nearest"]));
+        for _ in 0..3 {
+            runner.turn(&mut player);
+        }
+        assert_eq!(player.did, ["Talk(10)"]);
     }
 
     #[test]

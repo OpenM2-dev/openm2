@@ -9,7 +9,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 
 ## Talking
 - **Talk** `vid`. The client sends it only for an NPC it knows (kind 1), in the game, with our character in the world and alive (an `Ignored` event otherwise). `openm2 play` walks up to 2.5 m of the NPC first ([`ui.md`](../../ui.md), "The shop").
-- The server takes an NPC the player sees, within 5 m. A teacher answers **TeacherOpened** and the server forgets any shop open ([`skills.md`](skills.md), "Teachers"). A keeper answers **StoreroomOpened**, likewise ([`storerooms.md`](storerooms.md)). An NPC with goods opens its shop: **ShopOpened**. An NPC without goods, or anything else, does nothing.
+- The server takes an NPC the player sees, within 5 m. A teacher answers **TeacherOpened** and the server forgets any shop open ([`skills.md`](skills.md), "Teachers"). A keeper answers **StoreroomOpened**, likewise ([`storerooms.md`](storerooms.md)). An NPC with goods opens its shop: **ShopOpened**. A player that keeps a shop of its own answers **StallOpened** ([`stalls.md`](stalls.md)). An NPC without goods, or anything else, does nothing.
 
 ## The shop
 - **ShopOpened** always names the NPC (`vid`) and carries its goods. It replaces any shop open before.
@@ -38,11 +38,10 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 - Outside the game, Talk and the shop messages close the connection.
 
 ## What the client keeps
-- `m2_core::World::shop`: the NPC's vid and what it sells by place (item number, price, count). Set by ShopOpened; cleared by `Command::CloseShop`, by our own Fishing (cast), by the NPC's EntityRemove, and by Phase 1 or 2.
+- `m2_core::World::shop`: the NPC's vid and what it sells by place (item number, price, count); a player's too, with what [`stalls.md`](stalls.md) adds. Set by ShopOpened; cleared by `Command::CloseShop`, by our own Fishing (cast), by the NPC's EntityRemove, and by Phase 1 or 2.
 - Events: `ShopOpened` (the NPC's vid), `ShopClosed`, `ShopRefused` (`NotEnoughGold` or `BagFull`).
 - `Command::Talk { vid }`, `Buy { position }` and `Sell { slot, count }` (all of the stack without a count) work in the game only, with our character in the world and alive; `CloseShop` needs only an open shop. Otherwise, or for anything the rules above refuse, an `Ignored` event. The bag and our gold change when the server answers.
 
 ## Not covered yet
 - Quests and dialogs at NPCs.
-- Players' own shops.
 - Items that may not be sold.

@@ -50,7 +50,7 @@ expression: s.log
 @200ms Command(Talk { vid: 77 })
     -> Event(Ignored { what: "Talk", why: "no such entity" })
 @200ms Command(Talk { vid: 30002 })
-    -> Event(Ignored { what: "Talk", why: "only NPCs are talked to" })
+    -> Event(Ignored { what: "Talk", why: "neither an NPC nor a player's shop" })
 @200ms Command(Buy { position: 0 })
     -> Event(Ignored { what: "Buy", why: "no shop is open" })
 @210ms Command(Talk { vid: 30001 })

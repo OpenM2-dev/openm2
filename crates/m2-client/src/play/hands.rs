@@ -11,7 +11,7 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
-use super::{CLICK_SLOP, Client, Picked, REEL_GAP, TURN};
+use super::{CLICK_SLOP, Client, OUR_SHOP, Picked, REEL_GAP, TURN};
 use crate::fight::can_fight;
 use crate::screens::Screen;
 use crate::steer::Way;
@@ -155,6 +155,10 @@ impl Client<'_> {
         let Some(me) = world.my_entity() else {
             return;
         };
+        if me.stall.is_some() {
+            self.interface.notice(OUR_SHOP);
+            return;
+        }
         let game = &mut self.game;
         game.fighter.stop();
         game.gatherer.stop();
@@ -191,8 +195,9 @@ impl Client<'_> {
 
     /// The main button went down on the world: on a monster, go for it
     /// (`fight.rs`); on an item on the ground, go and pick it up
-    /// (`ground.rs`); on an NPC, go and talk to it (`shop.rs`); on anyone
-    /// else, choose them. True if it was on an entity or an item.
+    /// (`ground.rs`); on an NPC, or a player's shop or its sign, go and talk
+    /// to it (`shop.rs`); on anyone else, choose them. With our own shop
+    /// open, only on that. True if it was on an entity or an item.
     fn press_world(&mut self, at: PhysicalPosition<f64>) -> bool {
         let Some((x, y, aspect)) = self.spot(at) else {
             return false;
@@ -207,11 +212,18 @@ impl Client<'_> {
             .interface
             .ui
             .label_at(at.x as f32, at.y as f32)
-            .and_then(|label| self.game.item_names.item(label));
+            .and_then(|label| self.game.named.at(label));
+        // Our own shop, standing in our place, is one to click.
+        let ours = world.keeps_stall();
+        let besides = if ours { 0 } else { me };
         let game = &mut self.game;
-        let Some(picked) = game.picked_at(me, aspect, (x, y), named) else {
+        let Some(picked) = game.picked_at(besides, aspect, (x, y), named) else {
             return false;
         };
+        if ours && picked != Picked::Entity(me) {
+            self.interface.notice(OUR_SHOP);
+            return true;
+        }
         game.charging = None;
         match picked {
             Picked::Item(vid) if world.ground.contains_key(&vid) => {
@@ -225,7 +237,10 @@ impl Client<'_> {
                     game.talker.stop();
                     game.fighter.press_on(vid);
                 }
-                Some(entity) if entity.kind == EntityKind::Npc && !entity.dead => {
+                Some(entity)
+                    if (entity.kind == EntityKind::Npc || entity.stall.is_some())
+                        && !entity.dead =>
+                {
                     game.fighter.stop();
                     game.gatherer.stop();
                     game.talker.go_to(vid);

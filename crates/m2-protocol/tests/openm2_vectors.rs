@@ -10,30 +10,31 @@
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
     AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy,
-    AskFriend, AskToJoinParty, AskToTrade, CLIENT_MESSAGES, CanBuild, Cast, ChangeSockets, Channel,
-    Character, CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove,
-    CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CloseStoreroom, CloseTrade,
-    CreateCharacter, Damage, DropGold, DropItem, Emote, EmoteAsked, EmoteNotice, Empire, EnterGame,
-    EntityDied, EntityEffect, EntityEmote, EntityInfo, EntityMount, EntityMove, EntityPushed,
-    EntityRemove, EntitySkills, EntitySpawn, EntityUpdate, Fishing, Flight, Friend, FriendAsked,
-    FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove,
-    Hello, Hit, InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin,
-    LayItem, LearnSkillGroup, LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop,
-    MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost, MountOffer,
-    MountState, MoveItem, MoveRefused, OfferGold, OfferItem, Party, PartyAsked, PartyEnded,
-    PartyMember, PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles,
-    PartyShare, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue,
-    Points, PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared,
-    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
-    RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat,
-    SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals,
-    SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
-    ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
-    StableOpened, Start, StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots,
-    TakeBackItem, Talk, TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded,
-    TradeItem, TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost,
-    UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
-    Wearables, Welcome, Whisper, WhisperRefused,
+    AskFriend, AskToJoinParty, AskToTrade, BuyFromStall, CLIENT_MESSAGES, CanBuild, Cast,
+    ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated, CharacterList,
+    CharacterMove, CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage, CloseStall,
+    CloseStoreroom, CloseTrade, CreateCharacter, Damage, DropGold, DropItem, Emote, EmoteAsked,
+    EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect, EntityEmote, EntityInfo, EntityMount,
+    EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityStall, EntityUpdate,
+    Fishing, Flight, Friend, FriendAsked, FriendChanged, FriendNotice, Friends, GameTime, GiveItem,
+    GroundItemAdd, GroundItemRemove, Hello, Hit, InviteToParty, ItemBonus, ItemBoost, ItemBoosts,
+    ItemOwnership, ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LeaveParty,
+    LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot,
+    MountCost, MountOffer, MountState, MoveItem, MoveRefused, OfferGold, OfferItem, OpenStall,
+    Party, PartyAsked, PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth,
+    PartyMemberLeft, PartyNotice, PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable,
+    Placeables, Placed, Placement, PointValue, Points, PointsChanged, Pong, Projectile, Provider,
+    ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus,
+    ReelIn, Refused, RemoveFriend, RemoveFromParty, Restart, RideMount, RunSpeed, SERVER_MESSAGES,
+    SelectCharacter, SendChat, SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare,
+    SetQuickSlot, SetRefusals, SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood,
+    ShopOffer, ShopOpened, ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup,
+    SkillState, Skills, SocketOffer, StableOpened, StallClosed, StallGood, StallOffer, StallOpened,
+    StallSetUp, StallSold, Start, StartItem, StartSignIn, StoreroomClosed, StoreroomOpened,
+    SwapQuickSlots, TakeBackItem, Talk, TargetHealth, TeacherOpened, TicketLogin, Trade,
+    TradeAsked, TradeEnded, TradeItem, TradeNotice, TradeSide, TrainMount, Unplace, Unplaced,
+    Upgrade, UpgradeCost, UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill,
+    UseSkill, Wearable, Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -2345,11 +2346,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=70).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=73).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=87).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=92).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -3092,6 +3093,44 @@ fn character() -> impl Strategy<Value = Character> {
         )
 }
 
+/// The messages about players' shops.
+fn stall_message() -> impl Strategy<Value = ServerMessage> {
+    let good = (
+        any::<(u8, u32, u8, u32, [u32; 3])>(),
+        proptest::collection::vec(any::<(u8, u16)>(), 0..=7),
+    );
+    let good = good.prop_map(
+        |((place, vnum, count, price, sockets), bonuses)| StallGood {
+            place,
+            vnum,
+            count,
+            price,
+            sockets,
+            bonuses: bonuses
+                .into_iter()
+                .map(|(kind, value)| ItemBonus { kind, value })
+                .collect(),
+        },
+    );
+    prop_oneof![
+        any::<u16>().prop_map(|slot| ServerMessage::StallSetUp(StallSetUp { slot })),
+        (any::<u32>(), any::<u16>(), text(25)).prop_map(|(vid, look, name)| {
+            ServerMessage::EntityStall(EntityStall { vid, look, name })
+        }),
+        (
+            any::<u32>(),
+            any::<u32>(),
+            proptest::collection::vec(good, 0..=40)
+        )
+            .prop_map(
+                |(stall, vid, goods)| ServerMessage::StallOpened(StallOpened { stall, vid, goods })
+            ),
+        any::<(u32, u8)>()
+            .prop_map(|(stall, place)| ServerMessage::StallSold(StallSold { stall, place })),
+        any::<u32>().prop_map(|stall| ServerMessage::StallClosed(StallClosed { stall })),
+    ]
+}
+
 fn server_message() -> impl Strategy<Value = ServerMessage> {
     prop_oneof![
         prop_oneof![
@@ -3111,6 +3150,7 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
                 ServerMessage::StoreroomOpened(StoreroomOpened { vid, pages, takes })
             }),
             Just(ServerMessage::StoreroomClosed(StoreroomClosed)),
+            stall_message(),
             (text(24), any::<u8>()).prop_map(|(name, notice)| ServerMessage::EmoteNotice(
                 EmoteNotice { name, notice }
             )),
@@ -3620,6 +3660,30 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
             }),
             any::<u8>().prop_map(|refusals| ClientMessage::SetRefusals(SetRefusals { refusals })),
             Just(ClientMessage::CloseStoreroom(CloseStoreroom)),
+            Just(ClientMessage::CloseStall(CloseStall)),
+            any::<(u32, u8)>().prop_map(|(stall, place)| {
+                ClientMessage::BuyFromStall(BuyFromStall { stall, place })
+            }),
+            (
+                any::<u16>(),
+                text(25),
+                proptest::collection::vec(any::<(u8, u16, u32, u8, u32)>(), 0..=40),
+            )
+                .prop_map(|(slot, name, goods)| {
+                    let goods = goods.into_iter();
+                    let goods = goods.map(|(place, slot, vnum, count, price)| StallOffer {
+                        place,
+                        slot,
+                        vnum,
+                        count,
+                        price,
+                    });
+                    ClientMessage::OpenStall(OpenStall {
+                        slot,
+                        name,
+                        goods: goods.collect(),
+                    })
+                }),
         ],
         text(24).prop_map(|name| ClientMessage::AskFriend(AskFriend { name })),
         (text(24), any::<bool>())
@@ -3889,4 +3953,161 @@ fn a_storeroom_opened_and_closed() {
         0x57, // id = 87
     ];
     check_s2c(ServerMessage::StoreroomClosed(StoreroomClosed), &wire);
+}
+
+#[test]
+fn a_players_shop_as_its_owner_opens_and_closes_it() {
+    let wire = [
+        0x19, // frame length = 25
+        0x47, // id = 71
+        0x05, 0x01, // slot = 261
+        0x06, 0x00, // name length = 6
+        b'S', b't', b'o', b'n', b'e', b's', // name
+        0x01, 0x00, // goods = 1
+        0x07, // place = 7
+        0x02, 0x00, // slot = 2
+        0x7D, 0x69, 0x00, 0x00, // vnum = 27005
+        0x14, // count = 20
+        0x10, 0x27, 0x00, 0x00, // price = 10000
+    ];
+    let open = OpenStall {
+        slot: 261,
+        name: "Stones".to_owned(),
+        goods: vec![StallOffer {
+            place: 7,
+            slot: 2,
+            vnum: 27_005,
+            count: 20,
+            price: 10_000,
+        }],
+    };
+    check_c2s(ClientMessage::OpenStall(open), &wire);
+    let wire = [
+        0x01, // frame length = 1
+        0x48, // id = 72
+    ];
+    check_c2s(ClientMessage::CloseStall(CloseStall), &wire);
+    let wire = [
+        0x03, // frame length = 3
+        0x58, // id = 88
+        0x05, 0x01, // slot = 261
+    ];
+    let slot = 261;
+    check_s2c(ServerMessage::StallSetUp(StallSetUp { slot }), &wire);
+}
+
+#[test]
+fn a_players_shop_as_others_see_it_and_buy_from_it() {
+    let wire = [
+        0x0C, // frame length = 12
+        0x59, // id = 89
+        0x2A, 0x00, 0x00, 0x00, // vid = 42
+        0x30, 0x75, // look = 30000
+        0x03, 0x00, // name length = 3
+        b'A', b'n', b'n', // name
+    ];
+    let shown = EntityStall {
+        vid: 42,
+        look: 30_000,
+        name: "Ann".to_owned(),
+    };
+    check_s2c(ServerMessage::EntityStall(shown), &wire);
+    let wire = [
+        0x26, // frame length = 38
+        0x5A, // id = 90
+        0x07, 0x00, 0x00, 0x00, // stall = 7
+        0x2A, 0x00, 0x00, 0x00, // vid = 42
+        0x01, 0x00, // goods = 1
+        0x02, // place = 2
+        0x13, 0x00, 0x00, 0x00, // vnum = 19
+        0x01, // count = 1
+        0x2C, 0x01, 0x00, 0x00, // price = 300
+        0x01, 0x00, 0x00, 0x00, // sockets[0] = 1
+        0x00, 0x00, 0x00, 0x00, // sockets[1] = 0
+        0x00, 0x00, 0x00, 0x00, // sockets[2] = 0
+        0x01, 0x00, // bonuses = 1
+        0x09, // kind = 9
+        0x02, 0x01, // value = 258
+    ];
+    let opened = StallOpened {
+        stall: 7,
+        vid: 42,
+        goods: vec![StallGood {
+            place: 2,
+            vnum: 19,
+            count: 1,
+            price: 300,
+            sockets: [1, 0, 0],
+            bonuses: vec![ItemBonus {
+                kind: 9,
+                value: 258,
+            }],
+        }],
+    };
+    check_s2c(ServerMessage::StallOpened(opened), &wire);
+    let wire = [
+        0x06, // frame length = 6
+        0x49, // id = 73
+        0x07, 0x00, 0x00, 0x00, // stall = 7
+        0x02, // place = 2
+    ];
+    let buy = BuyFromStall { stall: 7, place: 2 };
+    check_c2s(ClientMessage::BuyFromStall(buy), &wire);
+    let wire = [
+        0x06, // frame length = 6
+        0x5B, // id = 91
+        0x07, 0x00, 0x00, 0x00, // stall = 7
+        0x02, // place = 2
+    ];
+    let sold = StallSold { stall: 7, place: 2 };
+    check_s2c(ServerMessage::StallSold(sold), &wire);
+    let wire = [
+        0x05, // frame length = 5
+        0x5C, // id = 92
+        0x07, 0x00, 0x00, 0x00, // stall = 7
+    ];
+    check_s2c(ServerMessage::StallClosed(StallClosed { stall: 7 }), &wire);
+}
+
+#[test]
+fn the_fullest_players_shop_fits_the_frame_limits() {
+    let offer = StallOffer {
+        place: 39,
+        slot: u16::MAX,
+        vnum: u32::MAX,
+        count: u8::MAX,
+        price: u32::MAX,
+    };
+    let open = ClientMessage::OpenStall(OpenStall {
+        slot: u16::MAX,
+        name: "a".repeat(100),
+        goods: vec![offer; 40],
+    })
+    .to_bytes()
+    .unwrap();
+    assert_eq!(open.len(), 587);
+    assert!(frame(&open, MAX_CLIENT_FRAME).is_ok());
+    let good = StallGood {
+        place: 39,
+        vnum: u32::MAX,
+        count: u8::MAX,
+        price: u32::MAX,
+        sockets: [u32::MAX; 3],
+        bonuses: vec![
+            ItemBonus {
+                kind: u8::MAX,
+                value: u16::MAX
+            };
+            7
+        ],
+    };
+    let opened = ServerMessage::StallOpened(StallOpened {
+        stall: u32::MAX,
+        vid: u32::MAX,
+        goods: vec![good; 40],
+    })
+    .to_bytes()
+    .unwrap();
+    assert_eq!(opened.len(), 1_811);
+    assert!(frame(&opened, MAX_SERVER_FRAME).is_ok());
 }

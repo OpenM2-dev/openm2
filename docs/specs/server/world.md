@@ -443,7 +443,7 @@ As the original's, checked by the server where the original trusts its client ([
 
 ## Not yet
 - Passive skills but Leadership, horse and guild skills, prerequisites, raised points kept over a logout, monsters' own skills, the skill table's splash damage and second amounts where the second point is `NONE`, and what the original shows while a skill cools down.
-- Players' own shops, items that may not be sold, quests at NPCs.
+- Items that may not be sold to NPCs, quests at NPCs.
 - Costumes, bonuses of one copy of an item, the sockets of jewellery, golden sockets. The worn bonuses that only fights between players or stamina would use do nothing ([`content.md`](content.md), "Bonuses").
 - No fights between players.
 - Walls are only the walk masks' blocked squares: no slopes, and an aggressive monster that cannot reach a player turns on it again each time it looks around (`docs/roadmap.md`, "Open questions").

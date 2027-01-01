@@ -129,6 +129,10 @@ const RUN_SPEED: u32 = 450;
 /// original client's 6 m).
 const FISHING_REACH: f64 = 600.0;
 
+/// What we are told about what our own open shop keeps us from, as the
+/// server says it of the rest.
+const OUR_SHOP: &str = "Close your shop first.";
+
 /// How long after we enter the game what appears on the ground lay there
 /// already.
 const SETTLED: Duration = Duration::from_secs(1);
@@ -473,6 +477,10 @@ enum ActorKey {
 
 impl ActorKey {
     fn of(entity: &Entity) -> Self {
+        // A player's shop stands there in its place.
+        if let Some(stall) = entity.stall.as_ref().filter(|stall| stall.look != 0) {
+            return ActorKey::Monster(stall.look);
+        }
         match entity.kind {
             EntityKind::Player if entity.race < 8 => ActorKey::Player {
                 race: entity.race,
@@ -812,7 +820,7 @@ struct Game {
     item_bodies: Vec<Body>,
     /// Which of the labels shown name items on the ground, to pick them
     /// up by their names.
-    item_names: ItemNames,
+    named: Named,
     /// Where our character is drawn this frame.
     my_place: Option<Mat4>,
     /// False with `--no-effects`: no effect plays.
@@ -1107,35 +1115,43 @@ pub(crate) fn preview_entity(look: u32, angle: u16, at: Point, now: Millis) -> m
         fall: None,
         attacked: None,
         emote: None,
+        stall: None,
     }
 }
 
 /// What a press on the world is on, as the original client chooses: an
-/// item on the ground under the pointer (`item`), else the item whose name
-/// is there (`named`), else the entity under it. So an item still lying in
-/// a dead monster's body, or behind someone, is picked up.
+/// item on the ground under the pointer (`item`), else what the label there
+/// names (`named`: an item, or a player by the sign of its shop), else the
+/// entity under it. So an item still lying in a dead monster's body, or
+/// behind someone, is picked up.
 fn picked(
     item: Option<u32>,
-    named: Option<u32>,
+    named: Option<Picked>,
     entity: impl FnOnce() -> Option<u32>,
 ) -> Option<Picked> {
-    item.or(named)
-        .map(Picked::Item)
+    item.map(Picked::Item)
+        .or(named)
         .or_else(|| entity().map(Picked::Entity))
 }
 
-/// Which of the labels over the scene name items on the ground: from
-/// `first` on, one for each of `vids` in turn.
+/// What the labels over the scene name that a click on them is on: the
+/// signs of players' shops by their index, and from `first` on, one for each
+/// of `vids` in turn, the items on the ground.
 #[derive(Debug, Default)]
-struct ItemNames {
+struct Named {
+    signs: BTreeMap<usize, u32>,
     first: usize,
     vids: Vec<u32>,
 }
 
-impl ItemNames {
-    /// The item the label at `index` names, if it names one.
-    fn item(&self, index: usize) -> Option<u32> {
-        self.vids.get(index.checked_sub(self.first)?).copied()
+impl Named {
+    /// What the label at `index` names, if a click on it is on that.
+    fn at(&self, index: usize) -> Option<Picked> {
+        if let Some(player) = self.signs.get(&index) {
+            return Some(Picked::Entity(*player));
+        }
+        let item = self.vids.get(index.checked_sub(self.first)?);
+        item.copied().map(Picked::Item)
     }
 }
 
@@ -1252,7 +1268,7 @@ impl Game {
             cooldowns: BTreeMap::new(),
             bodies: Vec::new(),
             item_bodies: Vec::new(),
-            item_names: ItemNames::default(),
+            named: Named::default(),
             my_place: None,
             play_effects: !args.no_effects,
             game_effects,
@@ -1423,7 +1439,7 @@ impl Game {
         self.cooldowns.clear();
         self.bodies.clear();
         self.item_bodies.clear();
-        self.item_names = ItemNames::default();
+        self.named = Named::default();
         self.my_place = None;
     }
 
@@ -2236,7 +2252,9 @@ impl Game {
                     }
                     _ => false,
                 };
-                loops.extend(entity.skills.iter().filter_map(|skill| {
+                // A shop standing in its place shows none of them.
+                let skills = entity.skills.iter().filter(|_| entity.stall.is_none());
+                loops.extend(skills.filter_map(|skill| {
                     let look = self.skill_looks.get(skill)?;
                     if look.moving && !moving {
                         return None;
@@ -2714,6 +2732,9 @@ impl Game {
     /// our character when nothing else does (a fight, a pick-up, a talk, a
     /// skill's motion, the scripted walks).
     fn steer(&mut self, world: &World, now: Millis, remote: &Remote) {
+        if world.keeps_stall() {
+            return;
+        }
         let none = FightMotions::default();
         let fight = world
             .my_entity()
@@ -2751,6 +2772,9 @@ impl Game {
         skill: u8,
         foe: Option<u32>,
     ) -> Result<Option<Command>, String> {
+        if world.keeps_stall() {
+            return Err(OUR_SHOP.to_owned());
+        }
         // Dead, on the ground or stunned we use none, and none cools down.
         let able =
             |me: &&Entity| !me.dead && me.lying(now).is_none() && !me.shows(EntityState::Stunned);
@@ -3013,15 +3037,15 @@ impl Game {
     }
 
     /// What a press at a spot of the view (`x`, `y` from −1 to 1, y up)
-    /// is on (`picked`): an item on the ground under it, the item whose
-    /// name is there (`named`), or an entity under it but our own
-    /// character.
+    /// is on (`picked`): an item on the ground under it, what the label there
+    /// names (`named`), or an entity under it but `me`: our own character,
+    /// or nobody while our shop stands in its place.
     fn picked_at(
         &self,
         me: u32,
         aspect: f32,
         (x, y): (f32, f32),
-        named: Option<u32>,
+        named: Option<Picked>,
     ) -> Option<Picked> {
         let (origin, direction) = self.camera.ray(aspect, x, y);
         let item = fight::pick(&self.item_bodies, origin, direction, me).map(|(_, vid)| vid);
@@ -3038,15 +3062,15 @@ impl Game {
     /// The names over characters' heads (`nametags.rs`) with a game
     /// master's mark, the names over the items on the ground and the damage
     /// numbers over heads, for a view of `width` × `height` with the
-    /// interface at `scale`, at `now` (the marks fade); and which of them
-    /// name items.
+    /// interface at `scale`, at `now` (the marks fade); the signs of players'
+    /// shops, over their names; and what of them can be clicked.
     fn labels(
         &self,
         world: &World,
         (width, height): (u32, u32),
         scale: f32,
         now: Millis,
-    ) -> (Vec<Label>, ItemNames) {
+    ) -> (Vec<Label>, Named) {
         let size = (width as f32, height.max(1) as f32);
         let view_proj = self.camera.view_proj(size.0 / size.1);
         let screen = |point: Vec3| projected(view_proj, point, size);
@@ -3075,6 +3099,7 @@ impl Game {
                     size: 0.0,
                     lead: None,
                     image: None,
+                    board: None,
                 };
                 Some((body.vid, label))
             })
@@ -3103,6 +3128,24 @@ impl Game {
             })
             .collect();
         tagged.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // The signs too, whether names show or not: a shop is found by its.
+        let mut signs: Vec<_> = self
+            .bodies
+            .iter()
+            .filter_map(|body| {
+                let distance = here.distance(body.feet);
+                let entity = world.entities.get(&body.vid)?;
+                let sign = entity.stall.as_ref()?;
+                let at = screen(body.feet + Vec3::Z * (body.height + NAME_HEIGHT))?;
+                let marked = self.names
+                    && nametags::name_tag(entity, self.monsters.as_ref())
+                        .is_some_and(|tag| tag.master);
+                let line = nametags::sign_line(marked) * scale;
+                let label = nametags::sign((at.0, at.1 - line), &sign.name);
+                (distance <= NAME_REACH).then_some((distance, body.vid, label))
+            })
+            .collect();
+        signs.sort_by(|a, b| b.0.total_cmp(&a.0));
         let tags = tagged.into_iter().flat_map(|(_, body, tag)| {
             let Some(at) = screen(body.feet + Vec3::Z * (body.height + NAME_HEIGHT)) else {
                 return Vec::new();
@@ -3117,16 +3160,22 @@ impl Game {
                 colour: tag.colour,
                 size: 0.0,
                 image: None,
+                board: None,
             };
             std::iter::once(name).chain(mark).collect()
         });
         let mut labels: Vec<Label> = tags.collect();
-        let item_names = ItemNames {
-            first: labels.len(),
+        let mut named = Named {
             vids,
+            ..Named::default()
         };
+        for (_, vid, label) in signs {
+            named.signs.insert(labels.len(), vid);
+            labels.push(label);
+        }
+        named.first = labels.len();
         labels.extend(names);
-        (labels, item_names)
+        (labels, named)
     }
 
     /// Says the `--say` lines once in the world, then starts the next
@@ -4210,6 +4259,20 @@ impl<'a> Client<'a> {
                 }
             }
         }
+        // A shop the asset folder has no model of: its owner shows itself.
+        for entity in world.entities.values_mut() {
+            if let Some(stall) = &mut entity.stall
+                && self.game.by_key.get(&ActorKey::Monster(stall.look)) == Some(&None)
+            {
+                stall.look = 0;
+            }
+        }
+        // Our own shop open, we go nowhere: what we were at is over, but a
+        // look at that shop.
+        let me = world.me.as_ref().map(|me| me.vid);
+        if world.keeps_stall() && self.game.talker.npc() != me {
+            self.game.stand();
+        }
         // In the game, the map loads once the loading screen was drawn.
         let mut ready = false;
         if stage == Some(Stage::InGame) && (self.game.map.is_some() || self.loading_drawn) {
@@ -4264,13 +4327,13 @@ impl<'a> Client<'a> {
             }
             self.providers = None;
         }
-        let (labels, item_names) = if ready {
+        let (labels, named) = if ready {
             self.game
                 .labels(&world, size, self.interface.ui.scale(), now)
         } else {
             Default::default()
         };
-        self.game.item_names = item_names;
+        self.game.named = named;
         self.interface.set_labels(labels);
 
         for action in self.interface.take_actions() {
@@ -5364,25 +5427,30 @@ mod tests {
         // The item under the pointer, even in a body (a dead monster's,
         // whose drops lie at its feet), or behind someone.
         assert_eq!(picked(Some(500), None, monster), Some(Picked::Item(500)));
+        let named = |vid| Some(Picked::Item(vid));
         assert_eq!(
-            picked(Some(500), Some(501), nobody),
+            picked(Some(500), named(501), nobody),
             Some(Picked::Item(500))
         );
-        // Else the item whose name is there.
-        assert_eq!(picked(None, Some(501), monster), Some(Picked::Item(501)));
+        // Else the item whose name is there, or the player whose shop's sign.
+        assert_eq!(picked(None, named(501), monster), Some(Picked::Item(501)));
+        let sign = Some(Picked::Entity(9));
+        assert_eq!(picked(None, sign, monster), sign);
         assert_eq!(picked(None, None, monster), Some(Picked::Entity(7)));
         assert_eq!(picked(None, None, nobody), None);
-        // The labels: two names over heads, then three items' names, then
-        // damage.
-        let names = ItemNames {
-            first: 2,
+        // The labels: two names over heads, a shop's sign, then three items'
+        // names, then damage.
+        let names = Named {
+            signs: BTreeMap::from([(2, 9)]),
+            first: 3,
             vids: vec![500, 501, 502],
         };
-        assert_eq!(names.item(0), None);
-        assert_eq!(names.item(2), Some(500));
-        assert_eq!(names.item(4), Some(502));
-        assert_eq!(names.item(5), None);
-        assert_eq!(ItemNames::default().item(0), None);
+        assert_eq!(names.at(0), None);
+        assert_eq!(names.at(2), Some(Picked::Entity(9)));
+        assert_eq!(names.at(3), Some(Picked::Item(500)));
+        assert_eq!(names.at(5), Some(Picked::Item(502)));
+        assert_eq!(names.at(6), None);
+        assert_eq!(Named::default().at(0), None);
     }
 
     #[test]
@@ -5449,6 +5517,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         };
         let mut world = World::default();
         for entity in [
@@ -5585,6 +5654,25 @@ mod tests {
         assert_eq!(digits(7), [7]);
         assert_eq!(digits(1_000), [0, 0, 0, 1]);
         assert_eq!(digits(1_234_567_890).len(), MOST_DIGITS);
+    }
+
+    #[test]
+    fn a_players_shop_is_drawn_in_its_place() {
+        let mut entity = preview_entity(0, 0, Point::new(0, 0), Millis(0));
+        entity.kind = EntityKind::Player;
+        let itself = ActorKey::of(&entity);
+        assert!(matches!(itself, ActorKey::Player { .. }), "{itself:?}");
+        let sign = |look| {
+            Some(m2_core::StallSign {
+                look,
+                name: "Blades".to_owned(),
+            })
+        };
+        entity.stall = sign(30_000);
+        assert_eq!(ActorKey::of(&entity), ActorKey::Monster(30_000));
+        // One whose look the asset folder has no model of.
+        entity.stall = sign(0);
+        assert_eq!(ActorKey::of(&entity), itself);
     }
 
     #[test]

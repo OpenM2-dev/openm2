@@ -1,6 +1,6 @@
 //! The window that asks how many (`docs/specs/ui.md`, "How many"): how many
-//! of a stack to take onto the pointer, how much of our gold, or how many
-//! times to buy a good of the shop. It asks over the pointer, starts at one,
+//! of a stack to take onto the pointer, how much of our gold, how many
+//! times to buy a good of the shop, or what one of our own costs. It asks over the pointer, starts at one,
 //! and never answers more than there is.
 
 use m2_core::ShopGood;
@@ -8,6 +8,7 @@ use m2_ui::Ui;
 
 use crate::interface::ids;
 use crate::inventory::{Spot, grouped};
+use crate::stall::Ware;
 
 /// Space between the pointer and the window over it, in layout pixels.
 const OVER_POINTER: f32 = 20.0;
@@ -34,6 +35,9 @@ pub(crate) enum Counted {
     /// Our gold, to give in the open trade: none of it too, which takes back
     /// what was in it.
     Offer,
+    /// The gold an item is to cost in the shop of our own we set up, all of
+    /// its stack together.
+    Price(Ware),
 }
 
 /// The window's state between frames.
@@ -56,11 +60,15 @@ impl AmountWindow {
             Counted::Buy { good, .. } if good.count > 1 => {
                 format!("How many times {}?", good.count)
             }
+            Counted::Price(ware) if ware.count > 1 => {
+                format!("Price for all {}", ware.count)
+            }
+            Counted::Price(_) => "Price".to_owned(),
             Counted::Stack { .. } | Counted::Buy { .. } => "How many?".to_owned(),
         };
         ui.set_text(ids::AMOUNT_TITLE, &title);
         ui.set_text(ids::AMOUNT_VALUE, "1");
-        show_most(ui, most);
+        show_most(ui, what, most);
         if let (Some((x, y)), Some(size)) = (ui.pointer(), ui.rect(ids::AMOUNT)) {
             let scale = ui.scale();
             let at = (
@@ -93,7 +101,7 @@ impl AmountWindow {
             }
             Some(most) if *before != most => {
                 *before = most;
-                show_most(ui, most);
+                show_most(ui, *what, most);
             }
             Some(_) => {}
         }
@@ -120,9 +128,14 @@ impl AmountWindow {
     }
 }
 
-/// Writes the most there may be beside the field.
-fn show_most(ui: &mut Ui, most: u32) {
-    ui.set_text(ids::AMOUNT_MOST, &format!("/ {}", grouped(most)));
+/// Writes the most there may be beside the field; what a price is in, which
+/// has none that says anything.
+fn show_most(ui: &mut Ui, what: Counted, most: u32) {
+    let text = match what {
+        Counted::Price(_) => "gold".to_owned(),
+        _ => format!("/ {}", grouped(most)),
+    };
+    ui.set_text(ids::AMOUNT_MOST, &text);
 }
 
 #[cfg(test)]
@@ -209,6 +222,35 @@ mod tests {
         window.ask(&mut ui, Counted::Gold, 30);
         assert!(window.close(&mut ui));
         assert_eq!(window.answer(&mut ui), None);
+    }
+
+    #[test]
+    fn a_price_is_asked_for_the_whole_stack() {
+        let (mut ui, mut window) = (ui(), AmountWindow::default());
+        let ware = |count| {
+            Counted::Price(Ware {
+                slot: 3,
+                vnum: 27_001,
+                count,
+                place: 0,
+            })
+        };
+        window.ask(&mut ui, ware(1), 2_000_000_000);
+        assert_eq!(ui.text(ids::AMOUNT_TITLE), Some("Price"));
+        window.ask(&mut ui, ware(20), 2_000_000_000);
+        assert_eq!(ui.text(ids::AMOUNT_TITLE), Some("Price for all 20"));
+        assert_eq!(ui.text(ids::AMOUNT_MOST), Some("gold"));
+        window.follow(&mut ui, Some(2_000_000_000));
+        ui.text_input("9999999999");
+        assert_eq!(window.answer(&mut ui), Some((ware(20), 2_000_000_000)));
+        // Nothing is given away.
+        window.ask(&mut ui, ware(20), 2_000_000_000);
+        ui.text_input("0");
+        assert_eq!(window.answer(&mut ui), None);
+        // The item left the bag: nothing to price.
+        window.ask(&mut ui, ware(20), 2_000_000_000);
+        window.follow(&mut ui, None);
+        assert!(!ui.is_visible(ids::AMOUNT));
     }
 
     #[test]

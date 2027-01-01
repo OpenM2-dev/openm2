@@ -87,6 +87,36 @@ pub(crate) fn mark(at: (f32, f32), millis: u64) -> Label {
             size: MARK_SIZE,
             alpha: mark_alpha(millis),
         }),
+        board: None,
+    }
+}
+
+/// How far above a name the sign of a player's shop is, in layout pixels
+/// (times the interface's scale): its board clear of the name, and of the
+/// mark over it when that shows (`marked`).
+pub(crate) fn sign_line(marked: bool) -> f32 {
+    if marked {
+        NAME_LINE + (MARK_SIZE.1 + SIGN_HEIGHT) / 2.0
+    } else {
+        26.0
+    }
+}
+/// The height of a sign's board: its corners', the least a board has.
+const SIGN_HEIGHT: f32 = 32.0;
+/// The board behind a sign's text, a look of the skin, and the text's colour.
+const SIGN_BOARD: &str = "thin_board";
+const SIGN: Colour = [255, 255, 255, 255];
+
+/// The sign of a player's shop, centred on `at`.
+pub(crate) fn sign(at: (f32, f32), name: &str) -> Label {
+    Label {
+        at,
+        text: printable(name),
+        colour: SIGN,
+        size: 0.0,
+        lead: None,
+        image: None,
+        board: Some(SIGN_BOARD.to_owned()),
     }
 }
 
@@ -193,6 +223,7 @@ mod tests {
             fall: None,
             attacked: None,
             emote: None,
+            stall: None,
         }
     }
 
@@ -290,6 +321,20 @@ mod tests {
             (image.look.as_str(), image.size),
             ("game_master", (64.0, 33.0))
         );
+    }
+
+    #[test]
+    fn a_shops_sign_is_its_name_on_a_board_of_the_skin() {
+        let sign = sign((400.0, 285.0), "Blades,\ncheap");
+        assert_eq!(sign.text, printable("Blades,\ncheap"));
+        assert!(!sign.text.contains('\n'));
+        let board = sign.board.unwrap();
+        let skins = m2_ui::Skins::parse(crate::interface::SKIN).unwrap();
+        assert!(skins.skins.contains_key(&board), "{board}");
+        // Clear of the name's 14 pixels, and of a game master's mark.
+        assert!(sign_line(false) - SIGN_HEIGHT / 2.0 >= 7.0);
+        let mark_top = NAME_LINE + MARK_SIZE.1 / 2.0;
+        assert!(sign_line(true) - SIGN_HEIGHT / 2.0 >= mark_top);
     }
 
     #[test]
