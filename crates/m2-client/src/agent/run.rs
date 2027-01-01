@@ -197,6 +197,8 @@ struct Now {
     vid: Option<u32>,
     /// Where it goes.
     goal: Option<Point>,
+    /// Whether an NPC answered it with a guild to found, or why not.
+    answered: bool,
 }
 
 /// How a step goes, after a look at it.
@@ -275,6 +277,17 @@ impl Runner {
             let world = player.world().map(|(world, _)| world);
             for event in &events {
                 self.news.note(event, world.as_ref(), &player.names());
+            }
+            // Of a guild to found the world keeps nothing.
+            let answers = |event: &Event| match event {
+                Event::GuildOffered { .. } => true,
+                Event::GuildNotice { name, .. } => name.is_empty(),
+                _ => false,
+            };
+            if events.iter().any(answers)
+                && let Some(now) = self.doing.as_mut().and_then(|doing| doing.now.as_mut())
+            {
+                now.answered = true;
             }
         }
         while let Some(request) = (self.requests)() {
@@ -425,6 +438,7 @@ impl Runner {
                 phase_since: begun,
                 vid: None,
                 goal: None,
+                answered: false,
             });
         }
         let Some(now) = &mut doing.now else {
@@ -834,7 +848,8 @@ impl Runner {
             now.phase_since = Instant::now();
             return Ok(Progress::Going);
         }
-        let answered = world.shop.as_ref().is_some_and(|shop| shop.vid == vid)
+        let answered = now.answered
+            || world.shop.as_ref().is_some_and(|shop| shop.vid == vid)
             || world.teacher.is_some_and(|teacher| teacher.vid == vid)
             || world
                 .stable
@@ -1052,6 +1067,10 @@ mod tests {
         asked: u32,
         /// What it says of a skill on its way, one look after another.
         charge: VecDeque<Result<bool, String>>,
+        /// What happens as it is asked next.
+        events: Vec<Event>,
+        /// Whether its errands are over as they begin.
+        arrived: bool,
     }
 
     impl Fake {
@@ -1115,7 +1134,7 @@ mod tests {
             Some((self.world.clone()?, Millis(10_000)))
         }
         fn events(&mut self) -> Vec<Event> {
-            Vec::new()
+            std::mem::take(&mut self.events)
         }
         fn screen(&self) -> &'static str {
             if self.world.is_some() {
@@ -1208,7 +1227,7 @@ mod tests {
             Ok(())
         }
         fn on(&self, _errand: Errand) -> bool {
-            true
+            !self.arrived
         }
         fn stop(&mut self) {
             self.did.push("stop".to_owned());
@@ -1461,6 +1480,28 @@ mod tests {
             runner.turn(&mut player);
         }
         assert_eq!(player.did, ["Talk(10)"]);
+    }
+
+    #[test]
+    fn a_talk_about_a_guild_to_found_is_answered() {
+        let (mut runner, asks, heard) = runner();
+        let mut player = Fake {
+            arrived: true,
+            ..Fake::in_game()
+        };
+        ask(&asks, &heard, steps(&["talk 9"]));
+        runner.turn(&mut player);
+        assert!(heard.borrow().is_empty());
+        player.events.push(Event::GuildOffered {
+            vid: 9,
+            level: 40,
+            gold: 200_000,
+        });
+        turn_until(&mut runner, &mut player, &heard, 1);
+        let heard = heard.borrow();
+        let told = text(&heard[0]);
+        assert!(told.contains("vid 9 lets you found a guild"), "{told}");
+        assert!(!told.contains("opened nothing"), "{told}");
     }
 
     #[test]

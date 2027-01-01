@@ -838,10 +838,12 @@ impl Server {
             attack_speed: gear.attack_speed,
             state: self.state_of(conn),
             affects: self.affects_of(conn),
-            guild: 0,
+            guild: self.guild_shown(conn),
         });
+        self.show_guild(conn, conn);
         self.send(conn, update.clone());
         for watcher in self.watchers_of(conn) {
+            self.show_guild(conn, watcher);
             self.send(watcher, update.clone());
         }
     }

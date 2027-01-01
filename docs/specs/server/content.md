@@ -22,6 +22,7 @@ What openm2's own server knows about its world, as a folder of TOML files and wa
 | `mounts.toml` | the operator | `[mount]`, `[[grade]]`, `[[level]]`, `[[feed]]` and `[[stable]]`: players' mounts, how they grow, what they eat and where they are trained. Optional |
 | `upgrades.toml` | the operator | `[[smith]]`, `[[scroll]]` and `[[set]]`: the NPCs and scrolls that upgrade items, and what each upgrade set takes. Optional: without it nothing upgrades |
 | `storeroom.toml` | the operator | `[storeroom]` and `[[keeper]]`: how large every account's storeroom is, and the NPCs that keep them. Optional: without it nobody opens one |
+| `guild.toml` | the operator | `[guild]` and `[[registrar]]`: what founding a guild takes, how many members one may have, and the NPCs where they are founded. Optional: without it nobody founds one |
 | `packs.toml` | the operator | `[[pack]]` entries: monsters that live together, a leader and the others. Optional |
 | `spawns/imported.toml` | the import | `[[group]]` and `[[npc]]` entries: the spawn lists the client's maps carry ("The import") |
 | `spawns/<name>.toml` | the operator | `[[group]]` and `[[npc]]` entries |
@@ -409,6 +410,18 @@ npc = 9005                # an NPC that keeps them: an npc without a shop that i
 ```
 Defaults: `pages` 3. Every NPC of a keeper's number opens the same storeroom, the account's ([`storerooms.md`](storerooms.md)). Without a `[[keeper]]` nobody opens one, and what lies in them waits. With fewer pages than before, what lies on those taken away still comes out.
 
+### Guilds (`guild.toml`)
+```toml
+[guild]                   # optional
+level = 40                # from which level a player may found one
+gold = 200000             # what it costs: at most 2,000,000,000
+members = 32              # how many it may have, its leader among them: 2 to 100
+
+[[registrar]]
+npc = 11000               # an NPC where guilds are founded: an npc without a shop that is no teacher, stable, smith, fisher or keeper
+```
+The numbers above are the defaults. Talking to any NPC of a registrar's number offers a guild ([`guilds.md`](guilds.md)). Without a `[[registrar]]` nobody founds one; those there stay. With fewer `members` than a guild has, nobody more joins it, and nobody has to leave.
+
 ### Skill
 ```toml
 [[skill]]
@@ -507,12 +520,13 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Upgrades:** `[sockets]`' `chance` 1 to 100. Each smith once: the NPC exists, is an npc, has no shop, does not teach and keeps no stable. Each scroll once: the item exists, is not item 1 and has no other use; `chance` at most 100, and none on a `sure` scroll. Each set once: from 1; `chance` 1 to 100; `gold` at most 2,000,000,000; at most 4 kinds of items, each once, existing, not item 1, its count fitting its stack. Items whose set is not in the file are not refused (they come from the import): they do not upgrade, and `content check` counts them.
 - **Fishing**: `[rules]`' ranges; each fisher once, an npc that is no smith, teacher or stable; each timing once, a word, 1 to 64 points, times from 0 never going back, percents 0 to 100; each fish once, an item that exists, a difficulty from 1, a timing the file has, caught on some water; each water with maps (each existing, once among the waters), at most 256 catches, each a fish once, the weights not all 0; each item that opens or lights the fire once, existing, with no other use; an opening's gifts at most 32, each existing with a count fitting its stack and a chance above 0, at most 100 % in all; the fire's NPC an npc and its seconds 1 to 3600; each grilled item once, it and what it becomes existing. `content check` counts the maps with water and with fish, the poles, the bait, the fish, the fishers, the items that open and those grilled.
 - **Storerooms:** `pages` 1 to 3. Each keeper once: the NPC exists, is an npc, has no shop, does not teach, keeps no stable and is no smith or fisher.
+- **Guilds:** `level` at least 1, `gold` at most 2,000,000,000, `members` 2 to 100. Each registrar once: as a keeper, and no keeper itself.
 - **One use an item:** an item is worn (it has wear flags), a potion, a skill book, a book that forgets skills or teaches one, a soul stone, an item that helps training, the mount's call, mount food, an upgrade scroll or what opens a player's own shop, never two of these; one that `teaches` has none of the others; a spirit stone and the items that work on sockets give way to what these files make of them (`Content::item_use`) ([`world.md`](world.md), "Items").
 - **Skills:** numbers unique, from 1 to 254 (the messages carry a skill in a byte); a name as above; at most 32 flags; flags and points lower-case ASCII letters, digits and `_`, at most 32 bytes; formulas that read; ranges 0 to 1,000 m.
 - **Packs:** numbers unique, from 1; the leader and every member a monster of kind `monster`; a member's `count` at least 1; at most 64 monsters in a pack, its leader included (and so at most 64 members).
 - **Groups:** a `monster` or a `pack`, not both; the map exists; the monster exists and is not an npc (NPCs go under `[[npc]]`), or the pack exists; `count` 1 to 1,000; a `radius` or a `size`, not both: `radius` 0 to 500 m, `size` 0 to 8,192 m each way, and for a group of one monster half the rectangle's diagonal at most 500 m (packs may live in larger areas); the whole circle or rectangle inside the map; `respawn` 0 to a day; `rotation` from 0 to below 360.
 - **NPCs:** the map exists; the monster exists and is an npc; the point inside the map; `rotation` as above.
-- **Caps:** 32 MiB per file, 256 MiB, 1,024 spawn files and 1,024 masks per folder; 1,024 maps, 65,536 monsters, 131,072 items, 255 skills, 262,144 drops, 65,536 gold drops, 90 starting items, 65,536 goods, 65,536 teachers, 256 soul stones, 256 help items, 65,536 stables, 65,536 smiths, 65,536 keepers, 256 upgrade scrolls, 4,096 upgrade sets, 65,536 packs, 65,536 groups, 65,536 NPCs; at most 200,000 monsters in the world from all groups (a group of packs counts each pack's monsters).
+- **Caps:** 32 MiB per file, 256 MiB, 1,024 spawn files and 1,024 masks per folder; 1,024 maps, 65,536 monsters, 131,072 items, 255 skills, 262,144 drops, 65,536 gold drops, 90 starting items, 65,536 goods, 65,536 teachers, 256 soul stones, 256 help items, 65,536 stables, 65,536 smiths, 65,536 keepers, 65,536 registrars, 256 upgrade scrolls, 4,096 upgrade sets, 65,536 packs, 65,536 groups, 65,536 NPCs; at most 200,000 monsters in the world from all groups (a group of packs counts each pack's monsters).
 - A file that cannot be read gives one problem; references into it are not reported again.
 
 ## The import
@@ -543,7 +557,7 @@ Everything is checked before the server starts, and every problem is listed as `
   - In a TMP4 client: 13 maps' lists; 27 groups (warps, and five monsters on `metin2_map_a1`) and 25 NPCs from monster lines; 443 group lines naming packs 1 to 68 (Chunjo's and Jinno's first maps 1 to 19, the three empires' third maps 20 to 44, the snow maps 45 to 55, the desert 62 to 65, the fire land 66 to 68); 668 collection lines of one dungeon.
 - A number seen twice keeps its first record.
 - Every file starts with `# openm2 content import: from the operator's own client; never commit (docs/source-policy.md)`. `just no-assets` refuses any file in the tree that starts so.
-- It refuses to replace files (walk masks and `spawns/imported.toml` too) without `--force`, and never touches `levels.toml`, `drops.toml`, `start.toml`, `shops.toml`, `teachers.toml`, `training.toml`, `mounts.toml`, `upgrades.toml`, `storeroom.toml`, `packs.toml` or the other spawn files. With `--force`, an earlier import's `spawns/imported.toml` is removed when the client now carries no spawns.
+- It refuses to replace files (walk masks and `spawns/imported.toml` too) without `--force`, and never touches `levels.toml`, `drops.toml`, `start.toml`, `shops.toml`, `teachers.toml`, `training.toml`, `mounts.toml`, `upgrades.toml`, `storeroom.toml`, `guild.toml`, `packs.toml` or the other spawn files. With `--force`, an earlier import's `spawns/imported.toml` is removed when the client now carries no spawns.
 - It prints what it wrote and what it left out.
 - **In a page:** the page's import runs the same import after the assets, with no packs, and keeps its files among the import's under `content/` ([`../assets.md`](../assets.md), "The import in a page").
 - **The import's number:** `content.toml` gets `import = N`, a number openm2 raises whenever its import writes something else from the same client. The server reads nothing from it. `openm2 content current DIR` says whether a folder holds this openm2's import: exit code 0 when it does; 1, with a line saying why not (no import yet, an import of another number, a folder written by hand or before imports had numbers, a file that does not read). The launcher asks it before it hosts a save ([`../update.md`](../update.md), "Local saves").

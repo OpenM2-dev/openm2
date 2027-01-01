@@ -464,6 +464,7 @@ impl Server {
                 character: id,
                 level,
             });
+            self.guild_levelled(conn);
             self.show_effect(conn, EFFECT_LEVEL_UP);
             if let Some(info) = self.info_of(conn) {
                 self.send(conn, info.clone());

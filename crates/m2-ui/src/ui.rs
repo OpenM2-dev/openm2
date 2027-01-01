@@ -42,6 +42,8 @@ const DIMMED: Colour = [110, 110, 110, 255];
 const NO_ICON: Colour = [150, 120, 70, 255];
 /// Behind tooltips when the skin file names no tooltip skin.
 const TOOLTIP_BACK: Colour = [0, 0, 0, 200];
+/// The gap between a label's picture and its text, in layout pixels.
+const ICON_GAP: f32 = 2.0;
 /// Space beside a label's text on its board, and the least a board measures
 /// each way: its corners take that much, in layout pixels.
 const BOARD_SIDE: f32 = 10.0;
@@ -98,16 +100,22 @@ pub struct Label {
     /// A picture in place of the text and the lead, when its look has its
     /// image; without the image, the text shows.
     pub image: Option<LabelImage>,
+    /// A picture just before the text and the lead, in the middle of their
+    /// line, when its look has its image: a guild's mark before its name.
+    /// The three are centred together.
+    pub icon: Option<LabelImage>,
     /// A panel's look drawn behind the text and the lead, as a sign: around
     /// them, centred on the label's point.
     pub board: Option<String>,
 }
 
-/// A picture a [`Label`] shows: centred on the label's point across,
-/// standing where its line of text would, its bottom on the line's.
+/// A picture a [`Label`] shows: in place of its text it is centred on the
+/// label's point across, standing where its line of text would, its bottom
+/// on the line's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LabelImage {
-    /// An image look of the skin ([`Skin::Image`]).
+    /// An image look of the skin ([`Skin::Image`]), or a picture of the
+    /// application's own ([`Ui::set_sprite`]), its name starting with `@`.
     pub look: String,
     /// Its size in layout pixels, scaled like the windows.
     pub size: (f32, f32),
@@ -1604,6 +1612,8 @@ enum PlacedLabel {
         x: f32,
         y: f32,
         right: f32,
+        /// The picture before it, if it has one.
+        icon: Option<(Sprite, Rect)>,
         /// The board behind it, if it has one.
         board: Option<Rect>,
     },
@@ -1616,15 +1626,25 @@ impl PlacedLabel {
         match self {
             Self::Picture(_, rect) => *rect,
             Self::Text {
-                board: Some(rect), ..
-            } => *rect,
-            Self::Text {
                 size,
                 lead_x,
                 y,
                 right,
+                icon,
+                board,
                 ..
-            } => Rect::new(*lead_x, *y, right - lead_x, line_height(*size)),
+            } => {
+                let line = Rect::new(*lead_x, *y, right - lead_x, line_height(*size));
+                let around = board.unwrap_or(line);
+                let Some((_, icon)) = icon else {
+                    return around;
+                };
+                // The picture may be taller than either.
+                let (left, top) = (around.x.min(icon.x), around.y.min(icon.y));
+                let right = (around.x + around.w).max(icon.x + icon.w);
+                let bottom = (around.y + around.h).max(icon.y + icon.h);
+                Rect::new(left, top, right - left, bottom - top)
+            }
         }
     }
 }
@@ -1769,11 +1789,17 @@ impl Painter<'_> {
                 lead_x,
                 x,
                 y,
+                icon,
                 board,
                 ..
             }) => {
                 if let (Some(rect), Some(look)) = (board, &label.board) {
                     self.skin(rect, look);
+                }
+                if let Some((sprite, rect)) = icon {
+                    let alpha = label.icon.as_ref().map_or(255, |icon| icon.alpha);
+                    self.list
+                        .sprite(rect, &sprite, [255, 255, 255, alpha], None);
                 }
                 let off = self.hairline();
                 let lead = label.lead.as_ref().filter(|(text, _)| !text.is_empty());
@@ -1825,14 +1851,26 @@ impl Painter<'_> {
             let whole = format!("{lead}{}", label.text);
             (self.fonts.measure(&whole, size, None).0 - width).max(0.0)
         });
-        let (lead_x, x) = label_starts(label.at.0, lead_width, width);
+        let icon = label.icon.as_ref().and_then(|icon| {
+            let size = (self.px(icon.size.0).round(), self.px(icon.size.1).round());
+            Some((self.look_sprite(&icon.look)?, size))
+        });
+        // The picture's part of the line, with the gap after it.
+        let before = icon.map_or(0.0, |(_, (width, _))| width + self.px(ICON_GAP).round());
+        let middle = label.at.0 + before / 2.0;
+        let (lead_x, x) = label_starts(middle, lead_width, width);
         let y = (label.at.1 - line_height(size) / 2.0).round();
         let right = x + width.round();
+        let left = lead_x - before;
+        let icon = icon.map(|(sprite, (width, height))| {
+            let top = (label.at.1 - height / 2.0).round();
+            (sprite, Rect::new(left, top, width, height))
+        });
         let board = label.board.as_ref().map(|_| {
             let side = self.px(BOARD_SIDE).round();
             let least = self.px(BOARD_LEAST);
             let height = least.max(line_height(size)).round();
-            let width = (right - lead_x + 2.0 * side).max(least).round();
+            let width = (right - left + 2.0 * side).max(least).round();
             let left = (label.at.0 - width / 2.0).round();
             let top = (label.at.1 - height / 2.0).round();
             Rect::new(left, top, width, height)
@@ -1843,12 +1881,17 @@ impl Painter<'_> {
             x,
             y,
             right,
+            icon,
             board,
         })
     }
 
-    /// The sprite of an image look's image, if it has one.
+    /// The sprite of an image look's image, if it has one, or of a picture
+    /// of the application's own.
     fn look_sprite(&self, look: &str) -> Option<Sprite> {
+        if look.starts_with('@') {
+            return self.sprite(look);
+        }
         match self.skins.skins.get(look)? {
             Skin::Image { image, .. } => self.sprite(image),
             _ => None,

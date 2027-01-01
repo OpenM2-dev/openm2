@@ -19,8 +19,8 @@ const START: &str = "start.toml";
 impl Content {
     /// `goods` as the whole shop of the NPCs numbered `npc` (each good's
     /// own `npc` is not read), laid out in its places in their order. As in
-    /// `shops.toml`; an NPC that teaches, keeps a stable or the storerooms, or
-    /// upgrades has no shop.
+    /// `shops.toml`; an NPC that teaches, keeps a stable or the storerooms,
+    /// upgrades or founds guilds has no shop.
     pub fn check_shop(&self, npc: u32, goods: &[Good]) -> Result<Vec<ShopGood>, Errors> {
         let mut ctx = Ctx::new(None);
         let does = if self.teacher(npc).is_some() {
@@ -31,6 +31,8 @@ impl Content {
             Some("upgrades items")
         } else if self.storerooms().is_keeper(npc) {
             Some("keeps the storerooms")
+        } else if self.guilds().is_registrar(npc) {
+            Some("founds guilds")
         } else {
             None
         };

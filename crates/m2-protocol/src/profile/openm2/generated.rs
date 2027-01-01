@@ -370,6 +370,61 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 74,
         secrets: &[],
     },
+    MessageSpec {
+        name: "FoundGuild",
+        id: 75,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "InviteToGuild",
+        id: 76,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "AnswerGuild",
+        id: 77,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "LeaveGuild",
+        id: 78,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "DisbandGuild",
+        id: 79,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "RemoveFromGuild",
+        id: 80,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetMemberRank",
+        id: 81,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetGuildRank",
+        id: 82,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "PostToGuild",
+        id: 83,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "RemoveGuildPost",
+        id: 84,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "SetGuildMark",
+        id: 85,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -832,6 +887,56 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "Duel",
         id: 93,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildOffer",
+        id: 94,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildShown",
+        id: 95,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "Guild",
+        id: 96,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildMemberChanged",
+        id: 97,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildMemberLeft",
+        id: 98,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildEnded",
+        id: 99,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildRankChanged",
+        id: 100,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildBoard",
+        id: 101,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildAsked",
+        id: 102,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "GuildNotice",
+        id: 103,
         secrets: &[],
     },
 ];
@@ -1578,6 +1683,108 @@ impl Encode for PartyMember {
         self.role.encode(w)?;
         self.bonus.encode(w)?;
         self.experience.encode(w)?;
+        Ok(())
+    }
+}
+
+/// A rank of a guild: what its members are called and may do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildRank {
+    /// Its name.
+    pub name: String,
+    /// What who has it may do: 1 invite players, 2 remove members, 4 post announcements and choose the guild's mark.
+    pub rights: u8,
+}
+
+impl Decode for GuildRank {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            rights: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildRank {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.rights.encode(w)?;
+        Ok(())
+    }
+}
+
+/// A member of our guild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildMember {
+    /// Its number in the guild, while the server runs.
+    pub member: u16,
+    /// Its character's name.
+    pub name: String,
+    /// Class and gender, 0 to 7.
+    pub class: u8,
+    /// Its level.
+    pub level: u8,
+    /// Its rank: 1 the leader's, to 15.
+    pub rank: u8,
+    /// Whether it is in the game.
+    pub online: bool,
+}
+
+impl Decode for GuildMember {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+            name: r.string(24)?,
+            class: Decode::decode(r)?,
+            level: Decode::decode(r)?,
+            rank: Decode::decode(r)?,
+            online: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildMember {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        w.string(&self.name, 24)?;
+        self.class.encode(w)?;
+        self.level.encode(w)?;
+        self.rank.encode(w)?;
+        self.online.encode(w)?;
+        Ok(())
+    }
+}
+
+/// A message on our guild's board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildPost {
+    /// Its number on the board.
+    pub post: u32,
+    /// The name of who wrote it.
+    pub writer: String,
+    /// What it says.
+    pub text: String,
+    /// Whether it is an announcement.
+    pub announcement: bool,
+}
+
+impl Decode for GuildPost {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            post: Decode::decode(r)?,
+            writer: r.string(24)?,
+            text: r.string(200)?,
+            announcement: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildPost {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.post.encode(w)?;
+        w.string(&self.writer, 24)?;
+        w.string(&self.text, 200)?;
+        self.announcement.encode(w)?;
         Ok(())
     }
 }
@@ -3753,7 +3960,7 @@ impl Message for AnswerEmote {
 /// Which requests of other players the server refuses for us, until we leave the game: none as we enter it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetRefusals {
-    /// 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined.
+    /// 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together, 64 to come into a guild; may be combined.
     pub refusals: u8,
 }
 
@@ -3910,6 +4117,313 @@ impl Encode for AskToDuel {
 impl Message for AskToDuel {
     const ID: u16 = 74;
     const NAME: &'static str = "AskToDuel";
+}
+
+/// Founds a guild at the NPC whose GuildOffer came. GuildNotice says why not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundGuild {
+    /// The NPC.
+    pub vid: u32,
+    /// The guild's name: 2 to 12 letters and digits, which no other guild has in any case.
+    pub name: String,
+}
+
+impl Decode for FoundGuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            name: r.string(24)?,
+        })
+    }
+}
+
+impl Encode for FoundGuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        w.string(&self.name, 24)?;
+        Ok(())
+    }
+}
+
+impl Message for FoundGuild {
+    const ID: u16 = 75;
+    const NAME: &'static str = "FoundGuild";
+}
+
+/// Invites a player we see to our guild. GuildNotice says what became of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteToGuild {
+    /// The player.
+    pub vid: u32,
+}
+
+impl Decode for InviteToGuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for InviteToGuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for InviteToGuild {
+    const ID: u16 = 76;
+    const NAME: &'static str = "InviteToGuild";
+}
+
+/// Answers an invitation to a guild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerGuild {
+    /// The name of who invited us, as GuildAsked gave it.
+    pub name: String,
+    /// True to join.
+    pub accept: bool,
+}
+
+impl Decode for AnswerGuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            accept: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for AnswerGuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.accept.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for AnswerGuild {
+    const ID: u16 = 77;
+    const NAME: &'static str = "AnswerGuild";
+}
+
+/// We leave our guild. Its leader can't: it hands the guild on first, or disbands it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaveGuild;
+
+impl Decode for LeaveGuild {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for LeaveGuild {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for LeaveGuild {
+    const ID: u16 = 78;
+    const NAME: &'static str = "LeaveGuild";
+}
+
+/// Ends our guild for all its members, as its leader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisbandGuild;
+
+impl Decode for DisbandGuild {
+    fn decode(_r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Encode for DisbandGuild {
+    fn encode(&self, _w: &mut Writer) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+impl Message for DisbandGuild {
+    const ID: u16 = 79;
+    const NAME: &'static str = "DisbandGuild";
+}
+
+/// Removes a member from our guild, in the game or not; for who has the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveFromGuild {
+    /// Its number, as in GuildMember.
+    pub member: u16,
+}
+
+impl Decode for RemoveFromGuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for RemoveFromGuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for RemoveFromGuild {
+    const ID: u16 = 80;
+    const NAME: &'static str = "RemoveFromGuild";
+}
+
+/// Gives a member of our guild a rank, as its leader. Rank 1 hands the guild on: that member leads it, and we have the lowest rank.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetMemberRank {
+    /// Its number, as in GuildMember.
+    pub member: u16,
+    /// The rank, 1 to 15.
+    pub rank: u8,
+}
+
+impl Decode for SetMemberRank {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+            rank: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for SetMemberRank {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        self.rank.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for SetMemberRank {
+    const ID: u16 = 81;
+    const NAME: &'static str = "SetMemberRank";
+}
+
+/// Names a rank of our guild and says what it may do, as its leader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetGuildRank {
+    /// The rank, 1 to 15; the leader's keeps its rights.
+    pub rank: u8,
+    /// Its name: 1 to 12 letters, digits and single spaces between them.
+    pub name: String,
+    /// What it may do, as in GuildRank.
+    pub rights: u8,
+}
+
+impl Decode for SetGuildRank {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            rank: Decode::decode(r)?,
+            name: r.string(24)?,
+            rights: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for SetGuildRank {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.rank.encode(w)?;
+        w.string(&self.name, 24)?;
+        self.rights.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for SetGuildRank {
+    const ID: u16 = 82;
+    const NAME: &'static str = "SetGuildRank";
+}
+
+/// Writes on our guild's board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostToGuild {
+    /// 1 to 50 characters.
+    pub text: String,
+    /// As an announcement: for who has the right.
+    pub announcement: bool,
+}
+
+impl Decode for PostToGuild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            text: r.string(200)?,
+            announcement: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for PostToGuild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.text, 200)?;
+        self.announcement.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for PostToGuild {
+    const ID: u16 = 83;
+    const NAME: &'static str = "PostToGuild";
+}
+
+/// Takes a message off our guild's board: one of our own, or any as its leader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveGuildPost {
+    /// Its number, as in GuildPost.
+    pub post: u32,
+}
+
+impl Decode for RemoveGuildPost {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            post: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for RemoveGuildPost {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.post.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for RemoveGuildPost {
+    const ID: u16 = 84;
+    const NAME: &'static str = "RemoveGuildPost";
+}
+
+/// Gives our guild a mark, or takes it away; for who has the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetGuildMark {
+    /// The mark, as in GuildShown; empty for none.
+    pub mark: Vec<u8>,
+}
+
+impl Decode for SetGuildMark {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self { mark: r.blob(768)? })
+    }
+}
+
+impl Encode for SetGuildMark {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.blob(&self.mark, 768)?;
+        Ok(())
+    }
+}
+
+impl Message for SetGuildMark {
+    const ID: u16 = 85;
+    const NAME: &'static str = "SetGuildMark";
 }
 
 /// The server speaks the client's protocol: the session goes on.
@@ -6992,6 +7506,324 @@ impl Message for Duel {
     const NAME: &'static str = "Duel";
 }
 
+/// The NPC we talk to lets us found a guild: FoundGuild does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildOffer {
+    /// The NPC.
+    pub vid: u32,
+    /// The level it takes.
+    pub level: u8,
+    /// The gold it costs.
+    pub gold: u32,
+}
+
+impl Decode for GuildOffer {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            vid: Decode::decode(r)?,
+            level: Decode::decode(r)?,
+            gold: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildOffer {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.vid.encode(w)?;
+        self.level.encode(w)?;
+        self.gold.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildOffer {
+    const ID: u16 = 94;
+    const NAME: &'static str = "GuildOffer";
+}
+
+/// The name and the mark of a guild, before the first player of it we see and when its mark changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildShown {
+    /// The guild, as in EntityInfo.
+    pub guild: u32,
+    /// Its name.
+    pub name: String,
+    /// Its mark: 16 × 12 pixels, row by row from the top, each red, green, blue and alpha; empty for none.
+    pub mark: Vec<u8>,
+}
+
+impl Decode for GuildShown {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            guild: Decode::decode(r)?,
+            name: r.string(24)?,
+            mark: r.blob(768)?,
+        })
+    }
+}
+
+impl Encode for GuildShown {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.guild.encode(w)?;
+        w.string(&self.name, 24)?;
+        w.blob(&self.mark, 768)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildShown {
+    const ID: u16 = 95;
+    const NAME: &'static str = "GuildShown";
+}
+
+/// Our guild, whole: as we join it, and as we enter the game in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guild {
+    /// Its number, as in EntityInfo; GuildShown told its name.
+    pub guild: u32,
+    /// Our own number in it.
+    pub you: u16,
+    /// The most members it may have.
+    pub most: u8,
+    /// Its ranks, from the leader's down.
+    pub ranks: Vec<GuildRank>,
+    /// Its members, by number, us among them.
+    pub members: Vec<GuildMember>,
+}
+
+impl Decode for Guild {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            guild: Decode::decode(r)?,
+            you: Decode::decode(r)?,
+            most: Decode::decode(r)?,
+            ranks: r.list(15, Decode::decode)?,
+            members: r.list(100, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for Guild {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.guild.encode(w)?;
+        self.you.encode(w)?;
+        self.most.encode(w)?;
+        w.list(&self.ranks, 15, |w, x| x.encode(w))?;
+        w.list(&self.members, 100, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for Guild {
+    const ID: u16 = 96;
+    const NAME: &'static str = "Guild";
+}
+
+/// A member joined our guild, or something of one changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildMemberChanged {
+    /// The member as it is now.
+    pub member: GuildMember,
+}
+
+impl Decode for GuildMemberChanged {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildMemberChanged {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildMemberChanged {
+    const ID: u16 = 97;
+    const NAME: &'static str = "GuildMemberChanged";
+}
+
+/// A member is in our guild no more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildMemberLeft {
+    /// Its number.
+    pub member: u16,
+    /// True when it was removed, false when it left.
+    pub removed: bool,
+}
+
+impl Decode for GuildMemberLeft {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            member: Decode::decode(r)?,
+            removed: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildMemberLeft {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.member.encode(w)?;
+        self.removed.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildMemberLeft {
+    const ID: u16 = 98;
+    const NAME: &'static str = "GuildMemberLeft";
+}
+
+/// We are in no guild any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildEnded {
+    /// 0 its leader disbanded it, 1 we left it, 2 we were removed.
+    pub reason: u8,
+}
+
+impl Decode for GuildEnded {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            reason: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildEnded {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.reason.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildEnded {
+    const ID: u16 = 99;
+    const NAME: &'static str = "GuildEnded";
+}
+
+/// A rank of our guild has another name or other rights.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildRankChanged {
+    /// Which, 1 to 15.
+    pub rank: u8,
+    /// The rank as it is now.
+    pub now: GuildRank,
+}
+
+impl Decode for GuildRankChanged {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            rank: Decode::decode(r)?,
+            now: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildRankChanged {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.rank.encode(w)?;
+        self.now.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildRankChanged {
+    const ID: u16 = 100;
+    const NAME: &'static str = "GuildRankChanged";
+}
+
+/// What is on our guild's board now: after Guild, and when it changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildBoard {
+    /// Its messages, the newest first.
+    pub posts: Vec<GuildPost>,
+}
+
+impl Decode for GuildBoard {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            posts: r.list(12, Decode::decode)?,
+        })
+    }
+}
+
+impl Encode for GuildBoard {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.list(&self.posts, 12, |w, x| x.encode(w))?;
+        Ok(())
+    }
+}
+
+impl Message for GuildBoard {
+    const ID: u16 = 101;
+    const NAME: &'static str = "GuildBoard";
+}
+
+/// A player invites us to its guild: answer with AnswerGuild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildAsked {
+    /// The player's name.
+    pub name: String,
+    /// The guild's.
+    pub guild: String,
+}
+
+impl Decode for GuildAsked {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            guild: r.string(24)?,
+        })
+    }
+}
+
+impl Encode for GuildAsked {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        w.string(&self.guild, 24)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildAsked {
+    const ID: u16 = 102;
+    const NAME: &'static str = "GuildAsked";
+}
+
+/// What became of something we asked about guilds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildNotice {
+    /// The player it is about; empty for none.
+    pub name: String,
+    /// 1 our invitation went out, 2 nobody we see is that player, 3 they are in a guild, 4 our rank may not do that, 5 the guild is full, 6 they are of another empire, 7 too many requests or messages, 8 they declined, 9 our invitation ended unanswered, 10 theirs to us ended, 11 they take no invitations, 12 no guild or rank may have that name, 13 another guild has it, 14 our level is too low, 15 we have not enough gold, 16 not now: in a moment, 17 a leader can't leave its guild.
+    pub notice: u8,
+}
+
+impl Decode for GuildNotice {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            name: r.string(24)?,
+            notice: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for GuildNotice {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        w.string(&self.name, 24)?;
+        self.notice.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for GuildNotice {
+    const ID: u16 = 103;
+    const NAME: &'static str = "GuildNotice";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -7143,6 +7975,28 @@ pub enum ClientMessage {
     BuyFromStall(BuyFromStall),
     /// Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it.
     AskToDuel(AskToDuel),
+    /// Founds a guild at the NPC whose GuildOffer came. GuildNotice says why not.
+    FoundGuild(FoundGuild),
+    /// Invites a player we see to our guild. GuildNotice says what became of it.
+    InviteToGuild(InviteToGuild),
+    /// Answers an invitation to a guild.
+    AnswerGuild(AnswerGuild),
+    /// We leave our guild. Its leader can't: it hands the guild on first, or disbands it.
+    LeaveGuild(LeaveGuild),
+    /// Ends our guild for all its members, as its leader.
+    DisbandGuild(DisbandGuild),
+    /// Removes a member from our guild, in the game or not; for who has the right.
+    RemoveFromGuild(RemoveFromGuild),
+    /// Gives a member of our guild a rank, as its leader. Rank 1 hands the guild on: that member leads it, and we have the lowest rank.
+    SetMemberRank(SetMemberRank),
+    /// Names a rank of our guild and says what it may do, as its leader.
+    SetGuildRank(SetGuildRank),
+    /// Writes on our guild's board.
+    PostToGuild(PostToGuild),
+    /// Takes a message off our guild's board: one of our own, or any as its leader.
+    RemoveGuildPost(RemoveGuildPost),
+    /// Gives our guild a mark, or takes it away; for who has the right.
+    SetGuildMark(SetGuildMark),
 }
 
 impl ClientMessage {
@@ -7223,6 +8077,17 @@ impl ClientMessage {
             72 => CloseStall::from_bytes(bytes).map(Self::CloseStall),
             73 => BuyFromStall::from_bytes(bytes).map(Self::BuyFromStall),
             74 => AskToDuel::from_bytes(bytes).map(Self::AskToDuel),
+            75 => FoundGuild::from_bytes(bytes).map(Self::FoundGuild),
+            76 => InviteToGuild::from_bytes(bytes).map(Self::InviteToGuild),
+            77 => AnswerGuild::from_bytes(bytes).map(Self::AnswerGuild),
+            78 => LeaveGuild::from_bytes(bytes).map(Self::LeaveGuild),
+            79 => DisbandGuild::from_bytes(bytes).map(Self::DisbandGuild),
+            80 => RemoveFromGuild::from_bytes(bytes).map(Self::RemoveFromGuild),
+            81 => SetMemberRank::from_bytes(bytes).map(Self::SetMemberRank),
+            82 => SetGuildRank::from_bytes(bytes).map(Self::SetGuildRank),
+            83 => PostToGuild::from_bytes(bytes).map(Self::PostToGuild),
+            84 => RemoveGuildPost::from_bytes(bytes).map(Self::RemoveGuildPost),
+            85 => SetGuildMark::from_bytes(bytes).map(Self::SetGuildMark),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7303,6 +8168,17 @@ impl ClientMessage {
             Self::CloseStall(m) => m.to_bytes(),
             Self::BuyFromStall(m) => m.to_bytes(),
             Self::AskToDuel(m) => m.to_bytes(),
+            Self::FoundGuild(m) => m.to_bytes(),
+            Self::InviteToGuild(m) => m.to_bytes(),
+            Self::AnswerGuild(m) => m.to_bytes(),
+            Self::LeaveGuild(m) => m.to_bytes(),
+            Self::DisbandGuild(m) => m.to_bytes(),
+            Self::RemoveFromGuild(m) => m.to_bytes(),
+            Self::SetMemberRank(m) => m.to_bytes(),
+            Self::SetGuildRank(m) => m.to_bytes(),
+            Self::PostToGuild(m) => m.to_bytes(),
+            Self::RemoveGuildPost(m) => m.to_bytes(),
+            Self::SetGuildMark(m) => m.to_bytes(),
         }
     }
 
@@ -7382,6 +8258,17 @@ impl ClientMessage {
             Self::CloseStall(_) => CloseStall::ID,
             Self::BuyFromStall(_) => BuyFromStall::ID,
             Self::AskToDuel(_) => AskToDuel::ID,
+            Self::FoundGuild(_) => FoundGuild::ID,
+            Self::InviteToGuild(_) => InviteToGuild::ID,
+            Self::AnswerGuild(_) => AnswerGuild::ID,
+            Self::LeaveGuild(_) => LeaveGuild::ID,
+            Self::DisbandGuild(_) => DisbandGuild::ID,
+            Self::RemoveFromGuild(_) => RemoveFromGuild::ID,
+            Self::SetMemberRank(_) => SetMemberRank::ID,
+            Self::SetGuildRank(_) => SetGuildRank::ID,
+            Self::PostToGuild(_) => PostToGuild::ID,
+            Self::RemoveGuildPost(_) => RemoveGuildPost::ID,
+            Self::SetGuildMark(_) => SetGuildMark::ID,
         }
     }
 
@@ -7461,6 +8348,17 @@ impl ClientMessage {
             Self::CloseStall(_) => CloseStall::NAME,
             Self::BuyFromStall(_) => BuyFromStall::NAME,
             Self::AskToDuel(_) => AskToDuel::NAME,
+            Self::FoundGuild(_) => FoundGuild::NAME,
+            Self::InviteToGuild(_) => InviteToGuild::NAME,
+            Self::AnswerGuild(_) => AnswerGuild::NAME,
+            Self::LeaveGuild(_) => LeaveGuild::NAME,
+            Self::DisbandGuild(_) => DisbandGuild::NAME,
+            Self::RemoveFromGuild(_) => RemoveFromGuild::NAME,
+            Self::SetMemberRank(_) => SetMemberRank::NAME,
+            Self::SetGuildRank(_) => SetGuildRank::NAME,
+            Self::PostToGuild(_) => PostToGuild::NAME,
+            Self::RemoveGuildPost(_) => RemoveGuildPost::NAME,
+            Self::SetGuildMark(_) => SetGuildMark::NAME,
         }
     }
 
@@ -7540,6 +8438,17 @@ impl ClientMessage {
             Self::CloseStall(m) => Self::CloseStall(m.clone()),
             Self::BuyFromStall(m) => Self::BuyFromStall(m.clone()),
             Self::AskToDuel(m) => Self::AskToDuel(m.clone()),
+            Self::FoundGuild(m) => Self::FoundGuild(m.clone()),
+            Self::InviteToGuild(m) => Self::InviteToGuild(m.clone()),
+            Self::AnswerGuild(m) => Self::AnswerGuild(m.clone()),
+            Self::LeaveGuild(m) => Self::LeaveGuild(m.clone()),
+            Self::DisbandGuild(m) => Self::DisbandGuild(m.clone()),
+            Self::RemoveFromGuild(m) => Self::RemoveFromGuild(m.clone()),
+            Self::SetMemberRank(m) => Self::SetMemberRank(m.clone()),
+            Self::SetGuildRank(m) => Self::SetGuildRank(m.clone()),
+            Self::PostToGuild(m) => Self::PostToGuild(m.clone()),
+            Self::RemoveGuildPost(m) => Self::RemoveGuildPost(m.clone()),
+            Self::SetGuildMark(m) => Self::SetGuildMark(m.clone()),
         }
     }
 }
@@ -7733,6 +8642,26 @@ pub enum ServerMessage {
     StallClosed(StallClosed),
     /// How a duel between us and another player stands now: each time that changes.
     Duel(Duel),
+    /// The NPC we talk to lets us found a guild: FoundGuild does.
+    GuildOffer(GuildOffer),
+    /// The name and the mark of a guild, before the first player of it we see and when its mark changes.
+    GuildShown(GuildShown),
+    /// Our guild, whole: as we join it, and as we enter the game in one.
+    Guild(Guild),
+    /// A member joined our guild, or something of one changed.
+    GuildMemberChanged(GuildMemberChanged),
+    /// A member is in our guild no more.
+    GuildMemberLeft(GuildMemberLeft),
+    /// We are in no guild any more.
+    GuildEnded(GuildEnded),
+    /// A rank of our guild has another name or other rights.
+    GuildRankChanged(GuildRankChanged),
+    /// What is on our guild's board now: after Guild, and when it changes.
+    GuildBoard(GuildBoard),
+    /// A player invites us to its guild: answer with AnswerGuild.
+    GuildAsked(GuildAsked),
+    /// What became of something we asked about guilds.
+    GuildNotice(GuildNotice),
 }
 
 impl ServerMessage {
@@ -7832,6 +8761,16 @@ impl ServerMessage {
             91 => StallSold::from_bytes(bytes).map(Self::StallSold),
             92 => StallClosed::from_bytes(bytes).map(Self::StallClosed),
             93 => Duel::from_bytes(bytes).map(Self::Duel),
+            94 => GuildOffer::from_bytes(bytes).map(Self::GuildOffer),
+            95 => GuildShown::from_bytes(bytes).map(Self::GuildShown),
+            96 => Guild::from_bytes(bytes).map(Self::Guild),
+            97 => GuildMemberChanged::from_bytes(bytes).map(Self::GuildMemberChanged),
+            98 => GuildMemberLeft::from_bytes(bytes).map(Self::GuildMemberLeft),
+            99 => GuildEnded::from_bytes(bytes).map(Self::GuildEnded),
+            100 => GuildRankChanged::from_bytes(bytes).map(Self::GuildRankChanged),
+            101 => GuildBoard::from_bytes(bytes).map(Self::GuildBoard),
+            102 => GuildAsked::from_bytes(bytes).map(Self::GuildAsked),
+            103 => GuildNotice::from_bytes(bytes).map(Self::GuildNotice),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -7931,6 +8870,16 @@ impl ServerMessage {
             Self::StallSold(m) => m.to_bytes(),
             Self::StallClosed(m) => m.to_bytes(),
             Self::Duel(m) => m.to_bytes(),
+            Self::GuildOffer(m) => m.to_bytes(),
+            Self::GuildShown(m) => m.to_bytes(),
+            Self::Guild(m) => m.to_bytes(),
+            Self::GuildMemberChanged(m) => m.to_bytes(),
+            Self::GuildMemberLeft(m) => m.to_bytes(),
+            Self::GuildEnded(m) => m.to_bytes(),
+            Self::GuildRankChanged(m) => m.to_bytes(),
+            Self::GuildBoard(m) => m.to_bytes(),
+            Self::GuildAsked(m) => m.to_bytes(),
+            Self::GuildNotice(m) => m.to_bytes(),
         }
     }
 
@@ -8029,6 +8978,16 @@ impl ServerMessage {
             Self::StallSold(_) => StallSold::ID,
             Self::StallClosed(_) => StallClosed::ID,
             Self::Duel(_) => Duel::ID,
+            Self::GuildOffer(_) => GuildOffer::ID,
+            Self::GuildShown(_) => GuildShown::ID,
+            Self::Guild(_) => Guild::ID,
+            Self::GuildMemberChanged(_) => GuildMemberChanged::ID,
+            Self::GuildMemberLeft(_) => GuildMemberLeft::ID,
+            Self::GuildEnded(_) => GuildEnded::ID,
+            Self::GuildRankChanged(_) => GuildRankChanged::ID,
+            Self::GuildBoard(_) => GuildBoard::ID,
+            Self::GuildAsked(_) => GuildAsked::ID,
+            Self::GuildNotice(_) => GuildNotice::ID,
         }
     }
 
@@ -8127,6 +9086,16 @@ impl ServerMessage {
             Self::StallSold(_) => StallSold::NAME,
             Self::StallClosed(_) => StallClosed::NAME,
             Self::Duel(_) => Duel::NAME,
+            Self::GuildOffer(_) => GuildOffer::NAME,
+            Self::GuildShown(_) => GuildShown::NAME,
+            Self::Guild(_) => Guild::NAME,
+            Self::GuildMemberChanged(_) => GuildMemberChanged::NAME,
+            Self::GuildMemberLeft(_) => GuildMemberLeft::NAME,
+            Self::GuildEnded(_) => GuildEnded::NAME,
+            Self::GuildRankChanged(_) => GuildRankChanged::NAME,
+            Self::GuildBoard(_) => GuildBoard::NAME,
+            Self::GuildAsked(_) => GuildAsked::NAME,
+            Self::GuildNotice(_) => GuildNotice::NAME,
         }
     }
 
@@ -8225,6 +9194,16 @@ impl ServerMessage {
             Self::StallSold(m) => Self::StallSold(m.clone()),
             Self::StallClosed(m) => Self::StallClosed(m.clone()),
             Self::Duel(m) => Self::Duel(m.clone()),
+            Self::GuildOffer(m) => Self::GuildOffer(m.clone()),
+            Self::GuildShown(m) => Self::GuildShown(m.clone()),
+            Self::Guild(m) => Self::Guild(m.clone()),
+            Self::GuildMemberChanged(m) => Self::GuildMemberChanged(m.clone()),
+            Self::GuildMemberLeft(m) => Self::GuildMemberLeft(m.clone()),
+            Self::GuildEnded(m) => Self::GuildEnded(m.clone()),
+            Self::GuildRankChanged(m) => Self::GuildRankChanged(m.clone()),
+            Self::GuildBoard(m) => Self::GuildBoard(m.clone()),
+            Self::GuildAsked(m) => Self::GuildAsked(m.clone()),
+            Self::GuildNotice(m) => Self::GuildNotice(m.clone()),
         }
     }
 }

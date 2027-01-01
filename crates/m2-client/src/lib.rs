@@ -46,6 +46,7 @@ mod emotes;
 mod fight;
 mod glows;
 mod ground;
+mod guild;
 pub mod interface;
 mod inventory;
 mod item_sounds;
@@ -53,6 +54,7 @@ mod item_values;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod key;
 pub mod map_folder;
+mod marks;
 mod menu;
 mod messenger;
 mod minimap;

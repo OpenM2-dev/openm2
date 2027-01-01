@@ -110,11 +110,13 @@ impl PageWorld {
             ..Config::default()
         };
         let (placements, economy) = (data.placements(), data.economy());
+        let guilds = data.guilds();
         Ok(Self {
             server: Server::with_content(config, content, seed)
                 .started_at(epoch)
                 .with_placements(placements)
-                .with_economy(economy),
+                .with_economy(economy)
+                .with_guilds(guilds),
             data,
             owner: Identity {
                 issuer: ISSUER.to_owned(),

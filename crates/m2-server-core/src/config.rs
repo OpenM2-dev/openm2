@@ -300,6 +300,22 @@ pub struct Config {
     pub emote_ask_time: u64,
     /// The most of them waiting for one player's answer at once.
     pub max_emote_asks: usize,
+    /// Invitations to a guild one player may make in
+    /// [`Config::guild_ask_window`]; more are refused.
+    pub guild_ask_burst: usize,
+    /// See [`Config::guild_ask_burst`], in milliseconds.
+    pub guild_ask_window: u64,
+    /// How long an invitation to a guild waits for its answer, in
+    /// milliseconds.
+    pub guild_ask_time: u64,
+    /// The most of them waiting for one player's answer at once.
+    pub max_guild_asks: usize,
+    /// Messages one player may send its guild's server in
+    /// [`Config::guild_order_window`], chat apart: invitations, removals,
+    /// ranks, the board and the mark; more are refused.
+    pub guild_order_burst: usize,
+    /// See [`Config::guild_order_burst`], in milliseconds.
+    pub guild_order_window: u64,
     /// The percent of experience more a party's kills give for each member
     /// near its leader but one.
     pub party_experience: u8,
@@ -530,6 +546,12 @@ impl Default for Config {
             party_reach: 5_000,
             party_loot_reach: 3_000,
             party_every: 3_000,
+            guild_ask_burst: 5,
+            guild_ask_window: 10_000,
+            guild_ask_time: 30_000,
+            max_guild_asks: 5,
+            guild_order_burst: 30,
+            guild_order_window: 10_000,
             party_ask_burst: 5,
             party_ask_window: 10_000,
             party_ask_time: 30_000,

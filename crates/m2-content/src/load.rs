@@ -10,6 +10,7 @@ use toml::Spanned;
 
 use crate::error::{ContentError, Errors};
 use crate::fishing::{Fire, Fish, Fisher, FishingRules, Grill, Open, Timing, Water};
+use crate::guild::{GuildRules, Registrar};
 use crate::model::{
     Books, Drop, GoldDrop, Good, Group, Help, Item, Level, Map, Monster, MountFeed, MountGrade,
     MountLevel, MountRules, Npc, Pack, Race, Skill, Smith, SocketRules, Stable, StartItem, Stones,
@@ -88,6 +89,9 @@ pub(crate) struct LocatedParts {
     /// `storeroom.toml`'s `[storeroom]` and `[[keeper]]`.
     pub storeroom: Option<Located<StoreroomRules>>,
     pub keepers: Vec<Located<Keeper>>,
+    /// `guild.toml`'s `[guild]` and `[[registrar]]`.
+    pub guild: Option<Located<GuildRules>>,
+    pub registrars: Vec<Located<Registrar>>,
     pub skills: Vec<Located<Skill>>,
     pub packs: Vec<Located<Pack>>,
     pub spawns: Vec<LocatedSpawns>,
@@ -372,6 +376,17 @@ struct StoreroomFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GuildFile {
+    #[allow(dead_code)]
+    format: i64,
+    #[serde(default)]
+    guild: Option<Spanned<GuildRules>>,
+    #[serde(default)]
+    registrar: Vec<Spanned<Registrar>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PacksFile {
     #[allow(dead_code)]
     format: i64,
@@ -483,6 +498,11 @@ pub fn parse(sources: &Sources) -> Result<Content, Errors> {
         let path = "storeroom.toml";
         parts.storeroom = file.storeroom.map(|rules| Located::spanned(rules, path));
         parts.keepers = all(file.keeper, path);
+    }
+    if let Some(file) = read_file::<GuildFile>(&mut ctx, sources, "guild.toml") {
+        let path = "guild.toml";
+        parts.guild = file.guild.map(|rules| Located::spanned(rules, path));
+        parts.registrars = all(file.registrar, path);
     }
     if let Some(file) = read_file::<SkillsFile>(&mut ctx, sources, "skills.toml") {
         parts.skills = all(file.skill, "skills.toml");

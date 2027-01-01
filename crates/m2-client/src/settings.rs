@@ -70,6 +70,7 @@ struct SettingsFile {
     refuse_friend_requests: Option<bool>,
     refuse_whispers: Option<bool>,
     refuse_emotes: Option<bool>,
+    refuse_guild_invitations: Option<bool>,
 }
 
 impl Settings {
@@ -116,6 +117,7 @@ impl Settings {
                 friends: file.refuse_friend_requests.unwrap_or_default(),
                 whispers: file.refuse_whispers.unwrap_or_default(),
                 emotes: file.refuse_emotes.unwrap_or_default(),
+                guilds: file.refuse_guild_invitations.unwrap_or_default(),
             },
         })
     }
@@ -135,6 +137,7 @@ impl Settings {
             refuse_friend_requests: Some(self.refusals.friends),
             refuse_whispers: Some(self.refusals.whispers),
             refuse_emotes: Some(self.refusals.emotes),
+            refuse_guild_invitations: Some(self.refusals.guilds),
         };
         toml::to_string(&file).unwrap_or_default()
     }
@@ -186,7 +189,8 @@ mod tests {
     fn every_setting_is_read_and_written_back() {
         let text = "format = 1\nmusic_volume = 0.3\nsound_volume = 0.8\nmute = true\n\
                     interface_size = 1.5\nnames = false\nrefuse_trades = true\n\
-                    refuse_party_requests = true\nrefuse_emotes = true\n";
+                    refuse_party_requests = true\nrefuse_emotes = true\n\
+                    refuse_guild_invitations = true\n";
         let settings = Settings::parse(text).unwrap();
         assert_eq!(
             settings,
@@ -200,6 +204,7 @@ mod tests {
                     trades: true,
                     joining: true,
                     emotes: true,
+                    guilds: true,
                     ..Refusals::default()
                 },
             }

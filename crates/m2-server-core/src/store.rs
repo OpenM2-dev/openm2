@@ -248,6 +248,21 @@ pub enum StoreRequest {
         /// The two characters' numbers.
         characters: [u32; 2],
     },
+    /// Guilds as they are now, each in place of the one stored with its
+    /// number, if there is one; those gone; and the characters that paid for
+    /// one, as [`StoreRequest::SaveCharacter`] does each: all or none. The
+    /// core asks for one such write at a time. A member, or a message's
+    /// writer, that is no character is an error, as is a name another guild
+    /// has.
+    SaveGuilds {
+        /// The guilds.
+        guilds: Vec<StoredGuild>,
+        /// The numbers of those that are no more; one that is not stored is
+        /// no error.
+        gone: Vec<u32>,
+        /// Who paid, each with its account.
+        saves: Vec<Save>,
+    },
     /// The world's placements (Build mode) as they are now, in place of the
     /// stored ones, all at once. Kept by a save's folder and the store in
     /// memory; a database refuses them (`storage.md`, "Placements").
@@ -262,6 +277,63 @@ pub enum StoreRequest {
         /// All of it.
         economy: Economy,
     },
+}
+
+/// A guild as stored (`docs/specs/server/guilds.md`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredGuild {
+    /// Its number; never 0.
+    pub id: u32,
+    /// Its name, which no other guild has in any case.
+    pub name: String,
+    /// Its ranks, from the leader's down.
+    pub ranks: Vec<StoredRank>,
+    /// Its members. A character is in one guild at most.
+    pub members: Vec<StoredGuildMember>,
+    /// What is on its board, the oldest first.
+    pub posts: Vec<StoredPost>,
+    /// Its mark: 16 × 12 pixels of four bytes, or none.
+    pub mark: Vec<u8>,
+}
+
+/// A rank of a guild, as stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredRank {
+    /// Its name.
+    pub name: String,
+    /// What it may do, a bit each.
+    pub rights: u8,
+}
+
+/// A member of a guild: storage keeps its number and its rank, and adds the
+/// rest from the character as it loads the guild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredGuildMember {
+    /// The character's number.
+    pub character: u32,
+    /// Its name.
+    pub name: String,
+    /// Class and gender, 0 to 7.
+    pub class: u8,
+    /// Its level, as last saved.
+    pub level: u8,
+    /// Its rank, 1 the leader's.
+    pub rank: u8,
+}
+
+/// A message on a guild's board, as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPost {
+    /// Its number on the board.
+    pub id: u32,
+    /// The number of the character that wrote it.
+    pub writer: u32,
+    /// That character's name: added as the guild loads, not stored with it.
+    pub name: String,
+    /// What it says.
+    pub text: String,
+    /// Whether it is an announcement.
+    pub announcement: bool,
 }
 
 /// What builders changed of the world's shops, loot and start (Build
@@ -407,6 +479,8 @@ pub enum StoreAnswer {
     /// The answer to [`StoreRequest::AddFriendship`] and
     /// [`StoreRequest::RemoveFriendship`].
     FriendshipWritten(Result<(), StoreError>),
+    /// The answer to [`StoreRequest::SaveGuilds`].
+    GuildsSaved(Result<(), StoreError>),
     /// The answer to [`StoreRequest::SavePlacements`].
     PlacementsSaved(Result<(), StoreError>),
     /// The answer to [`StoreRequest::SaveEconomy`].

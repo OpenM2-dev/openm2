@@ -92,7 +92,7 @@ expression: s.log
     -> Send { conn: ConnId(2), message: CharacterMove(CharacterMove { kind: 0, argument: 0, angle: 180, x: 958400, y: 272980, time: 15369 }) }
     -> Event(Emote { vid: 4660, emote: Kiss, with: Some(900) })
 @6900ms Tick
-@7000ms Command(SetRefusals(Refusals { trades: true, invitations: false, joining: false, friends: false, whispers: true, emotes: false }))
+@7000ms Command(SetRefusals(Refusals { trades: true, invitations: false, joining: false, friends: false, whispers: true, emotes: false, guilds: false }))
     -> Send { conn: ConnId(2), message: SetRefusals(SetRefusals { refusals: 17 }) }
 @7100ms Message(ConnId(2), EmoteAsked(EmoteAsked { name: "Cid", emote: 53 }))
     -> Event(EmoteAsked { name: "Cid", emote: Slap })

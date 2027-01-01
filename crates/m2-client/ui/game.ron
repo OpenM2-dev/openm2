@@ -59,6 +59,7 @@
                 (id: "target.whisper", anchor: Top, pos: (-67, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Whisper")),
                 (id: "target.friend", anchor: Top, pos: (0, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Add friend")),
                 (id: "target.party", anchor: Top, pos: (67, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "")),
+                (id: "target.guild", anchor: Top, pos: (67, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "")),
                 (id: "target.trade", anchor: Top, pos: (134, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Trade")),
                 (id: "target.duel", anchor: Top, pos: (201, 44), size: (61, 21), hidden: true, kind: Button(skin: "button", text: "Duel")),
             ],

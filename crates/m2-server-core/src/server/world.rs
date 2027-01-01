@@ -8,6 +8,7 @@ use m2_protocol::profile::openm2::{
 
 use super::blows::Swing;
 use super::grid::within;
+use super::guilds::GUILD_CHAT;
 use super::hello::shown;
 use super::parties::PARTY_CHAT;
 use super::walk::{length, remaining, walk_duration};
@@ -97,6 +98,7 @@ impl Server {
         self.send(conn, ServerMessage::GameTime(GameTime { time: now.wire() }));
         self.send(conn, ServerMessage::Channel(Channel { channel: CHANNEL }));
         if let (Some(spawn), Some(info)) = (spawn, info) {
+            self.show_guild(conn, conn);
             self.send(conn, spawn);
             self.send(conn, info);
         }
@@ -112,6 +114,7 @@ impl Server {
         }
         self.friends_entered(conn);
         self.party_entered(now, conn);
+        self.guild_entered(conn);
         self.build_entered(conn);
         self.send_item_boosts(now, conn);
         self.event(Event::Entered {
@@ -455,6 +458,7 @@ impl Server {
                 player.seen.insert(vid);
             }
             if let (Some(spawn), Some(info)) = (self.spawn_of(from, now), self.info_of(from)) {
+                self.show_guild(from, to);
                 self.send(to, spawn);
                 self.send(to, info);
                 self.show_rider(from, to);
@@ -556,8 +560,8 @@ impl Server {
         dead | master | party
     }
 
-    /// The player's EntityInfo: its name, what it wears, its empire and
-    /// level.
+    /// The player's EntityInfo: its name, what it wears, its empire, guild
+    /// and level. Who gets it must know the guild ([`Server::show_guild`]).
     pub(super) fn info_of(&self, conn: ConnId) -> Option<ServerMessage> {
         let player = self.player(conn)?;
         Some(ServerMessage::EntityInfo(EntityInfo {
@@ -565,14 +569,14 @@ impl Server {
             name: player.character.name.clone(),
             parts: self.gear(conn).parts(),
             empire: player.character.empire,
-            guild: 0,
+            guild: self.guild_shown(conn),
             level: player.character.level,
         }))
     }
 
     /// SendChat: talk goes to the speaker and the players that see it, shout
-    /// to everyone in game and a party's line to its members in game, all as
-    /// `Name: text`. A line starting with `/` is
+    /// to everyone in game, and a party's or a guild's line to its members in
+    /// game, all as `Name: text`. A line starting with `/` is
     /// a command. Empty lines, lines over [`MAX_CHAT`] bytes and lines with
     /// control characters are dropped.
     pub(super) fn chat(&mut self, now: Millis, conn: ConnId, chat: SendChat) {
@@ -602,7 +606,7 @@ impl Server {
                 .filter(|(_, state)| state.stage == Stage::Game)
                 .map(|(other, _)| *other)
                 .collect(),
-            PARTY_CHAT => Vec::new(),
+            PARTY_CHAT | GUILD_CHAT => Vec::new(),
             _ => return,
         };
         let line = Chat {
@@ -613,6 +617,10 @@ impl Server {
         };
         if chat.kind == PARTY_CHAT {
             self.party_chat(conn, &line);
+            return;
+        }
+        if chat.kind == GUILD_CHAT {
+            self.guild_chat(conn, &line);
             return;
         }
         for recipient in recipients {

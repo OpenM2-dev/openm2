@@ -20,6 +20,7 @@ Once both accepted the same state, the server checks it all again, for both, bef
 - Each still has what it put in. When not, both hear (notices 14 and 15), and what is gone is out of the trade.
 - Each bag has room for what comes, counting the places of what goes: a full bag swaps one for one. Stackable items go onto stacks first, and the tallest are put away first.
 - Neither purse would hold more than `max_gold`.
+- Neither just founded a guild that isn't stored yet ([`guilds.md`](guilds.md), "Founding"): both hear `Not now: try again in a moment.`
 
 When all of that is so, both bags and purses change at once, and both characters are saved together, both or neither, until that is stored ([`storage.md`](storage.md), "Saved together"): what one gave the other is never stored twice. When not, nothing moves and the trade stays open, accepted by nobody.
 

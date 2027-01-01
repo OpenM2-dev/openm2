@@ -24,6 +24,8 @@
 //!   (optional).
 //! - `storeroom.toml`: the NPCs that keep the accounts' storerooms and how
 //!   large those are, written by the operator (optional).
+//! - `guild.toml`: the NPCs where players found guilds, what that takes and
+//!   how large guilds are, written by the operator (optional).
 //! - `packs.toml`: monsters that live together, a leader and the others,
 //!   written by the operator (optional).
 //! - `spawns/*.toml`: where monsters and packs live and NPCs stand, written
@@ -48,6 +50,7 @@ mod change;
 mod error;
 mod fishing;
 mod formula;
+mod guild;
 mod load;
 mod model;
 mod sources;
@@ -63,6 +66,7 @@ pub use fishing::{
     Water,
 };
 pub use formula::{Formula, Function, MAX_FORMULA, Name, ONE, SKILL_POWER, Values, skill_power};
+pub use guild::{GuildParts, GuildRules, Guilds, MAX_GUILD_MEMBERS, Registrar};
 pub use load::{import_number, parse, parse_packs};
 pub use model::{
     Area, BOOST_APPLIES, Blow, Books, Content, Drop, FREE_SOCKET, Falls, GOLD_VNUM, GoldDrop, Good,

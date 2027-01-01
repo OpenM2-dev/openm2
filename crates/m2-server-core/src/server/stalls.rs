@@ -132,6 +132,7 @@ fn is_forbidden(message: &ClientMessage) -> bool {
         | ClientMessage::LearnSkillGroup(_)
         | ClientMessage::AskToTrade(_)
         | ClientMessage::AskToDuel(_)
+        | ClientMessage::FoundGuild(_)
         | ClientMessage::Emote(_) => true,
         ClientMessage::Hello(_)
         | ClientMessage::TicketLogin(_)
@@ -154,6 +155,16 @@ fn is_forbidden(message: &ClientMessage) -> bool {
         | ClientMessage::LeaveParty(_)
         | ClientMessage::RemoveFromParty(_)
         | ClientMessage::SetPartyRole(_)
+        | ClientMessage::InviteToGuild(_)
+        | ClientMessage::AnswerGuild(_)
+        | ClientMessage::LeaveGuild(_)
+        | ClientMessage::DisbandGuild(_)
+        | ClientMessage::RemoveFromGuild(_)
+        | ClientMessage::SetMemberRank(_)
+        | ClientMessage::SetGuildRank(_)
+        | ClientMessage::PostToGuild(_)
+        | ClientMessage::RemoveGuildPost(_)
+        | ClientMessage::SetGuildMark(_)
         | ClientMessage::SetPartyShare(_)
         | ClientMessage::AnswerTrade(_)
         | ClientMessage::OfferItem(_)
@@ -456,6 +467,10 @@ impl Server {
             }
             let closed = StallClosed { stall: id };
             self.send(conn, ServerMessage::StallClosed(closed));
+            return;
+        }
+        if self.guild_binds([conn, owner]) {
+            self.info(conn, "Not now: try again in a moment.");
             return;
         }
         let bought = good.ok_or(SOLD).and_then(|good| {

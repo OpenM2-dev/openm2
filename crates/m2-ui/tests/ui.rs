@@ -803,6 +803,7 @@ fn labels_are_kept_until_replaced_and_are_only_text() {
         size: 0.0,
         lead: None,
         image: None,
+        icon: None,
         board: None,
     };
     let named = Label {
@@ -837,6 +838,7 @@ fn a_labels_picture_stands_on_its_line_and_the_text_shows_without_it() {
             size: (64.0, 33.0),
             alpha: 128,
         }),
+        icon: None,
         board: None,
     };
     ui.set_labels(vec![label]);
@@ -878,6 +880,7 @@ fn the_label_under_a_point_is_the_last_drawn_there() {
             size,
             alpha: 255,
         }),
+        icon: None,
         board: None,
     };
     // 368 to 432 across, 275 to 308 down (as drawn above); a smaller one
@@ -906,6 +909,84 @@ fn the_label_under_a_point_is_the_last_drawn_there() {
     assert_eq!(ui.label_at(100.0, 100.0), None);
 }
 
+/// With the built-in font: a label's small picture is just before its text,
+/// the two centred together, and is part of what is found there.
+#[test]
+fn a_labels_icon_is_before_its_text() {
+    let mut ui = Ui::new(Skins::parse(SKINS).unwrap(), Fonts::built_in());
+    let sprite = Sprite {
+        image: ImageId(5),
+        uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+        size: (16.0, 12.0),
+    };
+    ui.set_sprite("@mark1", sprite);
+    let named = |look: &str| Label {
+        at: (400.0, 300.0),
+        text: "Wolves".to_owned(),
+        colour: [255, 255, 255, 255],
+        size: 0.0,
+        lead: None,
+        image: None,
+        icon: Some(LabelImage {
+            look: look.to_owned(),
+            size: (16.0, 12.0),
+            alpha: 255,
+        }),
+        board: None,
+    };
+    // The picture, if it is drawn, and where the letters start.
+    let boxes = |ui: &mut Ui| {
+        let list = ui.draw(800.0, 600.0).0.clone();
+        let picture = quads_of(&list, TextureRef::Image(ImageId(5)));
+        let letters = quads_of(&list, TextureRef::Glyphs(0));
+        let first = letters.iter().map(|quad| quad[0]).fold(f32::MAX, f32::min);
+        (picture.first().copied(), first)
+    };
+    ui.set_labels(vec![named("@none")]);
+    let (none, alone) = boxes(&mut ui);
+    assert_eq!(none, None);
+    ui.set_labels(vec![named("@mark1")]);
+    let (picture, letters) = boxes(&mut ui);
+    let picture = picture.unwrap();
+    // In the middle of the line, both aside by half of the picture and its
+    // gap, 9 pixels.
+    assert_eq!((picture[1], picture[3]), (294.0, 306.0));
+    assert_eq!(picture[2] - picture[0], 16.0);
+    assert!((letters - alone - 9.0).abs() <= 1.0, "{letters} {alone}");
+    assert!(picture[2] < letters && letters - picture[2] < 5.0);
+    assert_eq!(ui.label_at(picture[0] + 1.0, 300.0), Some(0));
+    assert_eq!(ui.label_at(picture[0] - 1.0, 300.0), None);
+    // In small letters it is taller than their line, and found all over.
+    let small = Label {
+        size: 8.0,
+        ..named("@mark1")
+    };
+    ui.set_labels(vec![small]);
+    let (picture, _) = boxes(&mut ui);
+    let picture = picture.unwrap();
+    assert_eq!((picture[1], picture[3]), (294.0, 306.0));
+    for y in [294.5, 305.5] {
+        assert_eq!(ui.label_at(picture[0] + 1.0, y), Some(0), "{y}");
+    }
+    assert_eq!(ui.label_at(picture[0] + 1.0, 293.0), None);
+    // Taller than a board behind it, too: that is 32 pixels high.
+    let mut on_board = named("@mark1");
+    on_board.board = Some("dark".to_owned());
+    on_board.icon.as_mut().unwrap().size = (16.0, 48.0);
+    ui.set_labels(vec![on_board]);
+    let (picture, _) = boxes(&mut ui);
+    let picture = picture.unwrap();
+    assert_eq!((picture[1], picture[3]), (276.0, 324.0));
+    for (y, found) in [
+        (275.0, None),
+        (277.0, Some(0)),
+        (323.0, Some(0)),
+        (325.0, None),
+    ] {
+        assert_eq!(ui.label_at(picture[0] + 1.0, y), found, "{y}");
+    }
+}
+
 /// With the built-in font: a sign's board is drawn around its text, centred
 /// on its point and as large as its corners at least, and found all over.
 #[test]
@@ -918,6 +999,7 @@ fn a_labels_board_is_around_its_text() {
         size: 0.0,
         lead: None,
         image: None,
+        icon: None,
         board: Some("dark".to_owned()),
     };
     // The board is one quad of plain colour, first, under the text.
@@ -966,6 +1048,7 @@ fn a_labels_line_of_text_is_found_where_it_is_drawn() {
         size: 0.0,
         lead: Some(("Lv 1 ".to_owned(), [235, 205, 110, 255])),
         image: None,
+        icon: None,
         board: None,
     };
     ui.set_labels(vec![named]);

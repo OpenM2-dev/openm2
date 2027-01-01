@@ -7,14 +7,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use m2_content::{Start, StartItem};
-use m2_server_core::rules::{MAX_CHARACTERS, valid_character_name};
+use m2_server_core::rules::{
+    GUILD_MARK, GUILD_POSTS, GUILD_RANKS, MAX_CHARACTERS, valid_character_name, valid_guild_name,
+    valid_guild_post, valid_rank_name,
+};
 use m2_server_core::{
     Account, AccountId, Character, Economy, Grown, KeptDrop, KeptGood, Loot, PlaceKind, Placement,
-    QuickSlot, StoredItem, StoredSkill,
+    QuickSlot, StoredGuild, StoredGuildMember, StoredItem, StoredPost, StoredRank, StoredSkill,
 };
 use serde::{Deserialize, Serialize};
 
-use super::memory::MemoryData;
+use super::memory::{MemoryData, check_guilds};
 
 /// The save's file, in its folder.
 pub const WORLD_FILE: &str = "world.json";
@@ -23,11 +26,11 @@ pub const TEMP_FILE: &str = "world.json.tmp";
 /// What a server holds while it runs on the save.
 pub const LOCK_FILE: &str = "world.lock";
 /// The newest format this server reads and writes: 4 holds what lies in
-/// accounts' storerooms. A world is written in the oldest format that holds
-/// it, which an older server still reads.
+/// accounts' storerooms, and guilds. A world is written in the oldest format
+/// that holds it, which an older server still reads.
 pub(crate) const FORMAT: u32 = 4;
-/// The format of a world with nothing in a storeroom: it holds what a
-/// character's levels gave it, the quarters of its level it has had and
+/// The format of a world with nothing in a storeroom and no guild: it holds
+/// what a character's levels gave it, the quarters of its level it has had and
 /// what takes its next death's price.
 const FORMAT_GROWN: u32 = 3;
 /// The format of a world whose characters have none of those: it holds what
@@ -89,6 +92,9 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MemoryData, ParseError> {
     if format < FORMAT && !file.storerooms.is_empty() {
         return Err(damaged(format!("storerooms in a world of format {format}")));
     }
+    if format < FORMAT && !file.guilds.is_empty() {
+        return Err(damaged(format!("guilds in a world of format {format}")));
+    }
     if format < FORMAT_GROWN && file.characters.iter().any(CharacterRow::has_grown) {
         return Err(damaged(format!(
             "what a character's levels gave it in a world of format {format}"
@@ -125,6 +131,169 @@ struct WorldFile {
     /// left out; only in format 4.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     storerooms: Vec<StoreroomRow>,
+    /// Guilds, by number; only in format 4.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    guilds: Vec<GuildRow>,
+}
+
+/// A guild.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuildRow {
+    id: u32,
+    name: String,
+    /// From the leader's down.
+    ranks: Vec<RankRow>,
+    members: Vec<MemberRow>,
+    /// The oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    posts: Vec<PostRow>,
+    /// 16 × 12 pixels of four bytes in hex, left out when none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    mark: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RankRow {
+    name: String,
+    rights: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberRow {
+    character: u32,
+    rank: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PostRow {
+    id: u32,
+    writer: u32,
+    text: String,
+    #[serde(default, skip_serializing_if = "none")]
+    announcement: bool,
+}
+
+impl GuildRow {
+    fn of(guild: &StoredGuild) -> Self {
+        Self {
+            id: guild.id,
+            name: guild.name.clone(),
+            ranks: guild
+                .ranks
+                .iter()
+                .map(|rank| RankRow {
+                    name: rank.name.clone(),
+                    rights: rank.rights,
+                })
+                .collect(),
+            members: guild
+                .members
+                .iter()
+                .map(|member| MemberRow {
+                    character: member.character,
+                    rank: member.rank,
+                })
+                .collect(),
+            posts: guild
+                .posts
+                .iter()
+                .map(|post| PostRow {
+                    id: post.id,
+                    writer: post.writer,
+                    text: post.text.clone(),
+                    announcement: post.announcement,
+                })
+                .collect(),
+            mark: guild
+                .mark
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        }
+    }
+
+    /// The guild, once its fields are a guild's; else what is wrong.
+    fn into_guild(self) -> Result<StoredGuild, String> {
+        let id = self.id;
+        let bad = |what: &str| Err(format!("guild {id}'s {what}"));
+        if id == 0 || !valid_guild_name(&self.name) {
+            return bad("number is 0, or its name is not 2 to 12 letters and digits");
+        }
+        if self.ranks.len() != usize::from(GUILD_RANKS)
+            || !self.ranks.iter().all(|rank| valid_rank_name(&rank.name))
+        {
+            return bad("ranks are not 15 with a name each");
+        }
+        let leaders = self.members.iter().filter(|member| member.rank == 1);
+        if leaders.count() != 1
+            || !self
+                .members
+                .iter()
+                .all(|member| (1..=GUILD_RANKS).contains(&member.rank))
+        {
+            return bad("members are not one leader and others of rank 2 to 15");
+        }
+        let mut posts = BTreeSet::new();
+        if self.posts.len() > GUILD_POSTS || !self.posts.iter().all(|post| posts.insert(post.id)) {
+            return bad("board is not at most 12 messages, each with a number of its own");
+        }
+        if !self.posts.iter().all(|post| valid_guild_post(&post.text)) {
+            return bad("board has a message that is not 1 to 50 characters");
+        }
+        let Some(mark) = mark_of(&self.mark) else {
+            return bad("mark is not 16 by 12 pixels");
+        };
+        Ok(StoredGuild {
+            id,
+            name: self.name,
+            ranks: self
+                .ranks
+                .into_iter()
+                .map(|rank| StoredRank {
+                    name: rank.name,
+                    rights: rank.rights,
+                })
+                .collect(),
+            members: self
+                .members
+                .into_iter()
+                .map(|member| StoredGuildMember {
+                    character: member.character,
+                    name: String::new(),
+                    class: 0,
+                    level: 0,
+                    rank: member.rank,
+                })
+                .collect(),
+            posts: self
+                .posts
+                .into_iter()
+                .map(|post| StoredPost {
+                    id: post.id,
+                    writer: post.writer,
+                    name: String::new(),
+                    text: post.text,
+                    announcement: post.announcement,
+                })
+                .collect(),
+            mark,
+        })
+    }
+}
+
+/// A mark's bytes from its hex: as many as a mark has, or none.
+fn mark_of(hex: &str) -> Option<Vec<u8>> {
+    if !(hex.is_empty() || hex.len() == GUILD_MARK * 2) || !hex.is_ascii() {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+        .collect()
 }
 
 /// What lies in an account's storeroom.
@@ -627,11 +796,12 @@ impl WorldFile {
                     items: items.iter().map(ItemRow::of).collect(),
                 })
                 .collect(),
+            guilds: data.guilds.values().map(GuildRow::of).collect(),
         };
         if world.characters.iter().any(CharacterRow::has_grown) {
             world.format = FORMAT_GROWN;
         }
-        if !world.storerooms.is_empty() {
+        if !world.storerooms.is_empty() || !world.guilds.is_empty() {
             world.format = FORMAT;
         }
         world
@@ -738,6 +908,15 @@ impl WorldFile {
                 return Err(format!("the friendship {a}, {b} is there twice"));
             }
         }
+        for row in self.guilds {
+            let guild = row.into_guild()?;
+            if let Some(twice) = data.guilds.insert(guild.id, guild) {
+                return Err(format!("two guilds are number {}", twice.id));
+            }
+        }
+        check_guilds(&data.guilds, |character| {
+            data.characters.contains_key(&character)
+        })?;
         let mut numbers = BTreeSet::new();
         for row in self.placements {
             let placement = row.into_placement()?;
@@ -1068,6 +1247,116 @@ mod tests {
                 "two of an account",
                 with_storerooms(&format!("[{twice}, {twice}]")),
             ),
+        ] {
+            assert!(
+                matches!(parse(text.as_bytes()), Err(ParseError::Damaged(_))),
+                "{what}: {text}"
+            );
+        }
+    }
+
+    /// A guild of the hero alone, with a message, and a mark of 768 bytes.
+    fn a_guild() -> String {
+        let ranks = vec![r#"{"name": "Member", "rights": 1}"#; 15].join(", ");
+        format!(
+            r#"{{"id": 3, "name": "Dragons", "ranks": [{ranks}],
+            "members": [{{"character": 1, "rank": 1}}],
+            "posts": [{{"id": 8, "writer": 1, "text": "Hi", "announcement": true}}],
+            "mark": "{}"}}"#,
+            "0aff".repeat(384)
+        )
+    }
+
+    /// A world of format 4 with these guilds.
+    fn with_guilds(guilds: &str) -> String {
+        world(HERO)
+            .replacen("\"format\": 1,", "\"format\": 4,", 1)
+            .replace(
+                "\"friendships\": []",
+                &format!("\"friendships\": [], \"guilds\": [{guilds}]"),
+            )
+    }
+
+    #[test]
+    fn a_guild_is_read_and_written_back_in_format_4() {
+        let data = parse(with_guilds(&a_guild()).as_bytes()).unwrap();
+        // Its members and writers are named from the characters.
+        let guilds = data.guilds();
+        let guild = &guilds[0];
+        assert_eq!((guild.id, guild.name.as_str()), (3, "Dragons"));
+        assert_eq!((guild.ranks.len(), guild.ranks[14].rights), (15, 1));
+        let member = &guild.members[0];
+        assert_eq!((member.name.as_str(), member.level), ("Hero", 1));
+        assert!(guild.posts[0].announcement);
+        let longest = a_guild().replace("\"Hi\"", &format!("\"{}\"", "ă".repeat(50)));
+        assert!(parse(with_guilds(&longest).as_bytes()).is_ok());
+        assert_eq!(guild.posts[0].name, "Hero");
+        assert_eq!((guild.mark.len(), &guild.mark[..2]), (768, &[10, 255][..]));
+        assert_eq!(WorldFile::of(&data).format, FORMAT);
+        assert_eq!(parse(&to_bytes(&data).unwrap()), Ok(data.clone()));
+        // Without one, a server from before guilds reads it again.
+        let mut ended = data;
+        ended.guilds.clear();
+        assert_eq!(WorldFile::of(&ended).format, FORMAT_NOT_BUILT);
+        let written = to_bytes(&ended).unwrap();
+        assert!(!String::from_utf8(written).unwrap().contains("guilds"));
+    }
+
+    #[test]
+    fn a_guild_that_breaks_a_rule_is_damage() {
+        let good = a_guild();
+        let one = |from: &str, to: &str| {
+            assert!(good.contains(from), "{from}");
+            with_guilds(&good.replacen(from, to, 1))
+        };
+        let other = good.replacen("\"id\": 3", "\"id\": 4", 1);
+        for (what, text) in [
+            (
+                "a guild in format 3",
+                with_guilds(&good).replace("\"format\": 4,", "\"format\": 3,"),
+            ),
+            ("number 0", one("\"id\": 3", "\"id\": 0")),
+            ("a name of one letter", one("Dragons", "D")),
+            ("a rank without a name", one("\"Member\"", "\"\"")),
+            (
+                "fourteen ranks",
+                one("{\"name\": \"Member\", \"rights\": 1}, ", ""),
+            ),
+            ("no leader", one("\"rank\": 1", "\"rank\": 2")),
+            ("nobody", one("{\"character\": 1, \"rank\": 1}", "")),
+            (
+                "a rank past 15",
+                one(
+                    "{\"character\": 1, \"rank\": 1}",
+                    "{\"character\": 1, \"rank\": 1}, {\"character\": 1, \"rank\": 16}",
+                ),
+            ),
+            (
+                "one in it twice",
+                one(
+                    "{\"character\": 1, \"rank\": 1}",
+                    "{\"character\": 1, \"rank\": 1}, {\"character\": 1, \"rank\": 2}",
+                ),
+            ),
+            (
+                "no such character",
+                one("\"character\": 1", "\"character\": 2"),
+            ),
+            ("no such writer", one("\"writer\": 1", "\"writer\": 2")),
+            ("a message without text", one("\"Hi\"", "\"\"")),
+            (
+                "a message of 51 characters",
+                one("\"Hi\"", &format!("\"{}\"", "ă".repeat(51))),
+            ),
+            ("a message of two lines", one("\"Hi\"", "\"Hi\\nall\"")),
+            ("a mark cut short", one("0aff", "0a")),
+            ("a mark that isn't hex", one("0aff", "0agf")),
+            ("two of a number", with_guilds(&format!("{good}, {good}"))),
+            (
+                "a character in two",
+                with_guilds(&format!("{good}, {}", other.replace("Dragons", "Wolves"))),
+            ),
+            ("two of a name", with_guilds(&format!("{good}, {other}"))),
         ] {
             assert!(
                 matches!(parse(text.as_bytes()), Err(ParseError::Damaged(_))),

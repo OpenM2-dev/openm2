@@ -30,6 +30,8 @@ Within 12 m (`Config::shop_reach`); farther away the shop closes for the buyer. 
 - the buyer has the gold, else reason 1, and room for all of it, onto stacks first, else reason 2;
 - its owner can carry the gold, else reason 4 and a line to it: `You can carry no more gold: nobody can buy that.` (It may have come to more since it opened, from its party.)
 
+Nothing is sold while either has founded a guild that isn't stored yet ([`guilds.md`](guilds.md), "Founding"): the buyer hears `Not now: try again in a moment.`
+
 Then both bags and purses change, and both characters are saved in one write, both or neither, until that is stored ([`storage.md`](storage.md), "Saved together"): what one bought is never stored twice, nor lost. Nothing is taken from the price. The owner hears `NAME bought 20 Red Potion (S) for 50 gold.`, and after the last `Your shop has sold everything.`: the shop stays open, empty.
 
 The log says who opened a shop with how many goods, and who sold what to whom for how much.

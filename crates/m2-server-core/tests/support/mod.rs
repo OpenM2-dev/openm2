@@ -21,7 +21,8 @@ use m2_protocol::profile::openm2::{
 use m2_server_core::{
     Account, AccountCharacters, AccountId, Character, Config, ConnId, CreateRefusal, Effect,
     Identity, Input, KeySignIn, Listener, Millis, Placement, ProviderOffer, RequestId, Save,
-    Server, SignIn, SignInRefusal, StoreAnswer, StoreError, StoreRequest, StoredFriend, StoredItem,
+    Server, SignIn, SignInRefusal, StoreAnswer, StoreError, StoreRequest, StoredFriend,
+    StoredGuild, StoredItem,
 };
 
 pub const SEED: [u8; 32] = [7; 32];
@@ -81,6 +82,8 @@ pub struct Store {
     pub placements: Vec<Placement>,
     /// The world's own economy (Build mode), as last kept.
     pub economy: m2_server_core::Economy,
+    /// Guilds, by number, as last written.
+    pub guilds: BTreeMap<u32, StoredGuild>,
     next_character: u32,
 }
 
@@ -194,6 +197,27 @@ impl Store {
                     Ok(())
                 })
             }
+            StoreRequest::SaveGuilds {
+                guilds,
+                gone,
+                saves,
+            } => {
+                let mut all = self.guilds.clone();
+                all.retain(|id, _| !gone.contains(id));
+                all.extend(guilds.into_iter().map(|guild| (guild.id, guild)));
+                // As a database's constraint: names are unique without case.
+                let names: BTreeSet<String> =
+                    all.values().map(|g| g.name.to_ascii_lowercase()).collect();
+                if names.len() < all.len() {
+                    let error = StoreError("two guilds of one name".to_owned());
+                    return StoreAnswer::GuildsSaved(Err(error));
+                }
+                self.guilds = all;
+                for save in saves {
+                    self.save(save);
+                }
+                StoreAnswer::GuildsSaved(Ok(()))
+            }
             StoreRequest::SavePlacements { placements } => {
                 self.placements = placements;
                 StoreAnswer::PlacementsSaved(Ok(()))
@@ -211,6 +235,20 @@ impl Store {
             return Err(StoreError("no such friendship".to_owned()));
         }
         Ok((a.min(b), a.max(b)))
+    }
+
+    /// The guilds as a database would load them: their members and writers
+    /// named from the characters stored.
+    pub fn guilds(&self) -> Vec<StoredGuild> {
+        let mut guilds: Vec<StoredGuild> = self.guilds.values().cloned().collect();
+        for guild in &mut guilds {
+            for member in &mut guild.members {
+                let (_, character) = &self.characters[&member.character];
+                member.name.clone_from(&character.name);
+                (member.class, member.level) = (character.class, character.level);
+            }
+        }
+        guilds
     }
 
     /// The friends of character `id`, by name in lowercase.
@@ -413,9 +451,9 @@ impl Harness {
                     },
                 );
                 let held = match what {
-                    StoreRequest::SaveCharacter { .. } | StoreRequest::SaveTogether { .. } => {
-                        self.hold_saves
-                    }
+                    StoreRequest::SaveCharacter { .. }
+                    | StoreRequest::SaveTogether { .. }
+                    | StoreRequest::SaveGuilds { .. } => self.hold_saves,
                     StoreRequest::AddFriendship { .. } | StoreRequest::RemoveFriendship { .. } => {
                         self.hold_friendships
                     }
@@ -433,7 +471,10 @@ impl Harness {
                     what,
                     StoreRequest::SaveCharacter { .. } | StoreRequest::SaveTogether { .. }
                 );
-                let answer = if save && self.fail_saves {
+                let guilds = matches!(what, StoreRequest::SaveGuilds { .. });
+                let answer = if guilds && self.fail_saves {
+                    StoreAnswer::GuildsSaved(Err(StoreError("away".to_owned())))
+                } else if save && self.fail_saves {
                     StoreAnswer::Saved(Err(StoreError("away".to_owned())))
                 } else {
                     self.store.answer(what)
@@ -756,14 +797,15 @@ impl Harness {
     }
 
     /// A new server on the same store, as after a restart, with its time 0
-    /// at Unix time `epoch` and what the store kept of Build mode; the
-    /// connections are gone.
+    /// at Unix time `epoch` and what the store kept of Build mode and the
+    /// guilds; the connections are gone.
     pub fn restart_server(&mut self, content: Content, epoch: u64) {
         let config = self.server.config().clone();
         self.server = Server::with_content(config, Arc::new(content), SEED)
             .started_at(epoch)
             .with_placements(self.store.placements.clone())
-            .with_economy(self.store.economy.clone());
+            .with_economy(self.store.economy.clone())
+            .with_guilds(self.store.guilds());
         self.clients.clear();
         self.note(&format!(
             "restarted, time 0 at the epoch +{}s",
@@ -939,6 +981,8 @@ impl Harness {
         let (request, what) = self.held.remove(index);
         let answer = if well {
             self.store.answer(what)
+        } else if matches!(what, StoreRequest::SaveGuilds { .. }) {
+            StoreAnswer::GuildsSaved(Err(StoreError("away".to_owned())))
         } else {
             StoreAnswer::Saved(Err(StoreError("away".to_owned())))
         };
@@ -1080,6 +1124,7 @@ fn show_answer(answer: &StoreAnswer) -> String {
         StoreAnswer::CharacterCreated(Err(e)) => format!("not created: {e:?}"),
         StoreAnswer::Saved(r) => format!("saved: {r:?}"),
         StoreAnswer::FriendshipWritten(r) => format!("friendship written: {r:?}"),
+        StoreAnswer::GuildsSaved(r) => format!("guilds kept: {r:?}"),
         StoreAnswer::PlacementsSaved(r) => format!("placements kept: {r:?}"),
         StoreAnswer::EconomySaved(r) => format!("economy kept: {r:?}"),
     }
@@ -1139,6 +1184,34 @@ fn show_request(what: &StoreRequest) -> String {
         }
         StoreRequest::RemoveFriendship { characters: [a, b] } => {
             format!("end the friendship of #{a} and #{b}")
+        }
+        StoreRequest::SaveGuilds {
+            guilds,
+            gone,
+            saves,
+        } => {
+            let kept: Vec<String> = guilds
+                .iter()
+                .map(|g| {
+                    format!(
+                        "#{} {} of {}, {} posts, a mark of {}",
+                        g.id,
+                        g.name,
+                        g.members.len(),
+                        g.posts.len(),
+                        g.mark.len()
+                    )
+                })
+                .collect();
+            let paid: Vec<String> = saves
+                .iter()
+                .map(|s| format!("#{} with {} gold", s.character.id, s.character.gold))
+                .collect();
+            format!(
+                "keep guilds [{}], gone {gone:?}, paid by [{}]",
+                kept.join("; "),
+                paid.join(", ")
+            )
         }
         StoreRequest::SavePlacements { placements } => format!(
             "keep {} placements [{}]",

@@ -163,6 +163,7 @@ impl Server {
         player.max_hp = max_hp;
         player.max_sp = max_sp;
         self.send_points(conn);
+        self.guild_levelled(conn);
         if gained > 0 {
             self.show_effect(conn, EFFECT_LEVEL_UP);
         }

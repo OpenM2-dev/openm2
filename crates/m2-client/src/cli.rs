@@ -424,6 +424,26 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::FriendNotice { name, notice } => {
             line!("{at} friend request, {}: {notice:?}", shown(name));
         }
+        Event::GuildOffered { vid, level, gold } => {
+            line!("{at} vid {vid} lets us found a guild: level {level}, {gold} gold");
+        }
+        Event::GuildJoined { name } => line!("{at} in the guild {}", shown(name)),
+        Event::GuildMember { name, change } => {
+            line!("{at} guild member {}: {change:?}", shown(name));
+        }
+        Event::GuildEnded { name, end } => {
+            line!("{at} in the guild {} no more: {end:?}", shown(name));
+        }
+        Event::GuildAsked { name, guild } => {
+            line!(
+                "{at} {} invites us to the guild {}",
+                shown(name),
+                shown(guild)
+            );
+        }
+        Event::GuildNotice { name, notice } => {
+            line!("{at} guild, {}: {notice:?}", shown(name));
+        }
         Event::PartyAsked { name, join: false } => {
             line!("{at} {} invites us to a party", shown(name));
         }

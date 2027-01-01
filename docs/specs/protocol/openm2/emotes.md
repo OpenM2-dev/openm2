@@ -60,6 +60,7 @@ A quickslot may hold one (kind 3, [`inventory.md`](inventory.md), "Quickslots").
 | 8 | friend requests | FriendNotice 10 ([`friends.md`](friends.md)) |
 | 16 | whispers | WhisperRefused 3 ([`chat.md`](chat.md)) |
 | 32 | requests for an emote together | EmoteNotice 9 |
+| 64 | invitations to a guild | GuildNotice 11 ([`guilds.md`](guilds.md)) |
 
 Nothing reaches us of what is refused. Refusing whispers, we send none either (WhisperRefused 4): nobody could answer.
 

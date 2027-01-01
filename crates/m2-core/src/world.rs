@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::duel::{Duel, DuelStage};
 use crate::emote::{EmoteAsk, Emoting};
+use crate::guild::{Guild, GuildAsk, KnownGuild};
 use crate::party::{Party, PartyAsk};
 use crate::session::walk_duration;
 use crate::time::Millis;
@@ -433,7 +434,7 @@ pub struct EntityInfo {
     pub empire: Empire,
     /// Level; 0 for NPCs.
     pub level: u32,
-    /// Guild id; 0 for none.
+    /// Guild id, as in [`World::guilds`]; 0 for none.
     pub guild: u32,
 }
 
@@ -1685,6 +1686,14 @@ pub struct World {
     /// The players asking to be our friend, by name, oldest first; at most
     /// [`FRIEND_REQUESTS`].
     pub friend_requests: Vec<String>,
+    /// The guild our character is in (`guilds.md`).
+    pub guild: Option<Guild>,
+    /// The guilds the server told us of, by number: ours and those of the
+    /// players we saw.
+    pub guilds: BTreeMap<u32, KnownGuild>,
+    /// The players inviting us to their guilds, oldest first, at most
+    /// [`crate::GUILD_ASKS`].
+    pub guild_asks: Vec<GuildAsk>,
     /// The party our character is in (`parties.md`).
     pub party: Option<Party>,
     /// The players inviting us to their party or asking to join ours,

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::Errors;
 use crate::fishing::Fishing;
+use crate::guild::{GuildRules, Guilds, MAX_GUILD_MEMBERS, Registrar};
 use crate::load::{
     Ctx, Loc, Located, LocatedFishing, LocatedMounts, LocatedParts, LocatedSpawns, LocatedUpgrades,
 };
@@ -198,6 +199,11 @@ impl Content {
                 .rules
                 .map(|rules| Located::new(rules, "storeroom.toml", None)),
             keepers: located(parts.storerooms.keepers, "storeroom.toml"),
+            guild: parts
+                .guilds
+                .rules
+                .map(|rules| Located::new(rules, "guild.toml", None)),
+            registrars: located(parts.guilds.registrars, "guild.toml"),
             skills: located(parts.skills, "skills.toml"),
             packs: located(parts.packs, "packs.toml"),
             spawns,
@@ -501,6 +507,7 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
     content.upgrades = check_upgrades(&mut ctx, &content, parts.upgrades);
     content.fishing = check_fishing(&mut ctx, &content, parts.fishing);
     content.storerooms = check_storerooms(&mut ctx, &content, parts.storeroom, parts.keepers);
+    content.guilds = check_guilds(&mut ctx, &content, parts.guild, parts.registrars);
 
     let mut first: BTreeMap<u32, Loc> = BTreeMap::new();
     for pack in capped(&mut ctx, parts.packs, MAX_PACKS, "packs.toml", "packs") {
@@ -2004,6 +2011,103 @@ fn check_keeper(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, npc: u32) {
         (
             content.fishing().is_fisher(npc),
             "is a fisher in fishing.toml: a keeper is not",
+        ),
+    ];
+    for (_, what) in does.into_iter().filter(|(does, _)| *does) {
+        ctx.error(loc, format!("npc {npc} {what}"));
+    }
+}
+
+/// `guild.toml`: what founding a guild takes, how large guilds are, and the
+/// NPCs where players found them, each once.
+fn check_guilds(
+    ctx: &mut Ctx<'_>,
+    content: &Content,
+    rules: Option<Located<GuildRules>>,
+    registrars: Vec<Located<Registrar>>,
+) -> Guilds {
+    let mut checked = Guilds::default();
+    if let Some(rules) = rules {
+        let GuildRules {
+            level,
+            gold,
+            members,
+        } = rules.value;
+        if level == 0 {
+            ctx.error(&rules.loc, "level 0: from 1".to_owned());
+        }
+        if gold > MAX_PRICE {
+            ctx.error(&rules.loc, format!("gold {gold}: at most {MAX_PRICE}"));
+        }
+        if !(2..=MAX_GUILD_MEMBERS).contains(&members) {
+            ctx.error(
+                &rules.loc,
+                format!("members {members}: from 2 to {MAX_GUILD_MEMBERS}"),
+            );
+        }
+        checked.rules = rules.value;
+    }
+    let mut first: BTreeMap<u32, Loc> = BTreeMap::new();
+    for registrar in capped(ctx, registrars, MAX_MONSTERS, "guild.toml", "registrars") {
+        let npc = registrar.value.npc;
+        if let Some(earlier) = first.get(&npc) {
+            let place = ctx.place(earlier);
+            ctx.error(
+                &registrar.loc,
+                format!("npc {npc} is a registrar again (first at {place})"),
+            );
+            continue;
+        }
+        first.insert(npc, registrar.loc.clone());
+        check_registrar(ctx, content, &registrar.loc, npc);
+        checked.registrars.insert(npc);
+    }
+    checked
+}
+
+/// A guilds' registrar: an NPC that does nothing else when talked to.
+fn check_registrar(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, npc: u32) {
+    match content.monster(npc) {
+        None => {
+            if !ctx.broken.contains("monsters.toml") {
+                ctx.error(loc, format!("no monster {npc} in monsters.toml"));
+            }
+        }
+        Some(m) if m.kind != MonsterKind::Npc => {
+            ctx.error(
+                loc,
+                format!(
+                    "monster {npc} is a {}: only at an npc are guilds founded",
+                    m.kind.name()
+                ),
+            );
+        }
+        Some(_) => {}
+    }
+    let does = [
+        (
+            !content.shop(npc).is_empty(),
+            "has a shop in shops.toml: a registrar has none",
+        ),
+        (
+            content.teacher(npc).is_some(),
+            "teaches in teachers.toml: a registrar does not",
+        ),
+        (
+            content.mounts().is_some_and(|mounts| mounts.is_stable(npc)),
+            "keeps a stable in mounts.toml: a registrar does not",
+        ),
+        (
+            content.upgrades().smith(npc).is_some(),
+            "is a smith in upgrades.toml: a registrar is not",
+        ),
+        (
+            content.fishing().is_fisher(npc),
+            "is a fisher in fishing.toml: a registrar is not",
+        ),
+        (
+            content.storerooms().is_keeper(npc),
+            "keeps the storerooms in storeroom.toml: a registrar does not",
         ),
     ];
     for (_, what) in does.into_iter().filter(|(does, _)| *does) {

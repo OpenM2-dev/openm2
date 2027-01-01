@@ -17,8 +17,8 @@ use m2_net::Controller;
 use m2_server::store::{FileStore, OpenError, PgStore, SaveError, Store, WORLD_FILE};
 use m2_server_core::{
     Account, AccountId, Character, CreateRefusal, Economy, Grown, KeptDrop, KeptGood, Loot,
-    PlaceKind, Placement, QuickSlot, Save, StoreAnswer, StoreRequest, StoredFriend, StoredItem,
-    StoredSkill,
+    PlaceKind, Placement, QuickSlot, Save, StoreAnswer, StoreRequest, StoredFriend, StoredGuild,
+    StoredGuildMember, StoredItem, StoredPost, StoredRank, StoredSkill,
 };
 use sqlx::Row as _;
 use support::{As, Harness, Schema};
@@ -536,6 +536,152 @@ fn check_rules(harness: &Harness, store: &Store) {
         kept(economy.clone()).unwrap();
         assert_eq!(stored(), economy);
     }
+
+    check_guild_rules(harness, store);
+}
+
+/// A guild called `name` of these characters, the first its leader, as
+/// storage gives it back.
+fn guild(id: u32, name: &str, members: &[&Character]) -> StoredGuild {
+    let members = (1..).zip(members).map(|(rank, c)| StoredGuildMember {
+        character: c.id,
+        name: c.name.clone(),
+        class: c.class,
+        level: c.level,
+        rank,
+    });
+    StoredGuild {
+        id,
+        name: name.to_owned(),
+        ranks: (0..15)
+            .map(|n| StoredRank {
+                name: format!("Rank {n}"),
+                rights: n,
+            })
+            .collect(),
+        members: members.collect(),
+        posts: Vec::new(),
+        mark: Vec::new(),
+    }
+}
+
+/// Guilds: whole in place of the stored ones, all of a write or none, with
+/// who paid; nobody in two, and no two of a name. Leaves one.
+fn check_guild_rules(harness: &Harness, store: &Store) {
+    let run = |request| harness.runtime.block_on(store.handle(request));
+    let person = |subject: &str| {
+        let login = run(StoreRequest::IdentityLogin {
+            provider: "example".to_owned(),
+            issuer: ISSUER.to_owned(),
+            subject: subject.to_owned(),
+        });
+        let StoreAnswer::LoginChecked(Ok(account)) = login else {
+            panic!("{login:?}");
+        };
+        let created = run(StoreRequest::CreateCharacter {
+            account: account.id,
+            character: character(0, subject),
+        });
+        let StoreAnswer::CharacterCreated(Ok(character)) = created else {
+            panic!("{created:?}");
+        };
+        (account.id, character)
+    };
+    let (ada, ann) = person("Ada");
+    let (_, bea) = person("Bea");
+    let (_, cleo) = person("Cleo");
+    let write = |guilds: &[&StoredGuild], gone: &[u32], saves: Vec<Save>| match run(
+        StoreRequest::SaveGuilds {
+            guilds: guilds.iter().copied().cloned().collect(),
+            gone: gone.to_vec(),
+            saves,
+        },
+    ) {
+        StoreAnswer::GuildsSaved(result) => result,
+        other => panic!("{other:?}"),
+    };
+    let stored = || {
+        let mut guilds = harness.runtime.block_on(store.guilds()).unwrap();
+        for guild in &mut guilds {
+            guild.members.sort_by_key(|member| member.rank);
+        }
+        guilds
+    };
+    let gold = || match run(StoreRequest::LoadCharacters { account: ada }) {
+        StoreAnswer::Characters(Ok(loaded)) => loaded.characters[0].gold,
+        other => panic!("{other:?}"),
+    };
+    let paid = |account, gold, saves| Save {
+        account,
+        character: Character {
+            gold,
+            saves,
+            ..ann.clone()
+        },
+        storeroom: None,
+    };
+    assert_eq!(stored(), []);
+
+    // A guild and who paid for it.
+    let mut dragons = guild(7, "Dragons", &[&ann, &bea]);
+    write(&[&dragons], &[], vec![paid(ada, 77, 1)]).unwrap();
+    assert_eq!((stored(), gold()), (vec![dragons.clone()], 77));
+    // Neither, when who paid is no character of that account.
+    let wolves = guild(u32::MAX, "Wolves", &[&cleo]);
+    let (bob, _) = person("Bob2");
+    assert!(write(&[&wolves], &[7], vec![paid(bob, 5, 2)]).is_err());
+    assert_eq!((stored(), gold()), (vec![dragons.clone()], 77));
+
+    // Whole in place of the one stored: the ranks, a member gone, messages
+    // in their order and the mark.
+    let post = |id, writer: &Character, text: &str| StoredPost {
+        id,
+        writer: writer.id,
+        name: writer.name.clone(),
+        text: text.to_owned(),
+        announcement: id == 3,
+    };
+    dragons.ranks[4].name = "Old Guard".to_owned();
+    dragons.posts = vec![post(3, &bea, "Hi"), post(4, &ann, &"ß".repeat(50))];
+    dragons.mark = (0..768).map(|n| (n % 256) as u8).collect();
+    write(&[&dragons, &wolves], &[], Vec::new()).unwrap();
+    assert_eq!(stored(), [dragons.clone(), wolves.clone()]);
+    dragons.members.pop();
+    dragons.posts.remove(0);
+    dragons.mark.clear();
+    write(&[&dragons], &[], Vec::new()).unwrap();
+    assert_eq!(stored(), [dragons.clone(), wolves.clone()]);
+
+    // What a guild may not be: of a name another has, of a character in
+    // another guild, or of one there isn't. Nothing of such a write is kept.
+    let same_name = guild(9, "WOLVES", &[&bea]);
+    let in_two = guild(9, "Bears", &[&cleo]);
+    let mut nobody = guild(9, "Bears", &[&bea]);
+    nobody.members[0].character = 999_999;
+    let mut ghost = guild(9, "Bears", &[&bea]);
+    ghost.posts = vec![StoredPost {
+        writer: 999_999,
+        ..post(1, &bea, "Boo")
+    }];
+    for wrong in [&same_name, &in_two, &nobody, &ghost] {
+        assert!(write(&[wrong], &[7], Vec::new()).is_err(), "{wrong:?}");
+        assert_eq!(stored(), [dragons.clone(), wolves.clone()]);
+    }
+
+    // One that goes from a guild into another, in one write, whichever of
+    // the two comes first; and a name that is free as its guild ends.
+    let none_left = guild(7, "Dragons", &[&ann, &cleo]);
+    write(&[&none_left], &[wolves.id], Vec::new()).unwrap();
+    assert_eq!(stored(), [none_left]);
+    let without = guild(7, "Dragons", &[&ann]);
+    let bears = guild(9, "Bears", &[&cleo, &bea]);
+    write(&[&bears, &without], &[12_345], Vec::new()).unwrap();
+    assert_eq!(stored(), [without.clone(), bears]);
+    let again = guild(10, "bears", &[&bea]);
+    write(&[&again], &[9], Vec::new()).unwrap();
+    assert_eq!(stored(), [without, again]);
+    write(&[&dragons], &[10], Vec::new()).unwrap();
+    assert_eq!(stored(), [dragons]);
 }
 
 /// A shop, one without goods, a monster's loot and a start.
@@ -636,6 +782,10 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
         "the two check_rules leaves"
     );
     assert_eq!(harness.runtime.block_on(again.economy()), economy());
+    let guilds = harness.runtime.block_on(again.guilds());
+    let names: Vec<&str> = guilds.iter().map(|guild| guild.name.as_str()).collect();
+    assert_eq!(names, ["Dragons"], "the one check_rules leaves");
+    assert_eq!(guilds[0].posts[0].name, "Ada");
     let again = Store::File(again);
     let after: Vec<StoreAnswer> = accounts.iter().map(|a| load(&again, *a)).collect();
     assert_eq!(after, before);
@@ -704,7 +854,7 @@ fn migrations_run_once_and_refuse_a_newer_database() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
         );
         assert!(store.migrate().await.unwrap().is_empty());
         // A server that knows fewer migrations than the database has.
@@ -788,7 +938,8 @@ const BEFORE_PROVIDERS_ONLY: [(i32, &str); 5] = [
 ];
 
 /// A friendship goes with either character: an account deleted (as
-/// migration 6 deleted some) takes its characters' friendships with it.
+/// migration 6 deleted some) takes its characters' friendships with it, and
+/// its characters out of their guilds.
 #[test]
 fn deleting_an_account_ends_its_characters_friendships() {
     let harness = Harness::new();
@@ -818,6 +969,12 @@ fn deleting_an_account_ends_its_characters_friendships() {
         characters: [ann.id, ben.id],
     });
     assert_eq!(added, StoreAnswer::FriendshipWritten(Ok(())));
+    let kept = run(StoreRequest::SaveGuilds {
+        guilds: vec![guild(1, "Dragons", &[&ann, &ben])],
+        gone: Vec::new(),
+        saves: Vec::new(),
+    });
+    assert_eq!(kept, StoreAnswer::GuildsSaved(Ok(())));
     harness.runtime.block_on(async {
         let mut conn =
             <sqlx::postgres::PgConnection as sqlx::Connection>::connect_with(&schema.options())
@@ -840,6 +997,8 @@ fn deleting_an_account_ends_its_characters_friendships() {
         }
         other => panic!("{other:?}"),
     }
+    let guilds = harness.runtime.block_on(store.guilds()).unwrap();
+    assert_eq!(guilds, [guild(1, "Dragons", &[&ann])]);
     harness.runtime.block_on(store.close());
     schema.drop(&harness);
 }
@@ -923,7 +1082,7 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [6, 7, 8, 9, 10, 11, 12, 13, 14]
+            [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
         );
         let accounts: Vec<String> = sqlx::query_scalar("SELECT name FROM accounts")
             .fetch_all(&mut conn)

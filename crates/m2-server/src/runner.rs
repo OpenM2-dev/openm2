@@ -61,6 +61,8 @@ const WRITE_QUEUE: usize = 2_048;
 const TICK: Duration = Duration::from_millis(100);
 /// How long stopping waits for the last saves.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a stopping server hands storage again what it failed to keep.
+const STOP_RETRY: Duration = Duration::from_millis(500);
 /// TLS handshakes under way at most, and from one address: a client that
 /// opens connections and never finishes their handshakes holds a few, not
 /// all. Past them a new connection is closed at once. A WebSocket's proxy
@@ -258,6 +260,13 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
             if economy.start.is_some() { "the start" } else { "no start" },
         );
     }
+    let guilds = store
+        .guilds()
+        .await
+        .map_err(|error| std::io::Error::other(format!("reading the guilds: {}", error.0)))?;
+    if !guilds.is_empty() {
+        tracing::info!(target: "m2_server", "guilds: {}", guilds.len());
+    }
     let (stop, stop_rx) = oneshot::channel();
     let (done_tx, done) = oneshot::channel();
     tokio::spawn(async move {
@@ -265,7 +274,8 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
             Server::with_content(core, content, seed)
                 .started_at(epoch)
                 .with_placements(placements)
-                .with_economy(economy),
+                .with_economy(economy)
+                .with_guilds(guilds),
             store,
             config.providers,
             doors,
@@ -499,10 +509,15 @@ async fn serve(
     acceptors.abort_all();
     core.step(Input::Shutdown);
     let _ = tokio::time::timeout(STOP_TIMEOUT, async {
-        while !core.tasks.is_empty() {
+        // An answer may ask for another write: the last of them is read
+        // after its task is done. What storage failed to keep is handed to
+        // it again soon, not only when it would be while the server runs.
+        let mut retry = tokio::time::interval(STOP_RETRY);
+        while !core.tasks.is_empty() || !messages.is_empty() || core.server.owes_storage() {
             tokio::select! {
                 Some(message) = messages.recv() => core.message(message),
-                Some(_) = core.tasks.join_next() => {}
+                _ = retry.tick(), if core.server.owes_storage() => core.step(Input::Shutdown),
+                Some(_) = core.tasks.join_next(), if !core.tasks.is_empty() => {}
             }
         }
     })
@@ -810,6 +825,7 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
         StoreRequest::SavePlacements { .. } => "save_placements",
         StoreRequest::SaveEconomy { .. } => "save_economy",
+        StoreRequest::SaveGuilds { .. } => "save_guilds",
     }
 }
 

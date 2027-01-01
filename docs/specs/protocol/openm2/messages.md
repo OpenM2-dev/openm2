@@ -83,6 +83,17 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 72 | CloseStall | Closes our own shop: what it did not sell is ours to use again. |
 | 73 | BuyFromStall | Buys what lies in a place of the player's shop we look at (StallOpened). |
 | 74 | AskToDuel | Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it. |
+| 75 | FoundGuild | Founds a guild at the NPC whose GuildOffer came. GuildNotice says why not. |
+| 76 | InviteToGuild | Invites a player we see to our guild. GuildNotice says what became of it. |
+| 77 | AnswerGuild | Answers an invitation to a guild. |
+| 78 | LeaveGuild | We leave our guild. Its leader can't: it hands the guild on first, or disbands it. |
+| 79 | DisbandGuild | Ends our guild for all its members, as its leader. |
+| 80 | RemoveFromGuild | Removes a member from our guild, in the game or not; for who has the right. |
+| 81 | SetMemberRank | Gives a member of our guild a rank, as its leader. Rank 1 hands the guild on: that member leads it, and we have the lowest rank. |
+| 82 | SetGuildRank | Names a rank of our guild and says what it may do, as its leader. |
+| 83 | PostToGuild | Writes on our guild's board. |
+| 84 | RemoveGuildPost | Takes a message off our guild's board: one of our own, or any as its leader. |
+| 85 | SetGuildMark | Gives our guild a mark, or takes it away; for who has the right. |
 
 ## Server → client
 
@@ -180,6 +191,16 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 91 | StallSold | Something was sold from the player's shop we look at: its place is empty. |
 | 92 | StallClosed | The player's shop we look at is closed. |
 | 93 | Duel | How a duel between us and another player stands now: each time that changes. |
+| 94 | GuildOffer | The NPC we talk to lets us found a guild: FoundGuild does. |
+| 95 | GuildShown | The name and the mark of a guild, before the first player of it we see and when its mark changes. |
+| 96 | Guild | Our guild, whole: as we join it, and as we enter the game in one. |
+| 97 | GuildMemberChanged | A member joined our guild, or something of one changed. |
+| 98 | GuildMemberLeft | A member is in our guild no more. |
+| 99 | GuildEnded | We are in no guild any more. |
+| 100 | GuildRankChanged | A rank of our guild has another name or other rights. |
+| 101 | GuildBoard | What is on our guild's board now: after Guild, and when it changes. |
+| 102 | GuildAsked | A player invites us to its guild: answer with AnswerGuild. |
+| 103 | GuildNotice | What became of something we asked about guilds. |
 
 ## Message layouts
 
@@ -762,7 +783,7 @@ Which requests of other players the server refuses for us, until we leave the ga
 
 | Field | Type | Description |
 |---|---|---|
-| `refusals` | `u8` | 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined. |
+| `refusals` | `u8` | 1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together, 64 to come into a guild; may be combined. |
 
 ### CloseStoreroom (id 70, client → server)
 
@@ -802,6 +823,96 @@ Asks a player we see for a duel, agrees to the one it asked us for, or takes rev
 | Field | Type | Description |
 |---|---|---|
 | `vid` | `u32` | The player. |
+
+### FoundGuild (id 75, client → server)
+
+Founds a guild at the NPC whose GuildOffer came. GuildNotice says why not.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The NPC. |
+| `name` | `string<24>` | The guild's name: 2 to 12 letters and digits, which no other guild has in any case. |
+
+### InviteToGuild (id 76, client → server)
+
+Invites a player we see to our guild. GuildNotice says what became of it.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player. |
+
+### AnswerGuild (id 77, client → server)
+
+Answers an invitation to a guild.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The name of who invited us, as GuildAsked gave it. |
+| `accept` | `bool` | True to join. |
+
+### LeaveGuild (id 78, client → server)
+
+We leave our guild. Its leader can't: it hands the guild on first, or disbands it.
+
+No fields.
+
+### DisbandGuild (id 79, client → server)
+
+Ends our guild for all its members, as its leader.
+
+No fields.
+
+### RemoveFromGuild (id 80, client → server)
+
+Removes a member from our guild, in the game or not; for who has the right.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number, as in GuildMember. |
+
+### SetMemberRank (id 81, client → server)
+
+Gives a member of our guild a rank, as its leader. Rank 1 hands the guild on: that member leads it, and we have the lowest rank.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number, as in GuildMember. |
+| `rank` | `u8` | The rank, 1 to 15. |
+
+### SetGuildRank (id 82, client → server)
+
+Names a rank of our guild and says what it may do, as its leader.
+
+| Field | Type | Description |
+|---|---|---|
+| `rank` | `u8` | The rank, 1 to 15; the leader's keeps its rights. |
+| `name` | `string<24>` | Its name: 1 to 12 letters, digits and single spaces between them. |
+| `rights` | `u8` | What it may do, as in GuildRank. |
+
+### PostToGuild (id 83, client → server)
+
+Writes on our guild's board.
+
+| Field | Type | Description |
+|---|---|---|
+| `text` | `string<200>` | 1 to 50 characters. |
+| `announcement` | `bool` | As an announcement: for who has the right. |
+
+### RemoveGuildPost (id 84, client → server)
+
+Takes a message off our guild's board: one of our own, or any as its leader.
+
+| Field | Type | Description |
+|---|---|---|
+| `post` | `u32` | Its number, as in GuildPost. |
+
+### SetGuildMark (id 85, client → server)
+
+Gives our guild a mark, or takes it away; for who has the right.
+
+| Field | Type | Description |
+|---|---|---|
+| `mark` | `blob<768>` | The mark, as in GuildShown; empty for none. |
 
 ### Welcome (id 1, server → client)
 
@@ -1682,6 +1793,98 @@ How a duel between us and another player stands now: each time that changes.
 | `stage` | `u8` | 0 there is none any more, 1 we asked for it, 2 they asked us, 3 we fight: each may hit the other, 4 they won and we may take revenge, 5 we won and they may. |
 | `why` | `u8` | Why there is none any more: 1 neither did anything about it for too long, 2 they left the game, 3 we are in one party now. 0 otherwise. |
 
+### GuildOffer (id 94, server → client)
+
+The NPC we talk to lets us found a guild: FoundGuild does.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The NPC. |
+| `level` | `u8` | The level it takes. |
+| `gold` | `u32` | The gold it costs. |
+
+### GuildShown (id 95, server → client)
+
+The name and the mark of a guild, before the first player of it we see and when its mark changes.
+
+| Field | Type | Description |
+|---|---|---|
+| `guild` | `u32` | The guild, as in EntityInfo. |
+| `name` | `string<24>` | Its name. |
+| `mark` | `blob<768>` | Its mark: 16 × 12 pixels, row by row from the top, each red, green, blue and alpha; empty for none. |
+
+### Guild (id 96, server → client)
+
+Our guild, whole: as we join it, and as we enter the game in one.
+
+| Field | Type | Description |
+|---|---|---|
+| `guild` | `u32` | Its number, as in EntityInfo; GuildShown told its name. |
+| `you` | `u16` | Our own number in it. |
+| `most` | `u8` | The most members it may have. |
+| `ranks` | `list<GuildRank; 15>` | Its ranks, from the leader's down. |
+| `members` | `list<GuildMember; 100>` | Its members, by number, us among them. |
+
+### GuildMemberChanged (id 97, server → client)
+
+A member joined our guild, or something of one changed.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `GuildMember` | The member as it is now. |
+
+### GuildMemberLeft (id 98, server → client)
+
+A member is in our guild no more.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number. |
+| `removed` | `bool` | True when it was removed, false when it left. |
+
+### GuildEnded (id 99, server → client)
+
+We are in no guild any more.
+
+| Field | Type | Description |
+|---|---|---|
+| `reason` | `u8` | 0 its leader disbanded it, 1 we left it, 2 we were removed. |
+
+### GuildRankChanged (id 100, server → client)
+
+A rank of our guild has another name or other rights.
+
+| Field | Type | Description |
+|---|---|---|
+| `rank` | `u8` | Which, 1 to 15. |
+| `now` | `GuildRank` | The rank as it is now. |
+
+### GuildBoard (id 101, server → client)
+
+What is on our guild's board now: after Guild, and when it changes.
+
+| Field | Type | Description |
+|---|---|---|
+| `posts` | `list<GuildPost; 12>` | Its messages, the newest first. |
+
+### GuildAsked (id 102, server → client)
+
+A player invites us to its guild: answer with AnswerGuild.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player's name. |
+| `guild` | `string<24>` | The guild's. |
+
+### GuildNotice (id 103, server → client)
+
+What became of something we asked about guilds.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | The player it is about; empty for none. |
+| `notice` | `u8` | 1 our invitation went out, 2 nobody we see is that player, 3 they are in a guild, 4 our rank may not do that, 5 the guild is full, 6 they are of another empire, 7 too many requests or messages, 8 they declined, 9 our invitation ended unanswered, 10 theirs to us ended, 11 they take no invitations, 12 no guild or rank may have that name, 13 another guild has it, 14 our level is too low, 15 we have not enough gold, 16 not now: in a moment, 17 a leader can't leave its guild. |
+
 ## Structs
 
 ### Character
@@ -1922,6 +2125,39 @@ A member of our party.
 | `role` | `u8` | 0 none, 1 the leader, 2 attacker, 3 tank, 4 buffer, 5 skill master, 6 berserker, 7 defender. |
 | `bonus` | `u16` | What its role gives it now: attack, health, seconds of its skills, mana, percent of attack speed or defence; 0 without one, or away from the leader. |
 | `experience` | `u8` | The percent of experience more it gets from the party's kills now; 0 away from the leader. |
+
+### GuildRank
+
+A rank of a guild: what its members are called and may do.
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string<24>` | Its name. |
+| `rights` | `u8` | What who has it may do: 1 invite players, 2 remove members, 4 post announcements and choose the guild's mark. |
+
+### GuildMember
+
+A member of our guild.
+
+| Field | Type | Description |
+|---|---|---|
+| `member` | `u16` | Its number in the guild, while the server runs. |
+| `name` | `string<24>` | Its character's name. |
+| `class` | `u8` | Class and gender, 0 to 7. |
+| `level` | `u8` | Its level. |
+| `rank` | `u8` | Its rank: 1 the leader's, to 15. |
+| `online` | `bool` | Whether it is in the game. |
+
+### GuildPost
+
+A message on our guild's board.
+
+| Field | Type | Description |
+|---|---|---|
+| `post` | `u32` | Its number on the board. |
+| `writer` | `string<24>` | The name of who wrote it. |
+| `text` | `string<200>` | What it says. |
+| `announcement` | `bool` | Whether it is an announcement. |
 
 ### StallOffer
 

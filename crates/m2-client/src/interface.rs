@@ -65,6 +65,8 @@ pub(crate) const MENU: &str = include_str!("../ui/menu.ron");
 pub(crate) const WHISPER: &str = include_str!("../ui/whisper.ron");
 /// The friends list and the question about a friend.
 pub(crate) const MESSENGER: &str = include_str!("../ui/messenger.ron");
+/// Our guild, and its questions.
+pub(crate) const GUILD: &str = include_str!("../ui/guild.ron");
 /// Our party, and the question about it.
 pub(crate) const PARTY: &str = include_str!("../ui/party.ron");
 /// A trade with another player, and the question of one who asks for it.
@@ -97,6 +99,7 @@ pub(crate) mod ids {
     pub const TARGET_WHISPER: &str = "target.whisper";
     pub const TARGET_FRIEND: &str = "target.friend";
     pub const TARGET_PARTY: &str = "target.party";
+    pub const TARGET_GUILD: &str = "target.guild";
     pub const TARGET_TRADE: &str = "target.trade";
     pub const TARGET_DUEL: &str = "target.duel";
     pub const RESTART: &str = "restart";
@@ -410,13 +413,14 @@ pub(crate) mod ids {
     pub const SETTINGS_SIZE_VALUE: &str = "settings.size.value";
     pub const SETTINGS_NAMES: &str = "settings.names";
     /// What is refused from other players, in `Refusals`' order.
-    pub const SETTINGS_REFUSE: [&str; 6] = [
+    pub const SETTINGS_REFUSE: [&str; 7] = [
         "settings.refuse_trades",
         "settings.refuse_invitations",
         "settings.refuse_joining",
         "settings.refuse_friends",
         "settings.refuse_whispers",
         "settings.refuse_emotes",
+        "settings.refuse_guilds",
     ];
     pub const SETTINGS_BACK: &str = "settings.back";
     // whisper.ron
@@ -483,6 +487,7 @@ pub(crate) mod ids {
     pub const MESSENGER_WHISPER: &str = "messenger.whisper";
     pub const MESSENGER_REMOVE: &str = "messenger.remove";
     pub const MESSENGER_ADD: &str = "messenger.add";
+    pub const MESSENGER_GUILD: &str = "messenger.guild";
     pub const MESSENGER_NAME_BAR: &str = "messenger.name_bar";
     pub const MESSENGER_NAME: &str = "messenger.name";
     pub const FRIEND_QUESTION: &str = "friend_question";
@@ -516,6 +521,447 @@ pub(crate) mod ids {
     pub const TRADING_QUESTION_TEXT: &str = "trading_question.text";
     pub const TRADING_QUESTION_YES: &str = "trading_question.yes";
     pub const TRADING_QUESTION_NO: &str = "trading_question.no";
+    // guild.ron
+    pub const GUILD: &str = "guild";
+    pub const GUILD_CLOSE: &str = "guild.close";
+    pub const GUILD_INFO: &str = "guild.info";
+    pub const GUILD_MARK: &str = "guild.mark";
+    pub const GUILD_NAME: &str = "guild.name";
+    pub const GUILD_LEADER: &str = "guild.leader";
+    pub const GUILD_COUNT: &str = "guild.members";
+    pub const GUILD_LEVEL: &str = "guild.level";
+    pub const GUILD_RANK: &str = "guild.rank";
+    pub const GUILD_CHOOSE_MARK: &str = "guild.choose_mark";
+    pub const GUILD_DROP_MARK: &str = "guild.drop_mark";
+    pub const GUILD_LEAVE: &str = "guild.leave";
+    pub const GUILD_DISBAND: &str = "guild.disband";
+    pub const GUILD_BOARD: &str = "guild.board";
+    pub const GUILD_BOARD_EMPTY: &str = "guild.board_empty";
+    pub const GUILD_WRITE: &str = "guild.write";
+    pub const GUILD_POST_BUTTON: &str = "guild.post";
+    pub const GUILD_ANNOUNCING: &str = "guild.announcing";
+    pub const GUILD_LIST: &str = "guild.list";
+    pub const GUILD_PICKED: &str = "guild.picked";
+    pub const GUILD_LIST_OVER: &str = "guild.list_over";
+    pub const GUILD_WHISPER: &str = "guild.whisper";
+    pub const GUILD_REMOVE: &str = "guild.remove";
+    pub const GUILD_PREV: &str = "guild.prev";
+    pub const GUILD_PAGE: &str = "guild.page";
+    pub const GUILD_NEXT: &str = "guild.next";
+    pub const GUILD_RANKS: &str = "guild.ranks";
+    pub const GUILD_RANKS_OVER: &str = "guild.ranks_over";
+    pub const GUILD_RENAME: &str = "guild.rename";
+    pub const GUILD_RENAME_NAME: &str = "guild.rename_name";
+    pub const GUILD_GIVE: &str = "guild.give";
+    pub const GUILD_TAB_INFO: &str = "guild.tab_info";
+    pub const GUILD_TAB_BOARD: &str = "guild.tab_board";
+    pub const GUILD_TAB_LIST: &str = "guild.tab_list";
+    pub const GUILD_TAB_RANKS: &str = "guild.tab_ranks";
+    pub const GUILD_NAME_WINDOW: &str = "guild_name";
+    pub const GUILD_NAME_VALUE: &str = "guild_name.value";
+    pub const GUILD_NAME_TAKES: &str = "guild_name.takes";
+    pub const GUILD_NAME_STATUS: &str = "guild_name.status";
+    pub const GUILD_NAME_OK: &str = "guild_name.ok";
+    pub const GUILD_NAME_CANCEL: &str = "guild_name.cancel";
+    pub const GUILD_QUESTION: &str = "guild_question";
+    pub const GUILD_QUESTION_TEXT: &str = "guild_question.text";
+    pub const GUILD_QUESTION_MORE: &str = "guild_question.more";
+    pub const GUILD_QUESTION_YES: &str = "guild_question.yes";
+    pub const GUILD_QUESTION_NO: &str = "guild_question.no";
+    pub const GUILD_MARKS: &str = "guild_marks";
+    pub const GUILD_MARKS_CLOSE: &str = "guild_marks.close";
+    pub const GUILD_MARKS_EMPTY: &str = "guild_marks.empty";
+    pub const GUILD_MARKS_PREVIEW: &str = "guild_marks.preview";
+    pub const GUILD_MARKS_WHY: &str = "guild_marks.why";
+    pub const GUILD_MARKS_PREV: &str = "guild_marks.prev";
+    pub const GUILD_MARKS_PAGE: &str = "guild_marks.page";
+    pub const GUILD_MARKS_NEXT: &str = "guild_marks.next";
+    pub const GUILD_MARKS_KINDS: &str = "guild_marks.kinds";
+    pub const GUILD_MARKS_FOLDER: &str = "guild_marks.folder";
+    pub const GUILD_MARKS_OK: &str = "guild_marks.ok";
+    pub const GUILD_MARKS_CANCEL: &str = "guild_marks.cancel";
+    /// The board's rows, and in each the mark of an announcement, who wrote
+    /// it, what it says and the X that takes it off.
+    pub const GUILD_POSTS: [&str; 12] = [
+        "guild.post0",
+        "guild.post1",
+        "guild.post2",
+        "guild.post3",
+        "guild.post4",
+        "guild.post5",
+        "guild.post6",
+        "guild.post7",
+        "guild.post8",
+        "guild.post9",
+        "guild.post10",
+        "guild.post11",
+    ];
+    pub const GUILD_ANNOUNCED: [&str; 12] = [
+        "guild.announced0",
+        "guild.announced1",
+        "guild.announced2",
+        "guild.announced3",
+        "guild.announced4",
+        "guild.announced5",
+        "guild.announced6",
+        "guild.announced7",
+        "guild.announced8",
+        "guild.announced9",
+        "guild.announced10",
+        "guild.announced11",
+    ];
+    pub const GUILD_WRITERS: [&str; 12] = [
+        "guild.writer0",
+        "guild.writer1",
+        "guild.writer2",
+        "guild.writer3",
+        "guild.writer4",
+        "guild.writer5",
+        "guild.writer6",
+        "guild.writer7",
+        "guild.writer8",
+        "guild.writer9",
+        "guild.writer10",
+        "guild.writer11",
+    ];
+    pub const GUILD_TEXTS: [&str; 12] = [
+        "guild.text0",
+        "guild.text1",
+        "guild.text2",
+        "guild.text3",
+        "guild.text4",
+        "guild.text5",
+        "guild.text6",
+        "guild.text7",
+        "guild.text8",
+        "guild.text9",
+        "guild.text10",
+        "guild.text11",
+    ];
+    pub const GUILD_UNPOSTS: [&str; 12] = [
+        "guild.unpost0",
+        "guild.unpost1",
+        "guild.unpost2",
+        "guild.unpost3",
+        "guild.unpost4",
+        "guild.unpost5",
+        "guild.unpost6",
+        "guild.unpost7",
+        "guild.unpost8",
+        "guild.unpost9",
+        "guild.unpost10",
+        "guild.unpost11",
+    ];
+    /// The members' rows, and in each whether it is in the game, its name, the
+    /// button over that, its rank and the button over that, its class and its
+    /// level.
+    pub const GUILD_MEMBERS: [&str; 12] = [
+        "guild.member0",
+        "guild.member1",
+        "guild.member2",
+        "guild.member3",
+        "guild.member4",
+        "guild.member5",
+        "guild.member6",
+        "guild.member7",
+        "guild.member8",
+        "guild.member9",
+        "guild.member10",
+        "guild.member11",
+    ];
+    pub const GUILD_ONLINE: [&str; 12] = [
+        "guild.online0",
+        "guild.online1",
+        "guild.online2",
+        "guild.online3",
+        "guild.online4",
+        "guild.online5",
+        "guild.online6",
+        "guild.online7",
+        "guild.online8",
+        "guild.online9",
+        "guild.online10",
+        "guild.online11",
+    ];
+    pub const GUILD_WHO: [&str; 12] = [
+        "guild.who0",
+        "guild.who1",
+        "guild.who2",
+        "guild.who3",
+        "guild.who4",
+        "guild.who5",
+        "guild.who6",
+        "guild.who7",
+        "guild.who8",
+        "guild.who9",
+        "guild.who10",
+        "guild.who11",
+    ];
+    pub const GUILD_PICKS: [&str; 12] = [
+        "guild.pick0",
+        "guild.pick1",
+        "guild.pick2",
+        "guild.pick3",
+        "guild.pick4",
+        "guild.pick5",
+        "guild.pick6",
+        "guild.pick7",
+        "guild.pick8",
+        "guild.pick9",
+        "guild.pick10",
+        "guild.pick11",
+    ];
+    pub const GUILD_RANKED: [&str; 12] = [
+        "guild.ranked0",
+        "guild.ranked1",
+        "guild.ranked2",
+        "guild.ranked3",
+        "guild.ranked4",
+        "guild.ranked5",
+        "guild.ranked6",
+        "guild.ranked7",
+        "guild.ranked8",
+        "guild.ranked9",
+        "guild.ranked10",
+        "guild.ranked11",
+    ];
+    pub const GUILD_RERANKS: [&str; 12] = [
+        "guild.rerank0",
+        "guild.rerank1",
+        "guild.rerank2",
+        "guild.rerank3",
+        "guild.rerank4",
+        "guild.rerank5",
+        "guild.rerank6",
+        "guild.rerank7",
+        "guild.rerank8",
+        "guild.rerank9",
+        "guild.rerank10",
+        "guild.rerank11",
+    ];
+    pub const GUILD_CLASSES: [&str; 12] = [
+        "guild.class0",
+        "guild.class1",
+        "guild.class2",
+        "guild.class3",
+        "guild.class4",
+        "guild.class5",
+        "guild.class6",
+        "guild.class7",
+        "guild.class8",
+        "guild.class9",
+        "guild.class10",
+        "guild.class11",
+    ];
+    pub const GUILD_LEVELS: [&str; 12] = [
+        "guild.levelled0",
+        "guild.levelled1",
+        "guild.levelled2",
+        "guild.levelled3",
+        "guild.levelled4",
+        "guild.levelled5",
+        "guild.levelled6",
+        "guild.levelled7",
+        "guild.levelled8",
+        "guild.levelled9",
+        "guild.levelled10",
+        "guild.levelled11",
+    ];
+    /// The ranks, from the leader's down: the name, the button over it, and for
+    /// each right the button and the check.
+    pub const GUILD_RANK_NAMES: [&str; 15] = [
+        "guild.rank0",
+        "guild.rank1",
+        "guild.rank2",
+        "guild.rank3",
+        "guild.rank4",
+        "guild.rank5",
+        "guild.rank6",
+        "guild.rank7",
+        "guild.rank8",
+        "guild.rank9",
+        "guild.rank10",
+        "guild.rank11",
+        "guild.rank12",
+        "guild.rank13",
+        "guild.rank14",
+    ];
+    pub const GUILD_RENAMES: [&str; 15] = [
+        "guild.renames0",
+        "guild.renames1",
+        "guild.renames2",
+        "guild.renames3",
+        "guild.renames4",
+        "guild.renames5",
+        "guild.renames6",
+        "guild.renames7",
+        "guild.renames8",
+        "guild.renames9",
+        "guild.renames10",
+        "guild.renames11",
+        "guild.renames12",
+        "guild.renames13",
+        "guild.renames14",
+    ];
+    pub const GUILD_INVITES: [&str; 15] = [
+        "guild.invites0",
+        "guild.invites1",
+        "guild.invites2",
+        "guild.invites3",
+        "guild.invites4",
+        "guild.invites5",
+        "guild.invites6",
+        "guild.invites7",
+        "guild.invites8",
+        "guild.invites9",
+        "guild.invites10",
+        "guild.invites11",
+        "guild.invites12",
+        "guild.invites13",
+        "guild.invites14",
+    ];
+    pub const GUILD_INVITES_ON: [&str; 15] = [
+        "guild.invites_on0",
+        "guild.invites_on1",
+        "guild.invites_on2",
+        "guild.invites_on3",
+        "guild.invites_on4",
+        "guild.invites_on5",
+        "guild.invites_on6",
+        "guild.invites_on7",
+        "guild.invites_on8",
+        "guild.invites_on9",
+        "guild.invites_on10",
+        "guild.invites_on11",
+        "guild.invites_on12",
+        "guild.invites_on13",
+        "guild.invites_on14",
+    ];
+    pub const GUILD_REMOVES: [&str; 15] = [
+        "guild.removes0",
+        "guild.removes1",
+        "guild.removes2",
+        "guild.removes3",
+        "guild.removes4",
+        "guild.removes5",
+        "guild.removes6",
+        "guild.removes7",
+        "guild.removes8",
+        "guild.removes9",
+        "guild.removes10",
+        "guild.removes11",
+        "guild.removes12",
+        "guild.removes13",
+        "guild.removes14",
+    ];
+    pub const GUILD_REMOVES_ON: [&str; 15] = [
+        "guild.removes_on0",
+        "guild.removes_on1",
+        "guild.removes_on2",
+        "guild.removes_on3",
+        "guild.removes_on4",
+        "guild.removes_on5",
+        "guild.removes_on6",
+        "guild.removes_on7",
+        "guild.removes_on8",
+        "guild.removes_on9",
+        "guild.removes_on10",
+        "guild.removes_on11",
+        "guild.removes_on12",
+        "guild.removes_on13",
+        "guild.removes_on14",
+    ];
+    pub const GUILD_ANNOUNCES: [&str; 15] = [
+        "guild.announces0",
+        "guild.announces1",
+        "guild.announces2",
+        "guild.announces3",
+        "guild.announces4",
+        "guild.announces5",
+        "guild.announces6",
+        "guild.announces7",
+        "guild.announces8",
+        "guild.announces9",
+        "guild.announces10",
+        "guild.announces11",
+        "guild.announces12",
+        "guild.announces13",
+        "guild.announces14",
+    ];
+    pub const GUILD_ANNOUNCES_ON: [&str; 15] = [
+        "guild.announces_on0",
+        "guild.announces_on1",
+        "guild.announces_on2",
+        "guild.announces_on3",
+        "guild.announces_on4",
+        "guild.announces_on5",
+        "guild.announces_on6",
+        "guild.announces_on7",
+        "guild.announces_on8",
+        "guild.announces_on9",
+        "guild.announces_on10",
+        "guild.announces_on11",
+        "guild.announces_on12",
+        "guild.announces_on13",
+        "guild.announces_on14",
+    ];
+    /// The ranks to give a member.
+    pub const GUILD_GIVES: [&str; 15] = [
+        "guild.give0",
+        "guild.give1",
+        "guild.give2",
+        "guild.give3",
+        "guild.give4",
+        "guild.give5",
+        "guild.give6",
+        "guild.give7",
+        "guild.give8",
+        "guild.give9",
+        "guild.give10",
+        "guild.give11",
+        "guild.give12",
+        "guild.give13",
+        "guild.give14",
+    ];
+    /// The pictures to pick a mark from.
+    pub const GUILD_MARKS_FILES: [&str; 8] = [
+        "guild_marks.file0",
+        "guild_marks.file1",
+        "guild_marks.file2",
+        "guild_marks.file3",
+        "guild_marks.file4",
+        "guild_marks.file5",
+        "guild_marks.file6",
+        "guild_marks.file7",
+    ];
+    /// Every row of them, for the test that each is in the layout.
+    #[cfg(test)]
+    pub const GUILD_ARRAYS: [&[&str]; 23] = [
+        &GUILD_POSTS,
+        &GUILD_ANNOUNCED,
+        &GUILD_WRITERS,
+        &GUILD_TEXTS,
+        &GUILD_UNPOSTS,
+        &GUILD_MEMBERS,
+        &GUILD_ONLINE,
+        &GUILD_WHO,
+        &GUILD_PICKS,
+        &GUILD_RANKED,
+        &GUILD_RERANKS,
+        &GUILD_CLASSES,
+        &GUILD_LEVELS,
+        &GUILD_RANK_NAMES,
+        &GUILD_RENAMES,
+        &GUILD_INVITES,
+        &GUILD_INVITES_ON,
+        &GUILD_REMOVES,
+        &GUILD_REMOVES_ON,
+        &GUILD_ANNOUNCES,
+        &GUILD_ANNOUNCES_ON,
+        &GUILD_GIVES,
+        &GUILD_MARKS_FILES,
+    ];
+
     // party.ron
     pub const PARTY: &str = "party";
     pub const PARTY_ORDERS: &str = "party.orders";
@@ -828,7 +1274,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 593] = [
+    pub const ALL: [&str; 654] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -1278,6 +1724,67 @@ pub(crate) mod ids {
         TRADING_QUESTION_TEXT,
         TRADING_QUESTION_YES,
         TRADING_QUESTION_NO,
+        GUILD,
+        GUILD_CLOSE,
+        GUILD_INFO,
+        GUILD_MARK,
+        GUILD_NAME,
+        GUILD_LEADER,
+        GUILD_COUNT,
+        GUILD_LEVEL,
+        GUILD_RANK,
+        GUILD_CHOOSE_MARK,
+        GUILD_DROP_MARK,
+        GUILD_LEAVE,
+        GUILD_DISBAND,
+        GUILD_BOARD,
+        GUILD_BOARD_EMPTY,
+        GUILD_WRITE,
+        GUILD_POST_BUTTON,
+        GUILD_ANNOUNCING,
+        GUILD_LIST,
+        GUILD_PICKED,
+        GUILD_LIST_OVER,
+        GUILD_WHISPER,
+        GUILD_REMOVE,
+        GUILD_PREV,
+        GUILD_PAGE,
+        GUILD_NEXT,
+        GUILD_RANKS,
+        GUILD_RANKS_OVER,
+        GUILD_RENAME,
+        GUILD_RENAME_NAME,
+        GUILD_GIVE,
+        GUILD_TAB_INFO,
+        GUILD_TAB_BOARD,
+        GUILD_TAB_LIST,
+        GUILD_TAB_RANKS,
+        GUILD_NAME_WINDOW,
+        GUILD_NAME_VALUE,
+        GUILD_NAME_TAKES,
+        GUILD_NAME_STATUS,
+        GUILD_NAME_OK,
+        GUILD_NAME_CANCEL,
+        GUILD_QUESTION,
+        GUILD_QUESTION_TEXT,
+        GUILD_QUESTION_MORE,
+        GUILD_QUESTION_YES,
+        GUILD_QUESTION_NO,
+        GUILD_MARKS,
+        GUILD_MARKS_CLOSE,
+        GUILD_MARKS_EMPTY,
+        GUILD_MARKS_PREVIEW,
+        GUILD_MARKS_WHY,
+        GUILD_MARKS_PREV,
+        GUILD_MARKS_PAGE,
+        GUILD_MARKS_NEXT,
+        GUILD_MARKS_KINDS,
+        GUILD_MARKS_FOLDER,
+        GUILD_MARKS_OK,
+        GUILD_MARKS_CANCEL,
+        MESSENGER_GUILD,
+        TARGET_GUILD,
+        SETTINGS_REFUSE[6],
         PARTY,
         PARTY_ORDERS,
         PARTY_EXPEL,

@@ -15,13 +15,15 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod file;
+#[cfg(not(target_arch = "wasm32"))]
+mod guilds;
 mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 mod postgres;
 pub(crate) mod world;
 
 #[cfg(not(target_arch = "wasm32"))]
-use m2_server_core::{StoreAnswer, StoreRequest};
+use m2_server_core::{StoreAnswer, StoreError, StoreRequest, StoredGuild};
 use sha2::{Digest as _, Sha256};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -74,6 +76,15 @@ impl Store {
             Store::Memory(memory) => memory.economy(),
             Store::File(file) => file.economy().await,
             Store::Postgres(_) => m2_server_core::Economy::default(),
+        }
+    }
+
+    /// The world's guilds, by number, for the server's start.
+    pub async fn guilds(&self) -> Result<Vec<StoredGuild>, StoreError> {
+        match self {
+            Store::Memory(memory) => Ok(memory.guilds()),
+            Store::File(file) => Ok(file.guilds().await),
+            Store::Postgres(postgres) => postgres.guilds().await,
         }
     }
 

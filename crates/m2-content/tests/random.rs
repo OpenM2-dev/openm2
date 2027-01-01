@@ -2,17 +2,17 @@
 //! the same after writing.
 
 use m2_content::{
-    Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, Header, Item, ItemBonus,
-    Keeper, Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind, MountCost,
-    MountFeed, MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack, PackMember,
-    Parts, Race, Regen, Resists, Skill, SkillJob, SkillKind, SocketRules, Sources, SpawnFile,
-    Start, StartItem, Stats, StoreroomRules, Swings, Teacher, UpgradeCost, UpgradeParts,
-    UpgradeScroll, UpgradeSet, parse,
+    Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, GuildRules, Header, Item,
+    ItemBonus, Keeper, Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind,
+    MountCost, MountFeed, MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack,
+    PackMember, Parts, Race, Regen, Registrar, Resists, Skill, SkillJob, SkillKind, SocketRules,
+    Sources, SpawnFile, Start, StartItem, Stats, StoreroomRules, Swings, Teacher, UpgradeCost,
+    UpgradeParts, UpgradeScroll, UpgradeSet, parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
-const FILES: [&str; 17] = [
+const FILES: [&str; 18] = [
     "content.toml",
     "maps.toml",
     "monsters.toml",
@@ -27,6 +27,7 @@ const FILES: [&str; 17] = [
     "mounts.toml",
     "upgrades.toml",
     "storeroom.toml",
+    "guild.toml",
     "skills.toml",
     "packs.toml",
     "spawns/a.toml",
@@ -644,12 +645,20 @@ fn content() -> impl Strategy<Value = Parts> {
                     parts.items.push(call);
                     parts.items.push(oats);
                 }
-                // A keeper without a shop keeps the storerooms or teaches.
+                // A keeper without a shop keeps the storerooms, founds
+                // guilds or teaches.
                 parts.storerooms.rules = Some(StoreroomRules {
                     pages: 1 + u8::try_from(vnum % 3).unwrap(),
                 });
+                parts.guilds.rules = (vnum % 3 == 0).then(|| GuildRules {
+                    level: 1 + u8::try_from(vnum % 200).unwrap(),
+                    gold: vnum * 7,
+                    members: 2 + u8::try_from(vnum % 99).unwrap(),
+                });
                 if parts.goods.is_empty() && vnum % 5 == 0 {
                     parts.storerooms.keepers.push(Keeper { npc: keeper_vnum });
+                } else if parts.goods.is_empty() && vnum % 5 == 1 {
+                    parts.guilds.registrars.push(Registrar { npc: keeper_vnum });
                 } else if parts.goods.is_empty() {
                     parts.teachers.push(Teacher {
                         npc: keeper_vnum,

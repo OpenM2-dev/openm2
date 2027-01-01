@@ -35,7 +35,8 @@ impl Content {
     /// new characters start with anything, `shops.toml` if NPCs sell
     /// anything, `teachers.toml` if NPCs teach, `training.toml` if skills
     /// train otherwise than by default, `mounts.toml` if there are mounts,
-    /// `storeroom.toml` if NPCs keep storerooms,
+    /// `storeroom.toml` if NPCs keep storerooms, `guild.toml` if NPCs found
+    /// guilds,
     /// `skills.toml` if there are skills, `packs.toml` if there are packs,
     /// then one file per spawn file.
     pub fn to_files(&self, header: Header) -> Vec<(String, String)> {
@@ -187,6 +188,20 @@ impl Content {
                 let _ = writeln!(text, "npc = {npc}");
             }
             files.push(("storeroom.toml".to_owned(), text));
+        }
+
+        if !self.guilds.is_empty() {
+            let mut text = start(header);
+            let rules = self.guilds.rules();
+            let _ = writeln!(text, "\n[guild]");
+            let _ = writeln!(text, "level = {}", rules.level);
+            let _ = writeln!(text, "gold = {}", rules.gold);
+            let _ = writeln!(text, "members = {}", rules.members);
+            for npc in self.guilds.registrars() {
+                let _ = writeln!(text, "\n[[registrar]]");
+                let _ = writeln!(text, "npc = {npc}");
+            }
+            files.push(("guild.toml".to_owned(), text));
         }
 
         if !self.packs.is_empty() {

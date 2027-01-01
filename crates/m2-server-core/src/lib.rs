@@ -37,12 +37,16 @@ pub use sign_in::{Identity, KeySignIn, SignIn, SignInRefusal};
 pub use store::{
     Account, AccountCharacters, AccountId, Character, CreateRefusal, Economy, Grown, KeptDrop,
     KeptGood, Loot, PlaceKind, Placement, QuickSlot, RequestId, Save, StoreAnswer, StoreError,
-    StoreRequest, StoredFriend, StoredItem, StoredSkill,
+    StoreRequest, StoredFriend, StoredGuild, StoredGuildMember, StoredItem, StoredPost, StoredRank,
+    StoredSkill,
 };
 pub use time::{ConnId, Millis};
 
 /// Rules names must follow, shared with the edge (which checks the
 /// providers file and stores characters) so both agree.
 pub mod rules {
-    pub use crate::server::{MAX_CHARACTERS, MAX_CHAT, valid_character_name, valid_provider_id};
+    pub use crate::server::{
+        GUILD_MARK, GUILD_POSTS, GUILD_RANKS, MAX_CHARACTERS, MAX_CHAT, valid_character_name,
+        valid_guild_name, valid_guild_post, valid_provider_id, valid_rank_name,
+    };
 }

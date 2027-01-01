@@ -73,7 +73,7 @@ Filename: "{app}\openm2-launcher.exe"; Description: "{cm:LaunchProgram,openm2}";
 ; they are, are never touched), the player's choices and settings, the logs
 ; and the lock. The local saves (saves\) and the device's key
 ; (device-key.pem), which their characters belong to, stay: a new install
-; finds them.
+; finds them. So do the player's own pictures for guilds' marks (marks\).
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\previous"
 Type: filesandordirs; Name: "{app}\staging"
@@ -93,4 +93,5 @@ Type: files; Name: "{app}\import.log"
 Type: files; Name: "{app}\content.log"
 Type: files; Name: "{app}\launcher.lock"
 Type: files; Name: "{app}\openm2-launcher.old"
+Type: dirifempty; Name: "{app}\marks"
 Type: dirifempty; Name: "{app}"

@@ -103,7 +103,7 @@ impl Server {
             iq: character.iq,
             body_part: self.stored_armour(&character.items),
             hair_part: 0,
-            guild: String::new(),
+            guild: self.guild_name(character.id),
         }
     }
 
@@ -354,6 +354,7 @@ impl Server {
                 emoted: None,
                 spared: false,
                 told_safe: None,
+                guilds_told: std::collections::BTreeSet::new(),
             });
         }
         self.send_phase(conn, phase::LOADING);

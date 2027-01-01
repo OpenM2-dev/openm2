@@ -1,0 +1,148 @@
+---
+source: crates/m2-core/tests/scenarios.rs
+expression: s.log
+---
+@0ms Start
+    -> Connect { conn: ConnId(1), server: Auth }
+@5ms Connected(ConnId(1))
+    -> Send { conn: ConnId(1), message: Hello(Hello { protocol: 4, build: "openm2 test" }) }
+@6ms Message(ConnId(1), Welcome(Welcome { protocol: 4, server: "openm2-server test" }))
+    -> Event(Welcomed { server: Auth, protocol: 4, name: "openm2-server test" })
+    -> Send { conn: ConnId(1), message: StartSignIn(StartSignIn) }
+@7ms Message(ConnId(1), SignInOptions(SignInOptions { providers: [Provider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }], nonce: "n0nce", key_sign_in: false }))
+    -> Event(SignInOptions(SignInOffer { providers: [SignInProvider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }], key: false }))
+    -> SignIn { provider: SignInProvider { id: "example", name: "Example ID", authorize: "https://id.example/authorize", client_id: "openm2" }, nonce: "n0nce" }
+@8ms SignInCode(SignInCode { redirect: "http://127.0.0.1:50000/callback", .. })
+    -> Send { conn: ConnId(1), message: ProviderLogin(ProviderLogin { provider: "example", code: <redacted>, verifier: <redacted>, redirect: "http://127.0.0.1:50000/callback" }) }
+@20ms Message(ConnId(1), SignedIn(SignedIn { account: "example:admin", ticket: <redacted> }))
+    -> Event(LoggedIn)
+    -> Disconnect { conn: ConnId(1) }
+    -> Connect { conn: ConnId(2), server: Game }
+@25ms Connected(ConnId(2))
+    -> Send { conn: ConnId(2), message: Hello(Hello { protocol: 4, build: "openm2 test" }) }
+@26ms Message(ConnId(2), Welcome(Welcome { protocol: 4, server: "openm2-server test" }))
+    -> Event(Welcomed { server: Game, protocol: 4, name: "openm2-server test" })
+    -> Send { conn: ConnId(2), message: TicketLogin(TicketLogin { username: "example:admin", ticket: <redacted> }) }
+@110ms Message(ConnId(2), Empire(Empire { empire: 2 }))
+@110ms Message(ConnId(2), Phase(Phase { phase: 1 }))
+    -> Event(Phase { server: Game, phase: Select })
+@110ms Message(ConnId(2), CharacterList(CharacterList { characters: [Character { slot: 0, id: 1, name: "Alice", class: 3, level: 10, playtime: 0, st: 0, ht: 0, dx: 0, iq: 0, body_part: 0, hair_part: 0, guild: "" }] }))
+    -> Event(CharacterList([CharacterSummary { slot: 0, id: 1, name: "Alice", class: 3, level: 10, playtime: 0, st: 0, ht: 0, dx: 0, iq: 0, body_part: 0, hair_part: 0, guild: "" }]))
+    -> Event(Selected { slot: 0, name: "Alice" })
+    -> Send { conn: ConnId(2), message: SelectCharacter(SelectCharacter { slot: 0 }) }
+@120ms Message(ConnId(2), Phase(Phase { phase: 2 }))
+    -> Event(Phase { server: Game, phase: Loading })
+@121ms Message(ConnId(2), MainCharacter(MainCharacter { vid: 4660, class: 3, name: "Alice", x: 958400, y: 272800, z: 0, empire: 2, skill_group: 0, run_speed: 450 }))
+    -> Send { conn: ConnId(2), message: EnterGame(EnterGame) }
+@130ms Message(ConnId(2), Phase(Phase { phase: 3 }))
+    -> Event(Phase { server: Game, phase: Game })
+    -> Event(EnteredGame(Some(Me { vid: 4660, name: "Alice", class: 3, empire: Chunjo, position: (958400, 272800, 0) })))
+@131ms Message(ConnId(2), GameTime(GameTime { time: 10000 }))
+@100ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 900, angle: 90, x: 0, y: 0, z: 0, kind: 6, race: 1, move_speed: 150, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 900, kind: Player, race: 1, at: Point { x: 0, y: 0 } })
+@100ms Message(ConnId(2), EntitySpawn(EntitySpawn { vid: 901, angle: 90, x: 0, y: 0, z: 0, kind: 0, race: 101, move_speed: 100, attack_speed: 100, state: 0, affects: 0 }))
+    -> Event(EntityAppeared { vid: 901, kind: Monster, race: 101, at: Point { x: 0, y: 0 } })
+@110ms Command(LeaveGuild)
+    -> Event(Ignored { what: "LeaveGuild", why: "we are in no guild" })
+@110ms Command(DisbandGuild)
+    -> Event(Ignored { what: "DisbandGuild", why: "we are in no guild" })
+@110ms Command(InviteToGuild { vid: 900 })
+    -> Event(Ignored { what: "InviteToGuild", why: "we are in no guild" })
+@110ms Command(RemoveFromGuild { member: 1 })
+    -> Event(Ignored { what: "RemoveFromGuild", why: "we are in no guild" })
+@110ms Command(SetMemberRank { member: 1, rank: 2 })
+    -> Event(Ignored { what: "SetMemberRank", why: "we are in no guild" })
+@110ms Command(RemoveGuildPost { post: 1 })
+    -> Event(Ignored { what: "RemoveGuildPost", why: "we are in no guild" })
+@110ms Command(SetGuildMark { mark: [] })
+    -> Event(Ignored { what: "SetGuildMark", why: "we are in no guild" })
+@190ms Message(ConnId(2), ShopOpened(ShopOpened { vid: 901, goods: [ShopGood { position: 0, vnum: 27001, price: 50, count: 5 }] }))
+    -> Event(ShopOpened { vid: 901 })
+@200ms Message(ConnId(2), GuildOffer(GuildOffer { vid: 901, level: 40, gold: 200000 }))
+    -> Event(ShopClosed)
+    -> Event(GuildOffered { vid: 901, level: 40, gold: 200000 })
+@210ms Command(FoundGuild { vid: 901, name: "Wolves" })
+    -> Send { conn: ConnId(2), message: FoundGuild(FoundGuild { vid: 901, name: "Wolves" }) }
+@210ms Command(FoundGuild { vid: 901, name: "龍龍龍龍龍龍龍龍龍" })
+    -> Event(GuildNotice { name: "", notice: BadName })
+@220ms Message(ConnId(2), GuildNotice(GuildNotice { name: "", notice: 13 }))
+    -> Event(GuildNotice { name: "", notice: NameTaken })
+@300ms Message(ConnId(2), GuildAsked(GuildAsked { name: "Cid", guild: "Bears" }))
+    -> Event(GuildAsked { name: "Cid", guild: "Bears" })
+@300ms Message(ConnId(2), GuildAsked(GuildAsked { name: "Bob", guild: "Bears" }))
+    -> Event(GuildAsked { name: "Bob", guild: "Bears" })
+@310ms Message(ConnId(2), GuildNotice(GuildNotice { name: "Cid", notice: 10 }))
+    -> Event(GuildNotice { name: "Cid", notice: Ended })
+@320ms Command(AnswerGuild { name: "bob", accept: true })
+    -> Send { conn: ConnId(2), message: AnswerGuild(AnswerGuild { name: "bob", accept: true }) }
+@325ms Message(ConnId(2), GuildAsked(GuildAsked { name: "Dee", guild: "Bears" }))
+    -> Event(GuildAsked { name: "Dee", guild: "Bears" })
+@330ms Message(ConnId(2), GuildShown(GuildShown { guild: 9, name: "Bears", mark: [] }))
+@330ms Message(ConnId(2), Guild(Guild { guild: 9, you: 2, most: 32, ranks: [GuildRank { name: "Leader", rights: 7 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }, GuildRank { name: "Member", rights: 0 }], members: [GuildMember { member: 1, name: "Bob", class: 0, level: 40, rank: 1, online: true }, GuildMember { member: 2, name: "Alice", class: 0, level: 40, rank: 15, online: true }] }))
+    -> Event(GuildJoined { name: "Bears" })
+@340ms Command(FoundGuild { vid: 901, name: "Wolves" })
+    -> Event(Ignored { what: "FoundGuild", why: "we are in a guild" })
+@350ms Message(ConnId(2), GuildShown(GuildShown { guild: 9, name: "Bears", mark: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] }))
+@360ms Message(ConnId(2), GuildShown(GuildShown { guild: 9, name: "Bears", mark: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] }))
+@400ms Message(ConnId(2), GuildMemberChanged(GuildMemberChanged { member: GuildMember { member: 3, name: "Dee", class: 0, level: 40, rank: 15, online: true } }))
+    -> Event(GuildMember { name: "Dee", change: Joined })
+@410ms Message(ConnId(2), GuildMemberChanged(GuildMemberChanged { member: GuildMember { member: 3, name: "Dee", class: 0, level: 40, rank: 2, online: true } }))
+    -> Event(GuildMember { name: "Dee", change: Rank("Member") })
+@420ms Message(ConnId(2), GuildMemberChanged(GuildMemberChanged { member: GuildMember { member: 3, name: "Dee", class: 0, level: 40, rank: 2, online: false } }))
+    -> Event(GuildMember { name: "Dee", change: Offline })
+@430ms Message(ConnId(2), GuildMemberLeft(GuildMemberLeft { member: 3, removed: true }))
+    -> Event(GuildMember { name: "Dee", change: Removed })
+@430ms Message(ConnId(2), GuildMemberLeft(GuildMemberLeft { member: 3, removed: true }))
+    -> Event(Ignored { what: "GuildMemberLeft", why: "no such member" })
+@440ms Message(ConnId(2), GuildRankChanged(GuildRankChanged { rank: 15, now: GuildRank { name: "Scouts", rights: 5 } }))
+@440ms Message(ConnId(2), GuildRankChanged(GuildRankChanged { rank: 0, now: GuildRank { name: "Scouts", rights: 5 } }))
+    -> Event(Ignored { what: "GuildRankChanged", why: "no such rank" })
+@440ms Message(ConnId(2), GuildRankChanged(GuildRankChanged { rank: 16, now: GuildRank { name: "Scouts", rights: 5 } }))
+    -> Event(Ignored { what: "GuildRankChanged", why: "no such rank" })
+@450ms Message(ConnId(2), GuildBoard(GuildBoard { posts: [GuildPost { post: 4, writer: "Bob", text: "At eight", announcement: true }] }))
+@500ms Command(InviteToGuild { vid: 900 })
+    -> Send { conn: ConnId(2), message: InviteToGuild(InviteToGuild { vid: 900 }) }
+@500ms Command(InviteToGuild { vid: 901 })
+    -> Event(Ignored { what: "InviteToGuild", why: "no other player we see has that vid" })
+@500ms Command(InviteToGuild { vid: 4660 })
+    -> Event(Ignored { what: "InviteToGuild", why: "no other player we see has that vid" })
+@500ms Command(PostToGuild { text: "hello", announcement: false })
+    -> Send { conn: ConnId(2), message: PostToGuild(PostToGuild { text: "hello", announcement: false }) }
+@500ms Command(PostToGuild { text: "", announcement: false })
+    -> Event(Ignored { what: "PostToGuild", why: "no message, or one too long" })
+@500ms Command(PostToGuild { text: "ăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăă", announcement: false })
+    -> Send { conn: ConnId(2), message: PostToGuild(PostToGuild { text: "ăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăăă", announcement: false }) }
+@500ms Command(PostToGuild { text: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", announcement: false })
+    -> Event(Ignored { what: "PostToGuild", why: "no message, or one too long" })
+@500ms Command(SetGuildRank { rank: 3, name: "Scouts", rights: GuildRights { invite: true, remove: false, announce: true } })
+    -> Send { conn: ConnId(2), message: SetGuildRank(SetGuildRank { rank: 3, name: "Scouts", rights: 5 }) }
+@500ms Command(SetGuildRank { rank: 3, name: "xxxxxxxxxxxxxxxxxxxxxxxxx", rights: GuildRights { invite: true, remove: false, announce: true } })
+    -> Event(GuildNotice { name: "", notice: BadName })
+@500ms Command(SetGuildMark { mark: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] })
+    -> Send { conn: ConnId(2), message: SetGuildMark(SetGuildMark { mark: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] }) }
+@500ms Command(SetGuildMark { mark: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] })
+    -> Event(Ignored { what: "SetGuildMark", why: "a mark is 16 by 12 pixels" })
+@500ms Command(SetGuildMark { mark: [] })
+    -> Send { conn: ConnId(2), message: SetGuildMark(SetGuildMark { mark: [] }) }
+@500ms Command(RemoveGuildPost { post: 4 })
+    -> Send { conn: ConnId(2), message: RemoveGuildPost(RemoveGuildPost { post: 4 }) }
+@500ms Command(SetMemberRank { member: 1, rank: 2 })
+    -> Send { conn: ConnId(2), message: SetMemberRank(SetMemberRank { member: 1, rank: 2 }) }
+@500ms Command(RemoveFromGuild { member: 1 })
+    -> Send { conn: ConnId(2), message: RemoveFromGuild(RemoveFromGuild { member: 1 }) }
+@500ms Command(DisbandGuild)
+    -> Send { conn: ConnId(2), message: DisbandGuild(DisbandGuild) }
+@500ms Command(LeaveGuild)
+    -> Send { conn: ConnId(2), message: LeaveGuild(LeaveGuild) }
+@505ms Command(SetGuildRank { rank: 3, name: "龍龍龍龍龍龍龍龍龍", rights: GuildRights { invite: true, remove: false, announce: true } })
+    -> Event(GuildNotice { name: "", notice: BadName })
+@510ms Command(Chat { kind: Guild, text: "over here" })
+    -> Send { conn: ConnId(2), message: SendChat(SendChat { kind: 4, text: "over here" }) }
+@520ms Message(ConnId(2), GuildMemberChanged(GuildMemberChanged { member: GuildMember { member: 2, name: "Alice", class: 0, level: 40, rank: 1, online: true } }))
+    -> Event(GuildMember { name: "Alice", change: Leads })
+@530ms Message(ConnId(2), GuildEnded(GuildEnded { reason: 1 }))
+    -> Event(GuildEnded { name: "Bears", end: Left })
+@540ms Message(ConnId(2), GuildEnded(GuildEnded { reason: 1 }))
+    -> Event(Ignored { what: "GuildEnded", why: "we are in no guild" })
+@540ms Message(ConnId(2), GuildMemberChanged(GuildMemberChanged { member: GuildMember { member: 2, name: "Alice", class: 0, level: 40, rank: 1, online: true } }))
+    -> Event(Ignored { what: "GuildMemberChanged", why: "we are in no guild" })

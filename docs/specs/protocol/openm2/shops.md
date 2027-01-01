@@ -9,7 +9,7 @@ Talking to an NPC, its shop opening, buying from it, selling to it and closing i
 
 ## Talking
 - **Talk** `vid`. The client sends it only for an NPC it knows (kind 1), in the game, with our character in the world and alive (an `Ignored` event otherwise). `openm2 play` walks up to 2.5 m of the NPC first ([`ui.md`](../../ui.md), "The shop").
-- The server takes an NPC the player sees, within 5 m. A teacher answers **TeacherOpened** and the server forgets any shop open ([`skills.md`](skills.md), "Teachers"). A keeper answers **StoreroomOpened**, likewise ([`storerooms.md`](storerooms.md)). An NPC with goods opens its shop: **ShopOpened**. A player that keeps a shop of its own answers **StallOpened** ([`stalls.md`](stalls.md)). An NPC without goods, or anything else, does nothing.
+- The server takes an NPC the player sees, within 5 m. A teacher answers **TeacherOpened** and the server forgets any shop open ([`skills.md`](skills.md), "Teachers"). A keeper answers **StoreroomOpened**, likewise ([`storerooms.md`](storerooms.md)). An NPC where guilds are founded answers **GuildOffer** ([`guilds.md`](guilds.md)). An NPC with goods opens its shop: **ShopOpened**. A player that keeps a shop of its own answers **StallOpened** ([`stalls.md`](stalls.md)). An NPC without goods, or anything else, does nothing.
 
 ## The shop
 - **ShopOpened** always names the NPC (`vid`) and carries its goods. It replaces any shop open before.

@@ -52,9 +52,9 @@ impl Server {
     /// [`crate::Config::talk_reach`]. A teacher (`teachers.toml`) sends
     /// TeacherOpened and forgets any shop open, a stable (`mounts.toml`)
     /// StableOpened likewise, a smith (`upgrades.toml`) a line that says
-    /// how it upgrades, a keeper (`storeroom.toml`) opens the storeroom; an
-    /// NPC with a shop opens it, in place of any shop open before; any other
-    /// does nothing. What opens closes a storeroom open at another NPC. While
+    /// how it upgrades, a keeper (`storeroom.toml`) opens the storeroom, a
+    /// registrar (`guild.toml`) sends GuildOffer; an NPC with a shop opens
+    /// it, in place of any shop open before; any other does nothing. What opens closes a storeroom open at another NPC. While
     /// it trades with another player, or keeps a stall of its own, a line
     /// says to end that first. To a player that keeps a stall, or to itself:
     /// it looks at that ([`Server::look_at_stall`]). Anything else is
@@ -111,6 +111,10 @@ impl Server {
         }
         if content.storerooms().is_keeper(vnum) {
             self.open_storeroom(conn, vid, vnum);
+            return;
+        }
+        if content.guilds().is_registrar(vnum) {
+            self.offer_guild(now, conn, vid);
             return;
         }
         if self.is_stable(vnum) {

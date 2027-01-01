@@ -38,6 +38,7 @@ EntitySpawn's `kind` says what an entity is, its `race` which one. The values ar
 - **The dead:** a dead monster is not shown to players who come later; a dead player is shown lying (`state` 1).
 - **Our own spawn again:** after a restart the server sends our EntityRemove, EntitySpawn and EntityInfo, with our new place ([`combat.md`](combat.md), "Dying"). The client takes the spawn as the truth: a walk in progress ends there.
 - **EntityInfo again:** after a level-up, with the new level, to the player and to the players that see it.
+- **`guild`** (EntityInfo, EntityUpdate) is the number of the player's guild, 0 for none. EntityUpdate tells of a new one as the player joins or leaves. GuildShown gives its name and mark before it first comes up ([`guilds.md`](guilds.md)).
 - **EntityUpdate:** what a player wears, its speeds or its state changed ([`inventory.md`](inventory.md), [`skills.md`](skills.md)).
 - **EntityDied:** an entity died; it stays until its EntityRemove ([`combat.md`](combat.md), "Dying").
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
     Account, AccountCharacters, AccountId, Character, CreateRefusal, Economy, Placement, Save,
-    StoreAnswer, StoreError, StoreRequest, StoredFriend, StoredItem,
+    StoreAnswer, StoreError, StoreRequest, StoredFriend, StoredGuild, StoredItem,
 };
 
 use super::identity_account_name;
@@ -28,6 +28,9 @@ pub(crate) struct MemoryData {
     pub(super) identities: BTreeMap<(String, String), u64>,
     /// Friendships, each once: the lower character number first.
     pub(super) friendships: BTreeSet<(u32, u32)>,
+    /// Guilds, by number, without what is added from their members'
+    /// characters as they are read ([`MemoryData::guilds`]).
+    pub(super) guilds: BTreeMap<u32, StoredGuild>,
     pub(super) next_account: u64,
     pub(super) next_character: u32,
     /// What builders placed (Build mode), by number.
@@ -93,6 +96,11 @@ impl MemoryData {
                     Ok(())
                 })
             }
+            StoreRequest::SaveGuilds {
+                guilds,
+                gone,
+                saves,
+            } => StoreAnswer::GuildsSaved(self.save_guilds(guilds, &gone, saves)),
             StoreRequest::SavePlacements { mut placements } => {
                 placements.sort_by_key(|placement| placement.id);
                 placements.dedup_by_key(|placement| placement.id);
@@ -149,6 +157,52 @@ impl MemoryData {
                 None => {}
             }
         }
+    }
+
+    /// Stores guilds in place of those with their numbers, takes out those
+    /// gone and stores who paid: all or none.
+    fn save_guilds(
+        &mut self,
+        changed: Vec<StoredGuild>,
+        gone: &[u32],
+        saves: Vec<Save>,
+    ) -> Result<(), StoreError> {
+        saves.iter().try_for_each(|save| self.has(save))?;
+        let mut guilds = self.guilds.clone();
+        guilds.retain(|id, _| !gone.contains(id));
+        for guild in changed {
+            guilds.insert(guild.id, bare(guild));
+        }
+        check_guilds(&guilds, |character| {
+            self.characters.contains_key(&character)
+        })
+        .map_err(StoreError)?;
+        self.guilds = guilds;
+        for save in saves {
+            self.save(save);
+        }
+        Ok(())
+    }
+
+    /// The world's guilds, by number, their members and writers named.
+    pub(crate) fn guilds(&self) -> Vec<StoredGuild> {
+        let character = |id: u32| self.characters.get(&id).map(|(_, character)| character);
+        let named = |guild: &StoredGuild| {
+            let mut guild = guild.clone();
+            for member in &mut guild.members {
+                if let Some(character) = character(member.character) {
+                    member.name.clone_from(&character.name);
+                    (member.class, member.level) = (character.class, character.level);
+                }
+            }
+            for post in &mut guild.posts {
+                if let Some(character) = character(post.writer) {
+                    post.name.clone_from(&character.name);
+                }
+            }
+            guild
+        };
+        self.guilds.values().map(named).collect()
     }
 
     /// The world's placements (Build mode), by number.
@@ -263,6 +317,44 @@ impl MemoryData {
     }
 }
 
+/// A guild without what is its characters' own: their names, classes and
+/// levels are read from them.
+fn bare(mut guild: StoredGuild) -> StoredGuild {
+    for member in &mut guild.members {
+        member.name.clear();
+        (member.class, member.level) = (0, 0);
+    }
+    for post in &mut guild.posts {
+        post.name.clear();
+    }
+    guild
+}
+
+/// What a database's constraints would say of `guilds`: a name that two
+/// have, a character in two, or a member or a writer that is none.
+pub(super) fn check_guilds(
+    guilds: &BTreeMap<u32, StoredGuild>,
+    is_character: impl Fn(u32) -> bool,
+) -> Result<(), String> {
+    let (mut names, mut members) = (BTreeSet::new(), BTreeSet::new());
+    for (id, guild) in guilds {
+        if !names.insert(guild.name.to_ascii_lowercase()) {
+            return Err(format!("two guilds are named {}", guild.name));
+        }
+        for member in &guild.members {
+            if !members.insert(member.character) {
+                return Err(format!("character {} is in two guilds", member.character));
+            }
+        }
+        let members = guild.members.iter().map(|member| member.character);
+        let writers = guild.posts.iter().map(|post| post.writer);
+        if let Some(missing) = members.chain(writers).find(|c| !is_character(*c)) {
+            return Err(format!("guild {id} names no character {missing}"));
+        }
+    }
+    Ok(())
+}
+
 /// Accounts and characters in memory.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryStore {
@@ -288,6 +380,11 @@ impl MemoryStore {
     /// The world's own economy (Build mode).
     pub fn economy(&self) -> Economy {
         self.data().economy()
+    }
+
+    /// The world's guilds, by number.
+    pub fn guilds(&self) -> Vec<StoredGuild> {
+        self.data().guilds()
     }
 
     /// The characters stored, with their accounts' numbers (for tests).

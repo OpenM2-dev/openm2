@@ -252,6 +252,36 @@ fields = [
 ]
 
 [[struct]]
+name = "GuildRank"
+doc = "A rank of a guild: what its members are called and may do."
+fields = [
+  { name = "name", type = "string<24>", doc = "Its name." },
+  { name = "rights", type = "u8", doc = "What who has it may do: 1 invite players, 2 remove members, 4 post announcements and choose the guild's mark." },
+]
+
+[[struct]]
+name = "GuildMember"
+doc = "A member of our guild."
+fields = [
+  { name = "member", type = "u16", doc = "Its number in the guild, while the server runs." },
+  { name = "name", type = "string<24>", doc = "Its character's name." },
+  { name = "class", type = "u8", doc = "Class and gender, 0 to 7." },
+  { name = "level", type = "u8", doc = "Its level." },
+  { name = "rank", type = "u8", doc = "Its rank: 1 the leader's, to 15." },
+  { name = "online", type = "bool", doc = "Whether it is in the game." },
+]
+
+[[struct]]
+name = "GuildPost"
+doc = "A message on our guild's board."
+fields = [
+  { name = "post", type = "u32", doc = "Its number on the board." },
+  { name = "writer", type = "string<24>", doc = "The name of who wrote it." },
+  { name = "text", type = "string<200>", doc = "What it says." },
+  { name = "announcement", type = "bool", doc = "Whether it is an announcement." },
+]
+
+[[struct]]
 name = "StallOffer"
 doc = "An item a player puts into its own shop as it opens."
 fields = [
@@ -921,7 +951,7 @@ dir = "c2s"
 id = 69
 doc = "Which requests of other players the server refuses for us, until we leave the game: none as we enter it."
 fields = [
-  { name = "refusals", type = "u8", doc = "1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together; may be combined." },
+  { name = "refusals", type = "u8", doc = "1 to trade, 2 to come into a party, 4 to join ours, 8 to be friends, 16 whispers, 32 emotes together, 64 to come into a guild; may be combined." },
 ]
 
 [[message]]
@@ -964,6 +994,105 @@ id = 74
 doc = "Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it."
 fields = [
   { name = "vid", type = "u32", doc = "The player." },
+]
+
+[[message]]
+name = "FoundGuild"
+dir = "c2s"
+id = 75
+doc = "Founds a guild at the NPC whose GuildOffer came. GuildNotice says why not."
+fields = [
+  { name = "vid", type = "u32", doc = "The NPC." },
+  { name = "name", type = "string<24>", doc = "The guild's name: 2 to 12 letters and digits, which no other guild has in any case." },
+]
+
+[[message]]
+name = "InviteToGuild"
+dir = "c2s"
+id = 76
+doc = "Invites a player we see to our guild. GuildNotice says what became of it."
+fields = [
+  { name = "vid", type = "u32", doc = "The player." },
+]
+
+[[message]]
+name = "AnswerGuild"
+dir = "c2s"
+id = 77
+doc = "Answers an invitation to a guild."
+fields = [
+  { name = "name", type = "string<24>", doc = "The name of who invited us, as GuildAsked gave it." },
+  { name = "accept", type = "bool", doc = "True to join." },
+]
+
+[[message]]
+name = "LeaveGuild"
+dir = "c2s"
+id = 78
+doc = "We leave our guild. Its leader can't: it hands the guild on first, or disbands it."
+
+[[message]]
+name = "DisbandGuild"
+dir = "c2s"
+id = 79
+doc = "Ends our guild for all its members, as its leader."
+
+[[message]]
+name = "RemoveFromGuild"
+dir = "c2s"
+id = 80
+doc = "Removes a member from our guild, in the game or not; for who has the right."
+fields = [
+  { name = "member", type = "u16", doc = "Its number, as in GuildMember." },
+]
+
+[[message]]
+name = "SetMemberRank"
+dir = "c2s"
+id = 81
+doc = "Gives a member of our guild a rank, as its leader. Rank 1 hands the guild on: that member leads it, and we have the lowest rank."
+fields = [
+  { name = "member", type = "u16", doc = "Its number, as in GuildMember." },
+  { name = "rank", type = "u8", doc = "The rank, 1 to 15." },
+]
+
+[[message]]
+name = "SetGuildRank"
+dir = "c2s"
+id = 82
+doc = "Names a rank of our guild and says what it may do, as its leader."
+fields = [
+  { name = "rank", type = "u8", doc = "The rank, 1 to 15; the leader's keeps its rights." },
+  { name = "name", type = "string<24>", doc = "Its name: 1 to 12 letters, digits and single spaces between them." },
+  { name = "rights", type = "u8", doc = "What it may do, as in GuildRank." },
+]
+
+[[message]]
+name = "PostToGuild"
+dir = "c2s"
+id = 83
+doc = "Writes on our guild's board."
+fields = [
+  { name = "text", type = "string<200>", doc = "1 to 50 characters." },
+  { name = "announcement", type = "bool", doc = "As an announcement: for who has the right." },
+]
+
+[[message]]
+name = "RemoveGuildPost"
+dir = "c2s"
+id = 84
+doc = "Takes a message off our guild's board: one of our own, or any as its leader."
+fields = [
+  { name = "post", type = "u32", doc = "Its number, as in GuildPost." },
+]
+
+[[message]]
+name = "SetGuildMark"
+dir = "c2s"
+id = 85
+doc = "Gives our guild a mark, or takes it away; for who has the right."
+fields = [
+  { name = "mark", type = "blob<768>", doc = "The mark, as in GuildShown; empty for none." },
 ]
 
 # ---------------------------------------------------------------------------
@@ -1948,4 +2077,106 @@ fields = [
   { name = "name", type = "string<24>", doc = "Its name." },
   { name = "stage", type = "u8", doc = "0 there is none any more, 1 we asked for it, 2 they asked us, 3 we fight: each may hit the other, 4 they won and we may take revenge, 5 we won and they may." },
   { name = "why", type = "u8", doc = "Why there is none any more: 1 neither did anything about it for too long, 2 they left the game, 3 we are in one party now. 0 otherwise." },
+]
+
+[[message]]
+name = "GuildOffer"
+dir = "s2c"
+id = 94
+doc = "The NPC we talk to lets us found a guild: FoundGuild does."
+fields = [
+  { name = "vid", type = "u32", doc = "The NPC." },
+  { name = "level", type = "u8", doc = "The level it takes." },
+  { name = "gold", type = "u32", doc = "The gold it costs." },
+]
+
+[[message]]
+name = "GuildShown"
+dir = "s2c"
+id = 95
+doc = "The name and the mark of a guild, before the first player of it we see and when its mark changes."
+fields = [
+  { name = "guild", type = "u32", doc = "The guild, as in EntityInfo." },
+  { name = "name", type = "string<24>", doc = "Its name." },
+  { name = "mark", type = "blob<768>", doc = "Its mark: 16 × 12 pixels, row by row from the top, each red, green, blue and alpha; empty for none." },
+]
+
+[[message]]
+name = "Guild"
+dir = "s2c"
+id = 96
+doc = "Our guild, whole: as we join it, and as we enter the game in one."
+fields = [
+  { name = "guild", type = "u32", doc = "Its number, as in EntityInfo; GuildShown told its name." },
+  { name = "you", type = "u16", doc = "Our own number in it." },
+  { name = "most", type = "u8", doc = "The most members it may have." },
+  { name = "ranks", type = "list<GuildRank; 15>", doc = "Its ranks, from the leader's down." },
+  { name = "members", type = "list<GuildMember; 100>", doc = "Its members, by number, us among them." },
+]
+
+[[message]]
+name = "GuildMemberChanged"
+dir = "s2c"
+id = 97
+doc = "A member joined our guild, or something of one changed."
+fields = [
+  { name = "member", type = "GuildMember", doc = "The member as it is now." },
+]
+
+[[message]]
+name = "GuildMemberLeft"
+dir = "s2c"
+id = 98
+doc = "A member is in our guild no more."
+fields = [
+  { name = "member", type = "u16", doc = "Its number." },
+  { name = "removed", type = "bool", doc = "True when it was removed, false when it left." },
+]
+
+[[message]]
+name = "GuildEnded"
+dir = "s2c"
+id = 99
+doc = "We are in no guild any more."
+fields = [
+  { name = "reason", type = "u8", doc = "0 its leader disbanded it, 1 we left it, 2 we were removed." },
+]
+
+[[message]]
+name = "GuildRankChanged"
+dir = "s2c"
+id = 100
+doc = "A rank of our guild has another name or other rights."
+fields = [
+  { name = "rank", type = "u8", doc = "Which, 1 to 15." },
+  { name = "now", type = "GuildRank", doc = "The rank as it is now." },
+]
+
+[[message]]
+name = "GuildBoard"
+dir = "s2c"
+id = 101
+doc = "What is on our guild's board now: after Guild, and when it changes."
+fields = [
+  { name = "posts", type = "list<GuildPost; 12>", doc = "Its messages, the newest first." },
+]
+
+[[message]]
+name = "GuildAsked"
+dir = "s2c"
+id = 102
+doc = "A player invites us to its guild: answer with AnswerGuild."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player's name." },
+  { name = "guild", type = "string<24>", doc = "The guild's." },
+]
+
+[[message]]
+name = "GuildNotice"
+dir = "s2c"
+id = 103
+doc = "What became of something we asked about guilds."
+fields = [
+  { name = "name", type = "string<24>", doc = "The player it is about; empty for none." },
+  { name = "notice", type = "u8", doc = "1 our invitation went out, 2 nobody we see is that player, 3 they are in a guild, 4 our rank may not do that, 5 the guild is full, 6 they are of another empire, 7 too many requests or messages, 8 they declined, 9 our invitation ended unanswered, 10 theirs to us ended, 11 they take no invitations, 12 no guild or rank may have that name, 13 another guild has it, 14 our level is too low, 15 we have not enough gold, 16 not now: in a moment, 17 a leader can't leave its guild." },
 ]

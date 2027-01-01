@@ -4757,6 +4757,248 @@ fn asking_back_for_the_same_emote_is_a_yes() {
     }
 }
 
+fn guild_member(member: u16, name: &str, rank: u8, online: bool) -> msg::GuildMember {
+    msg::GuildMember {
+        member,
+        name: name.to_owned(),
+        class: 0,
+        level: 40,
+        rank,
+        online,
+    }
+}
+
+/// A guild of Bob, its leader, and Alice, who is us, of rank 15.
+fn guild_of_bob() -> msg::Guild {
+    let rank = |name: &str, rights| msg::GuildRank {
+        name: name.to_owned(),
+        rights,
+    };
+    msg::Guild {
+        guild: 9,
+        you: 2,
+        most: 32,
+        ranks: std::iter::once(rank("Leader", 7))
+            .chain((2..=15).map(|_| rank("Member", 0)))
+            .collect(),
+        members: vec![
+            guild_member(1, "Bob", 1, true),
+            guild_member(2, "Alice", 15, true),
+        ],
+    }
+}
+
+#[test]
+fn a_guild_joined_and_left() {
+    let mut s = in_game();
+    s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
+    s.message(100, GAME, spawn(901, 0, 101, Point::new(0, 0), 100));
+    let command = |command| Input::Command(command);
+    // In no guild there is nothing to order.
+    for order in [
+        Command::LeaveGuild,
+        Command::DisbandGuild,
+        Command::InviteToGuild { vid: 900 },
+        Command::RemoveFromGuild { member: 1 },
+        Command::SetMemberRank { member: 1, rank: 2 },
+        Command::RemoveGuildPost { post: 1 },
+        Command::SetGuildMark { mark: Vec::new() },
+    ] {
+        assert!(sent(&s.input(110, command(order))).is_empty());
+    }
+    // An NPC lets us found one.
+    let offer = msg::GuildOffer {
+        vid: 901,
+        level: 40,
+        gold: 200_000,
+    };
+    // In place of a shop, which the server has forgotten.
+    let shop = msg::ShopOpened {
+        vid: 901,
+        goods: vec![good(0, 27_001, 50, 5)],
+    };
+    s.message(190, GAME, ServerMessage::ShopOpened(shop));
+    assert!(s.session.world().shop.is_some());
+    s.message(200, GAME, ServerMessage::GuildOffer(offer));
+    assert!(s.session.world().shop.is_none());
+    let found = |name: &str| Command::FoundGuild {
+        vid: 901,
+        name: name.to_owned(),
+    };
+    assert_eq!(sent(&s.input(210, command(found("Wolves")))).len(), 1);
+    // A name the message has no room for is refused as the server would.
+    let bad_name = Effect::Event(Event::GuildNotice {
+        name: String::new(),
+        notice: m2_core::GuildNotice::BadName,
+    });
+    let long = s.input(210, command(found(&"\u{9f8d}".repeat(9))));
+    assert_eq!(long, std::slice::from_ref(&bad_name));
+    let notice = |name: &str, notice| {
+        ServerMessage::GuildNotice(msg::GuildNotice {
+            name: name.to_owned(),
+            notice,
+        })
+    };
+    s.message(220, GAME, notice("", 13));
+    // Two invite us: one takes it back, we accept the other.
+    let asked = |name: &str| {
+        ServerMessage::GuildAsked(msg::GuildAsked {
+            name: name.to_owned(),
+            guild: "Bears".to_owned(),
+        })
+    };
+    s.message(300, GAME, asked("Cid"));
+    s.message(300, GAME, asked("Bob"));
+    s.message(310, GAME, notice("Cid", 10));
+    assert_eq!(s.session.world().guild_asks.len(), 1);
+    let answer = Command::AnswerGuild {
+        name: "bob".to_owned(),
+        accept: true,
+    };
+    assert_eq!(sent(&s.input(320, command(answer))).len(), 1);
+    assert!(s.session.world().guild_asks.is_empty());
+    // Whom we invite nobody hears of in the world; then we are in it.
+    s.message(325, GAME, asked("Dee"));
+    let shown = |mark: Vec<u8>| {
+        ServerMessage::GuildShown(msg::GuildShown {
+            guild: 9,
+            name: "Bears".to_owned(),
+            mark,
+        })
+    };
+    s.message(330, GAME, shown(Vec::new()));
+    s.message(330, GAME, ServerMessage::Guild(guild_of_bob()));
+    assert!(s.session.world().guild_asks.is_empty());
+    let guild = |s: &Script| s.session.world().guild.clone().unwrap();
+    assert!(!guild(&s).leads());
+    assert_eq!(guild(&s).leader().map(|(number, _)| number), Some(1));
+    let listed: Vec<u16> = guild(&s).listed().iter().map(|(n, _)| *n).collect();
+    assert_eq!(listed, [1, 2]);
+    // Another one can't be founded now.
+    assert!(sent(&s.input(340, command(found("Wolves")))).is_empty());
+    // The mark comes, and a wrong one is none.
+    let mark = |s: &Script| s.session.world().guilds[&9].mark.clone();
+    assert_eq!(mark(&s), None);
+    s.message(350, GAME, shown(vec![7; 768]));
+    assert_eq!(mark(&s).as_deref(), Some([7; 768].as_slice()));
+    s.message(360, GAME, shown(vec![7; 12]));
+    assert_eq!(mark(&s), None);
+    // A member joins, gets a rank, leaves the game and the guild.
+    let changed = |member| ServerMessage::GuildMemberChanged(msg::GuildMemberChanged { member });
+    s.message(400, GAME, changed(guild_member(3, "Dee", 15, true)));
+    s.message(410, GAME, changed(guild_member(3, "Dee", 2, true)));
+    s.message(420, GAME, changed(guild_member(3, "Dee", 2, false)));
+    assert_eq!(guild(&s).members[&3].rank, 2);
+    let left =
+        |member, removed| ServerMessage::GuildMemberLeft(msg::GuildMemberLeft { member, removed });
+    s.message(430, GAME, left(3, true));
+    s.message(430, GAME, left(3, true));
+    // Our rank may do more now, and there is something on the board.
+    let now = msg::GuildRank {
+        name: "Scouts".to_owned(),
+        rights: 5,
+    };
+    for rank in [15, 0, 16] {
+        let now = now.clone();
+        let changed = msg::GuildRankChanged { rank, now };
+        s.message(440, GAME, ServerMessage::GuildRankChanged(changed));
+    }
+    let rights = guild(&s).rights();
+    assert!(rights.invite && rights.announce && !rights.remove);
+    let board = msg::GuildBoard {
+        posts: vec![msg::GuildPost {
+            post: 4,
+            writer: "Bob".to_owned(),
+            text: "At eight".to_owned(),
+            announcement: true,
+        }],
+    };
+    s.message(450, GAME, ServerMessage::GuildBoard(board));
+    assert_eq!(guild(&s).board[0].text, "At eight");
+    // The orders go out; what can be no mark, no message or nobody we see
+    // doesn't.
+    let post = |text: &str| Command::PostToGuild {
+        text: text.to_owned(),
+        announcement: false,
+    };
+    let rank = |name: &str| Command::SetGuildRank {
+        rank: 3,
+        name: name.to_owned(),
+        rights,
+    };
+    for (order, goes) in [
+        (Command::InviteToGuild { vid: 900 }, true),
+        (Command::InviteToGuild { vid: 901 }, false),
+        (Command::InviteToGuild { vid: MY_VID }, false),
+        (post("hello"), true),
+        (post(""), false),
+        (post(&"\u{103}".repeat(50)), true),
+        (post(&"x".repeat(51)), false),
+        (rank("Scouts"), true),
+        (rank(&"x".repeat(25)), false),
+        (Command::SetGuildMark { mark: vec![1; 768] }, true),
+        (Command::SetGuildMark { mark: vec![1; 767] }, false),
+        (Command::SetGuildMark { mark: Vec::new() }, true),
+        (Command::RemoveGuildPost { post: 4 }, true),
+        (Command::SetMemberRank { member: 1, rank: 2 }, true),
+        (Command::RemoveFromGuild { member: 1 }, true),
+        (Command::DisbandGuild, true),
+        (Command::LeaveGuild, true),
+    ] {
+        let out = sent(&s.input(500, command(order.clone())));
+        assert_eq!(out.len(), usize::from(goes), "{order:?}");
+    }
+    let long = s.input(505, command(rank(&"\u{9f8d}".repeat(9))));
+    assert_eq!(long, [bad_name]);
+    let chat = Command::Chat {
+        kind: ChatKind::Guild,
+        text: "over here".to_owned(),
+    };
+    assert_eq!(sent(&s.input(510, command(chat))).len(), 1);
+    // Handed on to us, then over.
+    s.message(520, GAME, changed(guild_member(2, "Alice", 1, true)));
+    assert!(guild(&s).leads());
+    let ended = |reason| ServerMessage::GuildEnded(msg::GuildEnded { reason });
+    s.message(530, GAME, ended(1));
+    assert_eq!(s.session.world().guild, None);
+    s.message(540, GAME, ended(1));
+    s.message(540, GAME, changed(guild_member(2, "Alice", 1, true)));
+    insta::assert_snapshot!("a_guild", s.log);
+}
+
+#[test]
+fn a_guild_we_enter_the_game_in_is_no_news() {
+    let mut s = in_game();
+    // EntityInfo says that our character is of it, then the guild comes.
+    let info = |guild| {
+        ServerMessage::EntityInfo(msg::EntityInfo {
+            vid: MY_VID,
+            name: "Alice".to_owned(),
+            empire: 1,
+            level: 40,
+            guild,
+            parts: [0; 4],
+        })
+    };
+    let joined = |out: &[Effect]| {
+        out.iter()
+            .any(|effect| matches!(effect, Effect::Event(Event::GuildJoined { .. })))
+    };
+    s.message(100, GAME, info(9));
+    let out = s.message(110, GAME, ServerMessage::Guild(guild_of_bob()));
+    assert!(!joined(&out) && s.session.world().guild.is_some());
+    // Of another one we hear.
+    let other = msg::Guild {
+        guild: 10,
+        ..guild_of_bob()
+    };
+    let out = s.message(120, GAME, ServerMessage::Guild(other));
+    assert!(joined(&out));
+    // Back at the character list, it is forgotten.
+    s.phase(700, GAME, 1);
+    assert!(s.session.world().guild.is_none() && s.session.world().guilds.is_empty());
+}
+
 #[test]
 fn a_party_joined_led_and_ended() {
     let mut s = in_game();
