@@ -77,7 +77,7 @@ What one player gave another in a trade is never in storage twice, nor gone from
 - One who trades again meanwhile brings the third player in: all of them are written together then.
 - **A write that failed** is tried again after 5 s (`Config::save_again`), and once more as the server stops. Until then storage has them all as they were before the trade.
 - An account's characters are loaded only once its trades are stored, so nobody comes back with what it gave away: it waits, as for any save under way.
-- **A server that stops** waits for what it still has to write again, 10 s at most.
+- **A server that stops** tries again every half second what it still has to write, and waits for it, 10 s at most.
 
 **A guild and who paid for it** (`server/guilds.rs`) are bound in the same way, in the guilds' writes: until one that has both is stored, every save of the founder waits for the next of them instead of going out alone, and one who left is written as it left. So storage never has the gold gone without the guild, nor the guild without the gold gone. Its characters are loaded only after that, and it trades with nobody and buys at no player's shop meanwhile.
 

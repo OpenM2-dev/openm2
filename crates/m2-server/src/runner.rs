@@ -61,6 +61,8 @@ const WRITE_QUEUE: usize = 2_048;
 const TICK: Duration = Duration::from_millis(100);
 /// How long stopping waits for the last saves.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a stopping server hands storage again what it failed to keep.
+const STOP_RETRY: Duration = Duration::from_millis(500);
 /// TLS handshakes under way at most, and from one address: a client that
 /// opens connections and never finishes their handshakes holds a few, not
 /// all. Past them a new connection is closed at once. A WebSocket's proxy
@@ -509,11 +511,12 @@ async fn serve(
     let _ = tokio::time::timeout(STOP_TIMEOUT, async {
         // An answer may ask for another write: the last of them is read
         // after its task is done. What storage failed to keep is handed to
-        // it again by a tick, once it is time.
+        // it again soon, not only when it would be while the server runs.
+        let mut retry = tokio::time::interval(STOP_RETRY);
         while !core.tasks.is_empty() || !messages.is_empty() || core.server.owes_storage() {
             tokio::select! {
                 Some(message) = messages.recv() => core.message(message),
-                _ = ticker.tick(), if core.server.owes_storage() => core.step(Input::Tick),
+                _ = retry.tick(), if core.server.owes_storage() => core.step(Input::Shutdown),
                 Some(_) = core.tasks.join_next(), if !core.tasks.is_empty() => {}
             }
         }

@@ -74,7 +74,7 @@ Who may not gets notice 4. In no guild, about nobody in it, or with values out o
 ## What the client keeps
 - `m2_core::World::guild`: our guild with our number, its ranks, its members by number and its board; `None` in none. `World::guilds`: the name and the mark of each guild we were shown, by number. The phase going to the character list or loading forgets them and the invitations.
 - Events: `GuildOffered`, `GuildJoined` (not as we enter the game in one we were in already), `GuildMember` (joined, left, removed, in the game, out of it, leads it now, another rank), `GuildEnded`, `GuildAsked`, `GuildNotice`. A new rank's name or rights, the board and a mark are in the world without an event.
-- The commands (`FoundGuild`, `InviteToGuild`, `AnswerGuild`, `LeaveGuild`, `DisbandGuild`, `RemoveFromGuild`, `SetMemberRank`, `SetGuildRank`, `PostToGuild`, `RemoveGuildPost`, `SetGuildMark`) send nothing where the message could only be ignored: outside the game, in no guild, about ourselves or someone we don't see, or with a text or a mark of a wrong length. What takes a right goes out all the same, and the server answers.
+- The commands (`FoundGuild`, `InviteToGuild`, `AnswerGuild`, `LeaveGuild`, `DisbandGuild`, `RemoveFromGuild`, `SetMemberRank`, `SetGuildRank`, `PostToGuild`, `RemoveGuildPost`, `SetGuildMark`) send nothing where the message could only be ignored: outside the game, in no guild, about ourselves or someone we don't see, or with a text or a mark of a wrong length. A name the message has no room for is refused at once as the server would refuse it, with notice 12. What takes a right goes out all the same, and the server answers.
 
 ## Out of turn
 Each of these messages outside the game closes the connection.

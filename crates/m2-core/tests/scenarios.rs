@@ -4826,7 +4826,13 @@ fn a_guild_joined_and_left() {
         name: name.to_owned(),
     };
     assert_eq!(sent(&s.input(210, command(found("Wolves")))).len(), 1);
-    assert!(sent(&s.input(210, command(found(&"x".repeat(25))))).is_empty());
+    // A name the message has no room for is refused as the server would.
+    let bad_name = Effect::Event(Event::GuildNotice {
+        name: String::new(),
+        notice: m2_core::GuildNotice::BadName,
+    });
+    let long = s.input(210, command(found(&"\u{9f8d}".repeat(9))));
+    assert_eq!(long, std::slice::from_ref(&bad_name));
     let notice = |name: &str, notice| {
         ServerMessage::GuildNotice(msg::GuildNotice {
             name: name.to_owned(),
@@ -4942,6 +4948,8 @@ fn a_guild_joined_and_left() {
         let out = sent(&s.input(500, command(order.clone())));
         assert_eq!(out.len(), usize::from(goes), "{order:?}");
     }
+    let long = s.input(505, command(rank(&"\u{9f8d}".repeat(9))));
+    assert_eq!(long, [bad_name]);
     let chat = Command::Chat {
         kind: ChatKind::Guild,
         text: "over here".to_owned(),

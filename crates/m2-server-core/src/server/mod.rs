@@ -1302,7 +1302,8 @@ impl Server {
     }
 
     /// Whether something that storage failed to keep waits to be handed to
-    /// it again, by a tick once it is time: a server that stops waits for it.
+    /// it again: by a tick once it is time, or at once by another
+    /// [`Input::Shutdown`] of a server that stops.
     pub fn owes_storage(&self) -> bool {
         self.guilds_wait() || self.bonds.values().any(|bond| bond.waits())
     }

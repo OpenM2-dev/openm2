@@ -1084,7 +1084,9 @@ fn notice_line(name: &str, ours: bool, notice: GuildNotice) -> Option<String> {
         // The question goes by itself.
         GuildNotice::Ended => return None,
         GuildNotice::Refused => format!("{name} takes no invitations to guilds."),
-        GuildNotice::BadName => "A name is letters and digits, 2 to 12 of them.".to_owned(),
+        GuildNotice::BadName => {
+            "A name is up to 12 letters and digits, a guild's at least 2.".to_owned()
+        }
         GuildNotice::NameTaken => "Another guild has that name.".to_owned(),
         GuildNotice::LowLevel => "Your level is too low to found a guild.".to_owned(),
         GuildNotice::LittleGold => "You have not enough gold for a guild.".to_owned(),

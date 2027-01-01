@@ -1626,23 +1626,24 @@ impl PlacedLabel {
         match self {
             Self::Picture(_, rect) => *rect,
             Self::Text {
-                board: Some(rect), ..
-            } => *rect,
-            Self::Text {
                 size,
                 lead_x,
                 y,
                 right,
                 icon,
+                board,
                 ..
             } => {
-                let (top, bottom) = (*y, y + line_height(*size));
+                let line = Rect::new(*lead_x, *y, right - lead_x, line_height(*size));
+                let around = board.unwrap_or(line);
                 let Some((_, icon)) = icon else {
-                    return Rect::new(*lead_x, top, right - lead_x, bottom - top);
+                    return around;
                 };
-                // The picture may be taller than the line.
-                let (top, bottom) = (top.min(icon.y), bottom.max(icon.y + icon.h));
-                Rect::new(icon.x, top, right - icon.x, bottom - top)
+                // The picture may be taller than either.
+                let (left, top) = (around.x.min(icon.x), around.y.min(icon.y));
+                let right = (around.x + around.w).max(icon.x + icon.w);
+                let bottom = (around.y + around.h).max(icon.y + icon.h);
+                Rect::new(left, top, right - left, bottom - top)
             }
         }
     }

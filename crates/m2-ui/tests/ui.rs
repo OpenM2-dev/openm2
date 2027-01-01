@@ -969,6 +969,22 @@ fn a_labels_icon_is_before_its_text() {
         assert_eq!(ui.label_at(picture[0] + 1.0, y), Some(0), "{y}");
     }
     assert_eq!(ui.label_at(picture[0] + 1.0, 293.0), None);
+    // Taller than a board behind it, too: that is 32 pixels high.
+    let mut on_board = named("@mark1");
+    on_board.board = Some("dark".to_owned());
+    on_board.icon.as_mut().unwrap().size = (16.0, 48.0);
+    ui.set_labels(vec![on_board]);
+    let (picture, _) = boxes(&mut ui);
+    let picture = picture.unwrap();
+    assert_eq!((picture[1], picture[3]), (276.0, 324.0));
+    for (y, found) in [
+        (275.0, None),
+        (277.0, Some(0)),
+        (323.0, Some(0)),
+        (325.0, None),
+    ] {
+        assert_eq!(ui.label_at(picture[0] + 1.0, y), found, "{y}");
+    }
 }
 
 /// With the built-in font: a sign's board is drawn around its text, centred

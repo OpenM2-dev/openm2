@@ -1189,8 +1189,9 @@ fn what_a_save_missed_is_written_as_the_server_stops() {
     let dir = std::env::temp_dir().join(format!("openm2-save-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::File(FileStore::open(&dir).unwrap());
+    // Later than any stop lasts: it doesn't wait for that.
     let core = m2_server_core::Config {
-        save_again: 300,
+        save_again: 60_000,
         ..m2_server_core::Config::default()
     };
     let mut harness = Harness::new();

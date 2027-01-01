@@ -14,11 +14,19 @@ use crate::world::EntityKind;
 /// The bytes of a name a message carries at most.
 const NAME_BYTES: usize = 24;
 
+/// What the server says of a name it can't take, for one too long to send.
+fn bad_name() -> Effect {
+    Effect::Event(Event::GuildNotice {
+        name: String::new(),
+        notice: GuildNotice::BadName,
+    })
+}
+
 impl Session {
     /// Founds a guild at NPC `vid`, which offered it.
     pub(super) fn found_guild(&mut self, vid: u32, name: String, out: &mut Vec<Effect>) {
         if name.len() > NAME_BYTES {
-            out.push(ignored("FoundGuild", "the name is too long"));
+            out.push(bad_name());
         } else if self.world.guild.is_some() {
             out.push(ignored("FoundGuild", "we are in a guild"));
         } else {
@@ -80,7 +88,7 @@ impl Session {
         out: &mut Vec<Effect>,
     ) {
         if name.len() > NAME_BYTES {
-            out.push(ignored("SetGuildRank", "the name is too long"));
+            out.push(bad_name());
             return;
         }
         let rights = rights.to_wire();
