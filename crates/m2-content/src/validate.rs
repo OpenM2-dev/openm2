@@ -244,6 +244,12 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
                 content.waters.insert(name.clone(), water.clone());
             }
         }
+        if let Some(path) = &map.value.safe {
+            named.insert(path.clone());
+            if let Some(safe) = check_walk(&mut ctx, &map, path, &parts.walks) {
+                content.safe.insert(name.clone(), safe.clone());
+            }
+        }
         first.insert(name.clone(), map.loc);
         content.maps.insert(name, map.value);
     }

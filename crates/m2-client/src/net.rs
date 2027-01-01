@@ -152,6 +152,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::ShopRefused(_)
         | Event::StallSetUp { .. }
         | Event::StallClosed { .. }
+        | Event::Duel { .. }
+        | Event::DuelOver { .. }
         | Event::UpgradeDone { .. }
         | Event::SkillGroupChanged { .. }
         | Event::WhisperRefused { .. }

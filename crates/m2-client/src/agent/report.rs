@@ -12,14 +12,15 @@ use std::fmt::Write as _;
 use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_core::{
-    BAG_SLOTS, ChatKind, Emote, Entity, EntityKind, EntityState, Event, FriendChange, GOLD_POINT,
-    Millis, PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal, SocketWork,
-    WORN_FROM, WhisperKind, WhisperRefusal, Window, World,
+    BAG_SLOTS, ChatKind, DuelStage, Emote, Entity, EntityKind, EntityState, Event, FriendChange,
+    GOLD_POINT, Millis, PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal,
+    SocketWork, WORN_FROM, WhisperKind, WhisperRefusal, Window, World,
 };
 use m2_ui::{Shown, Shows, SlotItem};
 
 use crate::character::point::STAT_POINTS;
 use crate::cli::skill_level_text;
+use crate::duel::duel_line;
 use crate::emotes::{emote_line, emote_name, question};
 use crate::ground;
 use crate::interface::{EXPERIENCE, HEALTH, LEVEL, MANA, ids, printable, text};
@@ -141,6 +142,8 @@ enum Of {
     Party,
     /// What each side gives in our trade, or who asks for one.
     Trade,
+    /// How a duel of ours stands.
+    Duel,
     /// Who asks us for an emote together.
     Emote,
     Near,
@@ -282,6 +285,17 @@ impl Report {
 
         self.party(world);
         self.trade(world, *names);
+        for (vid, duel) in &world.duels {
+            let stands = match duel.stage {
+                DuelStage::Asked => "you asked for it",
+                DuelStage::Asks => "they ask for it",
+                DuelStage::Fight => "you fight",
+                DuelStage::Lost => "they won, you may take revenge",
+                DuelStage::Won => "you won, they may take revenge",
+            };
+            let line = format!("with {}, vid {vid}: {stands}", quoted(&duel.name));
+            self.add(Of::Duel, &vid.to_string(), line);
+        }
 
         // Those near, the nearest first: their places are told with them,
         // but only what they are and how they fare is worth telling again.
@@ -560,6 +574,7 @@ impl Report {
         }
         self.joined(&mut out, Of::Party, "party: ");
         self.joined(&mut out, Of::Trade, "trade: ");
+        self.joined(&mut out, Of::Duel, "duel: ");
         self.joined(&mut out, Of::Emote, "emote: ");
         if self.of_kind(Of::You).next().is_some() {
             let count = |of| self.of_kind(of).count();
@@ -720,6 +735,7 @@ impl Line {
         match self.of {
             Of::Party => format!("party: {}", self.text),
             Of::Trade => format!("trade: {}", self.text),
+            Of::Duel => format!("duel: {}", self.text),
             Of::Emote => format!("emote: {}", self.text),
             Of::Near => format!("near: {}", self.text),
             Of::Ground => format!("on the ground: {}", self.text),
@@ -1029,7 +1045,7 @@ impl News {
                 WhisperKind::Received => {
                     format!("{} whispers: {}", quoted(name), quoted(&line.text))
                 }
-                WhisperKind::Sent | WhisperKind::Refused(_) => return,
+                WhisperKind::Sent | WhisperKind::Refused(_) | WhisperKind::Challenge => return,
             },
             Event::WhisperRefused { name, reason } => {
                 let why = match reason {
@@ -1079,6 +1095,10 @@ impl News {
                 question(&m2_core::EmoteAsk { name, emote }, quoted)
             }
             Event::EmoteNotice { .. } => match emote_line(event, quoted) {
+                Some(words) => words,
+                None => return,
+            },
+            Event::Duel { .. } | Event::DuelOver { .. } => match duel_line(event, quoted) {
                 Some(words) => words,
                 None => return,
             },
@@ -1474,6 +1494,27 @@ mod tests {
             "[shop] .buy button \"Buy\" (on); .goods 0=Potion x4; .goods 3 empty"
         );
         assert_eq!(changes(&[]), "[shop] closed");
+    }
+
+    #[test]
+    fn our_duels_are_told() {
+        let mut world = world();
+        let duel = |stage| m2_core::Duel {
+            name: "Ben".to_owned(),
+            stage,
+        };
+        world.duels.insert(9, duel(DuelStage::Asks));
+        let mut told = Told::default();
+        let whole = report_of(&world, &[]).whole(&mut told);
+        assert!(
+            whole.contains("duel: with \"Ben\", vid 9: they ask for it"),
+            "{whole}"
+        );
+        world.duels.insert(9, duel(DuelStage::Fight));
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "duel: with \"Ben\", vid 9: you fight"
+        );
     }
 
     #[test]

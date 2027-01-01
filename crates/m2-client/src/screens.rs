@@ -28,6 +28,7 @@ use crate::build::{self, BuildAim, BuildList, BuildWindow};
 use crate::build_button;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
+use crate::duel::duel_line;
 use crate::emotes::{EmoteWindow, emote_line};
 use crate::interface::{
     AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME, GpuInterface,
@@ -1159,6 +1160,11 @@ impl PlayInterface {
                 if self.screen == Screen::Game =>
             {
                 if let Some(line) = trade_line(event, printable) {
+                    self.notice(&line);
+                }
+            }
+            Event::Duel { .. } | Event::DuelOver { .. } if self.screen == Screen::Game => {
+                if let Some(line) = duel_line(event, printable) {
                     self.notice(&line);
                 }
             }
@@ -3737,6 +3743,28 @@ mod tests {
         });
         let lines = interface.ui.lines(ids::CHAT_LOG);
         assert!(lines.contains(&"Bob does not want to."));
+    }
+
+    #[test]
+    fn a_duels_turns_are_lines_in_the_chat() {
+        let mut interface = interface();
+        interface.follow(Progress::Playing, &World::default());
+        interface.on_event(&Event::Duel {
+            vid: 5,
+            name: "Bob".to_owned(),
+            stage: m2_core::DuelStage::Fight,
+        });
+        interface.on_event(&Event::DuelOver {
+            vid: 5,
+            name: "Bob".to_owned(),
+            why: m2_core::DuelEnd::Left,
+        });
+        let lines = interface.ui.lines(ids::CHAT_LOG);
+        let ours = &lines[lines.len() - 2..];
+        assert_eq!(
+            ours,
+            ["The duel with Bob begins!", "Bob left: your duel is over."]
+        );
     }
 
     /// A click counts for the offer it was made on, though another comes

@@ -94,7 +94,7 @@ use crate::character::Tab;
 use crate::cli::{parse_walk, shown};
 use crate::clipboard::{Clipboard, Shortcut};
 use crate::emotes::emote_motion;
-use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, can_fight, step_forward};
+use crate::fight::{self, Body, Fighter, HitSphere, Stance, attack_seed, step_forward};
 use crate::glows::{self, UpgradeGlow};
 use crate::ground::{self, Gatherer};
 use crate::interface::{ScaleArgs, readable, wheel_lines};
@@ -955,18 +955,20 @@ fn aim_skill(
     if me.mount != 0 {
         return Err("Get off your mount to use this skill.".to_owned());
     }
-    let foe = foe
-        .or(world.target)
-        .filter(|vid| *vid != me.vid && world.entities.get(vid).is_some_and(fight::can_fight));
+    let foe = foe.or(world.target).filter(|vid| {
+        *vid != me.vid && world.entities.get(vid).is_some_and(|e| world.can_fight(e))
+    });
     let on_us = flag("CAN_USE_FOR_ME");
     let for_others = flag("ONLY_FOR_ALLIANCE");
     if flag("NEED_TARGET") && !on_us && foe.is_none() {
         return Err("This skill needs a target.".to_owned());
     }
-    // The player we chose, for a skill for others.
+    // The player we chose, for a skill for others: not one we fight, as in
+    // the client's rules.
     let friend = world.target.filter(|vid| *vid != me.vid).filter(|vid| {
         world.entities.get(vid).is_some_and(|e| {
-            matches!(e.kind, EntityKind::Player | EntityKind::TransformedPlayer) && !e.dead
+            let player = matches!(e.kind, EntityKind::Player | EntityKind::TransformedPlayer);
+            player && !e.dead && !world.can_fight(e)
         })
     });
     let aim = if for_others {
@@ -2062,7 +2064,13 @@ impl Game {
                 && let Some(motion) = model.fight.get(once).filter(|_| once.is_attack())
             {
                 let forward = motion.forward();
-                let far = step_forward(&self.bodies, *vid, position, entity.angle, forward);
+                let rival = world.duels_with(*vid).then_some(me.vid);
+                let far = step_forward(
+                    &self.bodies,
+                    (*vid, rival),
+                    (position, entity.angle),
+                    forward,
+                );
                 let (east, south) = f64::from(entity.angle).to_radians().sin_cos();
                 view.step = (far > 0.0).then(|| Step {
                     began: entity.began(),
@@ -2353,7 +2361,7 @@ impl Game {
             .filter_map(|entity| {
                 let view = drawn.entities.get(&entity.vid);
                 let at = view.and_then(|v| v.shown);
-                self.body(entity, at.unwrap_or_else(|| entity.track.at(now)))
+                self.body(world, entity, at.unwrap_or_else(|| entity.track.at(now)))
             })
             .collect();
         self.update_ground(gpu, renderer, drawn, world)?;
@@ -2527,7 +2535,7 @@ impl Game {
     /// in world centimetres), and its model's size and collision spheres
     /// when standing, turned as it faces. None for what has no body
     /// ([`has_body`]).
-    fn body(&self, entity: &Entity, (x, y): (f64, f64)) -> Option<Body> {
+    fn body(&self, world: &World, entity: &Entity, (x, y): (f64, f64)) -> Option<Body> {
         if !has_body(entity.kind) {
             return None;
         }
@@ -2558,7 +2566,7 @@ impl Game {
             radius: radius.max(20.0),
             height: height.max(50.0),
             spheres,
-            foe: can_fight(entity),
+            foe: world.can_fight(entity),
         })
     }
 
@@ -3118,7 +3126,9 @@ impl Game {
                 }
                 let entity = world.entities.get(&body.vid)?;
                 let mut tag = nametags::name_tag(entity, self.monsters.as_ref())?;
-                if fellow(world, body.vid) {
+                if world.duels_with(body.vid) {
+                    tag.colour = nametags::RIVAL;
+                } else if fellow(world, body.vid) {
                     tag.colour = nametags::FELLOW;
                 }
                 Some((distance, body, tag))
@@ -5585,6 +5595,18 @@ mod tests {
             aim_skill(&alone, now, &me, &support, None, 1_000.0, None),
             Ok(Aim::At(Some(1)))
         );
+        // With Bob for a rival in a duel, he is one to attack, and the skill
+        // for others is ours again.
+        let mut duelling = world.clone();
+        let fight = m2_core::Duel {
+            name: "Bob".to_owned(),
+            stage: m2_core::DuelStage::Fight,
+        };
+        duelling.duels.insert(3, fight);
+        let aim_at_bob =
+            |flag: &dyn Fn(&str) -> bool| aim_skill(&duelling, now, &me, flag, None, 1_000.0, None);
+        assert_eq!(aim_at_bob(&attack), Ok(Aim::At(Some(3))));
+        assert_eq!(aim_at_bob(&support), Ok(Aim::At(Some(1))));
         // Riding, none: not even a charge's run.
         let mut riding = me.clone();
         riding.mount = 1201;

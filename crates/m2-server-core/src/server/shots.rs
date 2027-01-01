@@ -9,7 +9,7 @@ use m2_content::{Skill, bonus};
 use m2_protocol::profile::openm2::{Projectile, ServerMessage};
 
 use super::abilities::resisted;
-use super::combat::{NORMAL_HIT, against, hit_rating, monster_defence};
+use super::combat::NORMAL_HIT;
 use super::effects::Strike;
 use super::grid::within;
 use super::skills::group_skills;
@@ -53,49 +53,44 @@ pub(super) fn bursts(data: &Skill) -> bool {
 }
 
 impl Server {
-    /// The percent of its damage an arrow of the player on `conn` does to
-    /// monster `vid` from where both are.
-    pub(super) fn arrow_reaches(&self, conn: ConnId, vid: u32, now: Millis) -> i64 {
-        let (Some(player), Some(mob)) = (self.player(conn), self.mobs.get(&vid)) else {
+    /// The percent of its damage an arrow of the player on `conn` does
+    /// `there` from where it is.
+    pub(super) fn arrow_reaches(&self, conn: ConnId, there: (i32, i32), now: Millis) -> i64 {
+        let Some(player) = self.player(conn) else {
             return 0;
         };
-        let far = apart(player.position(now), mob.position(now));
+        let far = apart(player.position(now), there);
         reaches(far, self.gear(conn).bonuses.of(bonus::BOW_DISTANCE))
     }
 
-    /// A shot of the player on `conn` with the bow it holds, at monster
-    /// `vid`. It leaves only when the player wears arrows, sees the monster,
-    /// which is alive and near enough for an arrow to do anything, and shot
+    /// A shot of the player on `conn` with the bow it holds, at `vid`. It
+    /// leaves only when the player wears arrows, sees its target, which it
+    /// can hit and is near enough for an arrow to do anything, and shot
     /// its last one long enough ago ([`crate::Config::shot_every`], less by
     /// its attack speed). It uses up an arrow, and mana
     /// ([`crate::Config::shot_cost`]) of one who learned other skills than
     /// an archer's.
     pub(super) fn shoot(&mut self, now: Millis, conn: ConnId, vid: u32) {
-        let content = Arc::clone(&self.content);
         let gear = self.gear(conn);
         let Some(character) = self.fighter(conn) else {
             return;
         };
-        let share = self.arrow_reaches(conn, vid, now);
-        let Some(player) = self.player(conn) else {
+        let Some(there) = self.hittable(now, conn, vid) else {
+            self.tell_it_is_safe(now, conn, vid);
             return;
         };
-        let Some(mob) = self.mobs.get(&vid) else {
-            // No fights between players.
-            return;
-        };
-        let Some(monster) = content.monster(mob.vnum()) else {
+        let share = self.arrow_reaches(conn, there, now);
+        let (Some(player), Some(victim)) = (self.player(conn), self.victim(conn, vid, &gear))
+        else {
             return;
         };
         if gear.arrow.is_none()
             || !player.seen.contains(&vid)
-            || !mob.can_be_hit()
             || share == 0
             || now < player.next_shot
         {
             return;
         }
-        let there = mob.position(now);
         let cost = if self.learned_archery(conn) {
             0
         } else {
@@ -116,10 +111,9 @@ impl Server {
             self.send_points(conn);
         }
         self.show_shot(conn, vid, there);
-        let victim = hit_rating(monster.stats.dx, monster.level);
-        let (attack, _) = self.player_attack(&character, &gear, victim);
-        let whole = self.after_defence(against(&gear, monster, attack), monster_defence(monster));
-        let whole = resisted(whole, monster.resists.bow);
+        let (attack, _) = self.player_attack(&character, &gear, victim.rating);
+        let whole = self.after_defence(victim.raise(attack), victim.defence);
+        let whole = resisted(whole, victim.bow);
         let damage = i64::from(whole).saturating_mul(share) / 100;
         let strike = Strike {
             damage: u32::try_from(damage.max(1)).unwrap_or(u32::MAX),
@@ -148,7 +142,7 @@ impl Server {
     }
 
     /// The players that see the one on `conn` are told what it shot at:
-    /// Projectile, at monster `vid`, which is at `there`. The shooter's own
+    /// Projectile, at `vid`, which is at `there`. The shooter's own
     /// client shows its shots by itself.
     pub(super) fn show_shot(&mut self, conn: ConnId, vid: u32, there: (i32, i32)) {
         let Some(shooter) = self.player(conn).map(|player| player.vid) else {
@@ -165,8 +159,8 @@ impl Server {
         }
     }
 
-    /// Skill `data` at `level`, in use by the player on `conn`, hits the
-    /// monsters within its `splash_range` of `middle` it hasn't hit yet,
+    /// Skill `data` at `level`, in use by the player on `conn`, hits those
+    /// it can within its `splash_range` of `middle` it hasn't hit yet,
     /// the nearest first, as many as its `max_hit` still lets it, each for
     /// its `splash_damage` of what its target takes. However soon after the
     /// player's last hit: that limit is for what clients tell.
@@ -193,8 +187,7 @@ impl Server {
             .iter()
             .filter(|vid| !cast.has_hit(**vid))
             .filter_map(|vid| {
-                let mob = self.mobs.get(vid).filter(|mob| mob.can_be_hit())?;
-                let at = mob.position(now);
+                let at = self.hittable(now, conn, *vid)?;
                 within(middle, at, reach).then(|| (apart(middle, at), *vid))
             })
             .collect();

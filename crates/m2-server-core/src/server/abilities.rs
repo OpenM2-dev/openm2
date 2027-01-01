@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use m2_content::{Area, Monster, Resists, Skill, SkillKind};
+use m2_content::{Area, Monster};
 
 use super::Server;
-use super::items::{Gear, more_by};
+use super::items::more_by;
 use super::mobs::{Mob, below};
 use crate::time::{ConnId, Millis};
 
@@ -28,37 +28,19 @@ const MOST_HELPERS: usize = 3;
 
 /// `damage` less by what of it `percent` resists, more by one below 0; at
 /// least 1 of it is left.
-pub(super) fn resisted(damage: u32, percent: i8) -> u32 {
-    more_by(damage, -i64::from(percent)).max(damage.min(1))
+pub(super) fn resisted(damage: u32, percent: i64) -> u32 {
+    more_by(damage, -percent).max(damage.min(1))
 }
 
-/// A chance of a magic shot's bite to land critically or to pierce: half of
-/// one below 10 %, and 5 % and a quarter of what is above it otherwise.
-pub(super) fn magic_chance(percent: u8) -> i64 {
-    let percent = i64::from(percent);
+/// A chance of a magic shot's bite, or of a player's skill on another, to
+/// land critically or to pierce: half of one below 10 %, and 5 % and a
+/// quarter of what is above it otherwise.
+pub(super) fn magic_chance(percent: i64) -> i64 {
     if percent < 10 {
         percent / 2
     } else {
         5 + (percent - 10) / 4
     }
-}
-
-/// What a hit of skill `data` loses to `resists`, in percent each: by its
-/// kind, the weapon's for a melee one, then by each element it hits with.
-pub(super) fn skill_resists(data: &Skill, gear: &Gear, resists: &Resists) -> [i8; 4] {
-    let by_kind = match data.kind {
-        SkillKind::Melee => gear.weapon_resist(resists),
-        SkillKind::Range => resists.bow,
-        SkillKind::Magic => resists.magic,
-        SkillKind::Normal => 0,
-    };
-    let element = |flag: &str, percent: i8| if data.has_flag(flag) { percent } else { 0 };
-    [
-        by_kind,
-        element("fire", resists.fire),
-        element("elec", resists.lightning),
-        element("wind", resists.wind),
-    ]
 }
 
 impl Server {

@@ -82,6 +82,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 71 | OpenStall | Opens a shop of our own where we stand, with the item that set it up (StallSetUp). EntityStall says it is open; a chat line says why not. |
 | 72 | CloseStall | Closes our own shop: what it did not sell is ours to use again. |
 | 73 | BuyFromStall | Buys what lies in a place of the player's shop we look at (StallOpened). |
+| 74 | AskToDuel | Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it. |
 
 ## Server → client
 
@@ -178,6 +179,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 90 | StallOpened | We look at a player's shop we talked to, or at our own, in place of any shop open. |
 | 91 | StallSold | Something was sold from the player's shop we look at: its place is empty. |
 | 92 | StallClosed | The player's shop we look at is closed. |
+| 93 | Duel | How a duel between us and another player stands now: each time that changes. |
 
 ## Message layouts
 
@@ -792,6 +794,14 @@ Buys what lies in a place of the player's shop we look at (StallOpened).
 |---|---|---|
 | `stall` | `u32` | That shop's number: a purchase meant for one that closed buys nothing from the next. |
 | `place` | `u8` | The place. |
+
+### AskToDuel (id 74, client → server)
+
+Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The player. |
 
 ### Welcome (id 1, server → client)
 
@@ -1660,6 +1670,17 @@ The player's shop we look at is closed.
 | Field | Type | Description |
 |---|---|---|
 | `stall` | `u32` | The shop's number. |
+
+### Duel (id 93, server → client)
+
+How a duel between us and another player stands now: each time that changes.
+
+| Field | Type | Description |
+|---|---|---|
+| `vid` | `u32` | The other player, in sight or not. |
+| `name` | `string<24>` | Its name. |
+| `stage` | `u8` | 0 there is none any more, 1 we asked for it, 2 they asked us, 3 we fight: each may hit the other, 4 they won and we may take revenge, 5 we won and they may. |
+| `why` | `u8` | Why there is none any more: 1 neither did anything about it for too long, 2 they left the game, 3 we are in one party now. 0 otherwise. |
 
 ## Structs
 

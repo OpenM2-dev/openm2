@@ -93,7 +93,7 @@ A player's points ([`entities.md`](../protocol/openm2/entities.md), "Points"): a
 The client leads its attacks ([`combat.md`](../protocol/openm2/combat.md)): it plays the motion and sends **Hit** {vid, 0} when a hit lands. The server checks every hit (openm2: QCX checks none of this); a hit that breaks a rule is ignored, without an answer:
 - the player is in game, alive and not lying on the ground;
 - `skill` is 0; a skill's hits have rules of their own (Skills, below);
-- the vid is one the player sees, and a monster or stone that lives (no fights between players, and a corpse takes no hits: openm2; QCX pays a corpse's experience again for every hit);
+- the vid is one the player sees, and a monster or stone that lives, or a player it duels with ([`duels.md`](duels.md)) (a corpse takes no hits: openm2; QCX pays a corpse's experience again for every hit);
 - the player and its target, where each is when the hit arrives, are at most **5 m** apart (`Config::attack_reach`);
 - the player's last hit on that target was at least **150 ms** before (`Config::hit_gap`). `play`'s sword combo hits a monster every 0.9 s or more in our captures.
 
@@ -246,7 +246,7 @@ A stone with `calls` ([`content.md`](content.md), "Monster") calls packs as it l
   - with 50 health and mana (QCX), at most its maxima (`Config::restart_points`);
   - the monsters still fighting it give it up;
   - it gets its own **EntityRemove**, **EntitySpawn** (state 0), **EntityInfo**, then what comes into and goes out of its view, then PointsChanged; the players that still see it get its EntityRemove, EntitySpawn and EntityInfo (and EntityMount and EntitySkills, as a warp sends them below), those near its new place its spawn (QCX's order, without the chat line and the second game phase QCX sends first: the client closes its restart window when its character's spawn says it lives).
-- **What it costs** (the rule players know; QCX: nothing): from level 10 (`Config::death_loss_from`), getting up where it fell costs experience one time in 3 (`Config::death_loss_one_in`); at its empire's start it never does. The loss is a part of what the level needs: 4 % from level 10, 1 % less every 18 levels, 1 % from 64 (openm2's own steps); at most 800,000 (`Config::max_death_loss`) and at most what it has, so no level or status point is lost. From level 10 a line always says what it was, below the highest level: `Your death cost you N experience.`, `You were lucky: your death cost no experience.`, `Back in town: your death cost no experience.` or, with none gathered, `You had no experience to lose.`
+- **What it costs** (the rule players know; QCX: nothing): from level 10 (`Config::death_loss_from`), getting up where it fell costs experience one time in 3 (`Config::death_loss_one_in`); at its empire's start it never does. The loss is a part of what the level needs: 4 % from level 10, 1 % less every 18 levels, 1 % from 64 (openm2's own steps); at most 800,000 (`Config::max_death_loss`) and at most what it has, so no level or status point is lost. A death in a duel never costs anything ([`duels.md`](duels.md), "Winning"). From level 10 a line always says what it was, below the highest level: `Your death cost you N experience.`, `You were lucky: your death cost no experience.`, `Back in town: your death cost no experience.` or, with none gathered, `You had no experience to lose.`
 - **An item that takes the price** (type 3, subtype 8, value 0 511 in the client's table): used, one is used up, and the next loss that would come is taken by it, once: `The NAME will take the price of one death.`, then `The NAME took your death's price: no experience lost.` It is saved with the character, a lucky death or one with nothing to lose doesn't use it up, and a second one is refused meanwhile, the item kept (`Your next loss is covered already.`). ItemBoosts shows it, on entering too.
 - A character that leaves the game dead is saved dead and enters dead, with the restart window (openm2: QCX fills its health at login).
 
@@ -444,6 +444,6 @@ As the original's, checked by the server where the original trusts its client ([
 ## Not yet
 - Passive skills but Leadership, horse and guild skills, prerequisites, raised points kept over a logout, monsters' own skills, the skill table's splash damage and second amounts where the second point is `NONE`, and what the original shows while a skill cools down.
 - Items that may not be sold to NPCs, quests at NPCs.
-- Costumes, bonuses of one copy of an item, the sockets of jewellery, golden sockets. The worn bonuses that only fights between players or stamina would use do nothing ([`content.md`](content.md), "Bonuses").
-- No fights between players.
+- Costumes, bonuses of one copy of an item, the sockets of jewellery, golden sockets. The worn bonus that only stamina would use does nothing ([`content.md`](content.md), "Bonuses").
+- Fights between players that did not agree to them: [`duels.md`](duels.md) are the only ones.
 - Walls are only the walk masks' blocked squares: no slopes, and an aggressive monster that cannot reach a player turns on it again each time it looks around (`docs/roadmap.md`, "Open questions").

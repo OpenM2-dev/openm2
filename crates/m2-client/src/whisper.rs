@@ -16,10 +16,11 @@ use std::collections::BTreeMap;
 use m2_core::{Command, Conversation, Millis, WhisperKind, WhisperRefusal, World};
 use m2_ui::{Colour, Ui};
 
+use crate::duel::challenge;
 use crate::interface::{ids, printable};
 
 /// Colours of a whisper's lines: the other player's, ours, and the
-/// server's refusals.
+/// server's refusals and word of a duel asked for.
 const THEIRS: Colour = [255, 170, 230, 255];
 const OURS: Colour = [230, 200, 240, 255];
 const REFUSED: Colour = [255, 230, 150, 255];
@@ -197,6 +198,7 @@ fn write_log(ui: &mut Ui, conversation: Option<&Conversation>, me: &str) {
             WhisperKind::Received => (format!("{}: {}", conversation.name, line.text), THEIRS),
             WhisperKind::Sent => (format!("{me}: {}", line.text), OURS),
             WhisperKind::Refused(reason) => (refusal(&conversation.name, reason), REFUSED),
+            WhisperKind::Challenge => (challenge(&conversation.name), REFUSED),
         };
         ui.push_line(ids::WHISPER_LOG, &printable(&text), colour);
     }
@@ -344,6 +346,23 @@ mod tests {
         windows.open(&mut ui, "Cid");
         assert!(windows.cancel(&mut ui));
         assert!(!ui.is_visible(ids::WHISPER));
+    }
+
+    #[test]
+    fn who_asks_for_a_duel_shows_as_a_whisper_of_theirs() {
+        let mut ui = ui();
+        let mut windows = WhisperWindows::new();
+        let mut world = World::default();
+        world.push_whisper("Bob", line(10, WhisperKind::Challenge, ""));
+        windows.update(&mut ui, &world, "Ann", Millis(0));
+        let bob = ids::WHISPER_ENVELOPES[0];
+        assert!(ui.is_visible(bob) && ui.is_visible(ids::WHISPER_UNREAD[0]));
+        windows.clicked(&mut ui, bob);
+        windows.update(&mut ui, &world, "Ann", Millis(0));
+        assert_eq!(
+            ui.lines(ids::WHISPER_LOG),
+            ["Bob asks you for a duel: choose them and click Agree to fight."]
+        );
     }
 
     #[test]

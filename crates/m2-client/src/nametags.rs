@@ -32,6 +32,8 @@ pub(crate) const PLAYER: Colour = [240, 240, 240, 255];
 pub(crate) const FELLOW: Colour = [128, 192, 255, 255];
 /// An NPC's name.
 pub(crate) const NPC: Colour = [150, 215, 255, 255];
+/// The name of a player we fight a duel with.
+pub(crate) const RIVAL: Colour = [238, 54, 223, 255];
 /// A monster's or a metin stone's name.
 pub(crate) const MONSTER: Colour = [255, 160, 130, 255];
 /// The level before a name.

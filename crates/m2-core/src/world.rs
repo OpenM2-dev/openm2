@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::duel::{Duel, DuelStage};
 use crate::emote::{EmoteAsk, Emoting};
 use crate::party::{Party, PartyAsk};
 use crate::session::walk_duration;
@@ -1483,8 +1484,8 @@ pub struct WhisperLine {
     pub at: Millis,
     /// What it is.
     pub kind: WhisperKind,
-    /// What was said; for a refusal, what we tried to say is not known and
-    /// this is empty.
+    /// What was said; empty for a request for a duel, and for a refusal:
+    /// what we tried to say is not known.
     pub text: String,
 }
 
@@ -1497,6 +1498,8 @@ pub enum WhisperKind {
     Received,
     /// Ours, not gone out.
     Refused(WhisperRefusal),
+    /// The other player asks us for a duel (`duels.md`).
+    Challenge,
 }
 
 /// Why a whisper did not go out (WhisperRefused's reason).
@@ -1692,6 +1695,9 @@ pub struct World {
     /// The players asking us to trade, by name, oldest first; at most
     /// [`crate::TRADE_ASKS`].
     pub trade_asks: Vec<String>,
+    /// The duels between our character and others, by the other's vid
+    /// (`duels.md`).
+    pub duels: BTreeMap<u32, Duel>,
     /// The players asking us to do an emote with them, oldest first; at most
     /// [`crate::EMOTE_ASKS`].
     pub emote_asks: Vec<EmoteAsk>,
@@ -1707,6 +1713,26 @@ impl World {
     pub fn my_entity(&self) -> Option<&Entity> {
         let me = self.me.as_ref()?;
         self.entities.get(&me.vid)
+    }
+
+    /// Whether our character can fight `entity`: a living monster or metin
+    /// stone, or a living player it fights a duel with that keeps no shop.
+    pub fn can_fight(&self, entity: &Entity) -> bool {
+        let foe = match entity.kind {
+            EntityKind::Monster | EntityKind::MetinStone => true,
+            EntityKind::Player | EntityKind::TransformedPlayer => {
+                self.duels_with(entity.vid) && entity.stall.is_none()
+            }
+            _ => false,
+        };
+        foe && !entity.dead
+    }
+
+    /// Whether our character fights a duel with player `vid`.
+    pub fn duels_with(&self, vid: u32) -> bool {
+        self.duels
+            .get(&vid)
+            .is_some_and(|duel| duel.stage == DuelStage::Fight)
     }
 
     /// Whether our character has a shop of its own open.

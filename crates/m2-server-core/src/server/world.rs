@@ -91,7 +91,7 @@ impl Server {
         player.seen_from = player.at();
         let (vid, character, at) = (player.vid, player.character.id, player.seen_from);
         self.grid.insert_player(conn, at);
-        let spawn = self.spawn_of(conn);
+        let spawn = self.spawn_of(conn, now);
         let info = self.info_of(conn);
         self.send_phase(conn, phase::GAME);
         self.send(conn, ServerMessage::GameTime(GameTime { time: now.wire() }));
@@ -192,8 +192,9 @@ impl Server {
         }
         // Who lies on the ground gets up to walk, and does nothing else.
         // (Its client stops it when it hears of the fall, for a walk that
-        // was on its way here.)
-        if self.lies(conn, now) && m.kind != WALK {
+        // was on its way here.) One that still slides doesn't get up: a walk
+        // from before the hit would leave it behind the push.
+        if self.lies(conn, now) && (m.kind != WALK || self.slides(conn, now)) {
             if m.kind != WAIT {
                 self.event(Event::Ignored {
                     conn,
@@ -367,7 +368,8 @@ impl Server {
                 continue;
             };
             player.repace = false;
-            if player.pace == pace || remaining(player.walk, now) == 0 {
+            let walk = player.walk.filter(|walk| !walk.glide);
+            if player.pace == pace || remaining(walk, now) == 0 {
                 continue;
             }
             let (from, to) = (player.position(now), player.at());
@@ -452,7 +454,7 @@ impl Server {
             if let Some(player) = self.player_mut(from) {
                 player.seen.insert(vid);
             }
-            if let (Some(spawn), Some(info)) = (self.spawn_of(from), self.info_of(from)) {
+            if let (Some(spawn), Some(info)) = (self.spawn_of(from, now), self.info_of(from)) {
                 self.send(to, spawn);
                 self.send(to, info);
                 self.show_rider(from, to);
@@ -514,16 +516,20 @@ impl Server {
             .and_then(|state| state.player.as_mut())
     }
 
-    /// The player's EntitySpawn: where it stands, lying if it is dead, at
-    /// the speeds its gear gives.
-    pub(super) fn spawn_of(&self, conn: ConnId) -> Option<ServerMessage> {
+    /// The player's EntitySpawn: where it stands, or as far as a push has
+    /// slid it, lying if it is dead, at the speeds its gear gives.
+    pub(super) fn spawn_of(&self, conn: ConnId, now: Millis) -> Option<ServerMessage> {
         let player = self.player(conn)?;
+        let (x, y) = match player.walk {
+            Some(walk) if walk.glide => player.position(now),
+            _ => player.at(),
+        };
         let gear = self.gear(conn);
         Some(ServerMessage::EntitySpawn(EntitySpawn {
             vid: player.vid,
             angle: player.angle,
-            x: player.character.x,
-            y: player.character.y,
+            x,
+            y,
             z: 0,
             kind: PLAYER_KIND,
             race: u16::from(player.character.class),

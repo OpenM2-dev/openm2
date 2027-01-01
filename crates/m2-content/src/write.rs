@@ -210,8 +210,7 @@ impl Content {
         files
     }
 
-    /// The walk masks and water masks as (path, PNG bytes), one per path
-    /// the maps name; an imported mask carries [`IMPORT_MARKER`] as its
+    /// The maps' masks as (path, PNG bytes), one per path they name; an imported mask carries [`IMPORT_MARKER`] as its
     /// text.
     pub fn walk_files(&self, header: Header) -> Result<Vec<(String, Vec<u8>)>, WalkError> {
         let comment = (header == Header::Imported).then(|| IMPORT_MARKER.trim_start_matches("# "));
@@ -220,6 +219,7 @@ impl Content {
             let masks = [
                 (&map.walk, self.walks.get(name)),
                 (&map.water, self.waters.get(name)),
+                (&map.safe, self.safe.get(name)),
             ];
             for (path, mask) in masks {
                 let (Some(path), Some(mask)) = (path, mask) else {
@@ -368,6 +368,9 @@ fn write_map(out: &mut String, map: &Map) {
     }
     if let Some(water) = &map.water {
         let _ = writeln!(out, "water = {}", string(water));
+    }
+    if let Some(safe) = &map.safe {
+        let _ = writeln!(out, "safe = {}", string(safe));
     }
 }
 

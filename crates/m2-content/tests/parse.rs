@@ -561,6 +561,7 @@ fn a_folder_reads_into_world_units() {
             size: [512.0, 256.0],
             walk: None,
             water: None,
+            safe: None,
         })
     );
 
@@ -689,7 +690,7 @@ fn a_folder_reads_into_world_units() {
     assert_eq!(content.spawned(), 17);
     assert_eq!(
         format!("{content:?}"),
-        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, fishing: false, keepers: 0 }"
+        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, safe: 0, fishing: false, keepers: 0 }"
     );
     assert_eq!(
         content.drops(1001),
@@ -2391,6 +2392,7 @@ fn parts_are_checked_like_files() {
             size: [f64::NAN, 10.0],
             walk: None,
             water: None,
+            safe: None,
         }],
         ..Parts::default()
     };
@@ -2573,13 +2575,16 @@ item = 2422
 into = 2423
 "#;
 
-/// [`folder`] with fishing, its map's square (10, 5) water.
+/// [`folder`] with fishing, its map's square (10, 5) water, and (12, 5)
+/// where nobody fights.
 fn fishing_folder() -> Sources {
     let mut sources = folder();
     sources
         .insert(
             "maps.toml",
-            format!("{MAPS}water = \"walk/test_map.water.png\"\n"),
+            format!(
+                "{MAPS}water = \"walk/test_map.water.png\"\nsafe = \"walk/test_map.safe.png\"\n"
+            ),
         )
         .unwrap();
     sources
@@ -2593,6 +2598,11 @@ fn fishing_folder() -> Sources {
     water.set_blocked(10, 5, true);
     sources
         .insert_walk("walk/test_map.water.png", water.to_png(None).unwrap())
+        .unwrap();
+    let mut safe = m2_content::WalkMap::open(512, 256).unwrap();
+    safe.set_blocked(12, 5, true);
+    sources
+        .insert_walk("walk/test_map.safe.png", safe.to_png(None).unwrap())
         .unwrap();
     sources
 }
@@ -2680,8 +2690,12 @@ fn fishing_reads_with_its_rules_fish_waters_and_uses() {
     assert!(content.is_water((100_000 + 1_050, 200_000 + 550)));
     assert!(!content.is_water((100_000 + 950, 200_000 + 550)));
     assert!(!content.is_water((100_000 + 60_000, 200_000)));
+    // And the safe one: (12, 5).
+    assert!(content.is_safe((100_000 + 1_250, 200_000 + 550)));
+    assert!(!content.is_safe((100_000 + 1_050, 200_000 + 550)));
+    assert!(!content.is_safe((100_000 + 60_000, 200_000)));
     assert!(parse(&folder()).unwrap().fishing().is_empty());
-    // Written back the same, the water mask too.
+    // Written back the same, the masks too.
     let files = content.to_files(Header::Plain);
     let (_, text) = files
         .iter()

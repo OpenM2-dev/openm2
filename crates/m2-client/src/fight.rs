@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use glam::{Mat4, Vec3};
 use m2_core::{
-    Command, Entity, EntityKind, EntityState, Millis, MoveKind, Pace, Point, World, skill_of_motion,
+    Command, Entity, EntityState, Millis, MoveKind, Pace, Point, World, skill_of_motion,
 };
 use m2_formats::script::motion::{EventKind, Hit, MotionData, Sphere};
 
@@ -68,11 +68,6 @@ pub(crate) fn attack_seed(vid: u32, start: Millis) -> u64 {
     u64::from(vid) ^ start.0
 }
 
-/// True for the entities our attacks are for: monsters and metin stones.
-pub(crate) fn can_fight(entity: &Entity) -> bool {
-    matches!(entity.kind, EntityKind::Monster | EntityKind::MetinStone) && !entity.dead
-}
-
 /// Who a skill that fans out from `here` at `target` flies at: the target,
 /// then the nearest others that can be fought within `reach` centimetres
 /// and its fan.
@@ -99,7 +94,7 @@ pub(crate) fn ahead(
     let mut found: Vec<(f64, u32)> = world
         .entities
         .values()
-        .filter(|entity| can_fight(entity))
+        .filter(|entity| world.can_fight(entity))
         .filter_map(|entity| {
             let at = entity.track.point(now);
             let far = here.distance(at);
@@ -116,13 +111,19 @@ pub(crate) fn ahead(
 
 /// How far a swing that carries its actor `forward` centimetres does carry
 /// the one numbered `vid`, at `feet` in the scene and facing `angle`
-/// degrees: up to [`BESIDE`] a living monster or stone in its way.
-pub(crate) fn step_forward(bodies: &[Body], vid: u32, feet: Vec3, angle: u16, forward: f32) -> f32 {
+/// degrees: up to [`BESIDE`] one we can fight in its way, or us (`rival`)
+/// when it is a player we duel with.
+pub(crate) fn step_forward(
+    bodies: &[Body],
+    (vid, rival): (u32, Option<u32>),
+    (feet, angle): (Vec3, u16),
+    forward: f32,
+) -> f32 {
     let (east, south) = f32::from(angle).to_radians().sin_cos();
     let ahead = Vec3::new(east, -south, 0.0);
     bodies
         .iter()
-        .filter(|body| body.foe && body.vid != vid)
+        .filter(|body| (body.foe || Some(body.vid) == rival) && body.vid != vid)
         .filter_map(|body| {
             let to = (body.feet - feet).with_z(0.0);
             let along = to.dot(ahead);
@@ -246,7 +247,7 @@ pub(crate) struct Body {
     /// Its model's collision spheres where it stands, in the scene. Without
     /// them, swings hit the cylinder.
     pub spheres: Vec<HitSphere>,
-    /// A living monster or metin stone ([`can_fight`]).
+    /// We can fight it ([`World::can_fight`]).
     pub foe: bool,
 }
 
@@ -347,7 +348,7 @@ pub(crate) fn nearest_foe(world: &World, here: Point, now: Millis, except: u32) 
     world
         .entities
         .values()
-        .filter(|e| e.vid != except && can_fight(e))
+        .filter(|e| e.vid != except && world.can_fight(e))
         .map(|e| (here.distance(e.track.point(now)), e.vid))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, vid)| vid)
@@ -557,7 +558,7 @@ impl Fighter {
         // The foe gone or dead: the button held on it no longer swings, and
         // the step asked for in the swing's window is not swung.
         if let Some(vid) = self.foe
-            && !world.entities.get(&vid).is_some_and(can_fight)
+            && !world.entities.get(&vid).is_some_and(|e| world.can_fight(e))
         {
             self.foe = None;
             self.button = false;
@@ -863,7 +864,7 @@ impl Fighter {
         let motion = stance.fight.get(once)?;
         let forward = motion.forward();
         let feet = stance.place.transform_point3(Vec3::ZERO);
-        let room = step_forward(stance.bodies, me.vid, feet, angle, forward);
+        let room = step_forward(stance.bodies, (me.vid, None), (feet, angle), forward);
         let (east, south) = f64::from(angle).to_radians().sin_cos();
         // As far as no wall is in the way.
         [room, room / 2.0].into_iter().find_map(|far| {
@@ -1086,7 +1087,7 @@ mod tests {
                     radius: 40.0,
                     height: 150.0,
                     spheres: Vec::new(),
-                    foe: can_fight(e),
+                    foe: world.can_fight(e),
                 };
                 shape(&mut body);
                 body
@@ -1398,6 +1399,42 @@ mod tests {
     }
 
     #[test]
+    fn a_player_is_a_foe_only_in_a_duel_with_it() {
+        let mut world = world(1_000);
+        let here = Point::new(1_000, 1_000);
+        const BOB: u32 = 30;
+        let bob = entity(BOB, EntityKind::Player, Point::new(1_000, 1_100));
+        world.entities.insert(BOB, bob);
+        let nearest = |world: &World| nearest_foe(world, here, Millis(0), ME);
+        assert_eq!(nearest(&world), Some(WOLF));
+        let duel = |stage| m2_core::Duel {
+            name: "Bob".to_owned(),
+            stage,
+        };
+        use m2_core::DuelStage::{Asked, Asks, Fight, Lost, Won};
+        for (stage, foe) in [
+            (Asked, WOLF),
+            (Asks, WOLF),
+            (Fight, BOB),
+            (Lost, WOLF),
+            (Won, WOLF),
+        ] {
+            world.duels.insert(BOB, duel(stage));
+            assert_eq!(nearest(&world), Some(foe), "{stage:?}");
+        }
+        // Nor one that lies dead, or keeps a shop.
+        world.duels.insert(BOB, duel(Fight));
+        let mut dead = world.clone();
+        dead.entities.get_mut(&BOB).unwrap().dead = true;
+        assert_eq!(nearest(&dead), Some(WOLF));
+        world.entities.get_mut(&BOB).unwrap().stall = Some(m2_core::StallSign {
+            look: 30_000,
+            name: "Pebbles".to_owned(),
+        });
+        assert_eq!(nearest(&world), Some(WOLF));
+    }
+
+    #[test]
     fn a_skills_motion_hits_with_the_skill_once_a_strike() {
         // Three-Way Cut (skill 1, motion 1): a sphere 1.5 m in front of us
         // at 0.2 s and again at 0.5 s; the grand master's motion hits once.
@@ -1573,7 +1610,8 @@ mod tests {
             foe,
         };
         // Facing south, from the origin.
-        let step = |bodies: &[Body], forward| step_forward(bodies, ME, Vec3::ZERO, 0, forward);
+        let step =
+            |bodies: &[Body], forward| step_forward(bodies, (ME, None), (Vec3::ZERO, 0), forward);
         assert_eq!(step(&[], 130.0), 130.0);
         assert_eq!(step(&[], 400.0), LONGEST_STEP);
         // 1.5 m ahead: to 40 cm from its edge.
@@ -1595,8 +1633,17 @@ mod tests {
                 "{other:?}"
             );
         }
+        // We are in the way of one we duel with, and of no one else.
+        let us = [body(ME, 0.0, 150.0, false)];
+        let theirs = |rival| step_forward(&us, (WOLF, rival), (Vec3::ZERO, 0), 130.0);
+        assert_eq!((theirs(Some(ME)), theirs(None)), (70.0, 130.0));
         // East, as the world's angles turn.
-        let east = step_forward(&[body(WOLF, 150.0, 0.0, true)], ME, Vec3::ZERO, 90, 130.0);
+        let east = step_forward(
+            &[body(WOLF, 150.0, 0.0, true)],
+            (ME, None),
+            (Vec3::ZERO, 90),
+            130.0,
+        );
         assert!((east - 70.0).abs() < 0.01, "{east}");
     }
 

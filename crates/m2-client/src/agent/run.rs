@@ -17,7 +17,6 @@ use web_time::Instant;
 use super::report::{Names, News, Report, Seen, Told};
 use super::steps::{Press, Step, Target, Until, Who};
 use super::{Answer, Ask, CANCELLED, Reply, Request, Requests};
-use crate::fight::can_fight;
 
 /// After the last step, how long the server and the windows have to answer
 /// it before the agent is told what changed.
@@ -648,7 +647,7 @@ impl Runner {
             Step::Target(who) => {
                 let (world, at) = in_game(player)?;
                 let vid = whom(&world, at, who, |entity| {
-                    can_fight(entity) || !entity.dead && entity.kind == EntityKind::Npc
+                    world.can_fight(entity) || !entity.dead && entity.kind == EntityKind::Npc
                 })
                 .ok_or("there is nobody near to target")?;
                 if !world.entities.contains_key(&vid) {
@@ -665,9 +664,10 @@ impl Runner {
                 let (world, at) = in_game(player)?;
                 let vid = match who {
                     None => None,
-                    Some(who) => {
-                        Some(whom(&world, at, who, can_fight).ok_or("there is no foe near")?)
-                    }
+                    Some(who) => Some(
+                        whom(&world, at, who, |e| world.can_fight(e))
+                            .ok_or("there is no foe near")?,
+                    ),
                 };
                 player.skill(skill, vid)?;
                 now.next();
@@ -779,10 +779,11 @@ impl Runner {
         let (world, at) = in_game(player)?;
         alive(&world)?;
         let Some(vid) = now.vid else {
-            let vid = whom(&world, at, who, can_fight).ok_or("there is no foe near")?;
+            let vid =
+                whom(&world, at, who, |e| world.can_fight(e)).ok_or("there is no foe near")?;
             match world.entities.get(&vid) {
                 None => return Err(format!("{vid} is not near")),
-                Some(foe) if !can_fight(foe) => return Err(format!("{vid} can't be fought")),
+                Some(foe) if !world.can_fight(foe) => return Err(format!("{vid} can't be fought")),
                 Some(_) => {}
             }
             player.begin(Errand::Attack(vid))?;

@@ -10,8 +10,9 @@ use std::thread;
 use std::time::Duration;
 
 use m2_core::{
-    CharacterChoice, CharacterClass, ChatKind, Command, Emote, EmoteNotice, Empire, EntityKind,
-    Event, FriendChange, Millis, NewCharacter, Point, Refusals, Session, Stage, Trade, WhisperKind,
+    CharacterChoice, CharacterClass, ChatKind, Command, DuelStage, Emote, EmoteNotice, Empire,
+    EntityKind, Event, FriendChange, Millis, NewCharacter, Point, Refusals, Session, Stage, Trade,
+    WhisperKind,
 };
 use m2_net::{Controller, NetConfig};
 use m2_server::store::Store;
@@ -605,6 +606,104 @@ fn two_players_make_a_party_and_end_it() {
     assert_eq!(alice.join().unwrap(), ["in a party", said, "Left"]);
     let bob = bob.join().unwrap();
     assert_eq!(bob, ["asked by Alice", "in a party", said, "Ended"]);
+    harness.stop();
+}
+
+/// Alice asks Bob for a duel, he agrees, and she hits him until he dies of
+/// it. Each leaves once it knows who won.
+struct Duellist {
+    asks: bool,
+    me: Option<u32>,
+    /// The other, while they fight.
+    rival: Option<u32>,
+    asked: bool,
+    /// What happened, in order.
+    seen: Vec<String>,
+}
+
+impl Controller for Duellist {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EnteredGame(me) => self.me = me.as_ref().map(|me| me.vid),
+            Event::EntityAppeared { vid, .. }
+                if Some(*vid) != self.me && self.asks && !self.asked =>
+            {
+                self.asked = true;
+                return vec![Command::AskToDuel { vid: *vid }];
+            }
+            Event::Duel { vid, name, stage } => {
+                self.seen.push(format!("{stage:?} {name}"));
+                self.rival = (*stage == DuelStage::Fight).then_some(*vid);
+                match stage {
+                    DuelStage::Asks => return vec![Command::AskToDuel { vid: *vid }],
+                    DuelStage::Won | DuelStage::Lost => return vec![Command::Logout],
+                    DuelStage::Asked | DuelStage::Fight => {}
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        let rival = self.rival.filter(|_| self.asks);
+        rival
+            .map(|vid| Command::Hit { vid, skill: 0 })
+            .into_iter()
+            .collect()
+    }
+}
+
+#[test]
+fn two_players_duel() {
+    let mut sources = m2_content::Sources::new();
+    for (path, text) in [
+        ("content.toml", "format = 1\nname = \"duel\"\n"),
+        (
+            "items.toml",
+            "format = 1\n[[item]]\nvnum = 2001\nname = \"Blade\"\nkind = 1\nwear_flags = 16\n\
+             values = [0, 0, 0, 100, 100, 0]\n",
+        ),
+        (
+            "start.toml",
+            "format = 1\n[[item]]\nitem = 2001\nwear = true\n",
+        ),
+    ] {
+        sources.insert(path, text).unwrap();
+    }
+    let content = m2_content::parse(&sources).unwrap();
+    let mut harness = Harness::new();
+    let store = harness.memory();
+    harness.start_with(store, content, m2_server_core::Config::default());
+    let net = harness.net();
+    let player = |subject: &'static str, name: &'static str, asks: bool| {
+        let net = net.clone();
+        thread::spawn(move || {
+            let mut config = support::config();
+            config.character = CharacterChoice::Create(
+                NewCharacter::new(name, CharacterClass::WarriorMale, Empire::Jinno).unwrap(),
+            );
+            let mut session = Session::new(config);
+            let duellist = Duellist {
+                asks,
+                me: None,
+                rival: None,
+                asked: false,
+                seen: Vec::new(),
+            };
+            let mut duellist = As::new(subject, duellist);
+            m2_net::run(&mut session, &net, &mut duellist, None).unwrap();
+            duellist.inner.seen
+        })
+    };
+    let bob = player("bob", "Bob", false);
+    thread::sleep(Duration::from_millis(500));
+    let alice = player("alice", "Alice", true);
+    assert_eq!(alice.join().unwrap(), ["Asked Bob", "Fight Bob", "Won Bob"]);
+    assert_eq!(
+        bob.join().unwrap(),
+        ["Asks Alice", "Fight Alice", "Lost Alice"]
+    );
     harness.stop();
 }
 

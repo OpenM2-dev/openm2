@@ -32,7 +32,7 @@ use m2_assets::map::{
     PropertyIndex, read_area_objects, read_atlas, read_parsed, read_setting, read_spawn_list,
 };
 use m2_assets::skills::{read_skills, skill_motion_paths};
-use m2_client::walls::walk_and_water;
+use m2_client::walls::{self, Masks};
 use m2_content::{
     Blow, Content, Falls, Formula, Group, Header, IMPORTED_FILES, IMPORTED_SPAWNS, Item, ItemBonus,
     LEADERSHIP, MAX_ATTACKS, MAX_BLOWS, MAX_CALLS, MAX_FALL, MAX_GROUP_COUNT, MAX_ITEM_SIZE,
@@ -55,7 +55,7 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 7;
+pub const IMPORT: u32 = 8;
 
 /// The items that teach Leadership. The item table gives them the levels
 /// they teach, but not the skill: only their numbers say it.
@@ -88,6 +88,13 @@ const PORTAL_SEARCH: f64 = 10.0;
 /// How the file names of the client's portal effects start: the swirls its
 /// maps draw at their gates (`ymir work/effect/background/warpgate*.mse`).
 const PORTAL_EFFECT: &[u8] = b"warpgate";
+
+/// What the masks beside a walk mask are called, of its water and of where
+/// nobody fights ([`beside`]).
+const BESIDE: [&str; 2] = ["water", "safe"];
+/// The longest name a mask's file may have, without its ending
+/// (`m2_content::walk_file`).
+const LONGEST_MASK: usize = 64;
 
 /// Whether a content folder holds this import, by its `content.toml`
 /// (`None` when it has none): why not, when importing again would write
@@ -262,10 +269,11 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
         anyhow::anyhow!("the imported content breaks the format's rules:\n{errors}")
     })?;
     let summary = format!(
-        "{} maps ({} with a walk mask, {} with water), {} monsters ({with_speed} with a run speed), {} items, {} skills, {} races",
+        "{} maps ({} with a walk mask, {} with water, {} with places to be safe), {} monsters ({with_speed} with a run speed), {} items, {} skills, {} races",
         content.maps().count(),
         content.maps().filter(|map| map.walk.is_some()).count(),
         content.maps().filter(|map| map.water.is_some()).count(),
+        content.maps().filter(|map| map.safe.is_some()).count(),
         content.monsters().count(),
         content.items().count(),
         content.skills().count(),
@@ -777,26 +785,24 @@ fn maps(vfs: &Vfs, tally: &mut Tally) -> Result<(Vec<Map>, BTreeMap<String, Walk
             f64::from(width) * area / 100.0,
             f64::from(height) * area / 100.0,
         ];
-        let (walk, water) = match walk_and_water(vfs, entry.map.as_bytes(), Some(size))
+        let (walk, water, safe) = match walls::masks(vfs, entry.map.as_bytes(), Some(size))
             .with_context(|| format!("reading the attributes of {name}"))?
         {
-            Some((mask, water)) => {
+            Some(Masks { walk, water, safe }) => {
                 let path = walk_path(&name, &walks);
-                walks.insert(path.clone(), mask);
-                // The water mask beside it: `walk/a1.water.png`.
-                let water = water.map(|water| {
-                    let water_path = path.strip_suffix(".png").map_or_else(
-                        || format!("{path}.water.png"),
-                        |stem| format!("{stem}.water.png"),
-                    );
-                    walks.insert(water_path.clone(), water);
-                    water_path
-                });
-                (Some(path), water)
+                walks.insert(path.clone(), walk);
+                let mut keep = |mask: Option<WalkMap>, of: &str| {
+                    let mask_path = beside(&path, of);
+                    walks.insert(mask_path.clone(), mask?);
+                    Some(mask_path)
+                };
+                let [water_of, safe_of] = BESIDE;
+                let (water, safe) = (keep(water, water_of), keep(safe, safe_of));
+                (Some(path), water, safe)
             }
             None => {
                 tally.without_attributes += 1;
-                (None, None)
+                (None, None, None)
             }
         };
         maps.insert(
@@ -807,26 +813,41 @@ fn maps(vfs: &Vfs, tally: &mut Tally) -> Result<(Vec<Map>, BTreeMap<String, Walk
                 size,
                 walk,
                 water,
+                safe,
             },
         );
     }
     Ok((maps.into_values().collect(), walks))
 }
 
+/// The path of a mask beside the walk mask at `path`: `walk/a1.water.png`.
+fn beside(path: &str, of: &str) -> String {
+    let stem = path.strip_suffix(".png").unwrap_or(path);
+    format!("{stem}.{of}.png")
+}
+
 /// A walk mask's path for map `name`: `walk/` and the last part of the
 /// name (`season1/metin2_map_wl_01` gives `walk/metin2_map_wl_01.png`),
-/// numbered from `-2` when another map took it (in any case: file systems
-/// that ignore case would write both into one file).
+/// numbered from `-2` when another map took it or the path of a mask beside
+/// it (in any case: file systems that ignore case would write both into one
+/// file), and cut so that the names of those are not too long either.
 fn walk_path(name: &str, taken: &BTreeMap<String, WalkMap>) -> String {
     let last = name.rsplit('/').next().unwrap_or(name);
     let last = last.trim_start_matches('.');
     let stem = if last.is_empty() { "map" } else { last };
+    let free = |path: &String| !taken.keys().any(|other| other.eq_ignore_ascii_case(path));
     (1..)
-        .map(|n| match n {
-            1 => format!("{WALK_DIR}/{stem}.png"),
-            n => format!("{WALK_DIR}/{stem}-{n}.png"),
+        .map(|n| {
+            let number = if n == 1 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
+            let room = LONGEST_MASK - ".water".len() - number.len();
+            let stem = stem.get(..room).unwrap_or(stem);
+            format!("{WALK_DIR}/{stem}{number}.png")
         })
-        .find(|path| !taken.keys().any(|other| other.eq_ignore_ascii_case(path)))
+        .find(|path| free(path) && BESIDE.iter().all(|of| free(&beside(path, of))))
         .unwrap_or_default()
 }
 
@@ -1518,6 +1539,31 @@ fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_mask_has_a_path_of_its_own() {
+        let mut taken: BTreeMap<String, WalkMap> = BTreeMap::new();
+        let mut take = |name: &str| {
+            let path = walk_path(name, &taken);
+            for path in [path.clone(), beside(&path, "water"), beside(&path, "safe")] {
+                assert!(m2_content::walk_file(&path), "{path}");
+                let other = taken.keys().find(|other| other.eq_ignore_ascii_case(&path));
+                assert_eq!(other, None, "{name}");
+                taken.insert(path, WalkMap::open(1, 1).unwrap());
+            }
+            path
+        };
+        assert_eq!(take("season1/a1"), "walk/a1.png");
+        assert_eq!(take("season2/A1"), "walk/A1-2.png");
+        // Named as another's mask, before it and after it.
+        assert_eq!(take("b1.safe"), "walk/b1.safe.png");
+        assert_eq!(take("b1"), "walk/b1-2.png");
+        assert_eq!(take("a1.Water"), "walk/a1.Water-2.png");
+        // As long as a map's name may be.
+        let long = "m".repeat(MAX_NAME);
+        assert_eq!(take(&long), format!("walk/{}.png", "m".repeat(58)));
+        assert_eq!(take(&long), format!("walk/{}-2.png", "m".repeat(56)));
+    }
 
     #[test]
     fn a_blow_that_outlasts_the_one_before_it_lands() {

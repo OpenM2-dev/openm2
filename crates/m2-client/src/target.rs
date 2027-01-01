@@ -1,8 +1,11 @@
 //! The buttons under a player's name in the target window of `openm2 play`
 //! (`docs/specs/ui.md`, "The target window"): whisper to it, ask it to be
-//! our friend, what there is to do about a party with it, and to trade.
+//! our friend, what there is to do about a party with it, to trade, and to
+//! duel. While we fight it there are none, as in the client.
 
-use m2_core::{Command, Entity, EntityKind, Event, PartyChange, PartyNotice, TradeNotice, World};
+use m2_core::{
+    Command, DuelStage, Entity, EntityKind, Event, PartyChange, PartyNotice, TradeNotice, World,
+};
 use m2_ui::{Length, Ui};
 
 use crate::interface::ids;
@@ -35,6 +38,18 @@ enum TradeButton {
     Ask,
 }
 
+/// What the duel button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DuelButton {
+    /// Nothing: our request waits for an answer.
+    Waiting,
+    Ask,
+    /// Agrees to the duel they asked for.
+    Agree,
+    /// Takes our revenge for the one they won.
+    Avenge,
+}
+
 /// The player the buttons are about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shown {
@@ -44,6 +59,9 @@ struct Shown {
     party: Option<PartyButton>,
     /// `None` while we trade.
     trade: Option<TradeButton>,
+    /// `None` for one of our party, and while the other may take revenge on
+    /// us: that is for them to begin.
+    duel: Option<DuelButton>,
 }
 
 /// The target window's buttons between frames.
@@ -102,6 +120,10 @@ impl TargetButtons {
         if of(&was) != of(&self.shown) {
             ui.unpress(ids::TARGET_TRADE);
         }
+        let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| (shown.vid, shown.duel));
+        if of(&was) != of(&self.shown) {
+            ui.unpress(ids::TARGET_DUEL);
+        }
         let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| shown.vid);
         if of(&was) != of(&self.shown) {
             ui.unpress(ids::TARGET_WHISPER);
@@ -110,11 +132,13 @@ impl TargetButtons {
         let shown = self.shown.as_ref();
         let party = shown.and_then(|shown| shown.party);
         let trade = shown.and_then(|shown| shown.trade);
+        let duel = shown.and_then(|shown| shown.duel);
         let buttons = [
             (ids::TARGET_WHISPER, shown.is_some()),
             (ids::TARGET_FRIEND, shown.is_some_and(|shown| !shown.friend)),
             (ids::TARGET_PARTY, party.is_some()),
             (ids::TARGET_TRADE, trade.is_some()),
+            (ids::TARGET_DUEL, duel.is_some()),
         ];
         // Those there are, side by side in the middle.
         let count = buttons.iter().filter(|(_, there)| *there).count();
@@ -141,6 +165,16 @@ impl TargetButtons {
             ui.set_latched(ids::TARGET_TRADE, waiting);
             let text = if waiting { "Waiting\u{2026}" } else { "Trade" };
             ui.set_text(ids::TARGET_TRADE, text);
+        }
+        if let Some(duel) = duel {
+            ui.set_latched(ids::TARGET_DUEL, duel == DuelButton::Waiting);
+            let text = match duel {
+                DuelButton::Waiting => "Waiting\u{2026}",
+                DuelButton::Ask => "Duel",
+                DuelButton::Agree => "Agree",
+                DuelButton::Avenge => "Revenge",
+            };
+            ui.set_text(ids::TARGET_DUEL, text);
         }
         let width = SIZE.0.max(STEP * count as f32 + BESIDE);
         let height = SIZE.1 + if count > 0 { BUTTONS } else { 0.0 };
@@ -174,6 +208,9 @@ impl TargetButtons {
             ids::TARGET_TRADE => shown
                 .filter(|shown| shown.trade == Some(TradeButton::Ask))
                 .map(|shown| Command::AskToTrade { vid: shown.vid }),
+            ids::TARGET_DUEL => shown
+                .filter(|shown| shown.duel.is_some_and(|duel| duel != DuelButton::Waiting))
+                .map(|shown| Command::AskToDuel { vid: shown.vid }),
             _ => return None,
         };
         Some(command.map(FriendAction::Command))
@@ -255,6 +292,10 @@ fn shown(entity: &Entity, world: &World) -> Option<Shown> {
         return None;
     }
     let info = entity.info.as_ref()?;
+    let stands = world.duels.get(&entity.vid).map(|duel| duel.stage);
+    if stands == Some(DuelStage::Fight) {
+        return None;
+    }
     let ours = world.party.as_ref();
     let fellow = ours.and_then(|party| party.member_of(entity.vid));
     let same_empire = world.me.as_ref().is_some_and(|me| me.empire == info.empire);
@@ -265,12 +306,21 @@ fn shown(entity: &Entity, world: &World) -> Option<Shown> {
         (None, _) if entity.in_party() => Some(PartyButton::AskToJoin),
         (None, _) => Some(PartyButton::Invite),
     };
+    let duel = match stands {
+        _ if fellow.is_some() => None,
+        None => Some(DuelButton::Ask),
+        Some(DuelStage::Asked) => Some(DuelButton::Waiting),
+        Some(DuelStage::Asks) => Some(DuelButton::Agree),
+        Some(DuelStage::Lost) => Some(DuelButton::Avenge),
+        Some(DuelStage::Won | DuelStage::Fight) => None,
+    };
     Some(Shown {
         vid: entity.vid,
         name: info.name.clone(),
         friend: world.friends.contains_key(&info.name.to_ascii_lowercase()),
         party: party.filter(|_| same_empire),
         trade: world.trade.is_none().then_some(TradeButton::Ask),
+        duel,
     })
 }
 
@@ -482,6 +532,74 @@ mod tests {
         buttons.on_event(&notice("Dee", PartyNotice::Declined));
         buttons.update(&mut ui, &joining);
         assert_eq!(ui.text(ids::TARGET_PARTY), Some("Ask to join"));
+    }
+
+    #[test]
+    fn the_duel_button_asks_agrees_and_takes_revenge() {
+        let (mut ui, mut buttons) = (ui(), TargetButtons::default());
+        let mut world = world(0);
+        ui.set_visible(ids::TARGET, true);
+        let ask = Some(Command::AskToDuel { vid: BOB });
+        let duel = |stage| m2_core::Duel {
+            name: "Bob".to_owned(),
+            stage,
+        };
+        for (stage, text, does) in [
+            (None, "Duel", true),
+            (Some(DuelStage::Asked), "Waiting\u{2026}", false),
+            (Some(DuelStage::Asks), "Agree", true),
+            (Some(DuelStage::Lost), "Revenge", true),
+        ] {
+            world.duels = stage.map(|stage| (BOB, duel(stage))).into_iter().collect();
+            buttons.update(&mut ui, &world);
+            assert!(ui.is_visible(ids::TARGET_DUEL), "{stage:?}");
+            assert_eq!(ui.text(ids::TARGET_DUEL), Some(text));
+            let sent = command(&mut buttons, ids::TARGET_DUEL);
+            assert_eq!(sent, ask.clone().filter(|_| does), "{stage:?}");
+        }
+        // His revenge is his to take; the other buttons stay.
+        world.duels = [(BOB, duel(DuelStage::Won))].into();
+        buttons.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::TARGET_DUEL) && ui.is_visible(ids::TARGET_TRADE));
+        assert_eq!(command(&mut buttons, ids::TARGET_DUEL), None);
+        // While we fight there are none.
+        world.duels = [(BOB, duel(DuelStage::Fight))].into();
+        buttons.update(&mut ui, &world);
+        for id in [
+            ids::TARGET_WHISPER,
+            ids::TARGET_FRIEND,
+            ids::TARGET_PARTY,
+            ids::TARGET_TRADE,
+            ids::TARGET_DUEL,
+        ] {
+            assert!(!ui.is_visible(id), "{id}");
+        }
+        // One of our party is no one to fight.
+        world.duels.clear();
+        world.party = Some(party(PartyRole::Leader, BOB));
+        buttons.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::TARGET_DUEL) && ui.is_visible(ids::TARGET_PARTY));
+    }
+
+    #[test]
+    fn a_duel_button_held_while_it_changes_is_no_click() {
+        let (mut ui, mut buttons) = (ui(), TargetButtons::default());
+        let mut world = world(0);
+        ui.set_visible(ids::TARGET, true);
+        buttons.update(&mut ui, &world);
+        ui.layout(1280.0, 800.0);
+        let button = ui.rect(ids::TARGET_DUEL).unwrap();
+        ui.pointer_moved(button.x + button.w / 2.0, button.y + button.h / 2.0);
+        ui.press();
+        assert!(ui.is_pressed(ids::TARGET_DUEL));
+        // He asks us as we press: letting go doesn't agree.
+        let asks = m2_core::Duel {
+            name: "Bob".to_owned(),
+            stage: DuelStage::Asks,
+        };
+        world.duels.insert(BOB, asks);
+        buttons.update(&mut ui, &world);
+        assert!(!ui.is_pressed(ids::TARGET_DUEL));
     }
 
     #[test]

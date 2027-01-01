@@ -322,6 +322,8 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         }
         Event::StallSold { place } => line!("{at} place {place} of the shop is sold"),
         Event::StallClosed { vid } => line!("{at} the shop of player vid {vid} closed"),
+        Event::Duel { vid, stage, .. } => line!("{at} duel with vid {vid}: {stage:?}"),
+        Event::DuelOver { vid, why, .. } => line!("{at} duel with vid {vid} is over: {why:?}"),
         Event::TeacherOpened { vid } => line!("{at} the teacher vid {vid} opened"),
         Event::TeacherClosed => line!("{at} the teacher closed"),
         Event::SkillChoiceOpened { slot } => {
@@ -402,7 +404,7 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
         Event::Whisper { name, line } => match line.kind {
             WhisperKind::Sent => line!("{at} whispered to {}", shown(name)),
             WhisperKind::Received => line!("{at} a whisper from {}", shown(name)),
-            WhisperKind::Refused(_) => {}
+            WhisperKind::Refused(_) | WhisperKind::Challenge => {}
         },
         Event::WhisperRefused { name, reason } => {
             let why = match reason {

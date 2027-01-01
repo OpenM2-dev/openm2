@@ -957,6 +957,15 @@ fields = [
   { name = "place", type = "u8", doc = "The place." },
 ]
 
+[[message]]
+name = "AskToDuel"
+dir = "c2s"
+id = 74
+doc = "Asks a player we see for a duel, agrees to the one it asked us for, or takes revenge for the one it won. Duel says what became of it."
+fields = [
+  { name = "vid", type = "u32", doc = "The player." },
+]
+
 # ---------------------------------------------------------------------------
 # Server → client
 
@@ -1927,4 +1936,16 @@ id = 92
 doc = "The player's shop we look at is closed."
 fields = [
   { name = "stall", type = "u32", doc = "The shop's number." },
+]
+
+[[message]]
+name = "Duel"
+dir = "s2c"
+id = 93
+doc = "How a duel between us and another player stands now: each time that changes."
+fields = [
+  { name = "vid", type = "u32", doc = "The other player, in sight or not." },
+  { name = "name", type = "string<24>", doc = "Its name." },
+  { name = "stage", type = "u8", doc = "0 there is none any more, 1 we asked for it, 2 they asked us, 3 we fight: each may hit the other, 4 they won and we may take revenge, 5 we won and they may." },
+  { name = "why", type = "u8", doc = "Why there is none any more: 1 neither did anything about it for too long, 2 they left the game, 3 we are in one party now. 0 otherwise." },
 ]

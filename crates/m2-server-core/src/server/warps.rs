@@ -121,7 +121,7 @@ impl Server {
         self.grid.move_player(conn, before, after);
         let remove = ServerMessage::EntityRemove(EntityRemove { vid });
         self.send(conn, remove.clone());
-        if let (Some(spawn), Some(info)) = (self.spawn_of(conn), self.info_of(conn)) {
+        if let (Some(spawn), Some(info)) = (self.spawn_of(conn, now), self.info_of(conn)) {
             self.send(conn, spawn.clone());
             self.send(conn, info.clone());
             self.show_rider(conn, conn);

@@ -4104,6 +4104,83 @@ fn a_question_about_a_party_that_came_true_is_gone() {
 }
 
 #[test]
+fn a_duel_asked_for_fought_avenged_and_over() {
+    use m2_core::{DuelEnd, DuelStage};
+    let mut s = in_game();
+    s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
+    s.message(100, GAME, spawn(901, 0, 101, Point::new(0, 0), 100));
+    let ask = |vid| Input::Command(Command::AskToDuel { vid });
+    let asked = [ClientMessage::AskToDuel(msg::AskToDuel { vid: 900 })];
+    // Only another player we see.
+    for vid in [901, 902, MY_VID] {
+        assert!(sent(&s.input(200, ask(vid))).is_empty());
+    }
+    assert_eq!(sent(&s.input(200, ask(900))), asked);
+    let duel = |stage, why| {
+        ServerMessage::Duel(msg::Duel {
+            vid: 900,
+            name: "Bob".to_owned(),
+            stage,
+            why,
+        })
+    };
+    let bob = |s: &Script| {
+        let world = s.session.world();
+        (
+            world.duels.get(&900).map(|duel| duel.stage),
+            world.can_fight(&world.entities[&900]),
+        )
+    };
+    assert_eq!(bob(&s), (None, false));
+    // It waits for him: asking again is not sent.
+    s.message(300, GAME, duel(1, 0));
+    assert_eq!(bob(&s), (Some(DuelStage::Asked), false));
+    assert!(sent(&s.input(310, ask(900))).is_empty());
+    assert!(s.session.world().whispers.is_empty());
+    s.message(320, GAME, duel(3, 0));
+    assert_eq!(bob(&s), (Some(DuelStage::Fight), true));
+    assert!(sent(&s.input(330, ask(900))).is_empty());
+    // He won: our revenge is ours to take, his is not.
+    s.message(400, GAME, duel(4, 0));
+    assert_eq!(bob(&s), (Some(DuelStage::Lost), false));
+    assert_eq!(sent(&s.input(410, ask(900))), asked);
+    s.message(420, GAME, duel(5, 0));
+    assert!(sent(&s.input(430, ask(900))).is_empty());
+    let over = s.message(500, GAME, duel(0, 2));
+    let end = Event::DuelOver {
+        vid: 900,
+        name: "Bob".to_owned(),
+        why: DuelEnd::Left,
+    };
+    assert!(over.contains(&Effect::Event(end)));
+    assert_eq!(bob(&s), (None, false));
+    // One he asks us for shows among his whispers too.
+    s.message(600, GAME, duel(2, 0));
+    assert_eq!(bob(&s), (Some(DuelStage::Asks), false));
+    let whispers = &s.session.world().whispers;
+    assert_eq!((whispers.len(), whispers[0].name.as_str()), (1, "Bob"));
+    assert_eq!(whispers[0].lines[0].kind, WhisperKind::Challenge);
+    assert_eq!(sent(&s.input(610, ask(900))), asked);
+    // A stage this build doesn't know changes nothing.
+    s.message(620, GAME, duel(77, 0));
+    assert_eq!(bob(&s).0, Some(DuelStage::Asks));
+    // He walks out of sight: the duel stays, and is there when he is back.
+    s.message(630, GAME, duel(3, 0));
+    s.message(
+        640,
+        GAME,
+        ServerMessage::EntityRemove(msg::EntityRemove { vid: 900 }),
+    );
+    assert!(s.session.world().duels_with(900));
+    assert!(sent(&s.input(650, ask(900))).is_empty());
+    s.message(660, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
+    assert_eq!(bob(&s), (Some(DuelStage::Fight), true));
+    // Another character's world has none.
+    s.phase(700, GAME, 1);
+    assert!(s.session.world().duels.is_empty());
+}
+
+#[test]
 fn a_trade_asked_for_filled_accepted_and_ended() {
     let mut s = in_game();
     s.message(100, GAME, spawn(900, 6, 1, Point::new(0, 0), 150));
