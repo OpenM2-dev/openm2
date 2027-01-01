@@ -1,0 +1,283 @@
+# The bonuses one copy of an item may have (docs/specs/server/content.md,
+# "Bonuses of one copy"): openm2's own list, which every server has until its
+# content folder holds a bonuses.toml. Copy this file there to change it.
+format = 1
+
+[rules]
+add = [100, 75, 50, 35]           # percent an item that adds one gives the 1st, 2nd, 3rd and 4th
+last = 30                         # percent an item that adds the last one gives the 5th
+added = [35, 35, 20, 10, 0]       # how often an added bonus is of each strength, weakest first
+changed = [5, 15, 35, 30, 15]     # so for each bonus of an item whose bonuses are changed
+found = [10, 25, 35, 20, 10]      # and for those of an item found
+second = 25                       # percent an item found with a bonus has a second
+third = 8                         # and a third
+
+# kind: the bonus's number. weight: how often it comes, beside the others'.
+# values: what it adds at each strength. on: the gear that may have it, and
+# the highest strength it has there.
+
+# Most health, most mana.
+[[bonus]]
+kind = 1
+weight = 10
+values = [120, 300, 550, 900, 1400]
+on = { body = 5, bracelet = 5, necklace = 4, earrings = 3, shoes = 3 }
+
+[[bonus]]
+kind = 2
+weight = 8
+values = [20, 45, 75, 110, 150]
+on = { body = 4, bracelet = 5, necklace = 5 }
+
+# Vitality, intelligence, strength, dexterity.
+[[bonus]]
+kind = 3
+weight = 8
+values = [2, 4, 6, 9, 12]
+on = { weapon = 5, shield = 4, shoes = 3 }
+
+[[bonus]]
+kind = 4
+weight = 8
+values = [2, 4, 6, 9, 12]
+on = { weapon = 5, shield = 4, helmet = 3 }
+
+[[bonus]]
+kind = 5
+weight = 8
+values = [2, 4, 6, 9, 12]
+on = { weapon = 5, shield = 4 }
+
+[[bonus]]
+kind = 6
+weight = 8
+values = [2, 4, 6, 9, 12]
+on = { weapon = 5, shield = 4, shoes = 3 }
+
+# Attack speed, movement speed, shorter cooldowns.
+[[bonus]]
+kind = 7
+weight = 6
+values = [2, 3, 5, 7, 9]
+on = { helmet = 5, shoes = 5 }
+
+[[bonus]]
+kind = 8
+weight = 8
+values = [3, 6, 9, 13, 18]
+on = { shoes = 5, earrings = 4 }
+
+[[bonus]]
+kind = 9
+weight = 6
+values = [3, 6, 9, 13, 18]
+on = { weapon = 5, helmet = 5 }
+
+# Health and mana coming back with time.
+[[bonus]]
+kind = 10
+weight = 8
+values = [5, 10, 15, 20, 28]
+on = { helmet = 5, necklace = 4 }
+
+[[bonus]]
+kind = 11
+weight = 8
+values = [5, 10, 15, 20, 28]
+on = { helmet = 5, necklace = 4 }
+
+# Hits that poison, stun and slow.
+[[bonus]]
+kind = 12
+weight = 6
+values = [1, 2, 4, 6, 8]
+on = { weapon = 5, helmet = 3 }
+
+[[bonus]]
+kind = 13
+weight = 6
+values = [1, 2, 4, 6, 8]
+on = { weapon = 5, shoes = 4 }
+
+[[bonus]]
+kind = 14
+weight = 6
+values = [1, 2, 4, 6, 8]
+on = { weapon = 5, helmet = 3 }
+
+# Critical and piercing hits.
+[[bonus]]
+kind = 15
+weight = 5
+values = [1, 3, 5, 7, 9]
+on = { weapon = 5, necklace = 4 }
+
+[[bonus]]
+kind = 16
+weight = 5
+values = [1, 3, 5, 7, 9]
+on = { weapon = 5, bracelet = 4, necklace = 4 }
+
+# Against half-humans, animals, orcs, mystics, undead and devils.
+[[bonus]]
+kind = 17
+weight = 4
+values = [1, 3, 5, 7, 9]
+on = { weapon = 5, helmet = 3 }
+
+[[bonus]]
+kind = 18
+weight = 6
+values = [3, 6, 10, 14, 18]
+on = { weapon = 5, bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 19
+weight = 6
+values = [3, 6, 10, 14, 18]
+on = { weapon = 5, bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 20
+weight = 6
+values = [3, 6, 10, 14, 18]
+on = { weapon = 5, bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 21
+weight = 6
+values = [3, 6, 10, 14, 18]
+on = { weapon = 5, bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 22
+weight = 6
+values = [3, 6, 10, 14, 18]
+on = { weapon = 5, bracelet = 4, earrings = 5 }
+
+# A hit's damage back as health, and as mana.
+[[bonus]]
+kind = 23
+weight = 5
+values = [1, 3, 5, 7, 9]
+on = { body = 5, bracelet = 4 }
+
+[[bonus]]
+kind = 24
+weight = 5
+values = [1, 3, 5, 7, 9]
+on = { body = 4, bracelet = 5 }
+
+# Close hits blocked, shots dodged.
+[[bonus]]
+kind = 27
+weight = 7
+values = [2, 4, 7, 10, 14]
+on = { shield = 5 }
+
+[[bonus]]
+kind = 28
+weight = 7
+values = [2, 4, 7, 10, 14]
+on = { shield = 4, shoes = 5 }
+
+# Less from swords, two-handed ones, daggers, bells, fans and arrows.
+[[bonus]]
+kind = 29
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, necklace = 4 }
+
+[[bonus]]
+kind = 30
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, necklace = 4 }
+
+[[bonus]]
+kind = 31
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, necklace = 4 }
+
+[[bonus]]
+kind = 32
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, necklace = 4 }
+
+[[bonus]]
+kind = 33
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, necklace = 4 }
+
+[[bonus]]
+kind = 34
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, necklace = 4 }
+
+# Resistance to fire, lightning, magic, wind and poison.
+[[bonus]]
+kind = 35
+weight = 6
+values = [2, 4, 7, 10, 14]
+on = { bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 36
+weight = 6
+values = [2, 4, 7, 10, 14]
+on = { bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 37
+weight = 5
+values = [2, 4, 7, 10, 14]
+on = { body = 5, earrings = 4 }
+
+[[bonus]]
+kind = 38
+weight = 6
+values = [2, 4, 7, 10, 14]
+on = { bracelet = 4, earrings = 5 }
+
+[[bonus]]
+kind = 41
+weight = 7
+values = [3, 6, 10, 14, 20]
+on = { helmet = 5, earrings = 4 }
+
+# Close hits reflected.
+[[bonus]]
+kind = 39
+weight = 5
+values = [1, 3, 5, 7, 10]
+on = { body = 5, shield = 4 }
+
+# More experience, double gold, double items.
+[[bonus]]
+kind = 43
+weight = 5
+values = [3, 6, 9, 13, 18]
+on = { shield = 5, shoes = 4 }
+
+[[bonus]]
+kind = 44
+weight = 5
+values = [3, 6, 9, 13, 18]
+on = { shoes = 4, necklace = 5 }
+
+[[bonus]]
+kind = 45
+weight = 5
+values = [3, 6, 9, 13, 18]
+on = { bracelet = 5, shield = 3 }
+
+# Attack.
+[[bonus]]
+kind = 53
+weight = 4
+values = [5, 12, 20, 30, 45]
+on = { body = 5 }

@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::fishing::{Fishing, FishingParts};
 use crate::formula::Formula;
 use crate::guild::{GuildParts, Guilds};
+use crate::rolled::{BonusWork, RollParts, Rolls};
 use crate::storeroom::{StoreroomParts, Storerooms};
 use crate::walk::WalkMap;
 
@@ -571,6 +572,12 @@ pub struct Item {
     /// Whether it is kept as such a shop opens; else one of it is used up.
     #[serde(default)]
     pub stall_lasts: bool,
+    /// For an item that adds or changes bonuses ([`Item::bonus_work`]): it
+    /// works only on weapons and body armour, of this level at most; 0 for
+    /// one that works on all gear. The client's table doesn't say it: the
+    /// import knows the items.
+    #[serde(default)]
+    pub gear_up_to: u8,
 }
 
 /// The skill whose level opens the roles of a party's members (the client's
@@ -628,6 +635,11 @@ const SPIRIT_STONE: u8 = 10;
 /// an item and of what clears the broken ones out of its sockets.
 const TAKES_STONES_OUT: u8 = 14;
 const CLEARS_SOCKETS: u8 = 17;
+/// The subtypes, among the items to use, of what changes the bonuses of a
+/// copy of an item, adds one, and adds the last one.
+const CHANGES_BONUSES: u8 = 18;
+const ADDS_BONUS: u8 = 19;
+const ADDS_LAST_BONUS: u8 = 22;
 /// The wear flags a stone goes by: those of body armour and of weapons.
 const BODY_FLAG: u32 = 1;
 const WEAPON_FLAG: u32 = 16;
@@ -755,6 +767,17 @@ pub fn takes_stones(kind: u8, subtype: u8, wear_flags: u32) -> bool {
     }
 }
 
+/// What an item of `kind` and `subtype` does to the bonuses of the copy of
+/// an item it is put onto ([`Item::bonus_work`]).
+pub fn bonus_work(kind: u8, subtype: u8) -> Option<BonusWork> {
+    match (kind, subtype) {
+        (USE, CHANGES_BONUSES) => Some(BonusWork::Change),
+        (USE, ADDS_BONUS) => Some(BonusWork::Add),
+        (USE, ADDS_LAST_BONUS) => Some(BonusWork::AddLast),
+        _ => None,
+    }
+}
+
 /// What a weapon hits for: a roll from `least` to `most`, and a bonus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeaponDamage {
@@ -855,6 +878,16 @@ impl Item {
             (USE, CLEARS_SOCKETS) => Some(SocketWork::Clear),
             _ => stone_fits(self.kind, self.wear_flags).map(|_| SocketWork::PutIn),
         }
+    }
+
+    /// What it does to the bonuses of the copy of an item it is put onto.
+    pub fn bonus_work(&self) -> Option<BonusWork> {
+        bonus_work(self.kind, self.subtype)
+    }
+
+    /// Whether it is worn as armour or jewellery.
+    pub(crate) fn is_armour(&self) -> bool {
+        self.kind == ARMOUR
     }
 
     /// The lowest level that may use it; 0 without a level limit.
@@ -2007,6 +2040,8 @@ pub enum ItemUse {
     Guard,
     /// It is put onto an item with sockets, and does this to them.
     Sockets(SocketWork),
+    /// It is put onto gear, and does this to its bonuses.
+    Bonuses(BonusWork),
     /// Its user opens a shop of its own with it.
     Stall,
 }
@@ -2064,6 +2099,8 @@ impl ItemUse {
             ItemUse::Sockets(SocketWork::PutIn) => "a spirit stone",
             ItemUse::Sockets(SocketWork::TakeOut) => "an item that takes stones out",
             ItemUse::Sockets(SocketWork::Clear) => "an item that clears sockets",
+            ItemUse::Bonuses(BonusWork::Add | BonusWork::AddLast) => "an item that adds a bonus",
+            ItemUse::Bonuses(BonusWork::Change) => "an item that changes bonuses",
             ItemUse::Stall => "an item that opens a player's shop",
         }
     }
@@ -2235,6 +2272,9 @@ pub struct Parts {
     pub storerooms: StoreroomParts,
     /// The guilds (`guild.toml`).
     pub guilds: GuildParts,
+    /// The bonuses copies of items may have (`bonuses.toml`); openm2's own
+    /// without it.
+    pub rolls: RollParts,
     /// The skills.
     pub skills: Vec<Skill>,
     /// The packs spawn files' groups may name.
@@ -2377,6 +2417,7 @@ pub struct Content {
     pub(crate) fishing: Fishing,
     pub(crate) storerooms: Storerooms,
     pub(crate) guilds: Guilds,
+    pub(crate) rolls: Rolls,
 }
 
 impl Content {
@@ -2573,6 +2614,12 @@ impl Content {
     /// one.
     pub fn guilds(&self) -> &Guilds {
         &self.guilds
+    }
+
+    /// The bonuses copies of items may have (`bonuses.toml`, or openm2's
+    /// own).
+    pub fn rolls(&self) -> &Rolls {
+        &self.rolls
     }
 
     /// What item `vnum` upgrades to and the set that says what it takes:
@@ -2788,6 +2835,7 @@ impl fmt::Debug for Content {
             .field("fishing", &!self.fishing.is_empty())
             .field("keepers", &self.storerooms.keepers.len())
             .field("registrars", &self.guilds.registrars.len())
+            .field("bonuses", &self.rolls.kinds.len())
             .finish()
     }
 }
@@ -2832,6 +2880,9 @@ pub(crate) fn item_own_use(item: &Item) -> Option<ItemUse> {
     }
     if item.stall != 0 {
         return Some(ItemUse::Stall);
+    }
+    if let Some(work) = item.bonus_work() {
+        return Some(ItemUse::Bonuses(work));
     }
     item.socket_work().map(ItemUse::Sockets)
 }

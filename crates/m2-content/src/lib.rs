@@ -26,6 +26,8 @@
 //!   large those are, written by the operator (optional).
 //! - `guild.toml`: the NPCs where players found guilds, what that takes and
 //!   how large guilds are, written by the operator (optional).
+//! - `bonuses.toml`: the bonuses copies of items may have and how they are
+//!   rolled, written by the operator (optional: openm2 has its own).
 //! - `packs.toml`: monsters that live together, a leader and the others,
 //!   written by the operator (optional).
 //! - `spawns/*.toml`: where monsters and packs live and NPCs stand, written
@@ -53,6 +55,7 @@ mod formula;
 mod guild;
 mod load;
 mod model;
+mod rolled;
 mod sources;
 mod storeroom;
 mod validate;
@@ -76,8 +79,12 @@ pub use model::{
     MountRules, Mounts, Npc, NpcSpawn, OnFail, Pack, PackMember, Parts, Race, Regen, Resists, Rod,
     STACKABLE, ShopGood, Skill, SkillJob, SkillKind, Smith, SocketRules, SocketWork, SpawnFile,
     Spawned, Stable, Start, StartItem, Stats, StoneFits, Stones, Swings, Teacher, Training,
-    UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, immune, shop,
-    stacks, stone_fits, takes_stones, wear, wear_position,
+    UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Upgrades, WeaponDamage, bonus_work,
+    immune, shop, stacks, stone_fits, takes_stones, wear, wear_position,
+};
+pub use rolled::{
+    BonusWork, GearKind, MAX_ADDED, MAX_ROLLED, MAX_ROLLED_VALUE, NoBonus, OnGear, RollKind,
+    RollParts, RollRules, Rolled, RolledBonus, Rolls, STRENGTHS,
 };
 pub use sources::{
     IMPORTED_FILES, IMPORTED_SPAWNS, MAX_FILE_BYTES, MAX_SPAWN_FILES, MAX_TOTAL_BYTES,

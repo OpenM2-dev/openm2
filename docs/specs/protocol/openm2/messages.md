@@ -94,6 +94,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 83 | PostToGuild | Writes on our guild's board. |
 | 84 | RemoveGuildPost | Takes a message off our guild's board: one of our own, or any as its leader. |
 | 85 | SetGuildMark | Gives our guild a mark, or takes it away; for who has the right. |
+| 86 | ChangeBonuses | Does what a BonusOffer showed: the item put onto another adds to its bonuses or changes them, and one of it is used up. |
 
 ## Server → client
 
@@ -201,6 +202,7 @@ A message is its id, a LEB128 varint, then its fields in order; on the wire each
 | 101 | GuildBoard | What is on our guild's board now: after Guild, and when it changes. |
 | 102 | GuildAsked | A player invites us to its guild: answer with AnswerGuild. |
 | 103 | GuildNotice | What became of something we asked about guilds. |
+| 104 | BonusOffer | What the item we put onto another of our bag would do to its bonuses: add one, or change them all. Nothing is done before ChangeBonuses, which gets the next offer. |
 
 ## Message layouts
 
@@ -913,6 +915,17 @@ Gives our guild a mark, or takes it away; for who has the right.
 | Field | Type | Description |
 |---|---|---|
 | `mark` | `blob<768>` | The mark, as in GuildShown; empty for none. |
+
+### ChangeBonuses (id 86, client → server)
+
+Does what a BonusOffer showed: the item put onto another adds to its bonuses or changes them, and one of it is used up.
+
+| Field | Type | Description |
+|---|---|---|
+| `slot` | `u16` | The place in the bag of the item put on it, from BonusOffer. |
+| `used` | `u32` | The item the offer showed there: nothing happens if another lies there now. |
+| `onto` | `u16` | The place in the bag of the item with the bonuses. |
+| `vnum` | `u32` | The item the offer showed there, as used. |
 
 ### Welcome (id 1, server → client)
 
@@ -1884,6 +1897,20 @@ What became of something we asked about guilds.
 |---|---|---|
 | `name` | `string<24>` | The player it is about; empty for none. |
 | `notice` | `u8` | 1 our invitation went out, 2 nobody we see is that player, 3 they are in a guild, 4 our rank may not do that, 5 the guild is full, 6 they are of another empire, 7 too many requests or messages, 8 they declined, 9 our invitation ended unanswered, 10 theirs to us ended, 11 they take no invitations, 12 no guild or rank may have that name, 13 another guild has it, 14 our level is too low, 15 we have not enough gold, 16 not now: in a moment, 17 a leader can't leave its guild. |
+
+### BonusOffer (id 104, server → client)
+
+What the item we put onto another of our bag would do to its bonuses: add one, or change them all. Nothing is done before ChangeBonuses, which gets the next offer.
+
+| Field | Type | Description |
+|---|---|---|
+| `work` | `u8` | 0 it adds one, 1 it adds the last one, 2 it changes them all. |
+| `slot` | `u16` | The place in the bag of the item put on it; one of it is used up. |
+| `used` | `u32` | That item. |
+| `onto` | `u16` | The place in the bag of the item with the bonuses. |
+| `vnum` | `u32` | That item. |
+| `chance` | `u8` | The percent chance it works; 0 when it can do no more, after a ChangeBonuses. |
+| `last` | `u8` | What the ChangeBonuses this answers did: 0 none was asked, 1 it worked, 2 it failed. |
 
 ## Structs
 

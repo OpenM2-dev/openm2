@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use m2_content::Start;
+use m2_content::{Rolled, Start};
 
 /// Numbers one store request and its answer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -154,8 +154,11 @@ pub struct StoredItem {
     pub vnum: u32,
     /// How many; never 0.
     pub count: u8,
-    /// Its socket numbers: a fishing pole's points and bait.
+    /// Its socket numbers: a fishing pole's points and bait, or the spirit
+    /// stones in it.
     pub sockets: [u32; 3],
+    /// The bonuses of this copy of it.
+    pub bonuses: Rolled,
 }
 
 /// An account's characters and its storeroom, as loaded.

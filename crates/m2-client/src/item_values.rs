@@ -11,6 +11,8 @@ use crate::interface::TOOLTIP_DETAIL;
 
 /// Colour of what an item adds when worn.
 const BONUS: Colour = [150, 230, 150, 255];
+/// Colour of what one copy of it adds beside that.
+const ROLLED: Colour = [205, 250, 195, 255];
 /// Colour of what it takes away.
 const PENALTY: Colour = [235, 150, 135, 255];
 /// Colour of what does nothing on openm2's server.
@@ -28,6 +30,9 @@ const CURE: u8 = 12;
 const HIDES: u8 = 13;
 const TAKES_STONES_OUT: u8 = 14;
 const CLEARS_SOCKETS: u8 = 17;
+const CHANGES_BONUSES: u8 = 18;
+const ADDS_BONUS: u8 = 19;
+const ADDS_LAST_BONUS: u8 = 22;
 
 /// What item `vnum` does, a line each; none for an item `items` doesn't
 /// have or that says nothing of it.
@@ -73,6 +78,15 @@ pub(crate) fn bonus_lines(items: &Items, vnum: u32) -> Vec<(String, Colour)> {
         }
     }
     lines
+}
+
+/// What bonus `kind` of one copy of an item adds, in words; `None` for a
+/// number no bonus has.
+pub(crate) fn rolled_line(kind: u8, value: u16) -> Option<(String, Colour)> {
+    Some(match bonus_line(kind, value.into())? {
+        (line, Works::Here) => (line, ROLLED),
+        (line, Works::Nowhere) => (format!("{line} (no effect)"), NOTHING),
+    })
 }
 
 /// `from`–`to`, or one number when they are the same.
@@ -136,6 +150,9 @@ fn own_values(record: &ItemRecord) -> Vec<String> {
         (USE, HIDES) => lines.push("Hides you from monsters".to_owned()),
         (USE, TAKES_STONES_OUT) => lines.push("Takes the stones out of an item".to_owned()),
         (USE, CLEARS_SOCKETS) => lines.push("Clears broken stones out of an item".to_owned()),
+        (USE, CHANGES_BONUSES) => lines.push("Changes all bonuses of an item".to_owned()),
+        (USE, ADDS_BONUS) => lines.push("Adds a bonus to an item, up to 4".to_owned()),
+        (USE, ADDS_LAST_BONUS) => lines.push("Adds a 5th bonus to an item with 4".to_owned()),
         _ => {
             if let Some(fits) = stone_fits(record.kind, record.wear_flags) {
                 lines.push(
@@ -418,6 +435,12 @@ mod tests {
         assert_eq!(
             used(CLEARS_SOCKETS),
             ["Clears broken stones out of an item"]
+        );
+        assert_eq!(used(CHANGES_BONUSES), ["Changes all bonuses of an item"]);
+        assert_eq!(used(ADDS_BONUS), ["Adds a bonus to an item, up to 4"]);
+        assert_eq!(
+            used(ADDS_LAST_BONUS),
+            ["Adds a 5th bonus to an item with 4"]
         );
     }
 

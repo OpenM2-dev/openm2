@@ -12,6 +12,7 @@ openm2's own game content format: what the server's world holds, as a folder of 
 - `src/validate.rs`: the rules and caps; `Content::build` checks parts put together in code by the same rules.
 - `src/change.rs`: `Content::check_shop`, `check_drop`, `check_gold` and `check_start`: changes a server makes while it runs (Build mode), by the same rules.
 - `src/worn.rs`: the numbers of the bonuses items add when worn (`bonus`) and their sum (`Bonuses`), with what counts against a monster's races and element; `Content::stones_in` gives the spirit stones that add with an item.
+- `src/rolled.rs`: the bonuses one copy of an item has (`Rolled`), the list they come from and how they are rolled (`Rolls`: `bonuses.toml`, or openm2's own, the crate's `bonuses.toml`); the random numbers come in from the server.
 - `src/write.rs`: `Content::to_files`, the same text for the same content; `IMPORT_MARKER`.
 - `src/error.rs`: `ContentError` (`file:line:column: message`) and `Errors`.
 - `tests/parse.rs` (a folder read field by field, every rule broken with its line, written files read back), `tests/random.rs` (random and damaged folders never panic; random valid content reads back the same), `tests/walk.rs` (masks, straight walks and paths on hand-drawn grids, PNG files built byte by byte, a folder's masks and their rules).

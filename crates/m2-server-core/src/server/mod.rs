@@ -16,6 +16,7 @@ mod abilities;
 mod auth;
 mod blows;
 mod bonds;
+mod bonuses;
 mod build;
 mod combat;
 mod duels;
@@ -502,6 +503,20 @@ pub enum Event {
         /// Whether it worked; a stone that didn't go in broke.
         worked: bool,
     },
+    /// A player put an item onto gear that adds to its bonuses or changes
+    /// them.
+    BonusesChanged {
+        /// Its connection.
+        conn: ConnId,
+        /// The character's number.
+        character: u32,
+        /// The gear.
+        item: u32,
+        /// The item put onto it.
+        used: u32,
+        /// Whether it worked.
+        worked: bool,
+    },
     /// A player forgot its skills and its skill group.
     SkillsForgotten {
         /// Its connection.
@@ -759,6 +774,17 @@ impl fmt::Display for Event {
             } => write!(
                 f,
                 "{conn}: character {character} put item {used} onto item {item}: {}",
+                if *worked { "worked" } else { "failed" }
+            ),
+            Event::BonusesChanged {
+                conn,
+                character,
+                item,
+                used,
+                worked,
+            } => write!(
+                f,
+                "{conn}: character {character} put item {used} onto item {item} for its bonuses: {}",
                 if *worked { "worked" } else { "failed" }
             ),
             Event::ItemUpgraded {
@@ -1494,6 +1520,7 @@ impl Server {
             ClientMessage::GiveItem(ask) => self.give_item(now, conn, ask),
             ClientMessage::UseItemOnItem(used) => self.use_item_on_item(now, conn, used),
             ClientMessage::ChangeSockets(change) => self.change_sockets(now, conn, change),
+            ClientMessage::ChangeBonuses(change) => self.change_bonuses(now, conn, change),
             ClientMessage::Upgrade(upgrade) => self.upgrade(now, conn, upgrade),
             ClientMessage::Cast(cast) => self.cast(now, conn, cast),
             ClientMessage::ReelIn(_) => self.reel_in(now, conn),

@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use m2_content::{Area, IMPORT_MARKER, MonsterKind, SkillJob, SkillKind, Sources, Spawned, parse};
+use m2_content::{
+    Area, BonusWork, IMPORT_MARKER, ItemUse, MonsterKind, SkillJob, SkillKind, Sources, Spawned,
+    parse,
+};
 use m2_formats::map::area::{AreaData, AreaObject};
 use m2_formats::map::atlas::{self, AtlasEntry};
 use m2_formats::map::grid::{AttrMap, Grid};
@@ -334,6 +337,23 @@ fn client(folder: &Folder) {
                 vnum: 71_049,
                 locale_name: RawStr::from("Silk Bundle"),
                 kind: 16,
+                size: 1,
+                ..ItemRecord::default()
+            },
+            // What changes bonuses: on any gear, and on low gear only.
+            ItemRecord {
+                vnum: 71_084,
+                locale_name: RawStr::from("Odd Paint"),
+                kind: 3,
+                subtype: 18,
+                size: 1,
+                ..ItemRecord::default()
+            },
+            ItemRecord {
+                vnum: 71_151,
+                locale_name: RawStr::from("Thin Paint"),
+                kind: 3,
+                subtype: 18,
                 size: 1,
                 ..ItemRecord::default()
             },
@@ -742,7 +762,7 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     );
     assert!(
         stdout.contains(
-            "3 maps (1 with a walk mask, 1 with water, 1 with places to be safe), 6 monsters (1 with a run speed), 6 items, 5 skills, 1 races"
+            "3 maps (1 with a walk mask, 1 with water, 1 with places to be safe), 6 monsters (1 with a run speed), 8 items, 5 skills, 1 races"
         ),
         "{stdout}"
     );
@@ -938,6 +958,11 @@ fn the_import_writes_the_clients_tables_in_openm2s_format() {
     assert_eq!(stall(50_200), (30_000, false));
     assert_eq!(stall(71_049), (30_000, true));
     assert_eq!(stall(50_304), (0, false));
+    let changes = Some(ItemUse::Bonuses(BonusWork::Change));
+    for (vnum, up_to) in [(71_084, 0), (71_151, 40)] {
+        assert_eq!(content.item_use(vnum), changes, "{vnum}");
+        assert_eq!(content.item(vnum).unwrap().gear_up_to, up_to, "{vnum}");
+    }
 
     let warrior = content.race(0).unwrap();
     assert_eq!(warrior.run_speed, 4.5);

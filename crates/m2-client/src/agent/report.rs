@@ -12,9 +12,9 @@ use std::fmt::Write as _;
 use m2_assets::items::{Items, Monsters};
 use m2_assets::skills::Skills;
 use m2_core::{
-    BAG_SLOTS, ChatKind, DuelStage, Emote, Entity, EntityKind, EntityState, Event, FriendChange,
-    GOLD_POINT, Millis, PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError, ShopRefusal,
-    SocketWork, WORN_FROM, WhisperKind, WhisperRefusal, Window, World,
+    BAG_SLOTS, BonusWork, ChatKind, DuelStage, Emote, Entity, EntityKind, EntityState, Event,
+    FriendChange, GOLD_POINT, Millis, PartyRole, Point, QuickSlotKind, SKILL_POINT, SessionError,
+    ShopRefusal, SocketWork, WORN_FROM, WhisperKind, WhisperRefusal, Window, World,
 };
 use m2_ui::{Shown, Shows, SlotItem};
 
@@ -25,6 +25,7 @@ use crate::emotes::{emote_line, emote_name, question};
 use crate::ground;
 use crate::guild::guild_line;
 use crate::interface::{EXPERIENCE, HEALTH, LEVEL, MANA, ids, printable, text};
+use crate::item_values::rolled_line;
 use crate::party::{bonus_line, party_line, role_name};
 use crate::play::{BLOCKED, DODGED, HEAL};
 use crate::trading::trade_line;
@@ -373,7 +374,8 @@ impl Report {
             } else {
                 String::new()
             };
-            let line = format!("{slot} {}{count}", names.item(item.vnum));
+            let own = own_bonuses(&item.bonuses);
+            let line = format!("{slot} {}{count}{own}", names.item(item.vnum));
             self.add(of, &slot.to_string(), line);
         }
         for (index, quick) in &world.quickslots {
@@ -446,6 +448,29 @@ impl Report {
             );
             self.add(Of::Offer, "sockets", line);
         }
+        if let Some(offer) = &world.bonuses {
+            let what = match offer.work {
+                BonusWork::Add | BonusWork::AddLast => "adds a bonus to",
+                BonusWork::Change => "changes the bonuses of",
+            };
+            let after = match offer.last {
+                None => "",
+                Some(true) => "; the last one worked",
+                Some(false) => "; the last one failed",
+            };
+            let chance = match offer.chance {
+                0 => "but can do no more".to_owned(),
+                chance => format!("{chance}% sure"),
+            };
+            let line = format!(
+                "slot {} ({}) {what} slot {} ({}), {chance}{after}",
+                offer.slot,
+                names.item(offer.used),
+                offer.onto,
+                names.item(offer.vnum),
+            );
+            self.add(Of::Offer, "bonuses", line);
+        }
     }
 
     /// Our trade: with whom, what each side gives by its places, and who
@@ -460,7 +485,8 @@ impl Report {
                     .iter()
                     .map(|(place, item)| {
                         let name = names.item(item.vnum);
-                        format!("{place} {name} x{}", item.count)
+                        let own = own_bonuses(&item.bonuses);
+                        format!("{place} {name} x{}{own}", item.count)
                     })
                     .collect();
                 if side.gold > 0 {
@@ -1030,6 +1056,20 @@ fn parts(shown: &Shown) -> Vec<Part> {
     }
 }
 
+/// The bonuses of one copy of an item, after its name: ` (Critical hits 7%,
+/// Most health +500)`; nothing for one without any.
+fn own_bonuses(bonuses: &[(u8, u16)]) -> String {
+    let words: Vec<String> = bonuses
+        .iter()
+        .filter_map(|(kind, value)| rolled_line(*kind, *value))
+        .map(|(line, _)| line)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    format!(" ({})", words.join(", "))
+}
+
 /// An item in a slot: its name, else its icon's.
 fn held(item: &SlotItem) -> String {
     let icon = item.icon.rsplit('/').next().unwrap_or_default();
@@ -1252,6 +1292,8 @@ impl News {
             | Event::UpgradeClosed
             | Event::SocketsOffered { .. }
             | Event::SocketsClosed
+            | Event::BonusesOffered { .. }
+            | Event::BonusesClosed
             | Event::UpgradeDone { .. }
             | Event::MountChanged { .. }
             | Event::MountStateChanged
@@ -1612,6 +1654,34 @@ mod tests {
             "{why}"
         );
         assert_eq!(report.part("skills").unwrap(), "skills:\n nothing");
+    }
+
+    #[test]
+    fn a_copys_bonuses_and_the_offer_to_change_them_are_told() {
+        let mut told = Told::default();
+        let mut world = world();
+        report_of(&world, &[]).whole(&mut told);
+        let blade = Item {
+            bonuses: vec![(15, 7), (1, 500)],
+            ..item(19, 1)
+        };
+        world.items.insert((Window::Inventory, 3), blade);
+        world.bonuses = Some(m2_core::BonusOffer {
+            work: BonusWork::Change,
+            slot: 7,
+            used: 27_001,
+            onto: 3,
+            vnum: 19,
+            chance: 100,
+            last: Some(true),
+        });
+        let changes = report_of(&world, &[]).changes(&mut told);
+        for line in [
+            "3 Item 19 (Critical hits 7%, Most health +500)",
+            "slot 7 (Item 27001) changes the bonuses of slot 3 (Item 19), 100% sure; the last one worked",
+        ] {
+            assert!(changes.contains(line), "{line} in {changes}");
+        }
     }
 
     #[test]

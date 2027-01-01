@@ -8,10 +8,10 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use m2_content::{Content, Sources, WalkMap, parse};
+use m2_content::{Content, Rolled, RolledBonus, Sources, WalkMap, parse};
 use m2_protocol::profile::openm2::{
     AcceptTrade, AnswerTrade, AskToTrade, Cast, ClientMessage, CloseStoreroom, CloseTrade,
-    LeaveGame, OfferItem, ServerMessage,
+    ItemBonus, LeaveGame, OfferItem, ServerMessage,
 };
 use m2_server_core::{Character, Config, ConnId, Event, StoreRequest, StoredItem};
 use proptest::prelude::*;
@@ -137,6 +137,7 @@ fn item(slot: u16, vnum: u32, count: u8) -> StoredItem {
         vnum,
         count,
         sockets: [0; 3],
+        bonuses: Default::default(),
     }
 }
 
@@ -241,6 +242,43 @@ fn saves(h: &Harness) -> usize {
         )
     };
     h.held.iter().filter(|(_, what)| save(what)).count()
+}
+
+#[test]
+fn an_item_keeps_its_bonuses_in_it() {
+    let mut h = harness(3);
+    let keen = Rolled::of([RolledBonus { kind: 15, value: 7 }]);
+    let blade = StoredItem {
+        bonuses: keen,
+        ..item(0, BLADE, 1)
+    };
+    let ann = ann(&mut h, &[blade]);
+    let told = |h: &Harness, window: u8| {
+        h.sent.iter().rev().find_map(|(_, message)| match message {
+            ServerMessage::ItemSet(set) if set.window == window && set.vnum == BLADE => {
+                Some(set.bonuses.clone())
+            }
+            _ => None,
+        })
+    };
+    let bonus = Some(vec![ItemBonus { kind: 15, value: 7 }]);
+    assert_eq!(told(&h, BAG), bonus);
+    h.talk(ann, KEEPER);
+    h.move_between(ann, (BAG, 0), (ROOM, 9), 1);
+    assert_eq!(told(&h, ROOM), bonus);
+    close(&mut h, ann);
+    let room: Vec<Rolled> = h
+        .store
+        .storerooms
+        .values()
+        .flatten()
+        .map(|item| item.bonuses)
+        .collect();
+    assert_eq!(room, [keen]);
+    h.talk(ann, KEEPER);
+    h.sent.clear();
+    h.move_between(ann, (ROOM, 9), (BAG, 3), 1);
+    assert_eq!(told(&h, BAG), bonus);
 }
 
 #[test]

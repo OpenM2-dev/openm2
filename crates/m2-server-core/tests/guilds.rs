@@ -1121,6 +1121,7 @@ fn a_players_shop_sells_nothing_to_who_still_owes_for_a_guild() {
         vnum,
         count,
         sockets: [0; 3],
+        bonuses: Default::default(),
     };
     let bob = player(&mut h, "Bob");
     h.close(bob);

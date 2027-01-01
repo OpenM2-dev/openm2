@@ -342,6 +342,15 @@ fn write_event(out: &mut dyn std::io::Write, now: Millis, event: &Event) {
             line!("{at} a change of the sockets of slot {slot} offered");
         }
         Event::SocketsClosed => line!("{at} the offer to change sockets closed"),
+        Event::BonusesOffered { slot, last } => {
+            let after = match last {
+                None => "",
+                Some(true) => ", the last one worked",
+                Some(false) => ", the last one failed",
+            };
+            line!("{at} a change of the bonuses of slot {slot} offered{after}");
+        }
+        Event::BonusesClosed => line!("{at} the offer to change bonuses closed"),
         Event::UpgradeDone { slot, worked } => {
             let how = if *worked { "worked" } else { "failed" };
             line!("{at} the upgrade of slot {slot} {how}")

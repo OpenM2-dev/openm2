@@ -16,6 +16,7 @@ use m2_protocol::profile::openm2::{
     StallClosed, StallOffer, StallOpened, StallSetUp, StallSold,
 };
 
+use super::bonuses::shown_bonuses;
 use super::grid::within;
 use super::items::{BAG, Bag, Held, item_set, size_of};
 use super::shops::{BAG_FULL, NOT_ENOUGH_GOLD, OpenShop};
@@ -119,6 +120,7 @@ fn is_forbidden(message: &ClientMessage) -> bool {
         | ClientMessage::UseItemOnItem(_)
         | ClientMessage::UseItemOnSkill(_)
         | ClientMessage::ChangeSockets(_)
+        | ClientMessage::ChangeBonuses(_)
         | ClientMessage::Upgrade(_)
         | ClientMessage::ShopBuy(_)
         | ClientMessage::ShopSell(_)
@@ -419,7 +421,7 @@ impl Server {
                 count: good.held.count,
                 price: good.price,
                 sockets: shown_sockets(&self.content, good.held),
-                bonuses: Vec::new(),
+                bonuses: shown_bonuses(good.held),
             })
             .collect()
     }

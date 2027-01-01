@@ -76,7 +76,8 @@ impl Server {
     /// upgrade scroll answers UpgradeOffer for the item it was put on, or
     /// a line that says why not; a spirit stone, or an item that takes
     /// stones out or clears sockets, answers SocketOffer the same way
-    /// (`sockets.rs`); any other item does nothing.
+    /// (`sockets.rs`), and one that adds or changes bonuses BonusOffer
+    /// (`bonuses.rs`); any other item does nothing.
     pub(super) fn use_item_on_item(&mut self, now: Millis, conn: ConnId, used: UseItemOnItem) {
         if !self.may_handle_items(now, conn) {
             return;
@@ -91,6 +92,7 @@ impl Server {
         match self.content.item_use(held.vnum) {
             Some(ItemUse::UpgradeScroll) => self.offer(conn, By::Scroll(slot), onto),
             Some(ItemUse::Sockets(_)) => self.offer_sockets(conn, slot, onto),
+            Some(ItemUse::Bonuses(_)) => self.offer_bonuses(conn, slot, onto),
             _ => {}
         }
     }
@@ -399,7 +401,8 @@ impl Server {
             }
         };
         // A bettered pole starts again with no points or bait. An item keeps
-        // its stones; the broken ones go when it becomes another item.
+        // its stones and its bonuses; the broken stones go when it becomes
+        // another item.
         let sockets = match by {
             By::Fisher(_) => [0; 3],
             By::Smith(..) | By::Scroll(_) if after == Some(plan.held.vnum) => plan.held.sockets,

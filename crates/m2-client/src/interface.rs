@@ -56,6 +56,9 @@ pub(crate) const UPGRADE: &str = include_str!("../ui/upgrade.ron");
 /// A change of an item's sockets offered: a spirit stone put in, or stones
 /// taken out or cleared away.
 pub(crate) const SOCKETS: &str = include_str!("../ui/sockets.ron");
+/// A change of the bonuses of a copy of an item offered: one added, or all of
+/// them changed.
+pub(crate) const BONUSES: &str = include_str!("../ui/bonuses.ron");
 /// The character window: its stats on one tab, its skills on another, the
 /// emotes on the last.
 pub(crate) const CHARACTER: &str = include_str!("../ui/character.ron");
@@ -313,6 +316,24 @@ pub(crate) mod ids {
     pub const SOCKETS_FAIL: &str = "sockets.fail";
     pub const SOCKETS_OK: &str = "sockets.ok";
     pub const SOCKETS_CANCEL: &str = "sockets.cancel";
+    // bonuses.ron
+    pub const BONUSES: &str = "bonuses";
+    pub const BONUSES_TITLE: &str = "bonuses.title";
+    pub const BONUSES_CLOSE: &str = "bonuses.close";
+    pub const BONUSES_NAME: &str = "bonuses.name";
+    pub const BONUSES_ICON: &str = "bonuses.icon";
+    /// The item's own bonuses, top to bottom.
+    pub const BONUSES_LINE: [&str; 5] = [
+        "bonuses.line0",
+        "bonuses.line1",
+        "bonuses.line2",
+        "bonuses.line3",
+        "bonuses.line4",
+    ];
+    pub const BONUSES_LAST: &str = "bonuses.last";
+    pub const BONUSES_NEXT: &str = "bonuses.next";
+    pub const BONUSES_OK: &str = "bonuses.ok";
+    pub const BONUSES_CANCEL: &str = "bonuses.cancel";
     // character.ron
     pub const CHARACTER: &str = "character";
     pub const CHARACTER_TITLE: &str = "character.title";
@@ -1274,7 +1295,7 @@ pub(crate) mod ids {
     /// Every id above but the skills window's rows (`skills.rs` checks
     /// those), for the test that checks the layouts have them.
     #[cfg(test)]
-    pub const ALL: [&str; 654] = [
+    pub const ALL: [&str; 668] = [
         CHAT,
         AFFECTS,
         AFFECTS_ICONS,
@@ -1451,6 +1472,20 @@ pub(crate) mod ids {
         SOCKETS_FAIL,
         SOCKETS_OK,
         SOCKETS_CANCEL,
+        BONUSES,
+        BONUSES_TITLE,
+        BONUSES_CLOSE,
+        BONUSES_NAME,
+        BONUSES_ICON,
+        BONUSES_LINE[0],
+        BONUSES_LINE[1],
+        BONUSES_LINE[2],
+        BONUSES_LINE[3],
+        BONUSES_LINE[4],
+        BONUSES_LAST,
+        BONUSES_NEXT,
+        BONUSES_OK,
+        BONUSES_CANCEL,
         CHARACTER,
         CHARACTER_TITLE,
         CHARACTER_CLOSE,

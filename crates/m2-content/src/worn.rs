@@ -86,6 +86,24 @@ pub mod bonus {
     pub const RESIST_CRITICAL: u8 = 90;
     pub const RESIST_PIERCING: u8 = 91;
 
+    /// Whether one copy of an item may have bonus `kind`: one the server
+    /// puts in force, but for [`SKILL`], whose value says more than how
+    /// much.
+    pub fn rolls(kind: u8) -> bool {
+        matches!(
+            kind,
+            MAX_HEALTH..=MANA_BURN
+                | BLOCK..=REFLECT
+                | RESIST_POISON..=HEALTH_FROM_KILLS
+                | BOW_DISTANCE..=MAGIC_DEFENCE
+                | AGAINST_WARRIORS..=EXPERIENCE_PERCENT
+                | MAX_HEALTH_PERCENT..=RESIST_HITS
+                | RESIST_WARRIORS..=RESIST_SHAMANS
+                | DEFENCE_TOO
+                | MAGIC_PERCENT..=RESIST_PIERCING
+        )
+    }
+
     /// What a [`SKILL`] bonus of `value` says: its skill, in the highest 8
     /// bits, and the percent more damage it gives it, or less: 1 in the
     /// next bit is more, and the rest is how much.

@@ -8,7 +8,7 @@ mod support;
 
 use std::thread;
 
-use m2_content::{Start, StartItem};
+use m2_content::{Rolled, RolledBonus, Start, StartItem};
 use m2_core::{
     CharacterChoice, CharacterClass, Command, Empire, EntityKind, Event, Millis, NewCharacter,
     Point, Session, Stage, Window,
@@ -22,6 +22,13 @@ use m2_server_core::{
 };
 use sqlx::Row as _;
 use support::{As, Harness, Schema};
+
+/// These bonuses, a number and what it adds each, as a copy of an item has
+/// them.
+fn rolled(bonuses: &[(u8, u16)]) -> Rolled {
+    let bonuses = bonuses.iter();
+    Rolled::of(bonuses.map(|&(kind, value)| RolledBonus { kind, value }))
+}
 
 /// The issuer of the providers' players in [`check_rules`].
 const ISSUER: &str = "https://id.example";
@@ -54,6 +61,7 @@ fn character(slot: u8, name: &str) -> Character {
                 vnum: 27_001,
                 count: 5,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
             StoredItem {
                 slot: 94,
@@ -61,6 +69,7 @@ fn character(slot: u8, name: &str) -> Character {
                 count: 1,
                 // A fishing pole's points and bait.
                 sockets: [12, 0, 27_801],
+                bonuses: rolled(&[(15, 8)]),
             },
         ],
         quickslots: Vec::new(),
@@ -182,18 +191,21 @@ fn check_rules(harness: &Harness, store: &Store) {
                 vnum: 27_001,
                 count: 200,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
             StoredItem {
                 slot: 90,
                 vnum: 11_200,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
             StoredItem {
                 slot: 65_535,
                 vnum: u32::MAX,
                 count: 255,
                 sockets: [u32::MAX, 1, u32::MAX],
+                bonuses: rolled(&[(u8::MAX, u16::MAX), (1, 1), (2, 500), (3, 4), (4, 5)]),
             },
         ],
         quickslots: vec![
@@ -399,6 +411,7 @@ fn check_rules(harness: &Harness, store: &Store) {
             vnum,
             count: 1,
             sockets: [0; 3],
+            bonuses: Default::default(),
         }],
         ..c
     };
@@ -431,6 +444,7 @@ fn check_rules(harness: &Harness, store: &Store) {
         vnum,
         count,
         sockets: [0, 1, u32::MAX],
+        bonuses: rolled(&[(17, 9), (1, u16::MAX)]),
     };
     let full = vec![lies(0, 19, 1), lies(134, u32::MAX, 255)];
     assert_eq!((room(alice), room(bob)), (Vec::new(), Vec::new()));
@@ -772,7 +786,7 @@ fn a_save_comes_back_the_same_when_it_is_opened_again() {
     assert!(dir.join(WORLD_FILE).is_file());
 
     let text = std::fs::read_to_string(dir.join(WORLD_FILE)).unwrap();
-    assert!(text.contains("\"format\": 4"), "a storeroom's");
+    assert!(text.contains("\"format\": 5"), "bonuses' of items");
     let again = FileStore::open(&dir).unwrap();
     assert_eq!(harness.runtime.block_on(again.characters()), characters);
     let placements = harness.runtime.block_on(again.placements());
@@ -816,10 +830,10 @@ fn a_damaged_or_newer_save_is_refused_and_left_as_it_is() {
     assert!(error.to_string().contains(WORLD_FILE), "{error}");
     assert_eq!(std::fs::read_to_string(&world).unwrap(), "not a save");
 
-    std::fs::write(&world, r#"{"format": 5}"#).unwrap();
+    std::fs::write(&world, r#"{"format": 6}"#).unwrap();
     let error = FileStore::open(&dir).unwrap_err();
     assert!(
-        matches!(error, SaveError::Newer { format: 5, .. }),
+        matches!(error, SaveError::Newer { format: 6, .. }),
         "{error}"
     );
 
@@ -854,7 +868,7 @@ fn migrations_run_once_and_refuse_a_newer_database() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         );
         assert!(store.migrate().await.unwrap().is_empty());
         // A server that knows fewer migrations than the database has.
@@ -1082,7 +1096,7 @@ fn migration_6_deletes_the_password_accounts_and_their_characters() {
         let store = PgStore::connect_with(schema.options()).await.unwrap();
         assert_eq!(
             store.migrate().await.unwrap(),
-            [6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
         );
         let accounts: Vec<String> = sqlx::query_scalar("SELECT name FROM accounts")
             .fetch_all(&mut conn)

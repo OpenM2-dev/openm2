@@ -530,7 +530,8 @@ impl Server {
         let roll = f64::from(below(&mut self.world_rng, 1_000_000)) / 10_000.0;
         let gift = open.pick(roll).copied();
         if let Some(gift) = gift {
-            bag.give(&content, gift.item, gift.count);
+            let inside = self.found(Held::new(gift.item, gift.count));
+            bag.give_held(&content, inside);
         }
         let name = self.item_name(held.vnum);
         let Some(player) = self.player_mut(conn) else {

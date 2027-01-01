@@ -3,12 +3,12 @@
 //! `test_map`.
 
 use m2_content::{
-    Area, Bonuses, Books, Content, Drop, GoldDrop, GroupSpawn, GuildRules, Header, Help,
-    IMPORT_MARKER, ItemUse, LEADERSHIP, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade,
-    MountLevel, MountParts, MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood,
-    SkillJob, SkillKind, Smith, SocketRules, SocketWork, Sources, Spawned, Stable, StartItem,
-    Stones, Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Values,
-    WeaponDamage, bonus, parse, parse_packs, wear,
+    Area, BonusWork, Bonuses, Books, Content, Drop, GearKind, GoldDrop, GroupSpawn, GuildRules,
+    Header, Help, IMPORT_MARKER, ItemUse, LEADERSHIP, Level, Map, MonsterKind, MountCost,
+    MountFeed, MountGrade, MountLevel, MountParts, MountRules, NpcSpawn, ONE, OnFail, Pack,
+    PackMember, Parts, RollRules, Rolls, ShopGood, SkillJob, SkillKind, Smith, SocketRules,
+    SocketWork, Sources, Spawned, Stable, StartItem, Stones, Teacher, Training, UpgradeCost,
+    UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage, bonus, parse, parse_packs, wear,
 };
 
 const CONTENT: &str = "format = 1\nname = \"test world\"\n";
@@ -690,7 +690,7 @@ fn a_folder_reads_into_world_units() {
     assert_eq!(content.spawned(), 17);
     assert_eq!(
         format!("{content:?}"),
-        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, safe: 0, fishing: false, keepers: 0, registrars: 0 }"
+        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, safe: 0, fishing: false, keepers: 0, registrars: 0, bonuses: 42 }"
     );
     assert_eq!(
         content.drops(1001),
@@ -2877,4 +2877,139 @@ into = 2423
         )
         .unwrap();
     insta::assert_snapshot!(errors(&sources));
+}
+
+/// What `bonuses.toml` says besides its format, in a folder that holds
+/// nothing else.
+fn bonuses_folder(text: &str) -> Sources {
+    let mut sources = Sources::new();
+    sources
+        .insert("content.toml", "format = 1\nname = \"bonuses\"\n")
+        .unwrap();
+    sources
+        .insert("bonuses.toml", format!("format = 1\n\n{text}"))
+        .unwrap();
+    sources
+}
+
+#[test]
+fn bonuses_of_copies_read_and_are_written_back() {
+    // Without the file they are openm2's own, and no file says so.
+    let none = parse(&folder()).unwrap();
+    assert_eq!(none.rolls(), Rolls::built_in());
+    let files = none.to_files(Header::Plain);
+    assert!(files.iter().all(|(path, _)| path != "bonuses.toml"));
+    // openm2's own is the file operators copy.
+    let mut copied = folder();
+    copied
+        .insert("bonuses.toml", include_str!("../bonuses.toml"))
+        .unwrap();
+    assert_eq!(parse(&copied).unwrap().rolls(), Rolls::built_in());
+    // Rules alone keep its bonuses, and the rest of its rules.
+    let rules = parse(&bonuses_folder("[rules]\nlast = 5\n")).unwrap();
+    assert_eq!(rules.rolls().kinds(), Rolls::built_in().kinds());
+    let usual = Rolls::built_in().rules();
+    assert_eq!(rules.rolls().rules(), RollRules { last: 5, ..usual });
+    // Bonuses alone take the place of all of them.
+    let one = parse(&bonuses_folder(
+        "[[bonus]]\nkind = 1\nweight = 3\nvalues = [1, 2, 3, 4, 5]\non = { shoes = 2, weapon = 5 }\n",
+    ))
+    .unwrap();
+    assert_eq!(one.rolls().rules(), usual);
+    let [kind] = one.rolls().kinds() else {
+        panic!("{:?}", one.rolls().kinds());
+    };
+    assert_eq!((kind.kind, kind.weight), (1, 3));
+    assert_eq!(kind.on.on(GearKind::Shoes), 2);
+    assert_eq!(kind.on.on(GearKind::Body), 0);
+    for content in [rules, one] {
+        let files = content.to_files(Header::Plain);
+        assert_eq!(parse(&sources_of(files)).unwrap(), content);
+    }
+}
+
+#[test]
+fn bonuses_of_copies_break_their_rules_with_their_lines() {
+    let broken = |text: &str| errors(&bonuses_folder(text)).trim().to_owned();
+    assert_eq!(
+        broken(
+            "[rules]\nadd = [100, 101, 0, 0]\nlast = 102\nsecond = 103\nthird = 104\n\
+             added = [0, 0, 0, 0, 0]\nfound = [1001, 0, 0, 0, 0]\n"
+        ),
+        "bonuses.toml:3:1: last 102: at most 100 percent\n\
+         bonuses.toml:3:1: second 103: at most 100 percent\n\
+         bonuses.toml:3:1: third 104: at most 100 percent\n\
+         bonuses.toml:3:1: add 101: at most 100 percent\n\
+         bonuses.toml:3:1: added: one must be above 0\n\
+         bonuses.toml:3:1: found: each at most 1000"
+    );
+    let bonus = |kind: u8, weight: u16, values: &str, on: &str| {
+        format!("[[bonus]]\nkind = {kind}\nweight = {weight}\nvalues = {values}\non = {on}\n")
+    };
+    let fine = "[1, 2, 3, 4, 5]";
+    let all = [
+        bonus(1, 1, fine, "{ body = 5 }"),
+        bonus(1, 1, fine, "{ body = 5 }"),
+        bonus(51, 1, fine, "{ body = 5 }"),
+        bonus(0, 0, fine, "{ body = 5 }"),
+        bonus(2, 1001, fine, "{ body = 6 }"),
+        bonus(3, 1, "[0, 2, 3, 4, 30001]", "{}"),
+    ];
+    assert_eq!(
+        broken(&all.concat()),
+        "bonuses.toml:8:1: bonus 1 again (first at bonuses.toml:3)\n\
+         bonuses.toml:13:1: bonus 51: a copy of an item has none of that number\n\
+         bonuses.toml:18:1: bonus 0: a copy of an item has none of that number\n\
+         bonuses.toml:18:1: weight 0: from 1 to 1000\n\
+         bonuses.toml:23:1: weight 1001: from 1 to 1000\n\
+         bonuses.toml:23:1: on body 6: a strength from 1 to 5, or 0\n\
+         bonuses.toml:28:1: values: each from 1 to 30000\n\
+         bonuses.toml:28:1: bonus 3 is on no gear"
+    );
+    assert!(broken(&bonus(1, 1, fine, "{ hat = 1 }")).contains("unknown field `hat`"));
+    assert!(broken(&bonus(1, 1, "[1, 2, 3, 4]", "{ body = 1 }")).contains("bonuses.toml:6"));
+}
+
+/// The items that add and change bonuses, by their subtype.
+#[test]
+fn items_add_and_change_bonuses() {
+    let items = |rest: &str| {
+        let mut sources = Sources::new();
+        sources
+            .insert("content.toml", "format = 1\nname = \"bonuses\"\n")
+            .unwrap();
+        let text = format!(
+            "format = 1\n\n[[item]]\nvnum = 2701\nname = \"Bright Paint\"\nkind = 3\n{rest}"
+        );
+        sources.insert("items.toml", &text).unwrap();
+        sources
+    };
+    for (subtype, work) in [
+        (18, BonusWork::Change),
+        (19, BonusWork::Add),
+        (22, BonusWork::AddLast),
+    ] {
+        for up_to in [0, 30] {
+            let rest = format!("subtype = {subtype}\ngear_up_to = {up_to}\n");
+            let content = parse(&items(&rest)).unwrap();
+            assert_eq!(content.item_use(2701), Some(ItemUse::Bonuses(work)));
+            assert_eq!(content.item(2701).unwrap().gear_up_to, up_to);
+            let files = content.to_files(Header::Plain);
+            assert_eq!(parse(&sources_of(files)).unwrap(), content);
+        }
+        // What training.toml says of it comes first, as with a stone.
+        let mut sources = items(&format!("subtype = {subtype}\n"));
+        sources
+            .insert(
+                "training.toml",
+                "format = 1\n\n[[help]]\nitem = 2701\nskip_wait = true\n",
+            )
+            .unwrap();
+        let content = parse(&sources).unwrap();
+        assert_eq!(content.item_use(2701), Some(ItemUse::Help));
+    }
+    assert_eq!(
+        errors(&items("subtype = 20\ngear_up_to = 30\n")).trim(),
+        "items.toml:3:1: gear_up_to without bonuses to add or change: it is put onto no gear"
+    );
 }

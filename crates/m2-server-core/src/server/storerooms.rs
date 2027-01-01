@@ -105,7 +105,7 @@ impl Storeroom {
             if item.vnum == 0 || item.count == 0 {
                 lost.push(*item);
             } else if room.fits(content, item.slot, size_of(content, item.vnum), None) {
-                room.items.insert(item.slot, held_of(item));
+                room.items.insert(item.slot, Held::of(item));
             } else {
                 homeless.push(*item);
             }
@@ -114,7 +114,7 @@ impl Storeroom {
             let size = size_of(content, item.vnum);
             match (0..PLACES).find(|slot| room.fits(content, *slot, size, None)) {
                 Some(slot) => {
-                    room.items.insert(slot, held_of(&item));
+                    room.items.insert(slot, Held::of(&item));
                 }
                 None => lost.push(item),
             }
@@ -128,12 +128,7 @@ impl Storeroom {
         self.changed.then(|| {
             self.items
                 .iter()
-                .map(|(slot, held)| StoredItem {
-                    slot: *slot,
-                    vnum: held.vnum,
-                    count: held.count,
-                    sockets: held.sockets,
-                })
+                .map(|(slot, held)| held.stored(*slot))
                 .collect()
         })
     }
@@ -157,14 +152,6 @@ impl Storeroom {
         let taken = covered(content, PLACES, self.items.iter(), except);
         cells_in(PLACES, slot, size)
             .is_some_and(|mut covers| covers.all(|place| !taken.contains(&place)))
-    }
-}
-
-fn held_of(item: &StoredItem) -> Held {
-    Held {
-        vnum: item.vnum,
-        count: item.count,
-        sockets: item.sockets,
     }
 }
 
@@ -353,6 +340,7 @@ mod tests {
             vnum,
             count,
             sockets: [0; 3],
+            bonuses: Default::default(),
         }
     }
 

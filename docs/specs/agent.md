@@ -56,7 +56,7 @@ near (metres east,south of you):
 bag: 3 of 90 slots; worn: 1; quickslots: 0; skills: 0
 [menu] .close button; .settings button "Settings"; .quit button "Quit game"
 ```
-- **Numbers name things:** those near and what lies on the ground go by the number at the line's start (their `vid`), items by their slot, a shop's goods by their place.
+- **Numbers name things:** those near and what lies on the ground go by the number at the line's start (their `vid`), items by their slot, a shop's goods by their place. An item's line says the bonuses of this copy: `3 Glaive+9 (Critical hits 7%, Most health +500)`.
 - **Places:** `at` is in metres from the map's north west corner, others in metres east and south of our character, which is what `walk` takes.
 - **The 12 nearest** are told, with how many there are; `look` at `near` tells all.
 - **Windows** are told with their widgets. `.close` in `[menu]` is the widget `menu.close`. `(on)` is a button drawn pressed, such as an open tab. The chat, the taskbar, the minimap, the effects, the whispers' envelopes and the target window are always there, and told only when asked for by their id.

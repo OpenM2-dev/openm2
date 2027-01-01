@@ -8,10 +8,10 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use m2_content::{Content, Sources, parse};
+use m2_content::{Content, Rolled, RolledBonus, Sources, parse};
 use m2_protocol::profile::openm2::{
-    AcceptTrade, AnswerTrade, AskToTrade, ClientMessage, CloseTrade, LeaveGame, OfferGold,
-    OfferItem, ServerMessage, TakeBackItem, Trade,
+    AcceptTrade, AnswerTrade, AskToTrade, ClientMessage, CloseTrade, ItemBonus, LeaveGame,
+    OfferGold, OfferItem, ServerMessage, TakeBackItem, Trade,
 };
 use m2_server_core::{Character, Config, ConnId, Event, Input, StoreRequest, StoredItem};
 use proptest::prelude::*;
@@ -145,6 +145,7 @@ fn item(slot: u16, vnum: u32, count: u8) -> StoredItem {
         vnum,
         count,
         sockets: [0; 3],
+        bonuses: Default::default(),
     }
 }
 
@@ -301,7 +302,13 @@ fn two(h: &mut Harness, anns: &[StoredItem], bobs: &[StoredItem]) -> (ConnId, Co
 #[test]
 fn both_sides_change_hands_at_once_and_in_storage_too() {
     let mut h = harness(|_| {});
-    let anns = [item(0, BLADE, 1), item(1, DROP, 20)];
+    // The blade has a bonus of its own.
+    let keen = [ItemBonus { kind: 15, value: 7 }];
+    let blade = StoredItem {
+        bonuses: Rolled::of([RolledBonus { kind: 15, value: 7 }]),
+        ..item(0, BLADE, 1)
+    };
+    let anns = [blade, item(1, DROP, 20)];
     let (ann, bob) = two(&mut h, &anns, &[item(7, PEBBLE, 3), item(8, DROP, 190)]);
     assert_eq!(asked_by(&h, bob), ["Ann"]);
     let opened = trade(&h, bob).unwrap();
@@ -325,6 +332,7 @@ fn both_sides_change_hands_at_once_and_in_storage_too() {
     assert_eq!(places(&his.theirs), [(0, 0, DROP, 15), (2, 0, BLADE, 1)]);
     assert_eq!(places(&his.ours), [(11, 7, PEBBLE, 3)]);
     assert_eq!((hers.ours.gold, his.theirs.gold), (300, 300));
+    assert_eq!(his.theirs.items[1].bonuses, keen);
 
     accept(&mut h, ann);
     assert!(trade(&h, ann).unwrap().ours.accepted);
@@ -339,6 +347,13 @@ fn both_sides_change_hands_at_once_and_in_storage_too() {
     assert_eq!(bag(&h, bob), [(0, BLADE, 1), (1, DROP, 5), (8, DROP, 200)]);
     assert_eq!((h.point(ann, GOLD), h.point(bob, GOLD)), (700, 350));
     assert_eq!((ended(&h, ann), ended(&h, bob)), (Some(DONE), Some(DONE)));
+    let his_blade = h.sent[before..]
+        .iter()
+        .find_map(|(to, message)| match message {
+            ServerMessage::ItemSet(set) if *to == bob && set.vnum == BLADE => Some(&set.bonuses),
+            _ => None,
+        });
+    assert_eq!(his_blade.unwrap(), &keen);
     // What changed hands comes before the trade's end.
     for conn in [ann, bob] {
         let told: Vec<&ServerMessage> = h.sent[before..]
@@ -465,7 +480,16 @@ fn nothing_else_touches_what_is_in_a_trade() {
     offer(&mut h, ann, 0, 1, 0);
     offer(&mut h, ann, 1, 4, 1);
     let before = bag(&h, ann);
-    let tries: [&dyn Fn(&mut Harness); 10] = [
+    let bonuses = |h: &mut Harness, slot, onto| {
+        let change = m2_protocol::profile::openm2::ChangeBonuses {
+            slot,
+            used: DROP,
+            onto,
+            vnum: BLADE,
+        };
+        h.send(ann, ClientMessage::ChangeBonuses(change));
+    };
+    let tries: [&dyn Fn(&mut Harness); 12] = [
         &|h| h.use_item(ann, 0),
         &|h| h.use_item(ann, 1),
         &|h| h.move_item(ann, 1, 30),
@@ -477,6 +501,9 @@ fn nothing_else_touches_what_is_in_a_trade() {
         &|h| h.upgrade(ann, Some(KEEPER), None, 0, BLADE),
         // An upgrade's scroll is used up as much as its item.
         &|h| h.upgrade(ann, None, Some(1), 2, DROP),
+        // So is what would change the bonuses of one.
+        &|h| bonuses(h, 2, 0),
+        &|h| bonuses(h, 1, 2),
     ];
     for (n, touch) in tries.iter().enumerate() {
         h.say(ann, 0, "between");

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use m2_content::{Start, StartItem};
+use m2_content::{Rolled, RolledBonus, Start, StartItem};
 use m2_server_core::rules::{
     GUILD_MARK, GUILD_POSTS, GUILD_RANKS, MAX_CHARACTERS, valid_character_name, valid_guild_name,
     valid_guild_post, valid_rank_name,
@@ -25,10 +25,13 @@ pub const WORLD_FILE: &str = "world.json";
 pub const TEMP_FILE: &str = "world.json.tmp";
 /// What a server holds while it runs on the save.
 pub const LOCK_FILE: &str = "world.lock";
-/// The newest format this server reads and writes: 4 holds what lies in
-/// accounts' storerooms, and guilds. A world is written in the oldest format
-/// that holds it, which an older server still reads.
-pub(crate) const FORMAT: u32 = 4;
+/// The newest format this server reads and writes: 5 holds the bonuses of
+/// copies of items. A world is written in the oldest format that holds it,
+/// which an older server still reads.
+pub(crate) const FORMAT: u32 = 5;
+/// The format of a world whose items have none: it holds what lies in
+/// accounts' storerooms, and guilds.
+const FORMAT_SHARED: u32 = 4;
 /// The format of a world with nothing in a storeroom and no guild: it holds
 /// what a character's levels gave it, the quarters of its level it has had and
 /// what takes its next death's price.
@@ -89,10 +92,15 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<MemoryData, ParseError> {
             "placements, shops, loot or a start in a world of format 1".to_owned(),
         ));
     }
-    if format < FORMAT && !file.storerooms.is_empty() {
+    if format < FORMAT && file.has_bonuses() {
+        return Err(damaged(format!(
+            "bonuses of items in a world of format {format}"
+        )));
+    }
+    if format < FORMAT_SHARED && !file.storerooms.is_empty() {
         return Err(damaged(format!("storerooms in a world of format {format}")));
     }
-    if format < FORMAT && !file.guilds.is_empty() {
+    if format < FORMAT_SHARED && !file.guilds.is_empty() {
         return Err(damaged(format!("guilds in a world of format {format}")));
     }
     if format < FORMAT_GROWN && file.characters.iter().any(CharacterRow::has_grown) {
@@ -128,10 +136,10 @@ struct WorldFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start: Option<StartRow>,
     /// What lies in accounts' storerooms, by account, those with nothing
-    /// left out; only in format 4.
+    /// left out; only from format 4.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     storerooms: Vec<StoreroomRow>,
-    /// Guilds, by number; only in format 4.
+    /// Guilds, by number; only from format 4.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     guilds: Vec<GuildRow>,
 }
@@ -642,6 +650,10 @@ struct ItemRow {
     vnum: u32,
     count: u8,
     sockets: [u32; 3],
+    /// A number and what it adds for each of its bonuses, left out when it
+    /// has none; only in format 5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bonuses: Vec<(u8, u16)>,
 }
 
 impl ItemRow {
@@ -651,7 +663,14 @@ impl ItemRow {
             vnum: item.vnum,
             count: item.count,
             sockets: item.sockets,
+            bonuses: item.bonuses.iter().map(|b| (b.kind, b.value)).collect(),
         }
+    }
+
+    /// Its bonuses, those that are none or twice there left out.
+    fn rolled(&self) -> Rolled {
+        let bonuses = self.bonuses.iter();
+        Rolled::of(bonuses.map(|&(kind, value)| RolledBonus { kind, value }))
     }
 
     fn into_item(self) -> StoredItem {
@@ -660,15 +679,22 @@ impl ItemRow {
             vnum: self.vnum,
             count: self.count,
             sockets: self.sockets,
+            bonuses: self.rolled(),
         }
     }
 }
 
-/// Whether `items` are each a number and a count in a place of their own.
+/// Whether `items` are each a number and a count in a place of their own,
+/// with at most five bonuses, each of another number.
 fn items_fit(items: &[ItemRow]) -> bool {
     let mut places = BTreeSet::new();
     let mut each = items.iter();
-    each.all(|item| item.vnum != 0 && item.count != 0 && places.insert(item.slot))
+    each.all(|item| {
+        item.vnum != 0
+            && item.count != 0
+            && item.rolled().len() == item.bonuses.len()
+            && places.insert(item.slot)
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -694,6 +720,13 @@ impl WorldFile {
             && self.shops.is_empty()
             && self.loot.is_empty()
             && self.start.is_none())
+    }
+
+    /// Whether an item in it has bonuses of its own.
+    fn has_bonuses(&self) -> bool {
+        let worn = self.characters.iter().flat_map(|c| &c.items);
+        let stored = self.storerooms.iter().flat_map(|room| &room.items);
+        worn.chain(stored).any(|item| !item.bonuses.is_empty())
     }
 
     fn of(data: &MemoryData) -> Self {
@@ -802,6 +835,9 @@ impl WorldFile {
             world.format = FORMAT_GROWN;
         }
         if !world.storerooms.is_empty() || !world.guilds.is_empty() {
+            world.format = FORMAT_SHARED;
+        }
+        if world.has_bonuses() {
             world.format = FORMAT;
         }
         world
@@ -889,7 +925,7 @@ impl WorldFile {
             }
             if items.is_empty() || !items_fit(&items) {
                 return Err(format!(
-                    "the items in account {account}'s storeroom are not each a number and a count in a place of their own, or there are none"
+                    "the items in account {account}'s storeroom are not each a number and a count in a place of their own with up to five bonuses, or there are none"
                 ));
             }
             let items = items.into_iter().map(ItemRow::into_item).collect();
@@ -962,7 +998,9 @@ impl CharacterRow {
             return bad("read bonus is over 100");
         }
         if !items_fit(&self.items) {
-            return bad("items are not each a number and a count in a place of their own");
+            return bad(
+                "items are not each a number and a count in a place of their own, with up to five bonuses",
+            );
         }
         let mut indices = BTreeSet::new();
         for quickslot in &self.quickslots {
@@ -1132,8 +1170,8 @@ mod tests {
     #[test]
     fn a_newer_format_is_told_apart_from_damage() {
         assert_eq!(
-            parse(br#"{"format": 5, "whatever": true}"#),
-            Err(ParseError::Newer(5))
+            parse(br#"{"format": 6, "whatever": true}"#),
+            Err(ParseError::Newer(6))
         );
         assert!(matches!(parse(b"not json"), Err(ParseError::Damaged(_))));
         assert!(matches!(
@@ -1210,13 +1248,62 @@ mod tests {
         {"slot": 0, "vnum": 19, "count": 1, "sockets": [0, 0, 0]},
         {"slot": 134, "vnum": 27001, "count": 200, "sockets": [1, 28430, 0]}]}]"#;
 
+    /// Bonuses of a copy of an item, in a bag or in a storeroom.
+    #[test]
+    fn bonuses_are_read_and_written_back_in_format_5() {
+        let hers = |bonuses: &str, format: u32| {
+            let item = r#""count": 5, "sockets": [0, 0, 0]"#;
+            let hero = HERO.replacen(item, &format!("{item}{bonuses}"), 1);
+            world(&hero).replacen("\"format\": 1,", &format!("\"format\": {format},"), 1)
+        };
+        let keen = r#", "bonuses": [[15, 8], [1, 500]]"#;
+        let data = parse(hers(keen, 5).as_bytes()).unwrap();
+        let (_, hero) = data.characters.values().next().unwrap();
+        let bonuses: Vec<_> = hero.items[0].bonuses.iter().collect();
+        assert_eq!(bonuses.len(), 2);
+        assert_eq!((bonuses[0].kind, bonuses[1].value), (15, 500));
+        assert_eq!(WorldFile::of(&data).format, FORMAT);
+        assert_eq!(parse(&to_bytes(&data).unwrap()), Ok(data));
+        // An older server would refuse it as damaged: it says it is newer.
+        let refused = |text: String| match parse(text.as_bytes()) {
+            Err(ParseError::Damaged(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            refused(hers(keen, 4)),
+            "bonuses of items in a world of format 4"
+        );
+        for wrong in [
+            "[[15, 8], [15, 9]]",
+            "[[0, 8]]",
+            "[[15, 0]]",
+            "[[1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1]]",
+        ] {
+            let why = refused(hers(&format!(", \"bonuses\": {wrong}"), 5));
+            assert!(why.contains("with up to five bonuses"), "{why}");
+        }
+        // None of them needs no newer format.
+        let none = parse(hers(", \"bonuses\": []", 5).as_bytes()).unwrap();
+        assert_eq!(WorldFile::of(&none).format, FORMAT_NOT_BUILT);
+        // So in a storeroom.
+        let room = STOREROOM.replacen("[1, 28430, 0]", "[1, 28430, 0], \"bonuses\": [[9, 9]]", 1);
+        let data = parse(
+            with_storerooms(&room)
+                .replacen("\"format\": 4,", "\"format\": 5,", 1)
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(data.storerooms[&1][1].bonuses.len(), 1);
+        assert_eq!(WorldFile::of(&data).format, FORMAT);
+    }
+
     #[test]
     fn a_storeroom_is_read_and_written_back_in_format_4() {
         let data = parse(with_storerooms(STOREROOM).as_bytes()).unwrap();
         let items = data.storerooms.get(&1).unwrap();
         assert_eq!((items.len(), items[1].slot, items[1].count), (2, 134, 200));
         assert_eq!(items[1].sockets, [1, 28_430, 0]);
-        assert_eq!(WorldFile::of(&data).format, FORMAT);
+        assert_eq!(WorldFile::of(&data).format, FORMAT_SHARED);
         assert_eq!(parse(&to_bytes(&data).unwrap()), Ok(data.clone()));
         // Emptied, a server from before storerooms reads it again.
         let mut emptied = data;
@@ -1292,7 +1379,7 @@ mod tests {
         assert!(parse(with_guilds(&longest).as_bytes()).is_ok());
         assert_eq!(guild.posts[0].name, "Hero");
         assert_eq!((guild.mark.len(), &guild.mark[..2]), (768, &[10, 255][..]));
-        assert_eq!(WorldFile::of(&data).format, FORMAT);
+        assert_eq!(WorldFile::of(&data).format, FORMAT_SHARED);
         assert_eq!(parse(&to_bytes(&data).unwrap()), Ok(data.clone()));
         // Without one, a server from before guilds reads it again.
         let mut ended = data;
