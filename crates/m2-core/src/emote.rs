@@ -219,6 +219,8 @@ pub struct Refusals {
     pub whispers: bool,
     /// Emotes together.
     pub emotes: bool,
+    /// To come into a guild.
+    pub guilds: bool,
 }
 
 impl Refusals {
@@ -231,6 +233,7 @@ impl Refusals {
             self.friends,
             self.whispers,
             self.emotes,
+            self.guilds,
         ];
         (0..)
             .zip(bits)
@@ -257,13 +260,14 @@ mod tests {
     #[test]
     fn each_refusal_is_a_bit() {
         assert_eq!(Refusals::default().to_wire(), 0);
-        let each: [fn(&mut Refusals); 6] = [
+        let each: [fn(&mut Refusals); 7] = [
             |r| r.trades = true,
             |r| r.invitations = true,
             |r| r.joining = true,
             |r| r.friends = true,
             |r| r.whispers = true,
             |r| r.emotes = true,
+            |r| r.guilds = true,
         ];
         let mut all = Refusals::default();
         for (bit, set) in each.iter().enumerate() {
@@ -272,6 +276,6 @@ mod tests {
             assert_eq!(one.to_wire(), 1 << bit);
             set(&mut all);
         }
-        assert_eq!(all.to_wire(), 63);
+        assert_eq!(all.to_wire(), 127);
     }
 }

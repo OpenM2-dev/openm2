@@ -16,10 +16,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use glam::Vec3;
 use m2_core::{
-    Affect, Emote, EmoteAsk, Empire, EntityInfo, EntityKind, Friend, Item, Me, Millis, Party,
-    PartyAsk, PartyMember, PartyRole, PartyShare, Point, QuickSlot, QuickSlotKind, SHOP_PLACES,
-    SKILL_POINT, Shop, ShopGood, Skill, SkillChoice, TRADE_PLACES, Teacher, Trade, TradeItem,
-    TradeSide, WhisperKind, WhisperLine, Window, World,
+    Affect, Emote, EmoteAsk, Empire, EntityInfo, EntityKind, Friend, GUILD_LEADER, GUILD_RANKS,
+    Guild, GuildAsk, GuildMember, GuildPost, GuildRank, GuildRights, Item, KnownGuild, Me, Millis,
+    Party, PartyAsk, PartyMember, PartyRole, PartyShare, Point, QuickSlot, QuickSlotKind,
+    SHOP_PLACES, SKILL_POINT, Shop, ShopGood, Skill, SkillChoice, TRADE_PLACES, Teacher, Trade,
+    TradeItem, TradeSide, WhisperKind, WhisperLine, Window, World,
 };
 use m2_render::renderer::OFFSCREEN_FORMAT;
 use m2_render::{Camera, Gpu, GpuOptions, Offscreen, Renderer, Scene};
@@ -34,8 +35,10 @@ use crate::affects::AffectsBar;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::emotes::EmoteWindow;
+use crate::guild::GuildWindow;
 use crate::interface::{self, GpuInterface, Hud, ScaleArgs};
 use crate::inventory::Inventory;
+use crate::marks::MarkPictures;
 use crate::messenger::FriendsWindow;
 use crate::parts::Files;
 use crate::party::PartyWindow;
@@ -205,6 +208,19 @@ pub struct UiArgs {
     /// shows
     #[arg(long, value_name = "NAME")]
     party_invite: Option<String>,
+    /// With --screen game: a member of our guild, NAME or NAME:RANK
+    /// (repeatable; a rank from 2 to 15): the first leads it, and is us;
+    /// its window shows
+    #[arg(long, value_name = "NAME[:RANK]")]
+    guild_member: Vec<String>,
+    /// With --guild-member: the tab of the window (info, board, list or
+    /// ranks)
+    #[arg(long, value_name = "TAB", default_value = "info")]
+    guild_tab: String,
+    /// With --screen game: a player inviting us to its guild: the question
+    /// shows
+    #[arg(long, value_name = "NAME")]
+    guild_invite: Option<String>,
     /// With --screen game: a trade with a player of this name, who accepted
     /// it
     #[arg(long, value_name = "NAME")]
@@ -830,6 +846,86 @@ fn fill_party(args: &UiArgs, ui: &mut Ui) -> Result<()> {
     Ok(())
 }
 
+/// Fills the guild's windows from `--guild-member` and `--guild-invite`.
+fn fill_guild(args: &UiArgs, ui: &mut Ui) -> Result<()> {
+    if args.guild_member.is_empty() && args.guild_invite.is_none() {
+        return Ok(());
+    }
+    if !ui.has(interface::ids::GUILD) {
+        bail!("--guild-member and --guild-invite need --screen game");
+    }
+    const ID: u32 = 1;
+    let mut world = World::default();
+    let mut members = std::collections::BTreeMap::new();
+    for (number, text) in (1..).zip(&args.guild_member) {
+        let (name, rank) = text.split_once(':').unwrap_or((text, "15"));
+        let rank = match rank.parse() {
+            _ if number == 1 => GUILD_LEADER,
+            Ok(rank @ 2..=15) => rank,
+            _ => bail!("no rank `{rank}`"),
+        };
+        let member = GuildMember {
+            name: name.to_owned(),
+            class: (number % 8) as u8,
+            level: 30 + number as u8,
+            rank,
+            online: number % 3 != 0,
+        };
+        members.insert(number, member);
+    }
+    if !members.is_empty() {
+        let writer = |n: usize| args.guild_member.get(n).or(args.guild_member.first());
+        let post = |post: u32, n: usize, text: &str, announcement: bool| GuildPost {
+            post,
+            writer: writer(n).cloned().unwrap_or_default(),
+            text: text.to_owned(),
+            announcement,
+        };
+        world.guild = Some(Guild {
+            id: ID,
+            you: 1,
+            most: 32,
+            ranks: (1..=GUILD_RANKS)
+                .map(|rank| GuildRank {
+                    name: if rank == 1 { "Leader" } else { "Member" }.to_owned(),
+                    rights: GuildRights {
+                        invite: rank < 4,
+                        remove: rank < 3,
+                        announce: rank < 5,
+                    },
+                })
+                .collect(),
+            members,
+            board: vec![
+                post(2, 1, "See you all at the bridge, and bring potions", false),
+                post(1, 0, "We meet at eight", true),
+            ],
+        });
+        world.guilds.insert(
+            ID,
+            KnownGuild {
+                name: "Example".to_owned(),
+                mark: None,
+            },
+        );
+    }
+    world
+        .guild_asks
+        .extend(args.guild_invite.clone().map(|name| GuildAsk {
+            name,
+            guild: "Example".to_owned(),
+        }));
+    let mut window = GuildWindow::new();
+    let mut pictures = MarkPictures::default();
+    window.update(ui, &world, &mut pictures);
+    if world.guild.is_some() {
+        window.toggle(ui);
+        window.clicked(ui, &format!("guild.tab_{}", args.guild_tab));
+        window.update(ui, &world, &mut pictures);
+    }
+    Ok(())
+}
+
 /// `--affect`'s SKILL:POINT=AMOUNT/SECONDS, its time from 0.
 fn parse_affect(text: &str) -> Result<Affect> {
     let (head, tail) = pair(text)?;
@@ -886,6 +982,7 @@ fn build(args: &UiArgs, source: Option<&Source>) -> Result<Ui> {
     fill_inventory(args, &mut ui, source)?;
     fill_social(args, &mut ui)?;
     fill_party(args, &mut ui)?;
+    fill_guild(args, &mut ui)?;
     let unknown = |id: &str, what: &str| anyhow!("no {what} has the id `{id}`");
     for item in &args.set {
         let (id, text) = pair(item)?;

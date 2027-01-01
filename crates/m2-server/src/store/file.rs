@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use m2_server_core::{
     AccountId, Character, CreateRefusal, Economy, Placement, StoreAnswer, StoreError, StoreRequest,
+    StoredGuild,
 };
 use thiserror::Error;
 
@@ -154,6 +155,11 @@ impl FileStore {
         self.inner.data.lock().await.economy()
     }
 
+    /// The world's guilds, as the save keeps them, by number.
+    pub async fn guilds(&self) -> Vec<StoredGuild> {
+        self.inner.data.lock().await.guilds()
+    }
+
     /// Carries out one request, in turn with the others: a change is
     /// written to disk before it is answered, and kept only when the write
     /// worked.
@@ -193,6 +199,7 @@ enum Kind {
     Create,
     Save,
     Friendship,
+    Guilds,
     Placements,
     Economy,
 }
@@ -207,6 +214,7 @@ impl Kind {
             StoreRequest::AddFriendship { .. } | StoreRequest::RemoveFriendship { .. } => {
                 Kind::Friendship
             }
+            StoreRequest::SaveGuilds { .. } => Kind::Guilds,
             StoreRequest::SavePlacements { .. } => Kind::Placements,
             StoreRequest::SaveEconomy { .. } => Kind::Economy,
         }
@@ -220,6 +228,7 @@ impl Kind {
             Kind::Create => StoreAnswer::CharacterCreated(Err(CreateRefusal::Unavailable)),
             Kind::Save => StoreAnswer::Saved(Err(StoreError(why))),
             Kind::Friendship => StoreAnswer::FriendshipWritten(Err(StoreError(why))),
+            Kind::Guilds => StoreAnswer::GuildsSaved(Err(StoreError(why))),
             Kind::Placements => StoreAnswer::PlacementsSaved(Err(StoreError(why))),
             Kind::Economy => StoreAnswer::EconomySaved(Err(StoreError(why))),
         }

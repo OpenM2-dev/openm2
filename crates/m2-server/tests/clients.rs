@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use m2_core::{
     CharacterChoice, CharacterClass, ChatKind, Command, DuelStage, Emote, EmoteNotice, Empire,
-    EntityKind, Event, FriendChange, Millis, NewCharacter, Point, Refusals, Session, Stage, Trade,
-    WhisperKind,
+    EntityKind, Event, FriendChange, Guild, Millis, NewCharacter, Point, Refusals, Session, Stage,
+    Trade, WhisperKind,
 };
 use m2_net::{Controller, NetConfig};
 use m2_server::store::Store;
@@ -958,4 +958,192 @@ fn two_players_kiss_once_both_want_to() {
     let bob = bob.join().unwrap();
     assert_eq!(bob, ["Alice asks: Kiss", "them with me: Kiss"]);
     harness.stop();
+}
+
+/// Alice founds a guild at the NPC beside her, with a mark and a message on
+/// its board, and invites Bob, who joins and says so to the guild; she
+/// disbands it once she hears him.
+struct Founder {
+    founds: bool,
+    me: Option<u32>,
+    bob: Option<u32>,
+    /// The guild as the session last had it, and its mark.
+    guild: Option<Guild>,
+    mark: Option<Vec<u8>>,
+    invited: bool,
+    /// What happened, in order.
+    seen: Vec<String>,
+}
+
+const MARK: [u8; 768] = [200; 768];
+
+impl Controller for Founder {
+    fn on_event(&mut self, _now: Millis, event: &Event) -> Vec<Command> {
+        match event {
+            Event::EnteredGame(me) => self.me = me.as_ref().map(|me| me.vid),
+            Event::EntityAppeared { vid, kind, .. } if self.founds && Some(*vid) != self.me => {
+                match kind {
+                    EntityKind::Npc => return vec![Command::Talk { vid: *vid }],
+                    _ => self.bob = Some(*vid),
+                }
+            }
+            Event::GuildOffered { vid, level, gold } => {
+                self.seen.push(format!("from level {level} for {gold}"));
+                let name = "Wolves".to_owned();
+                return vec![Command::FoundGuild { vid: *vid, name }];
+            }
+            Event::GuildAsked { name, guild } => {
+                self.seen.push(format!("{name} invites to {guild}"));
+                let name = name.clone();
+                return vec![Command::AnswerGuild { name, accept: true }];
+            }
+            Event::GuildJoined { name } => {
+                self.seen.push(format!("in {name}"));
+                if self.founds {
+                    let text = "welcome".to_owned();
+                    let announcement = true;
+                    return vec![
+                        Command::SetGuildMark {
+                            mark: MARK.to_vec(),
+                        },
+                        Command::PostToGuild { text, announcement },
+                    ];
+                }
+                let text = "here I am".to_owned();
+                let kind = ChatKind::Guild;
+                return vec![Command::Chat { kind, text }];
+            }
+            Event::GuildMember { name, change } => self.seen.push(format!("{name}: {change:?}")),
+            Event::Chat(line) if line.kind == ChatKind::Guild => {
+                self.seen.push(line.text.clone());
+                if self.founds {
+                    return vec![Command::DisbandGuild];
+                }
+            }
+            Event::GuildEnded { name, end } => {
+                self.seen.push(format!("{name}: {end:?}"));
+                return vec![Command::Logout];
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn on_tick(&mut self, _now: Millis) -> Vec<Command> {
+        // Bob is there and the guild is: he is invited, once.
+        let founded = self.founds && self.guild.is_some() && !self.invited;
+        let Some(vid) = self.bob.filter(|_| founded) else {
+            return Vec::new();
+        };
+        self.invited = true;
+        vec![Command::InviteToGuild { vid }]
+    }
+
+    fn on_update(&mut self, _now: Millis, session: &Session) {
+        let world = session.world();
+        if let Some(guild) = &world.guild {
+            let known = world.guilds.get(&guild.id);
+            let mark = known.and_then(|known| known.mark.as_ref());
+            self.mark = mark.map(|mark| mark.to_vec());
+            self.guild = Some(guild.clone());
+        }
+    }
+}
+
+#[test]
+fn two_players_found_a_guild_join_it_and_end_it() {
+    let mut sources = m2_content::Sources::new();
+    for (path, text) in [
+        ("content.toml", "format = 1\nname = \"guilds\"\n"),
+        (
+            "maps.toml",
+            "format = 1\n[[map]]\nname = \"m\"\nbase = [9600, 2700]\nsize = [256, 256]\n",
+        ),
+        (
+            "monsters.toml",
+            "format = 1\n[[monster]]\nvnum = 1002\nname = \"Keeper\"\nkind = \"npc\"\n",
+        ),
+        ("start.toml", "format = 1\ngold = 500\n"),
+        (
+            "guild.toml",
+            "format = 1\n[guild]\nlevel = 1\ngold = 300\n[[registrar]]\nnpc = 1002\n",
+        ),
+        (
+            "spawns/a.toml",
+            "format = 1\n[[npc]]\nmap = \"m\"\nat = [32, 82]\nmonster = 1002\n",
+        ),
+    ] {
+        sources.insert(path, text).unwrap();
+    }
+    let content = m2_content::parse(&sources).unwrap();
+    let mut harness = Harness::new();
+    let store = harness.memory();
+    harness.start_with(store.clone(), content, m2_server_core::Config::default());
+    let net = harness.net();
+    let player = |subject: &'static str, name: &'static str, founds: bool| {
+        let net = net.clone();
+        thread::spawn(move || {
+            let mut config = support::config();
+            config.character = CharacterChoice::Create(
+                NewCharacter::new(name, CharacterClass::WarriorMale, Empire::Jinno).unwrap(),
+            );
+            let mut session = Session::new(config);
+            let founder = Founder {
+                founds,
+                me: None,
+                bob: None,
+                guild: None,
+                mark: None,
+                invited: false,
+                seen: Vec::new(),
+            };
+            let mut founder = As::new(subject, founder);
+            m2_net::run(&mut session, &net, &mut founder, None).unwrap();
+            assert_eq!(session.stage(), Stage::LoggedOut, "{:?}", session.error());
+            founder.inner
+        })
+    };
+    let bob = player("bob", "Bob", false);
+    thread::sleep(Duration::from_millis(500));
+    let alice = player("alice", "Alice", true).join().unwrap();
+    let said = "Bob: here I am";
+    assert_eq!(
+        alice.seen,
+        [
+            "from level 1 for 300",
+            "in Wolves",
+            "Bob: Joined",
+            said,
+            "Wolves: Disbanded"
+        ]
+    );
+    let bob = bob.join().unwrap();
+    assert_eq!(
+        bob.seen,
+        [
+            "Alice invites to Wolves",
+            "in Wolves",
+            said,
+            "Wolves: Disbanded"
+        ]
+    );
+    // He had it whole: the members, the board and the mark.
+    let guild = bob.guild.unwrap();
+    let names: Vec<&str> = guild.members.values().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["Alice", "Bob"]);
+    assert_eq!(guild.board[0].text, "welcome");
+    assert_eq!(bob.mark.as_deref(), Some(MARK.as_slice()));
+    // Nothing of it is left but the gold it cost.
+    harness.stop();
+    let Store::Memory(memory) = store else {
+        unreachable!("a store in memory")
+    };
+    let mut gold: Vec<(String, u32)> = memory
+        .characters()
+        .iter()
+        .map(|(_, c)| (c.name.clone(), c.gold))
+        .collect();
+    gold.sort();
+    assert_eq!(gold, [("Alice".to_owned(), 200), ("Bob".to_owned(), 500)]);
+    assert!(memory.guilds().is_empty());
 }

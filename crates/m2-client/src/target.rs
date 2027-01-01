@@ -1,10 +1,11 @@
 //! The buttons under a player's name in the target window of `openm2 play`
 //! (`docs/specs/ui.md`, "The target window"): whisper to it, ask it to be
-//! our friend, what there is to do about a party with it, to trade, and to
-//! duel. While we fight it there are none, as in the client.
+//! our friend, what there is to do about a party with it, to invite it to our
+//! guild, to trade, and to duel. While we fight it there are none, as in the client.
 
 use m2_core::{
-    Command, DuelStage, Entity, EntityKind, Event, PartyChange, PartyNotice, TradeNotice, World,
+    Command, DuelStage, Entity, EntityKind, Event, GuildChange, GuildNotice, PartyChange,
+    PartyNotice, TradeNotice, World,
 };
 use m2_ui::{Length, Ui};
 
@@ -28,6 +29,14 @@ enum PartyButton {
     AskToJoin,
     /// Sends a member of ours away, by its number.
     SendAway(u16),
+}
+
+/// What the guild button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuildButton {
+    /// Nothing: our invitation waits for an answer.
+    Waiting,
+    Invite,
 }
 
 /// What the trade button does.
@@ -57,6 +66,8 @@ struct Shown {
     name: String,
     friend: bool,
     party: Option<PartyButton>,
+    /// `None` unless we may invite it to our guild.
+    guild: Option<GuildButton>,
     /// `None` while we trade.
     trade: Option<TradeButton>,
     /// `None` for one of our party, and while the other may take revenge on
@@ -75,6 +86,8 @@ pub(crate) struct TargetButtons {
     waiting: Vec<Waiting>,
     /// Those we asked to trade and whose answer we wait for, by name.
     trading: Vec<String>,
+    /// Those we invited to our guild, likewise.
+    guild: Vec<String>,
 }
 
 /// Someone whose answer about a party we wait for.
@@ -106,6 +119,9 @@ impl TargetButtons {
             if waits {
                 shown.party = Some(PartyButton::Waiting);
             }
+            if shown.guild.is_some() && self.guild.contains(&shown.name) {
+                shown.guild = Some(GuildButton::Waiting);
+            }
             if shown.trade.is_some() && self.trading.contains(&shown.name) {
                 shown.trade = Some(TradeButton::Waiting);
             }
@@ -115,6 +131,10 @@ impl TargetButtons {
         let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| (shown.vid, shown.party));
         if of(&was) != of(&self.shown) {
             ui.unpress(ids::TARGET_PARTY);
+        }
+        let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| (shown.vid, shown.guild));
+        if of(&was) != of(&self.shown) {
+            ui.unpress(ids::TARGET_GUILD);
         }
         let of = |shown: &Option<Shown>| shown.as_ref().map(|shown| (shown.vid, shown.trade));
         if of(&was) != of(&self.shown) {
@@ -131,12 +151,14 @@ impl TargetButtons {
         }
         let shown = self.shown.as_ref();
         let party = shown.and_then(|shown| shown.party);
+        let guild = shown.and_then(|shown| shown.guild);
         let trade = shown.and_then(|shown| shown.trade);
         let duel = shown.and_then(|shown| shown.duel);
         let buttons = [
             (ids::TARGET_WHISPER, shown.is_some()),
             (ids::TARGET_FRIEND, shown.is_some_and(|shown| !shown.friend)),
             (ids::TARGET_PARTY, party.is_some()),
+            (ids::TARGET_GUILD, guild.is_some()),
             (ids::TARGET_TRADE, trade.is_some()),
             (ids::TARGET_DUEL, duel.is_some()),
         ];
@@ -159,6 +181,16 @@ impl TargetButtons {
                 PartyButton::SendAway(_) => "Send away",
             };
             ui.set_text(ids::TARGET_PARTY, text);
+        }
+        if let Some(guild) = guild {
+            let waiting = guild == GuildButton::Waiting;
+            ui.set_latched(ids::TARGET_GUILD, waiting);
+            let text = if waiting {
+                "Waiting\u{2026}"
+            } else {
+                "To guild"
+            };
+            ui.set_text(ids::TARGET_GUILD, text);
         }
         if let Some(trade) = trade {
             let waiting = trade == TradeButton::Waiting;
@@ -205,6 +237,9 @@ impl TargetButtons {
                     PartyButton::SendAway(member) => Command::RemoveFromParty { member },
                 })
             }),
+            ids::TARGET_GUILD => shown
+                .filter(|shown| shown.guild == Some(GuildButton::Invite))
+                .map(|shown| Command::InviteToGuild { vid: shown.vid }),
             ids::TARGET_TRADE => shown
                 .filter(|shown| shown.trade == Some(TradeButton::Ask))
                 .map(|shown| Command::AskToTrade { vid: shown.vid }),
@@ -238,6 +273,24 @@ impl TargetButtons {
             }
             Event::TradeOpened { name } => {
                 self.trading.retain(|asked| asked != name);
+                return;
+            }
+            Event::GuildNotice { name, notice } => {
+                self.guild.retain(|asked| asked != name);
+                if *notice == GuildNotice::Invited {
+                    self.guild.push(name.clone());
+                }
+                return;
+            }
+            Event::GuildMember {
+                name,
+                change: GuildChange::Joined,
+            } => {
+                self.guild.retain(|asked| asked != name);
+                return;
+            }
+            Event::GuildEnded { .. } => {
+                self.guild.clear();
                 return;
             }
             Event::PartyNotice { name, notice } => {
@@ -306,6 +359,10 @@ fn shown(entity: &Entity, world: &World) -> Option<Shown> {
         (None, _) if entity.in_party() => Some(PartyButton::AskToJoin),
         (None, _) => Some(PartyButton::Invite),
     };
+    let may_invite = world
+        .guild
+        .as_ref()
+        .is_some_and(|guild| guild.rights().invite);
     let duel = match stands {
         _ if fellow.is_some() => None,
         None => Some(DuelButton::Ask),
@@ -319,6 +376,7 @@ fn shown(entity: &Entity, world: &World) -> Option<Shown> {
         name: info.name.clone(),
         friend: world.friends.contains_key(&info.name.to_ascii_lowercase()),
         party: party.filter(|_| same_empire),
+        guild: (may_invite && same_empire && info.guild == 0).then_some(GuildButton::Invite),
         trade: world.trade.is_none().then_some(TradeButton::Ask),
         duel,
     })
@@ -652,6 +710,88 @@ mod tests {
         for id in [ids::TARGET_WHISPER, ids::TARGET_TRADE] {
             let rect = ui.rect(id).unwrap();
             assert!(rect.x >= window.x && rect.x + rect.w <= window.x + window.w);
+        }
+    }
+
+    #[test]
+    fn the_guild_button_is_there_for_whom_we_may_invite() {
+        use m2_core::{Guild, GuildMember, GuildRank, GuildRights};
+        let (mut ui, mut buttons) = (ui(), TargetButtons::default());
+        let mut world = world(0);
+        ui.set_visible(ids::TARGET, true);
+        buttons.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::TARGET_GUILD), "we are in none");
+        let rank = |invite| GuildRank {
+            name: "Scouts".to_owned(),
+            rights: GuildRights {
+                invite,
+                ..GuildRights::default()
+            },
+        };
+        let member = GuildMember {
+            name: "Ann".to_owned(),
+            class: 0,
+            level: 40,
+            rank: 2,
+            online: true,
+        };
+        let guild = |invite| Guild {
+            id: 7,
+            you: 1,
+            most: 32,
+            ranks: vec![rank(true), rank(invite)],
+            members: [(1, member.clone())].into(),
+            board: Vec::new(),
+        };
+        world.guild = Some(guild(false));
+        buttons.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::TARGET_GUILD), "our rank may not");
+        world.guild = Some(guild(true));
+        buttons.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::TARGET_GUILD), Some("To guild"));
+        let invite = Some(Command::InviteToGuild { vid: BOB });
+        assert_eq!(command(&mut buttons, ids::TARGET_GUILD), invite);
+        // All six stand inside the window, apart.
+        ui.layout(1280.0, 800.0);
+        let window = ui.rect(ids::TARGET).unwrap();
+        let mut left = window.x;
+        for id in [
+            ids::TARGET_WHISPER,
+            ids::TARGET_FRIEND,
+            ids::TARGET_PARTY,
+            ids::TARGET_GUILD,
+            ids::TARGET_TRADE,
+            ids::TARGET_DUEL,
+        ] {
+            let rect = ui.rect(id).unwrap();
+            assert!(ui.is_visible(id) && rect.x >= left, "{id}");
+            left = rect.x + rect.w;
+        }
+        assert!(left <= window.x + window.w);
+        // It waits for the answer, whatever that is.
+        let notice = |notice| Event::GuildNotice {
+            name: "Bob".to_owned(),
+            notice,
+        };
+        for answer in [GuildNotice::Declined, GuildNotice::Unanswered] {
+            buttons.on_event(&notice(GuildNotice::Invited));
+            buttons.update(&mut ui, &world);
+            assert_eq!(ui.text(ids::TARGET_GUILD), Some("Waiting\u{2026}"));
+            assert_eq!(command(&mut buttons, ids::TARGET_GUILD), None);
+            buttons.on_event(&notice(answer));
+            buttons.update(&mut ui, &world);
+            assert_eq!(command(&mut buttons, ids::TARGET_GUILD), invite);
+        }
+        // In a guild by now, or of another empire.
+        let info = |world: &mut World, guild, empire| {
+            let bob = world.entities.get_mut(&BOB).unwrap();
+            let info = bob.info.as_mut().unwrap();
+            (info.guild, info.empire) = (guild, empire);
+        };
+        for (guild, empire) in [(8, Empire::Shinsoo), (0, Empire::Jinno)] {
+            info(&mut world, guild, empire);
+            buttons.update(&mut ui, &world);
+            assert!(!ui.is_visible(ids::TARGET_GUILD));
         }
     }
 

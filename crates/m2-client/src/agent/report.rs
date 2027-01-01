@@ -23,6 +23,7 @@ use crate::cli::skill_level_text;
 use crate::duel::duel_line;
 use crate::emotes::{emote_line, emote_name, question};
 use crate::ground;
+use crate::guild::guild_line;
 use crate::interface::{EXPERIENCE, HEALTH, LEVEL, MANA, ids, printable, text};
 use crate::party::{bonus_line, party_line, role_name};
 use crate::play::{BLOCKED, DODGED, HEAL};
@@ -76,7 +77,8 @@ impl Names<'_> {
 
     /// What an entity is, and its name: the server's in quotes, a monster's
     /// from the table.
-    fn entity(&self, entity: &Entity) -> String {
+    /// What `entity` is, `guild` after its level (one's words on its guild).
+    fn entity(&self, entity: &Entity, guild: &str) -> String {
         let shop = match &entity.stall {
             Some(stall) => format!(", its shop {} open", quoted(&stall.name)),
             None => String::new(),
@@ -98,7 +100,7 @@ impl Names<'_> {
             } else {
                 String::new()
             };
-            return format!("{kind} {}{level}{shop}", quoted(&info.name));
+            return format!("{kind} {}{level}{guild}{shop}", quoted(&info.name));
         }
         match self
             .monsters
@@ -108,6 +110,15 @@ impl Names<'_> {
             None => format!("{kind} {}{shop}", entity.race),
         }
     }
+}
+
+/// The guild of a player, if it is in one we know.
+fn of_guild(world: &World, entity: &Entity) -> String {
+    let id = entity.info.as_ref().map_or(0, |info| info.guild);
+    let known = world.guilds.get(&id);
+    known.map_or_else(String::new, |known| {
+        format!(" of the guild {}", quoted(&known.name))
+    })
 }
 
 /// Someone else's words, in quotes, on one line.
@@ -140,6 +151,8 @@ enum Of {
     You,
     /// A member of our party, or who waits for our answer.
     Party,
+    /// Our guild, or who invites us to one.
+    Guild,
     /// What each side gives in our trade, or who asks for one.
     Trade,
     /// How a duel of ours stands.
@@ -284,6 +297,7 @@ impl Report {
         }
 
         self.party(world);
+        self.guild(world);
         self.trade(world, *names);
         for (vid, duel) in &world.duels {
             let stands = match duel.stage {
@@ -305,7 +319,7 @@ impl Report {
             .filter(|entity| entity.vid != me.vid)
             .map(|entity| {
                 let at = entity.track.point(now);
-                let what = names.entity(entity);
+                let what = names.entity(entity, &of_guild(world, entity));
                 let fares = fares(entity);
                 let place = offset(here, at);
                 let line = Line {
@@ -507,6 +521,54 @@ impl Report {
         }
     }
 
+    /// Our guild, its members by how many they are (its window lists them),
+    /// and who invites us to one.
+    fn guild(&mut self, world: &World) {
+        if let Some(guild) = &world.guild {
+            let name = world.guilds.get(&guild.id).map(|known| &known.name);
+            let here = guild.members.values().filter(|m| m.online).count();
+            let mut line = format!(
+                "{}, {} of {} members, {here} in the game",
+                quoted(name.map_or("", String::as_str)),
+                guild.members.len(),
+                guild.most,
+            );
+            if let Some(me) = guild.me() {
+                let rank = guild.rank(me.rank).map_or("", |rank| &rank.name);
+                line.push_str(&format!("; your rank is {} {}", me.rank, quoted(rank)));
+            }
+            let rights = guild.rights();
+            let may: Vec<&str> = [
+                (rights.invite, "invite"),
+                (rights.remove, "remove"),
+                (rights.announce, "announce"),
+            ]
+            .into_iter()
+            .filter_map(|(may, what)| may.then_some(what))
+            .collect();
+            if !may.is_empty() {
+                line.push_str(&format!(", you may {}", may.join(", ")));
+            }
+            self.add(Of::Guild, "", line);
+            if let Some(post) = guild.board.first() {
+                let line = format!(
+                    "the board's newest, by {}: {}",
+                    quoted(&post.writer),
+                    quoted(&post.text)
+                );
+                self.add(Of::Guild, "board", line);
+            }
+        }
+        for ask in &world.guild_asks {
+            let line = format!(
+                "{} invites you to the guild {}",
+                quoted(&ask.name),
+                quoted(&ask.guild)
+            );
+            self.add(Of::Guild, &format!("ask {}", ask.name), line);
+        }
+    }
+
     /// The windows shown, a line each: their widgets by id, the window's
     /// own part of it left out (`.close` in `shop` is `shop.close`).
     fn windows(&mut self, outline: &[Shown]) {
@@ -573,6 +635,7 @@ impl Report {
             }
         }
         self.joined(&mut out, Of::Party, "party: ");
+        self.joined(&mut out, Of::Guild, "guild: ");
         self.joined(&mut out, Of::Trade, "trade: ");
         self.joined(&mut out, Of::Duel, "duel: ");
         self.joined(&mut out, Of::Emote, "emote: ");
@@ -734,6 +797,7 @@ impl Line {
     fn told(&self) -> String {
         match self.of {
             Of::Party => format!("party: {}", self.text),
+            Of::Guild => format!("guild: {}", self.text),
             Of::Trade => format!("trade: {}", self.text),
             Of::Duel => format!("duel: {}", self.text),
             Of::Emote => format!("emote: {}", self.text),
@@ -1013,7 +1077,7 @@ impl News {
                 .and_then(|world| world.entities.get(&vid))
                 .map_or_else(
                     || vid.to_string(),
-                    |entity| format!("{vid} {}", names.entity(entity)),
+                    |entity| format!("{vid} {}", names.entity(entity, "")),
                 )
         };
         let words = match event {
@@ -1079,6 +1143,21 @@ impl News {
             | Event::PartyMember { .. }
             | Event::PartyEnded(_)
             | Event::PartyShare(_) => match party_line(event, quoted) {
+                Some(words) => words,
+                None => return,
+            },
+            Event::GuildOffered { vid, level, gold } => {
+                format!("vid {vid} lets you found a guild, from level {level}, for {gold} gold")
+            }
+            Event::GuildAsked { name, guild } => format!(
+                "{} invites you to the guild {}",
+                quoted(name),
+                quoted(guild)
+            ),
+            Event::GuildJoined { .. }
+            | Event::GuildMember { .. }
+            | Event::GuildEnded { .. }
+            | Event::GuildNotice { .. } => match guild_line(event, quoted) {
                 Some(words) => words,
                 None => return,
             },
@@ -1579,6 +1658,83 @@ mod tests {
         };
         let lines = trade_line(&ended, quoted).unwrap();
         assert_eq!(lines, "Your trade with \"Ben' is dead\" is done.");
+    }
+
+    #[test]
+    fn our_guild_and_who_invites_us_are_told() {
+        use m2_core::{
+            Empire, EntityInfo, Guild, GuildAsk, GuildMember, GuildNotice, GuildPost, GuildRank,
+            GuildRights, KnownGuild,
+        };
+        let mut world = world();
+        let mut told = Told::default();
+        report_of(&world, &[]).whole(&mut told);
+        world.guild_asks.push(GuildAsk {
+            name: "Ben".to_owned(),
+            guild: "Wolves".to_owned(),
+        });
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "guild: \"Ben\" invites you to the guild \"Wolves\""
+        );
+        world.guild_asks.clear();
+        let member = |name: &str, rank, online| GuildMember {
+            name: name.to_owned(),
+            class: 0,
+            level: 30,
+            rank,
+            online,
+        };
+        let rank = |name: &str, bits| GuildRank {
+            name: name.to_owned(),
+            rights: GuildRights::from_wire(bits),
+        };
+        world.guild = Some(Guild {
+            id: 12,
+            you: 2,
+            most: 32,
+            ranks: vec![rank("Leader", 7), rank("Scouts", 5)],
+            members: [(1, member("Ben", 1, false)), (2, member("Ann", 2, true))].into(),
+            board: vec![GuildPost {
+                post: 1,
+                writer: "Ben".to_owned(),
+                text: "At \"eight\"".to_owned(),
+                announcement: true,
+            }],
+        });
+        world.guilds.insert(
+            12,
+            KnownGuild {
+                name: "Wolves".to_owned(),
+                mark: None,
+            },
+        );
+        assert_eq!(
+            report_of(&world, &[]).changes(&mut told),
+            "guild: \"Wolves\", 2 of 32 members, 1 in the game; your rank is 2 \"Scouts\", \
+             you may invite, announce\n\
+             guild: the board's newest, by \"Ben\": \"At 'eight'\""
+        );
+        // Whose guild a player near us is of.
+        let mut ben = entity(9, EntityKind::Player, 0, (100, 100));
+        ben.info = Some(EntityInfo {
+            name: "Ben".to_owned(),
+            empire: Empire::Shinsoo,
+            level: 30,
+            guild: 12,
+        });
+        world.entities.insert(9, ben);
+        let near = report_of(&world, &[]).changes(&mut told);
+        assert!(
+            near.contains("player \"Ben\" lv 30 of the guild \"Wolves\""),
+            "{near}"
+        );
+        let refused = Event::GuildNotice {
+            name: "Ben".to_owned(),
+            notice: GuildNotice::Refused,
+        };
+        let line = guild_line(&refused, quoted).unwrap();
+        assert_eq!(line, "\"Ben\" takes no invitations to guilds.");
     }
 
     #[test]

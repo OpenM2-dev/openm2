@@ -7,6 +7,7 @@
 
 mod duel;
 mod emote;
+mod guild;
 mod party;
 mod stall;
 mod storeroom;
@@ -23,6 +24,7 @@ use thiserror::Error;
 
 use crate::duel::{DuelEnd, DuelStage};
 use crate::emote::{Emote, EmoteNotice, Refusals};
+use crate::guild::{GuildChange, GuildEnd, GuildNotice, GuildRights};
 use crate::party::{PartyChange, PartyEnd, PartyNotice, PartyRole, PartyShare};
 use crate::time::{ConnId, Millis};
 use crate::trade::{TradeEnd, TradeNotice};
@@ -1007,6 +1009,51 @@ pub enum Event {
         /// What became of it.
         notice: PartyNotice,
     },
+    /// The NPC we talk to lets us found a guild: [`Command::FoundGuild`]
+    /// does (`guilds.md`).
+    GuildOffered {
+        /// The NPC.
+        vid: u32,
+        /// The level it takes.
+        level: u8,
+        /// The gold it costs.
+        gold: u32,
+    },
+    /// We joined a guild just now ([`World::guild`]).
+    GuildJoined {
+        /// Its name.
+        name: String,
+    },
+    /// Something of a member of our guild changed.
+    GuildMember {
+        /// Its name.
+        name: String,
+        /// What changed.
+        change: GuildChange,
+    },
+    /// We are in no guild any more.
+    GuildEnded {
+        /// The guild's name.
+        name: String,
+        /// Why.
+        end: GuildEnd,
+    },
+    /// A player invites us to its guild: answer with
+    /// [`Command::AnswerGuild`]. [`World::guild_asks`] holds it.
+    GuildAsked {
+        /// Its name.
+        name: String,
+        /// The guild's.
+        guild: String,
+    },
+    /// What became of something we asked about guilds, or of an invitation
+    /// to us.
+    GuildNotice {
+        /// The player it is about; empty when there is none to name.
+        name: String,
+        /// What became of it.
+        notice: GuildNotice,
+    },
     /// A duel between us and another player stands so now
     /// ([`World::duels`]; `duels.md`).
     Duel {
@@ -1596,6 +1643,69 @@ pub enum Command {
     AskToTrade {
         /// The player.
         vid: u32,
+    },
+    /// Found a guild at the NPC that offered it (in game only, in no guild;
+    /// `guilds.md`).
+    FoundGuild {
+        /// The NPC.
+        vid: u32,
+        /// The guild's name: 2 to 12 letters and digits.
+        name: String,
+    },
+    /// Invite a player we see to our guild.
+    InviteToGuild {
+        /// The player.
+        vid: u32,
+    },
+    /// Answer a player that invited us to its guild (in game only).
+    AnswerGuild {
+        /// Its name.
+        name: String,
+        /// True to join.
+        accept: bool,
+    },
+    /// Leave our guild; its leader can't.
+    LeaveGuild,
+    /// End our guild, as its leader.
+    DisbandGuild,
+    /// Remove a member from our guild.
+    RemoveFromGuild {
+        /// Its number in the guild.
+        member: u16,
+    },
+    /// Give a member of our guild a rank, as its leader: rank 1 hands the
+    /// guild on.
+    SetMemberRank {
+        /// Its number in the guild.
+        member: u16,
+        /// The rank, 1 to [`crate::GUILD_RANKS`].
+        rank: u8,
+    },
+    /// Name a rank of our guild and say what it may do, as its leader.
+    SetGuildRank {
+        /// The rank, 1 to [`crate::GUILD_RANKS`].
+        rank: u8,
+        /// Its name: 1 to 12 letters, digits and single spaces.
+        name: String,
+        /// What it may do.
+        rights: GuildRights,
+    },
+    /// Write on our guild's board.
+    PostToGuild {
+        /// 1 to [`crate::GUILD_POST`] characters.
+        text: String,
+        /// As an announcement.
+        announcement: bool,
+    },
+    /// Take a message off our guild's board.
+    RemoveGuildPost {
+        /// Its number on the board.
+        post: u32,
+    },
+    /// Give our guild a mark, or none.
+    SetGuildMark {
+        /// [`crate::GUILD_MARK`] pixels of four bytes, or nothing.
+        mark: Vec<u8>,
     },
     /// Ask a player we see for a duel, agree to the one it asked us for, or
     /// take revenge for the one it won (in game only, alive; `duels.md`).
@@ -2332,6 +2442,36 @@ impl Session {
             }
             Command::AskToTrade { vid } => self.ask_to_trade(vid, out),
             Command::AskToDuel { vid } => self.ask_to_duel(vid, out),
+            Command::FoundGuild { vid, name } => self.found_guild(vid, name, out),
+            Command::InviteToGuild { vid } => self.invite_to_guild(vid, out),
+            Command::AnswerGuild { name, accept } => self.answer_guild(name, accept, out),
+            Command::LeaveGuild => {
+                let leave = ClientMessage::LeaveGuild(msg::LeaveGuild);
+                self.send_in_guild("LeaveGuild", leave, out);
+            }
+            Command::DisbandGuild => {
+                let disband = ClientMessage::DisbandGuild(msg::DisbandGuild);
+                self.send_in_guild("DisbandGuild", disband, out);
+            }
+            Command::RemoveFromGuild { member } => {
+                let remove = ClientMessage::RemoveFromGuild(msg::RemoveFromGuild { member });
+                self.send_in_guild("RemoveFromGuild", remove, out);
+            }
+            Command::SetMemberRank { member, rank } => {
+                let set = ClientMessage::SetMemberRank(msg::SetMemberRank { member, rank });
+                self.send_in_guild("SetMemberRank", set, out);
+            }
+            Command::SetGuildRank { rank, name, rights } => {
+                self.set_guild_rank(rank, name, rights, out);
+            }
+            Command::PostToGuild { text, announcement } => {
+                self.post_to_guild(text, announcement, out);
+            }
+            Command::RemoveGuildPost { post } => {
+                let remove = ClientMessage::RemoveGuildPost(msg::RemoveGuildPost { post });
+                self.send_in_guild("RemoveGuildPost", remove, out);
+            }
+            Command::SetGuildMark { mark } => self.set_guild_mark(mark, out),
             Command::AnswerTrade { name, accept } => self.answer_trade(name, accept, out),
             Command::Emote { emote, vid } => self.emote(now, emote, vid, out),
             Command::AnswerEmote {
@@ -3889,6 +4029,20 @@ impl Session {
             ServerMessage::TradeAsked(asked) => self.on_trade_asked(asked, out),
             ServerMessage::TradeNotice(notice) => self.on_trade_notice(notice, out),
             ServerMessage::Duel(duel) => self.on_duel(now, duel, out),
+            ServerMessage::GuildOffer(msg::GuildOffer { vid, level, gold }) => {
+                out.push(Effect::Event(Event::GuildOffered { vid, level, gold }));
+            }
+            ServerMessage::GuildShown(shown) => self.on_guild_shown(shown),
+            ServerMessage::Guild(guild) => self.on_guild(guild, out),
+            ServerMessage::GuildMemberChanged(changed) => {
+                self.on_guild_member(changed.member, out);
+            }
+            ServerMessage::GuildMemberLeft(left) => self.on_guild_left(&left, out),
+            ServerMessage::GuildEnded(ended) => self.on_guild_ended(&ended, out),
+            ServerMessage::GuildRankChanged(changed) => self.on_guild_rank(changed, out),
+            ServerMessage::GuildBoard(board) => self.on_guild_board(board, out),
+            ServerMessage::GuildAsked(asked) => self.on_guild_asked(asked, out),
+            ServerMessage::GuildNotice(notice) => self.on_guild_notice(notice, out),
             ServerMessage::Trade(trade) => self.on_trade(trade, out),
             ServerMessage::TradeEnded(ended) => self.on_trade_ended(&ended, out),
             ServerMessage::EntityEmote(did) => self.on_entity_emote(now, &did, out),
@@ -4090,8 +4244,11 @@ impl Session {
             self.world.skills.clear();
             self.world.target = None;
             self.world.build = None;
-            // Whispers, friends, the party, the trade and the duels are the
-            // character's: another may come.
+            // Whispers, friends, the guild, the party, the trade and the
+            // duels are the character's: another may come.
+            self.world.guild = None;
+            self.world.guild_asks.clear();
+            self.world.guilds.clear();
             self.world.party = None;
             self.world.party_asks.clear();
             self.world.trade = None;

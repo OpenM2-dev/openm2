@@ -3,12 +3,12 @@
 //! `test_map`.
 
 use m2_content::{
-    Area, Bonuses, Books, Content, Drop, GoldDrop, GroupSpawn, Header, Help, IMPORT_MARKER,
-    ItemUse, LEADERSHIP, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade, MountLevel,
-    MountParts, MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood, SkillJob,
-    SkillKind, Smith, SocketRules, SocketWork, Sources, Spawned, Stable, StartItem, Stones,
-    Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Values, WeaponDamage,
-    bonus, parse, parse_packs, wear,
+    Area, Bonuses, Books, Content, Drop, GoldDrop, GroupSpawn, GuildRules, Header, Help,
+    IMPORT_MARKER, ItemUse, LEADERSHIP, Level, Map, MonsterKind, MountCost, MountFeed, MountGrade,
+    MountLevel, MountParts, MountRules, NpcSpawn, ONE, OnFail, Pack, PackMember, Parts, ShopGood,
+    SkillJob, SkillKind, Smith, SocketRules, SocketWork, Sources, Spawned, Stable, StartItem,
+    Stones, Teacher, Training, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, Values,
+    WeaponDamage, bonus, parse, parse_packs, wear,
 };
 
 const CONTENT: &str = "format = 1\nname = \"test world\"\n";
@@ -690,7 +690,7 @@ fn a_folder_reads_into_world_units() {
     assert_eq!(content.spawned(), 17);
     assert_eq!(
         format!("{content:?}"),
-        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, safe: 0, fishing: false, keepers: 0 }"
+        "Content { name: \"test world\", maps: 1, monsters: 4, items: 8, races: 2, levels: 2, drops: 2, golds: 1, start_items: 2, shops: 1, teachers: 1, soul_stones: 1, helps: 2, mounts: 0, smiths: 0, upgrade_scrolls: 0, upgrade_sets: 0, skills: 2, packs: 1, groups: 3, npcs: 1, walks: 0, waters: 0, safe: 0, fishing: false, keepers: 0, registrars: 0 }"
     );
     assert_eq!(
         content.drops(1001),
@@ -1646,6 +1646,99 @@ npc = 4040
          storeroom.toml:18:1: npc 1006 keeps a stable in mounts.toml: a storerooms' keeper does not\n\
          storeroom.toml:21:1: no monster 4040 in monsters.toml\n\
          storeroom.toml:24:1: npc 4040 is a keeper again (first at storeroom.toml:21)"
+    );
+}
+
+#[test]
+fn guilds_read_with_their_registrars_and_are_written_back() {
+    let with = |text: &str| {
+        let mut sources = mount_folder();
+        sources.insert("guild.toml", text).unwrap();
+        sources
+    };
+    // Without the file, or without registrars, nobody founds one.
+    let none = parse(&folder()).unwrap();
+    assert_eq!(none.guilds().registrars().count(), 0);
+    let usual = GuildRules {
+        level: 40,
+        gold: 200_000,
+        members: 32,
+    };
+    assert_eq!(none.guilds().rules(), usual);
+    // What the file leaves out is as usual.
+    let some = parse(&with(
+        "format = 1\n\n[guild]\nlevel = 7\n\n[[registrar]]\nnpc = 1005\n",
+    ))
+    .unwrap();
+    assert_eq!(some.guilds().rules(), GuildRules { level: 7, ..usual });
+    assert!(some.guilds().is_registrar(1005) && !some.guilds().is_registrar(1002));
+    let all = parse(&with(
+        "format = 1\n\n[guild]\nlevel = 1\ngold = 0\nmembers = 100\n\n[[registrar]]\nnpc = 1005\n",
+    ))
+    .unwrap();
+    assert_eq!(all.guilds().rules().members, 100);
+    for content in [some, all] {
+        let files = content.to_files(Header::Plain);
+        let written = files.iter().find(|(path, _)| path == "guild.toml");
+        let again = parse(&with(&written.unwrap().1)).unwrap();
+        assert_eq!(again.guilds(), content.guilds());
+    }
+}
+
+#[test]
+fn guilds_break_their_rules_with_their_lines() {
+    let broken = |rules: &str| {
+        let mut sources = mount_folder();
+        let text = format!("format = 1\n\n[guild]\n{rules}\n");
+        sources.insert("guild.toml", &text).unwrap();
+        errors(&sources)
+    };
+    assert_eq!(
+        broken("level = 0\ngold = 2000000001\nmembers = 1"),
+        "guild.toml:3:1: level 0: from 1\n\
+         guild.toml:3:1: gold 2000000001: at most 2000000000\n\
+         guild.toml:3:1: members 1: from 2 to 100"
+    );
+    assert_eq!(
+        broken("members = 101"),
+        "guild.toml:3:1: members 101: from 2 to 100"
+    );
+
+    let mut sources = mount_folder();
+    for (file, text) in [
+        ("upgrades.toml", "format = 1\n\n[[smith]]\nnpc = 1005\n"),
+        ("fishing.toml", "format = 1\n\n[[fisher]]\nnpc = 1002\n"),
+    ] {
+        sources.insert(file, text).unwrap();
+    }
+    let registrar = |npc: u32| format!("\n[[registrar]]\nnpc = {npc}\n");
+    let text: String = [1001, 1002, 1004, 1005, 1006, 4040, 4040]
+        .map(registrar)
+        .concat();
+    sources
+        .insert("guild.toml", format!("format = 1\n{text}"))
+        .unwrap();
+    assert_eq!(
+        errors(&sources),
+        "guild.toml:3:1: monster 1001 is a monster: only at an npc are guilds founded\n\
+         guild.toml:6:1: npc 1002 has a shop in shops.toml: a registrar has none\n\
+         guild.toml:6:1: npc 1002 is a fisher in fishing.toml: a registrar is not\n\
+         guild.toml:9:1: npc 1004 teaches in teachers.toml: a registrar does not\n\
+         guild.toml:12:1: npc 1005 is a smith in upgrades.toml: a registrar is not\n\
+         guild.toml:15:1: npc 1006 keeps a stable in mounts.toml: a registrar does not\n\
+         guild.toml:18:1: no monster 4040 in monsters.toml\n\
+         guild.toml:21:1: npc 4040 is a registrar again (first at guild.toml:18)"
+    );
+
+    // Nor one that keeps the storerooms.
+    let mut sources = mount_folder();
+    let keeper = "format = 1\n\n[[keeper]]\nnpc = 1005\n";
+    sources.insert("storeroom.toml", keeper).unwrap();
+    let text = format!("format = 1\n{}", registrar(1005));
+    sources.insert("guild.toml", &text).unwrap();
+    assert_eq!(
+        errors(&sources),
+        "guild.toml:3:1: npc 1005 keeps the storerooms in storeroom.toml: a registrar does not"
     );
 }
 

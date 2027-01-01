@@ -300,6 +300,28 @@
             text_colour: (255, 255, 255, 255),
             fallback: (60, 110, 60, 255),
         ),
+        // The guild window's: a value's slot (39, 52, 90, 100 and 220 × 18),
+        // what is over the one picked and over what the pointer is on, a
+        // check (24 × 16), the mark before an announcement (3 × 10), the
+        // field a rank is renamed in, and the button that sends a message
+        // to the board.
+        "value_small": Image(image: "d:/ymir work/ui/public/parameter_slot_00.sub", fallback: (0, 0, 0, 120)),
+        "value": Image(image: "d:/ymir work/ui/public/parameter_slot_01.sub", fallback: (0, 0, 0, 120)),
+        "value_name": Image(image: "d:/ymir work/ui/public/parameter_slot_03.sub", fallback: (0, 0, 0, 120)),
+        "value_wide": Image(image: "d:/ymir work/ui/public/parameter_slot_100x18.sub", fallback: (0, 0, 0, 120)),
+        "value_long": Image(image: "d:/ymir work/ui/public/parameter_slot_06.sub", fallback: (0, 0, 0, 120)),
+        "value_picked": Colour((255, 190, 70, 60)),
+        "value_over": Colour((255, 255, 255, 35)),
+        "check_mark": Image(image: "d:/ymir work/ui/public/check_image.sub", fallback: (150, 220, 120, 255)),
+        "guild_notice": Image(image: "d:/ymir work/ui/game/guild/notice_mark.sub", fallback: (255, 190, 70, 255)),
+        "rename": Colour((40, 32, 24, 255)),
+        "send": Button(
+            normal: "d:/ymir work/ui/game/taskbar/send_chat_button_01.sub",
+            hover: "d:/ymir work/ui/game/taskbar/send_chat_button_02.sub",
+            down: "d:/ymir work/ui/game/taskbar/send_chat_button_03.sub",
+            text_colour: (255, 255, 255, 255),
+            fallback: (96, 72, 48, 255),
+        ),
         // What a member of our party is (22 × 36 each): its leader's button.
         "party_none": Button(
             normal: "d:/ymir work/ui/game/windows/party_state_normal_01.sub",

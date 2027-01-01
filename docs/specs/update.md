@@ -98,6 +98,7 @@ Publishing a version: upload the files that aren't there yet, then the signed ma
 | `client.toml` | the player's client folder and keys file, written at the first start (below) |
 | `settings.toml` | the player's settings in the game (volumes, the interface's size, the names over characters), which the game reads and writes ([`client.md`](client.md), "The player's settings"); updates never touch it |
 | `servers.toml` | the player's servers on the game's Servers board, beside `settings.toml`, which the game reads and writes ([`client.md`](client.md), "The player's servers"); updates never touch it |
+| `marks/` | the player's own pictures to pick a guild's mark from ([`ui.md`](ui.md), "The guild"), made when they first look for one; updates never touch it, and the uninstaller leaves it unless it is empty |
 | `imported/` | the player's client imported: an asset folder ([`assets.md`](assets.md)) the launcher makes with the version's own game; updates never touch it, channels never carry it |
 | `importing/` | the next import while it's made, deleted at the next start when an import stopped part-way |
 | `imported-old/` | the last import, moved aside while the next takes its place, then deleted; put back at the next start when that stopped part-way |

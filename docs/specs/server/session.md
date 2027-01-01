@@ -138,6 +138,7 @@ openm2's own: a world played in a browser's page (`m2_server::page`) has no list
 - SendChat in game only; empty lines, lines over 512 bytes (what SendChat carries) and lines with control characters are dropped (openm2).
 - **Talk** (kind 0): `Name: text`, kind 0, the speaker's vid and empire, to the speaker and every player that sees it (QCX).
 - **Party** (kind 3): the same line to every member of the speaker's party in game ([`parties.md`](parties.md), "Chat").
+- **Guild** (kind 4): the same line to every member of the speaker's guild in game ([`guilds.md`](guilds.md)); in none, the speaker gets `You are in no guild.`
 - **Shout** (kind 6): the same line to every player in game, with the speaker's vid and empire (openm2: QCX sends vid 0 and Shinsoo's empire, so the client cannot mark a shout as ours).
 - Other kinds are ignored (QCX).
 - **Commands:** a talk line starting with `/`.
@@ -211,7 +212,7 @@ openm2's own design ([`../protocol/openm2/build.md`](../protocol/openm2/build.md
 - Ping every 5 s on a game connection from Welcome on (QCX). Pong is accepted and only shows the client is alive; the server does not ping back after a pong (QCX does).
 
 ### Messages out of turn
-- Every game message before the game closes the connection: SetTarget, Hit, the item and quickslot messages, DropGold, Talk, the shop messages, UseSkill, RaiseSkill, RaiseStatus, Restart ([`world.md`](world.md)), SendWhisper, AskFriend, AnswerFriend and RemoveFriend (above), the seven party messages ([`parties.md`](parties.md)), the seven trade messages ([`trades.md`](trades.md)), AskToDuel ([`duels.md`](duels.md)), Emote, AnswerEmote and SetRefusals ([`emotes.md`](emotes.md)), CloseStoreroom ([`storerooms.md`](storerooms.md)), OpenStall, CloseStall and BuyFromStall ([`stalls.md`](stalls.md)), RideMount and TrainMount ([`world.md`](world.md), "Mounts"), GiveItem, UseItemOnItem, ChangeSockets and Upgrade ([`world.md`](world.md), "Upgrades"), Place, Unplace, LayItem, AskEconomy, SetShop, SetLoot and SetStart ("Build mode", above).
+- Every game message before the game closes the connection: SetTarget, Hit, the item and quickslot messages, DropGold, Talk, the shop messages, UseSkill, RaiseSkill, RaiseStatus, Restart ([`world.md`](world.md)), SendWhisper, AskFriend, AnswerFriend and RemoveFriend (above), the seven party messages ([`parties.md`](parties.md)), the seven trade messages ([`trades.md`](trades.md)), AskToDuel ([`duels.md`](duels.md)), the eleven guild messages ([`guilds.md`](guilds.md)), Emote, AnswerEmote and SetRefusals ([`emotes.md`](emotes.md)), CloseStoreroom ([`storerooms.md`](storerooms.md)), OpenStall, CloseStall and BuyFromStall ([`stalls.md`](stalls.md)), RideMount and TrainMount ([`world.md`](world.md), "Mounts"), GiveItem, UseItemOnItem, ChangeSockets and Upgrade ([`world.md`](world.md), "Upgrades"), Place, Unplace, LayItem, AskEconomy, SetShop, SetLoot and SetStart ("Build mode", above).
 - Any message out of turn closes the connection: a sign-in on the game server (StartSignIn, ProviderLogin, KeyLogin), a second sign-in while one is checked or after the ticket, a ticket on the auth server, a selection while a character is being created, a move before entering (openm2: QCX checks no phases).
 
 ## Leaving

@@ -31,7 +31,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - The character window with stats and status points, and the Skills tab.
   - Skill groups chosen at a teacher, and skill books and soul stones.
   - Skills on quickslots with cooldowns; their motions, effects, states and the affects bar.
-- **Social:** chat, whispers with envelopes, a friends list, parties (the members' board, the leader's roles, invitations from the target window and the party's chat), trading items and gold with another player, and emotes, alone and together. Trades, invitations, friend requests, whispers and emotes together can each be refused.
+- **Social:** chat, whispers with envelopes, a friends list, parties (the members' board, the leader's roles, invitations from the target window and the party's chat), guilds (ranks with rights, a board, a mark over its members' heads and a chat), trading items and gold with another player, and emotes, alone and together. Trades, invitations, friend requests, whispers and emotes together can each be refused.
 - **Other features:**
   - Fishing.
   - Warps to other maps.
@@ -52,7 +52,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
 **The server (`openm2-server`)**
 - **Accounts:** sign-in through OpenID Connect providers, or, where the operator allows it, with the device's own key (no browser, no internet), with no passwords. Accounts and characters live in Postgres, in a save's folder (one file, for a server on the player's own machine), or in memory for tests.
 - **The world:** monsters and NPCs from a content folder. Spawns, packs, and stones that call packs. Walk masks hold for players and monsters, and moves are checked.
-- **Gameplay:** fights, each class with its own attack, monsters that resist some weapons, rage, harden, call helpers and bring their fallen back, experience and loot shared by damage, levels by quarters, deaths, drops and gold, shops, players' own shops, skills and their effects, teachers, master training, mounts and stables, upgrades, spirit stones in sockets, storerooms, fishing, warps, whispers, friends, parties that share kills, gold and loot, trades, duels, and emotes.
+- **Gameplay:** fights, each class with its own attack, monsters that resist some weapons, rage, harden, call helpers and bring their fallen back, experience and loot shared by damage, levels by quarters, deaths, drops and gold, shops, players' own shops, skills and their effects, teachers, master training, mounts and stables, upgrades, spirit stones in sockets, storerooms, fishing, warps, whispers, friends, parties that share kills, gold and loot, guilds kept in storage, trades, duels, and emotes.
 - **Game masters:** named by the operator (by account, or the owner's device key), with `/level`, `/gold`, `/item`, `/heal`, `/speed`, `/gm on|off`, and their choice of empire. Every player has `/account` and `/where`, which says the map, the point and the way one faces as spawn files write them.
 - **Operations:** OpenTelemetry, a Docker image and a compose file with Postgres that runs a release's image or builds one, and a step-by-step guide for running it (`docs/server.md`). One world per database or save. A ready line and a stop on stdin's close for a program that runs the server.
 

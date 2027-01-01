@@ -258,6 +258,13 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
             if economy.start.is_some() { "the start" } else { "no start" },
         );
     }
+    let guilds = store
+        .guilds()
+        .await
+        .map_err(|error| std::io::Error::other(format!("reading the guilds: {}", error.0)))?;
+    if !guilds.is_empty() {
+        tracing::info!(target: "m2_server", "guilds: {}", guilds.len());
+    }
     let (stop, stop_rx) = oneshot::channel();
     let (done_tx, done) = oneshot::channel();
     tokio::spawn(async move {
@@ -265,7 +272,8 @@ pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartE
             Server::with_content(core, content, seed)
                 .started_at(epoch)
                 .with_placements(placements)
-                .with_economy(economy),
+                .with_economy(economy)
+                .with_guilds(guilds),
             store,
             config.providers,
             doors,
@@ -499,7 +507,9 @@ async fn serve(
     acceptors.abort_all();
     core.step(Input::Shutdown);
     let _ = tokio::time::timeout(STOP_TIMEOUT, async {
-        while !core.tasks.is_empty() {
+        // An answer may ask for another write: the last of them is read
+        // after its task is done.
+        while !core.tasks.is_empty() || !messages.is_empty() {
             tokio::select! {
                 Some(message) = messages.recv() => core.message(message),
                 Some(_) = core.tasks.join_next() => {}
@@ -810,6 +820,7 @@ fn request_kind(what: &StoreRequest) -> &'static str {
         StoreRequest::RemoveFriendship { .. } => "remove_friendship",
         StoreRequest::SavePlacements { .. } => "save_placements",
         StoreRequest::SaveEconomy { .. } => "save_economy",
+        StoreRequest::SaveGuilds { .. } => "save_guilds",
     }
 }
 

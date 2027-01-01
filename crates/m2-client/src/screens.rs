@@ -30,13 +30,15 @@ use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::duel::duel_line;
 use crate::emotes::{EmoteWindow, emote_line};
+use crate::guild::{GuildWindow, guild_line};
 use crate::interface::{
-    AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME, GpuInterface,
-    Hud, INTRO, INVENTORY, LOGIN, MENU, MESSENGER, PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP,
-    SOCKETS, STABLE, STALL, STOREROOM, TEACHER, TRADING, UPGRADE, WHISPER, chat_colour, ids,
-    new_ui, printable, ui_key,
+    AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME,
+    GUILD as GUILD_WINDOW, GpuInterface, Hud, INTRO, INVENTORY, LOGIN, MENU, MESSENGER,
+    PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP, SOCKETS, STABLE, STALL, STOREROOM, TEACHER,
+    TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
 };
 use crate::inventory::{Carried, Inventory, Spot};
+use crate::marks::{MarkFolder, MarkPictures};
 use crate::menu::GameMenu;
 use crate::messenger::{FriendAction, FriendsWindow, friend_line};
 use crate::minimap::{START_ZOOM, ZOOMS};
@@ -192,6 +194,10 @@ pub(crate) fn show_screen(ui: &mut Ui, screen: Screen, game_windows: bool) {
         ids::WHISPER,
         ids::MESSENGER,
         ids::FRIEND_QUESTION,
+        ids::GUILD,
+        ids::GUILD_NAME_WINDOW,
+        ids::GUILD_QUESTION,
+        ids::GUILD_MARKS,
         ids::PARTY,
         ids::PARTY_QUESTION,
         ids::TRADING,
@@ -233,6 +239,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             MENU,
             WHISPER,
             MESSENGER,
+            GUILD_WINDOW,
             PARTY_WINDOW,
             TRADING,
             EMOTES,
@@ -460,6 +467,9 @@ pub(crate) struct PlayInterface {
     sockets: SocketWindow,
     whispers: WhisperWindows,
     friends: FriendsWindow,
+    guild: GuildWindow,
+    /// The marks of guilds, for their window and over players' heads.
+    marks: MarkPictures,
     party: PartyWindow,
     trading: TradingWindow,
     emotes: EmoteWindow,
@@ -543,6 +553,8 @@ impl PlayInterface {
             sockets: SocketWindow::new(),
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
+            guild: GuildWindow::new(),
+            marks: MarkPictures::default(),
             party: PartyWindow::new(),
             trading: TradingWindow::new(),
             emotes: EmoteWindow::default(),
@@ -597,6 +609,7 @@ impl PlayInterface {
             interface.set_image(gpu, LOGO_PICTURE, logo)?;
         }
         self.gpu = Some(interface);
+        self.marks.again();
         self.build_button = 0;
         Ok(())
     }
@@ -847,6 +860,7 @@ impl PlayInterface {
             self.sockets.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
+            self.guild.reset(&mut self.ui);
             self.party.reset(&mut self.ui);
             self.trading.reset(&mut self.ui);
             self.emotes.reset(&mut self.ui);
@@ -1035,6 +1049,7 @@ impl PlayInterface {
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
+                    self.guild.update(&mut self.ui, world, &mut self.marks);
                     self.party.update(&mut self.ui, world);
                     let here = world
                         .my_entity()
@@ -1114,6 +1129,9 @@ impl PlayInterface {
     /// opens to show it).
     pub fn on_event(&mut self, event: &Event) {
         self.target.on_event(event);
+        if self.screen == Screen::Game && self.game_windows {
+            self.guild.on_event(&mut self.ui, event);
+        }
         self.trading.on_event(event);
         match event {
             Event::ShopRefused(refusal) if self.screen == Screen::Game => {
@@ -1139,6 +1157,16 @@ impl PlayInterface {
             }
             Event::FriendChanged { name, change } if self.screen == Screen::Game => {
                 if let Some(line) = friend_line(name, None, Some(*change)) {
+                    self.notice(&line);
+                }
+            }
+            Event::GuildJoined { .. }
+            | Event::GuildMember { .. }
+            | Event::GuildEnded { .. }
+            | Event::GuildNotice { .. }
+                if self.screen == Screen::Game =>
+            {
+                if let Some(line) = guild_line(event, printable) {
                     self.notice(&line);
                 }
             }
@@ -1453,6 +1481,18 @@ impl PlayInterface {
         Ok(())
     }
 
+    /// Opens or closes our guild's window, or says that we are in none.
+    fn toggle_guild(&mut self) {
+        if let Some(why) = self.guild.toggle(&mut self.ui) {
+            self.notice(why);
+        }
+    }
+
+    /// The folder the player's pictures for guilds' marks are in.
+    pub fn set_mark_folder(&mut self, folder: std::path::PathBuf) {
+        self.guild.set_folder(MarkFolder(Some(folder)));
+    }
+
     /// Opens or closes the atlas.
     fn toggle_atlas(&mut self) {
         let open = !self.ui.is_visible(ids::ATLAS);
@@ -1472,7 +1512,12 @@ impl PlayInterface {
         size: (u32, u32),
     ) -> anyhow::Result<()> {
         match &mut self.gpu {
-            Some(interface) => interface.draw(gpu, &mut self.ui, Some(files), view, size),
+            Some(interface) => {
+                for (id, mark) in self.marks.take() {
+                    interface.set_image(gpu, id, &mark)?;
+                }
+                interface.draw(gpu, &mut self.ui, Some(files), view, size)
+            }
             None => Ok(()),
         }
     }
@@ -1542,8 +1587,8 @@ impl PlayInterface {
     }
 
     /// The game's own keys outside fields: I opens the inventory, C the
-    /// character window's Character tab, K its Skills tab, J its Emotes tab, M the atlas, R
-    /// gets on or off our mount, B opens Build mode while we may build, 1 to 4 and F1 to F4 use the quickslots of
+    /// character window's Character tab, K its Skills tab, J its Emotes tab, G
+    /// our guild (the client's Alt and G too), M the atlas, R gets on or off our mount, B opens Build mode while we may build, 1 to 4 and F1 to F4 use the quickslots of
     /// the page the bar shows. Escape closes the menu (and the
     /// Settings window), else the question how many, else the shop's
     /// question, else puts back what the
@@ -1578,6 +1623,10 @@ impl PlayInterface {
                 self.character.key(&mut self.ui, Tab::Emotes);
                 return true;
             }
+            Key::Character(c) if c.eq_ignore_ascii_case("g") => {
+                self.toggle_guild();
+                return true;
+            }
             Key::Character(c) if c.eq_ignore_ascii_case("r") => {
                 self.actions.push(Action::ToggleRide);
                 return true;
@@ -1607,6 +1656,10 @@ impl PlayInterface {
                     return true;
                 }
                 if let Some(command) = self.friends.cancel_question(&mut self.ui) {
+                    self.actions.extend(command.map(Action::Command));
+                    return true;
+                }
+                if let Some(command) = self.guild.cancel_question(&mut self.ui) {
                     self.actions.extend(command.map(Action::Command));
                     return true;
                 }
@@ -1661,7 +1714,8 @@ impl PlayInterface {
                     self.actions.push(Action::Command(Command::CloseSockets));
                     return true;
                 }
-                if self.party.cancel()
+                if self.guild.cancel(&mut self.ui)
+                    || self.party.cancel()
                     || self.whispers.cancel(&mut self.ui)
                     || self.friends.cancel(&mut self.ui)
                 {
@@ -1807,6 +1861,12 @@ impl PlayInterface {
                             .extend(commands.into_iter().map(Action::Command));
                     } else if self.screen == Screen::Game
                         && let Some(actions) = self.friends.clicked(&mut self.ui, &id)
+                    {
+                        self.friend_actions(actions);
+                    } else if self.screen == Screen::Game && id == ids::MESSENGER_GUILD {
+                        self.toggle_guild();
+                    } else if self.screen == Screen::Game
+                        && let Some(actions) = self.guild.clicked(&mut self.ui, &id)
                     {
                         self.friend_actions(actions);
                     } else if self.screen == Screen::Game
@@ -2002,6 +2062,11 @@ impl PlayInterface {
                         self.ui.blur();
                     } else if id == ids::MESSENGER_NAME {
                         self.friends.cancel(&mut self.ui);
+                    } else if id == ids::GUILD_WRITE {
+                        // Escape in the line only gives the keyboard back.
+                        self.ui.blur();
+                    } else if id == ids::GUILD_RENAME_NAME || id == ids::GUILD_NAME_VALUE {
+                        self.guild.cancelled(&mut self.ui, &id);
                     } else if id.starts_with("build.") {
                         // Escape in Build mode's fields only gives the
                         // keyboard back.
@@ -2258,10 +2323,15 @@ impl PlayInterface {
                         self.notice("Whisper to whom? /w NAME TEXT");
                     }
                     None if !text.trim().is_empty() => {
-                        // To the party after a `#`, as the client has it.
-                        let (kind, text) = match text.trim().strip_prefix('#') {
-                            Some(text) => (ChatKind::Party, text.trim()),
-                            None => (ChatKind::Talk, text),
+                        // To the party after a `#`, to the guild after a `%`,
+                        // as the client has it.
+                        let line = text.trim();
+                        let (kind, text) = if let Some(text) = line.strip_prefix('#') {
+                            (ChatKind::Party, text.trim())
+                        } else if let Some(text) = line.strip_prefix('%') {
+                            (ChatKind::Guild, text.trim())
+                        } else {
+                            (ChatKind::Talk, text)
                         };
                         if !text.is_empty() {
                             let text = text.to_owned();
@@ -2276,6 +2346,9 @@ impl PlayInterface {
                 if let Some(command) = self.whispers.submitted(&mut self.ui, text) {
                     self.actions.push(Action::Command(command));
                 }
+            }
+            _ if let Some(command) = self.guild.submitted(&mut self.ui, id) => {
+                self.actions.extend(command.map(Action::Command));
             }
             ids::MESSENGER_NAME => {
                 if let Some(command) = self.friends.submitted(&mut self.ui, text) {
@@ -2581,6 +2654,7 @@ mod tests {
             MENU,
             WHISPER,
             MESSENGER,
+            GUILD_WINDOW,
             PARTY_WINDOW,
             TRADING,
             EMOTES,
@@ -2673,7 +2747,8 @@ mod tests {
     #[test]
     fn the_layouts_have_every_id_the_screens_use() {
         let mut interface = interface();
-        for id in ids::ALL {
+        let guild = ids::GUILD_ARRAYS.into_iter().flatten().copied();
+        for id in ids::ALL.into_iter().chain(guild) {
             assert!(interface.ui.has(id), "{id}");
         }
         // The client's interface art, its characters' faces, a game master's mark from its locale,
@@ -3604,6 +3679,122 @@ mod tests {
         // Leaving the game takes the board away.
         interface.follow(Progress::Choosing, &World::default());
         assert!(!interface.ui.is_visible(ids::PARTY));
+    }
+
+    #[test]
+    fn a_guild_from_the_chat_line_the_question_the_key_and_the_friends_list() {
+        use m2_core::{Guild, GuildAsk, GuildMember, GuildNotice, KnownGuild};
+        let commands = |actions: Vec<Action>| -> Vec<Command> {
+            let command = |action| match action {
+                Action::Command(command) => command,
+                other => panic!("{other:?}"),
+            };
+            actions.into_iter().map(command).collect()
+        };
+        let mut interface = interface();
+        let mut world = World::default();
+        interface.follow(Progress::Playing, &world);
+        // What starts with % goes to the guild; % alone nowhere.
+        let enter = NamedKey::Enter;
+        for (typed, said) in [
+            ("%over here", Some((ChatKind::Guild, "over here"))),
+            ("50% off", Some((ChatKind::Talk, "50% off"))),
+            ("% ", None),
+        ] {
+            press(&mut interface, enter);
+            type_text(&mut interface, typed);
+            press(&mut interface, enter);
+            let sent = commands(interface.take_actions());
+            let expected = said.map(|(kind, text)| Command::Chat {
+                kind,
+                text: text.to_owned(),
+            });
+            assert_eq!(sent, Vec::from_iter(expected), "{typed}");
+        }
+        // In none, G says so.
+        type_text(&mut interface, "g");
+        assert!(!interface.ui.is_visible(ids::GUILD));
+        let last = |interface: &PlayInterface| {
+            let lines = interface.ui.lines(ids::CHAT_LOG);
+            lines.last().map(|line| (*line).to_owned())
+        };
+        assert_eq!(last(&interface).as_deref(), Some("You are in no guild."));
+        // An invitation gets the question; Escape is a no, and opens no
+        // menu.
+        let ask = GuildAsk {
+            name: "Cid".to_owned(),
+            guild: "Wolves".to_owned(),
+        };
+        world.guild_asks.push(ask);
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::GUILD_QUESTION));
+        assert!(press(&mut interface, NamedKey::Escape));
+        let name = "Cid".to_owned();
+        let accept = false;
+        assert_eq!(
+            commands(interface.take_actions()),
+            [Command::AnswerGuild { name, accept }]
+        );
+        assert!(!interface.ui.is_visible(ids::MENU));
+        // In a guild: G and the friends list's button open and close it.
+        world.guild_asks.clear();
+        let member = GuildMember {
+            name: "Cid".to_owned(),
+            class: 0,
+            level: 1,
+            rank: 1,
+            online: true,
+        };
+        world.guild = Some(Guild {
+            id: 4,
+            you: 1,
+            most: 32,
+            ranks: Vec::new(),
+            members: [(1, member)].into(),
+            board: Vec::new(),
+        });
+        let known = KnownGuild {
+            name: "Wolves".to_owned(),
+            mark: Some(vec![1; 768].into()),
+        };
+        world.guilds.insert(4, known);
+        interface.follow(Progress::Playing, &world);
+        type_text(&mut interface, "G");
+        interface.follow(Progress::Playing, &world);
+        assert!(interface.ui.is_visible(ids::GUILD));
+        assert_eq!(interface.ui.text(ids::GUILD_NAME), Some("Wolves"));
+        // A letter typed in a field of its is no key of the game.
+        interface.ui.focus(ids::GUILD_WRITE);
+        type_text(&mut interface, "g");
+        assert!(interface.ui.is_visible(ids::GUILD));
+        assert_eq!(interface.ui.text(ids::GUILD_WRITE), Some("g"));
+        press(&mut interface, enter);
+        let text = "g".to_owned();
+        let announcement = false;
+        assert_eq!(
+            commands(interface.take_actions()),
+            [Command::PostToGuild { text, announcement }]
+        );
+        // Escape leaves the field, then shuts the window, and no more.
+        assert!(press(&mut interface, NamedKey::Escape));
+        interface.take_actions();
+        assert!(interface.ui.is_visible(ids::GUILD));
+        assert!(press(&mut interface, NamedKey::Escape));
+        assert!(!interface.ui.is_visible(ids::GUILD));
+        assert!(!interface.ui.is_visible(ids::MENU));
+        interface.ui.set_visible(ids::MESSENGER, true);
+        click(&mut interface, ids::MESSENGER_GUILD);
+        assert!(interface.ui.is_visible(ids::GUILD));
+        // What happens to it is a line in the chat.
+        interface.on_event(&Event::GuildNotice {
+            name: "Dee".to_owned(),
+            notice: GuildNotice::Declined,
+        });
+        let line = last(&interface).unwrap();
+        assert_eq!(line, "Dee declined your invitation.");
+        // Leaving the game takes its windows away.
+        interface.follow(Progress::Choosing, &World::default());
+        assert!(!interface.ui.is_visible(ids::GUILD));
     }
 
     /// Clicks the middle of a node, as the pointer would.
@@ -4735,6 +4926,7 @@ mod tests {
             friends: true,
             whispers: true,
             emotes: true,
+            guilds: true,
         };
         let mut bits = 0;
         for (bit, button) in ids::SETTINGS_REFUSE.into_iter().enumerate() {

@@ -11,18 +11,19 @@ Chat kinds keep the values the client's game files use:
 | 1 | info | lines from the server |
 | 2 | notice | a server notice |
 | 3 | party | the members of a party ([`parties.md`](parties.md)) |
-| 4 | guild | |
+| 4 | guild | the members of a guild ([`guilds.md`](guilds.md)) |
 | 5 | command | the answer to a command |
 | 6 | shout | everyone in the game |
 | 8 | big notice | shown in the middle of the screen |
 
-openm2's server takes 0, 3 and 6, and sends 0, 1, 3 and 6.
+openm2's server takes 0, 3, 4 and 6, and sends 0, 1, 3, 4 and 6.
 
 ## Sending
 - **SendChat** carries `kind` and `text`, in the game only. The client refuses it before (an `Ignored` event), and refuses a line over 512 bytes.
 - The server closes the connection for a SendChat outside the game. It drops empty lines, lines over 512 bytes and lines with control characters, without an answer ([`server/session.md`](../../server/session.md), "Chat").
 - **Talk** (0): the line goes out as `Name: text`, kind 0, with the speaker's `vid` and `empire`, to the speaker and to every player that sees it.
 - **Party** (3): the same line, kind 3, to every member of the speaker's party in the game, wherever they are; in no party, the speaker gets the info line `You are in no party.`
+- **Guild** (4): the same line, kind 4, to every member of the speaker's guild in the game; in none, the speaker gets the info line `You are in no guild.`
 - **Shout** (6): the same line, kind 6, to every player in the game.
 - Other kinds are ignored.
 - So the speaker gets its own line back.
@@ -33,7 +34,7 @@ A talk line starting with `/` is a command, not a line for others:
 - `/skillgroup 1` or `/skillgroup 2`: choose the skill group in a world without teachers, a game master's command in one with them ([`skills.md`](skills.md), "Skill numbers and groups");
 - anything else: the info line `Unknown command <name>`.
 
-`/w` and `/whisper` are the client's own: `play` sends them as whispers (below), never as chat. A line that starts with `#` it sends to the party, without the `#`.
+`/w` and `/whisper` are the client's own: `play` sends them as whispers (below), never as chat. A line that starts with `#` it sends to the party, one with `%` to the guild, without the sign.
 
 Restarting and spending skill and status points are messages of their own (Restart, RaiseSkill, RaiseStatus), not commands.
 

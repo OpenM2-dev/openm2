@@ -9,33 +9,36 @@
 
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
-    AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerParty, AnswerTrade, AskEconomy,
-    AskFriend, AskToDuel, AskToJoinParty, AskToTrade, BuyFromStall, CLIENT_MESSAGES, CanBuild,
-    Cast, ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated,
+    AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerGuild, AnswerParty, AnswerTrade,
+    AskEconomy, AskFriend, AskToDuel, AskToJoinParty, AskToTrade, BuyFromStall, CLIENT_MESSAGES,
+    CanBuild, Cast, ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated,
     CharacterList, CharacterMove, CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage,
-    CloseStall, CloseStoreroom, CloseTrade, CreateCharacter, Damage, DropGold, DropItem, Duel,
-    Emote, EmoteAsked, EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect, EntityEmote,
-    EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn,
-    EntityStall, EntityUpdate, Fishing, Flight, Friend, FriendAsked, FriendChanged, FriendNotice,
-    Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Hello, Hit, InviteToParty,
-    ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem, LearnSkillGroup,
-    LeaveGame, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME,
-    MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem, MoveRefused,
-    OfferGold, OfferItem, OpenStall, Party, PartyAsked, PartyEnded, PartyMember,
-    PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles, PartyShare,
-    Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue, Points,
-    PointsChanged, Pong, Projectile, Provider, ProviderLogin, QuickSlotCleared, QuickSlotSet,
-    QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend, RemoveFromParty,
-    Restart, RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper,
-    ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals, SetShop,
-    SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
-    ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
-    StableOpened, StallClosed, StallGood, StallOffer, StallOpened, StallSetUp, StallSold, Start,
-    StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots, TakeBackItem, Talk,
-    TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded, TradeItem,
-    TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost, UpgradeOffer,
-    UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable, Wearables, Welcome,
-    Whisper, WhisperRefused,
+    CloseStall, CloseStoreroom, CloseTrade, CreateCharacter, Damage, DisbandGuild, DropGold,
+    DropItem, Duel, Emote, EmoteAsked, EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect,
+    EntityEmote, EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove, EntitySkills,
+    EntitySpawn, EntityStall, EntityUpdate, Fishing, Flight, FoundGuild, Friend, FriendAsked,
+    FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove,
+    Guild, GuildAsked, GuildBoard, GuildEnded, GuildMember, GuildMemberChanged, GuildMemberLeft,
+    GuildNotice, GuildOffer, GuildPost, GuildRank, GuildRankChanged, GuildShown, Hello, Hit,
+    InviteToGuild, InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet,
+    KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LeaveGuild, LeaveParty, LoginRefused, Loot,
+    LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost,
+    MountOffer, MountState, MoveItem, MoveRefused, OfferGold, OfferItem, OpenStall, Party,
+    PartyAsked, PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth, PartyMemberLeft,
+    PartyNotice, PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed,
+    Placement, PointValue, Points, PointsChanged, Pong, PostToGuild, Projectile, Provider,
+    ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus,
+    ReelIn, Refused, RemoveFriend, RemoveFromGuild, RemoveFromParty, RemoveGuildPost, Restart,
+    RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper, ServerMessage,
+    SetGuildMark, SetGuildRank, SetLoot, SetMemberRank, SetPartyRole, SetPartyShare, SetQuickSlot,
+    SetRefusals, SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened,
+    ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills,
+    SocketOffer, StableOpened, StallClosed, StallGood, StallOffer, StallOpened, StallSetUp,
+    StallSold, Start, StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots,
+    TakeBackItem, Talk, TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded,
+    TradeItem, TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost,
+    UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
+    Wearables, Welcome, Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -2347,11 +2350,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=74).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=85).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=93).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=103).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -3027,7 +3030,7 @@ fn the_biggest_messages_fit_their_frame_limits() {
         assert!(other.len() < skills.len());
     }
     assert!(frame(&skills, MAX_SERVER_FRAME).is_ok());
-    // A full Placeables is the biggest of all, and still fits.
+    // A full Placeables is bigger than all of them, and still fits.
     let placeables = ServerMessage::Placeables(Placeables {
         kind: 0,
         entries: (0..400)
@@ -3042,6 +3045,50 @@ fn the_biggest_messages_fit_their_frame_limits() {
     .unwrap();
     assert_eq!(placeables.len(), 3_604);
     assert!(frame(&placeables, MAX_SERVER_FRAME).is_ok());
+    // But for the largest guild, which does too; its board and its mark are
+    // smaller.
+    let guild = ServerMessage::Guild(Guild {
+        guild: u32::MAX,
+        you: u16::MAX,
+        most: u8::MAX,
+        ranks: (0..15)
+            .map(|_| GuildRank {
+                name: "a".repeat(24),
+                rights: 7,
+            })
+            .collect(),
+        members: (0..100)
+            .map(|member| GuildMember {
+                member,
+                name: "a".repeat(24),
+                class: 7,
+                level: u8::MAX,
+                rank: 15,
+                online: true,
+            })
+            .collect(),
+    })
+    .to_bytes()
+    .unwrap();
+    assert_eq!(guild.len(), 3_617);
+    assert!(frame(&guild, MAX_SERVER_FRAME).is_ok());
+    let board = ServerMessage::GuildBoard(GuildBoard {
+        posts: (0..12)
+            .map(|post| GuildPost {
+                post,
+                writer: "a".repeat(24),
+                text: "a".repeat(200),
+                announcement: true,
+            })
+            .collect(),
+    })
+    .to_bytes()
+    .unwrap();
+    assert_eq!(board.len(), 2_799);
+    let mark = ClientMessage::SetGuildMark(SetGuildMark {
+        mark: vec![u8::MAX; 768],
+    });
+    assert_eq!(mark.to_bytes().unwrap().len(), 771);
 }
 
 // ---------------------------------------------------------------------------
@@ -3326,6 +3373,7 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
             FriendChanged { name, status }
         )),
         party_message(),
+        guild_message(),
         text(24).prop_map(|name| ServerMessage::FriendAsked(FriendAsked { name })),
         (text(24), any::<u8>())
             .prop_map(|(name, notice)| ServerMessage::FriendNotice(FriendNotice { name, notice })),
@@ -3483,6 +3531,103 @@ fn party_message() -> impl Strategy<Value = ServerMessage> {
         any::<u8>().prop_map(|share| ServerMessage::PartyShare(PartyShare { share })),
         proptest::collection::vec(any::<u8>(), 0..=8)
             .prop_map(|roles| ServerMessage::PartyRoles(PartyRoles { roles })),
+    ]
+}
+
+fn guild_message() -> impl Strategy<Value = ServerMessage> {
+    let member = (
+        (any::<u16>(), text(24), any::<u8>()),
+        any::<(u8, u8, bool)>(),
+    )
+        .prop_map(
+            |((member, name, class), (level, rank, online))| GuildMember {
+                member,
+                name,
+                class,
+                level,
+                rank,
+                online,
+            },
+        )
+        .boxed();
+    let rank = (text(24), any::<u8>())
+        .prop_map(|(name, rights)| GuildRank { name, rights })
+        .boxed();
+    let post = (any::<u32>(), text(24), text(200), any::<bool>()).prop_map(
+        |(post, writer, text, announcement)| GuildPost {
+            post,
+            writer,
+            text,
+            announcement,
+        },
+    );
+    prop_oneof![
+        any::<(u32, u8, u32)>().prop_map(|(vid, level, gold)| {
+            ServerMessage::GuildOffer(GuildOffer { vid, level, gold })
+        }),
+        (
+            any::<u32>(),
+            text(24),
+            proptest::collection::vec(any::<u8>(), 0..=768)
+        )
+            .prop_map(|(guild, name, mark)| ServerMessage::GuildShown(GuildShown {
+                guild,
+                name,
+                mark
+            })),
+        (
+            any::<(u32, u16, u8)>(),
+            proptest::collection::vec(rank.clone(), 0..=15),
+            proptest::collection::vec(member.clone(), 0..=20)
+        )
+            .prop_map(|((guild, you, most), ranks, members)| {
+                ServerMessage::Guild(Guild {
+                    guild,
+                    you,
+                    most,
+                    ranks,
+                    members,
+                })
+            }),
+        member.prop_map(|member| ServerMessage::GuildMemberChanged(GuildMemberChanged { member })),
+        any::<(u16, bool)>().prop_map(|(member, removed)| {
+            ServerMessage::GuildMemberLeft(GuildMemberLeft { member, removed })
+        }),
+        any::<u8>().prop_map(|reason| ServerMessage::GuildEnded(GuildEnded { reason })),
+        (any::<u8>(), rank).prop_map(|(rank, now)| ServerMessage::GuildRankChanged(
+            GuildRankChanged { rank, now }
+        )),
+        proptest::collection::vec(post, 0..=12)
+            .prop_map(|posts| ServerMessage::GuildBoard(GuildBoard { posts })),
+        (text(24), text(24))
+            .prop_map(|(name, guild)| ServerMessage::GuildAsked(GuildAsked { name, guild })),
+        (text(24), any::<u8>())
+            .prop_map(|(name, notice)| ServerMessage::GuildNotice(GuildNotice { name, notice })),
+    ]
+}
+
+fn guild_order() -> impl Strategy<Value = ClientMessage> {
+    prop_oneof![
+        (any::<u32>(), text(24))
+            .prop_map(|(vid, name)| ClientMessage::FoundGuild(FoundGuild { vid, name })),
+        any::<u32>().prop_map(|vid| ClientMessage::InviteToGuild(InviteToGuild { vid })),
+        (text(24), any::<bool>())
+            .prop_map(|(name, accept)| ClientMessage::AnswerGuild(AnswerGuild { name, accept })),
+        Just(ClientMessage::LeaveGuild(LeaveGuild)),
+        Just(ClientMessage::DisbandGuild(DisbandGuild)),
+        any::<u16>().prop_map(|member| ClientMessage::RemoveFromGuild(RemoveFromGuild { member })),
+        any::<(u16, u8)>().prop_map(|(member, rank)| {
+            ClientMessage::SetMemberRank(SetMemberRank { member, rank })
+        }),
+        (any::<u8>(), text(24), any::<u8>()).prop_map(|(rank, name, rights)| {
+            ClientMessage::SetGuildRank(SetGuildRank { rank, name, rights })
+        }),
+        (text(200), any::<bool>()).prop_map(|(text, announcement)| {
+            ClientMessage::PostToGuild(PostToGuild { text, announcement })
+        }),
+        any::<u32>().prop_map(|post| ClientMessage::RemoveGuildPost(RemoveGuildPost { post })),
+        proptest::collection::vec(any::<u8>(), 0..=768)
+            .prop_map(|mark| ClientMessage::SetGuildMark(SetGuildMark { mark })),
     ]
 }
 
@@ -3768,6 +3913,7 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
                 redirect,
             })
         ),
+        guild_order(),
         (any::<(u8, u8, u16, i32, i32, u32)>()).prop_map(|(kind, argument, angle, x, y, time)| {
             ClientMessage::CharacterMove(CharacterMove {
                 kind,
@@ -4077,6 +4223,269 @@ fn a_players_shop_as_others_see_it_and_buy_from_it() {
         0x07, 0x00, 0x00, 0x00, // stall = 7
     ];
     check_s2c(ServerMessage::StallClosed(StallClosed { stall: 7 }), &wire);
+}
+
+#[test]
+fn a_guild_founded_and_joined() {
+    let wire = concat(&[
+        &[0x0D],                   // frame length = 13
+        &[0x4B],                   // id = 75
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+        &[0x06, 0x00],             // name: 6 bytes
+        b"Wolves",
+    ]);
+    let found = FoundGuild {
+        vid: 10_000,
+        name: "Wolves".into(),
+    };
+    check_c2s(ClientMessage::FoundGuild(found), &wire);
+    let wire = concat(&[
+        &[0x05],                   // frame length = 5
+        &[0x4C],                   // id = 76
+        &[0x10, 0x27, 0x00, 0x00], // vid = 10000
+    ]);
+    let invite = InviteToGuild { vid: 10_000 };
+    check_c2s(ClientMessage::InviteToGuild(invite), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x4D],       // id = 77
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x01], // accept = true
+    ]);
+    let answer = AnswerGuild {
+        name: "Ann".into(),
+        accept: true,
+    };
+    check_c2s(ClientMessage::AnswerGuild(answer), &wire);
+    let wire = [
+        0x0A, // frame length = 10
+        0x5E, // id = 94
+        0x10, 0x27, 0x00, 0x00, // vid = 10000
+        0x28, // level = 40
+        0x40, 0x0D, 0x03, 0x00, // gold = 200000
+    ];
+    let offer = GuildOffer {
+        vid: 10_000,
+        level: 40,
+        gold: 200_000,
+    };
+    check_s2c(ServerMessage::GuildOffer(offer), &wire);
+    let wire = concat(&[
+        &[0x0E],       // frame length = 14
+        &[0x66],       // id = 102
+        &[0x03, 0x00], // name: 3 bytes
+        b"Ann",
+        &[0x06, 0x00], // guild: 6 bytes
+        b"Wolves",
+    ]);
+    let asked = GuildAsked {
+        name: "Ann".into(),
+        guild: "Wolves".into(),
+    };
+    check_s2c(ServerMessage::GuildAsked(asked), &wire);
+    let wire = concat(&[
+        &[0x07],       // frame length = 7
+        &[0x67],       // id = 103
+        &[0x03, 0x00], // name: 3 bytes
+        b"Bob",
+        &[0x08], // notice = 8 (declined)
+    ]);
+    let notice = GuildNotice {
+        name: "Bob".into(),
+        notice: 8,
+    };
+    check_s2c(ServerMessage::GuildNotice(notice), &wire);
+}
+
+#[test]
+fn a_guilds_orders() {
+    let wire = [0x01, 0x4E]; // frame length = 1, id = 78
+    check_c2s(ClientMessage::LeaveGuild(LeaveGuild), &wire);
+    let wire = [0x01, 0x4F]; // frame length = 1, id = 79
+    check_c2s(ClientMessage::DisbandGuild(DisbandGuild), &wire);
+    let wire = [
+        0x03, // frame length = 3
+        0x50, // id = 80
+        0x02, 0x01, // member = 258
+    ];
+    let remove = RemoveFromGuild { member: 258 };
+    check_c2s(ClientMessage::RemoveFromGuild(remove), &wire);
+    let wire = [
+        0x04, // frame length = 4
+        0x51, // id = 81
+        0x02, 0x01, // member = 258
+        0x0F, // rank = 15
+    ];
+    let rank = SetMemberRank {
+        member: 258,
+        rank: 15,
+    };
+    check_c2s(ClientMessage::SetMemberRank(rank), &wire);
+    let wire = concat(&[
+        &[0x0B],       // frame length = 11
+        &[0x52],       // id = 82
+        &[0x03],       // rank = 3
+        &[0x06, 0x00], // name: 6 bytes
+        b"Scouts",
+        &[0x05], // rights = 5 (invite, announce)
+    ]);
+    let set = SetGuildRank {
+        rank: 3,
+        name: "Scouts".into(),
+        rights: 5,
+    };
+    check_c2s(ClientMessage::SetGuildRank(set), &wire);
+    let wire = concat(&[
+        &[0x06],       // frame length = 6
+        &[0x53],       // id = 83
+        &[0x02, 0x00], // text: 2 bytes
+        b"hi",
+        &[0x01], // announcement = true
+    ]);
+    let post = PostToGuild {
+        text: "hi".into(),
+        announcement: true,
+    };
+    check_c2s(ClientMessage::PostToGuild(post), &wire);
+    let wire = [
+        0x05, // frame length = 5
+        0x54, // id = 84
+        0x10, 0x27, 0x00, 0x00, // post = 10000
+    ];
+    let remove = RemoveGuildPost { post: 10_000 };
+    check_c2s(ClientMessage::RemoveGuildPost(remove), &wire);
+    let wire = [
+        0x07, // frame length = 7
+        0x55, // id = 85
+        0x04, 0x00, 0x01, 0x02, 0x03, 0xFF, // mark: 4 bytes
+    ];
+    let mark = SetGuildMark {
+        mark: vec![1, 2, 3, 255],
+    };
+    check_c2s(ClientMessage::SetGuildMark(mark), &wire);
+}
+
+/// A member of a guild, and its bytes.
+fn guild_member() -> (GuildMember, Vec<u8>) {
+    let bytes = concat(&[
+        &[0x02, 0x00], // member = 2
+        &[0x03, 0x00], // name: 3 bytes
+        b"Bob",
+        &[0x05], // class = 5
+        &[0x1E], // level = 30
+        &[0x0F], // rank = 15
+        &[0x01], // online = true
+    ]);
+    let member = GuildMember {
+        member: 2,
+        name: "Bob".into(),
+        class: 5,
+        level: 30,
+        rank: 15,
+        online: true,
+    };
+    (member, bytes)
+}
+
+#[test]
+fn our_guild_as_the_server_tells_it() {
+    let (member, bytes) = guild_member();
+    let rank_bytes = concat(&[
+        &[0x06, 0x00], // name: 6 bytes
+        b"Leader",
+        &[0x07], // rights = 7 (all)
+    ]);
+    let rank = GuildRank {
+        name: "Leader".into(),
+        rights: 7,
+    };
+    let wire = concat(&[
+        &[0x20],                   // frame length = 32
+        &[0x60],                   // id = 96
+        &[0x09, 0x00, 0x00, 0x00], // guild = 9
+        &[0x02, 0x00],             // you = 2
+        &[0x20],                   // most = 32
+        &[0x01, 0x00],             // ranks: 1
+        &rank_bytes,
+        &[0x01, 0x00], // members: 1
+        &bytes,
+    ]);
+    let guild = Guild {
+        guild: 9,
+        you: 2,
+        most: 32,
+        ranks: vec![rank.clone()],
+        members: vec![member.clone()],
+    };
+    check_s2c(ServerMessage::Guild(guild), &wire);
+    let wire = concat(&[
+        &[0x0C], // frame length = 12
+        &[0x61], // id = 97
+        &bytes,
+    ]);
+    let changed = GuildMemberChanged { member };
+    check_s2c(ServerMessage::GuildMemberChanged(changed), &wire);
+    let wire = [
+        0x04, // frame length = 4
+        0x62, // id = 98
+        0x02, 0x00, // member = 2
+        0x01, // removed = true
+    ];
+    let left = GuildMemberLeft {
+        member: 2,
+        removed: true,
+    };
+    check_s2c(ServerMessage::GuildMemberLeft(left), &wire);
+    let wire = [0x02, 0x63, 0x01]; // frame length = 2, id = 99, reason = 1
+    let ended = GuildEnded { reason: 1 };
+    check_s2c(ServerMessage::GuildEnded(ended), &wire);
+    let wire = concat(&[
+        &[0x0B], // frame length = 11
+        &[0x64], // id = 100
+        &[0x01], // rank = 1
+        &rank_bytes,
+    ]);
+    let changed = GuildRankChanged { rank: 1, now: rank };
+    check_s2c(ServerMessage::GuildRankChanged(changed), &wire);
+}
+
+#[test]
+fn a_guilds_mark_and_board() {
+    let wire = concat(&[
+        &[0x13],                   // frame length = 19
+        &[0x5F],                   // id = 95
+        &[0x09, 0x00, 0x00, 0x00], // guild = 9
+        &[0x06, 0x00],             // name: 6 bytes
+        b"Wolves",
+        &[0x04, 0x00, 0x01, 0x02, 0x03, 0xFF], // mark: 4 bytes
+    ]);
+    let shown = GuildShown {
+        guild: 9,
+        name: "Wolves".into(),
+        mark: vec![1, 2, 3, 255],
+    };
+    check_s2c(ServerMessage::GuildShown(shown), &wire);
+    let wire = concat(&[
+        &[0x11],                   // frame length = 17
+        &[0x65],                   // id = 101
+        &[0x01, 0x00],             // posts: 1
+        &[0x10, 0x27, 0x00, 0x00], // post = 10000
+        &[0x03, 0x00],             // writer: 3 bytes
+        b"Ann",
+        &[0x02, 0x00], // text: 2 bytes
+        b"hi",
+        &[0x00], // announcement = false
+    ]);
+    let board = GuildBoard {
+        posts: vec![GuildPost {
+            post: 10_000,
+            writer: "Ann".into(),
+            text: "hi".into(),
+            announcement: false,
+        }],
+    };
+    check_s2c(ServerMessage::GuildBoard(board), &wire);
 }
 
 #[test]

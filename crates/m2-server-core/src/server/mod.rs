@@ -26,6 +26,7 @@ mod fishing;
 mod friends;
 mod grid;
 mod ground;
+mod guilds;
 mod hello;
 mod items;
 mod kills;
@@ -64,6 +65,7 @@ use rand_core::{Rng as _, SeedableRng as _};
 use secrecy::SecretBox;
 
 pub use auth::valid_provider_id;
+pub use guilds::{GUILD_MARK, GUILD_POSTS, GUILD_RANKS, valid_guild_name, valid_rank_name};
 pub use select::{MAX_CHARACTERS, valid_character_name};
 pub use walk::{walk_duration, walk_time_percent};
 pub use world::MAX_CHAT;
@@ -75,6 +77,7 @@ use self::emotes::EmoteAsk;
 use self::friends::FriendAsk;
 use self::grid::{Grid, GroupId};
 use self::ground::GroundItem;
+use self::guilds::{Guild, GuildAsk, GuildId};
 use self::items::{Bag, QUICKSLOTS, Quick};
 use self::mobs::{Group, Mob};
 use self::mounts::Mount;
@@ -370,6 +373,22 @@ pub enum Event {
         /// The character's number.
         character: u32,
     },
+    /// A character is in a guild now.
+    GuildJoined {
+        /// The guild's number.
+        guild: u32,
+        /// The character's number.
+        character: u32,
+        /// Whether it founded the guild, and leads it.
+        founded: bool,
+    },
+    /// A character is in its guild no more.
+    GuildLeft {
+        /// The guild's number.
+        guild: u32,
+        /// The character's number.
+        character: u32,
+    },
     /// Two characters traded.
     Traded {
         /// Their numbers.
@@ -629,6 +648,17 @@ impl fmt::Display for Event {
             }
             Event::PartyLeft { party, character } => {
                 write!(f, "character {character} left party {party}")
+            }
+            Event::GuildJoined {
+                guild,
+                character,
+                founded,
+            } => {
+                let how = if *founded { "founded" } else { "joined" };
+                write!(f, "character {character} {how} guild {guild}")
+            }
+            Event::GuildLeft { guild, character } => {
+                write!(f, "character {character} left guild {guild}")
             }
             Event::Traded {
                 characters: [a, b],
@@ -912,6 +942,8 @@ struct Player {
     /// When it was last told that it can't fight where it or its rival
     /// stands.
     told_safe: Option<Millis>,
+    /// The guilds it was told the names and marks of (GuildShown).
+    guilds_told: BTreeSet<GuildId>,
 }
 
 impl Player {
@@ -970,6 +1002,12 @@ struct Conn {
     /// When it asked someone for a duel, within the last
     /// [`Config::duel_ask_window`].
     duel_asked_at: Vec<Millis>,
+    /// When it invited someone to its guild, within the last
+    /// [`Config::guild_ask_window`].
+    guild_asked_at: Vec<Millis>,
+    /// When it sent a message about its guild, within the last
+    /// [`Config::guild_order_window`].
+    guild_ordered_at: Vec<Millis>,
 }
 
 /// Who waits for a store request's answer.
@@ -985,6 +1023,8 @@ enum Waiter {
     /// Nobody: a friendship between characters of these two accounts
     /// written; a login of either waits for it as for a save.
     Friendship([AccountId; 2]),
+    /// Nobody: guilds written ([`guilds::Writes`] has which).
+    Guilds,
     /// Nobody: the world's placements kept (Build mode).
     Placements,
     /// Nobody: the world's own economy kept (Build mode).
@@ -1067,6 +1107,18 @@ pub struct Server {
     /// The duels asked for, fought, and lost with a revenge to take, by who
     /// they are between.
     duels: BTreeMap<Pair, Duel>,
+    /// The world's guilds, by their numbers.
+    guilds: BTreeMap<GuildId, Guild>,
+    /// The guild of each character in one, in the game or not, and its
+    /// number there.
+    guild_members: BTreeMap<u32, (GuildId, u16)>,
+    /// The last guild number given.
+    last_guild: GuildId,
+    /// The invitations to guilds waiting for their answers, by the asked
+    /// character's number and the asker's.
+    guild_asks: BTreeMap<(u32, u32), GuildAsk>,
+    /// What of the guilds isn't in storage yet.
+    guild_writes: guilds::Writes,
     /// Failed sign-ins and tickets, by where they came from.
     failures: BTreeMap<IpAddr, Vec<Millis>>,
     next_save: Millis,
@@ -1183,6 +1235,11 @@ impl Server {
             last_stall: 0,
             emote_asks: BTreeMap::new(),
             duels: BTreeMap::new(),
+            guilds: BTreeMap::new(),
+            guild_members: BTreeMap::new(),
+            last_guild: 0,
+            guild_asks: BTreeMap::new(),
+            guild_writes: guilds::Writes::default(),
             failures: BTreeMap::new(),
             next_save,
             vids: BTreeMap::new(),
@@ -1262,8 +1319,10 @@ impl Server {
                     self.close(now, conn, "the server is stopping");
                 }
                 self.last_bonds(now);
+                self.last_guilds();
             }
         }
+        self.write_guilds(now);
         std::mem::take(&mut self.out)
     }
 
@@ -1318,6 +1377,8 @@ impl Server {
                 party_asked_at: Vec::new(),
                 trade_asked_at: Vec::new(),
                 duel_asked_at: Vec::new(),
+                guild_asked_at: Vec::new(),
+                guild_ordered_at: Vec::new(),
                 emote_asked_at: Vec::new(),
             },
         );
@@ -1370,6 +1431,21 @@ impl Server {
             ClientMessage::SetPartyShare(set) => self.set_party_share(now, conn, set.share),
             ClientMessage::AskToTrade(ask) => self.ask_to_trade(now, conn, ask.vid),
             ClientMessage::AskToDuel(ask) => self.ask_to_duel(now, conn, ask.vid),
+            ClientMessage::FoundGuild(found) => self.found_guild(now, conn, found),
+            ClientMessage::InviteToGuild(invite) => self.invite_to_guild(now, conn, invite.vid),
+            ClientMessage::AnswerGuild(answer) => self.answer_guild(now, conn, answer),
+            ClientMessage::LeaveGuild(_) => self.leave_guild(now, conn),
+            ClientMessage::DisbandGuild(_) => self.disband_guild(now, conn),
+            ClientMessage::RemoveFromGuild(remove) => {
+                self.remove_from_guild(now, conn, remove.member);
+            }
+            ClientMessage::SetMemberRank(set) => {
+                self.set_member_rank(now, conn, set.member, set.rank);
+            }
+            ClientMessage::SetGuildRank(set) => self.set_guild_rank(now, conn, set),
+            ClientMessage::PostToGuild(post) => self.post_to_guild(now, conn, post),
+            ClientMessage::RemoveGuildPost(post) => self.remove_guild_post(now, conn, post.post),
+            ClientMessage::SetGuildMark(set) => self.set_guild_mark(now, conn, set.mark),
             ClientMessage::AnswerTrade(answer) => self.answer_trade(now, conn, answer),
             ClientMessage::OfferItem(offer) => self.offer_item(now, conn, offer),
             ClientMessage::TakeBackItem(back) => self.take_back_item(now, conn, back.place),
@@ -1460,6 +1536,12 @@ impl Server {
                 }
                 return;
             }
+            Waiter::Guilds => {
+                if let StoreAnswer::GuildsSaved(result) = answer {
+                    self.guilds_saved(now, result);
+                }
+                return;
+            }
             Waiter::Placements => {
                 if let StoreAnswer::PlacementsSaved(Err(error)) = answer {
                     self.event(Event::StoreFailed {
@@ -1492,6 +1574,7 @@ impl Server {
             StoreAnswer::CharacterCreated(result) => self.created(now, conn, result),
             StoreAnswer::Saved(_)
             | StoreAnswer::FriendshipWritten(_)
+            | StoreAnswer::GuildsSaved(_)
             | StoreAnswer::PlacementsSaved(_)
             | StoreAnswer::EconomySaved(_) => {}
         }
@@ -1539,6 +1622,7 @@ impl Server {
         self.party_tick(now);
         self.trade_tick(now);
         self.duel_tick(now);
+        self.guild_tick(now);
         self.emote_tick(now);
         self.regenerate(now);
         self.mount_tick(now);
@@ -1589,6 +1673,7 @@ impl Server {
         self.mount_left(conn);
         self.friends_left(conn);
         self.party_left_game(now, conn);
+        self.guild_left_game(conn);
         self.trade_left_game(conn);
         self.duels_left_game(conn);
         self.stall_left_game(conn);

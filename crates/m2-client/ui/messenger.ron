@@ -49,6 +49,8 @@
                 // a player by name.
                 (id: "messenger.whisper", anchor: BottomLeft, pos: (14, 46), size: (21, 18), kind: Button(skin: "messenger_whisper", text: "")),
                 (id: "messenger.remove", anchor: BottomLeft, pos: (40, 46), size: (21, 18), kind: Button(skin: "messenger_remove", text: "")),
+                // Our guild's window.
+                (id: "messenger.guild", anchor: Bottom, pos: (0, 44), size: (61, 21), kind: Button(skin: "button", text: "Guild")),
                 (id: "messenger.add", anchor: BottomRight, pos: (14, 46), size: (21, 18), kind: Button(skin: "messenger_add", text: "")),
                 (id: "messenger.name_bar", anchor: BottomLeft, pos: (14, 14), size: (Fill(14), 22), hidden: true, kind: Panel(skin: "field"), children: [
                     (id: "messenger.name", pos: (6, 2), size: (Fill(6), 18), kind: Edit(max_chars: 24)),

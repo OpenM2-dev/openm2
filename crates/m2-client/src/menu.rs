@@ -161,8 +161,16 @@ impl GameMenu {
 }
 
 /// Each refusal's button in the Settings window, and whether it is on.
-fn refusals(of: &mut Refusals) -> [(&'static str, &mut bool); 6] {
-    let [trades, invitations, joining, friends, whispers, emotes] = ids::SETTINGS_REFUSE;
+fn refusals(of: &mut Refusals) -> [(&'static str, &mut bool); 7] {
+    let [
+        trades,
+        invitations,
+        joining,
+        friends,
+        whispers,
+        emotes,
+        guilds,
+    ] = ids::SETTINGS_REFUSE;
     [
         (trades, &mut of.trades),
         (invitations, &mut of.invitations),
@@ -170,5 +178,6 @@ fn refusals(of: &mut Refusals) -> [(&'static str, &mut bool); 6] {
         (friends, &mut of.friends),
         (whispers, &mut of.whispers),
         (emotes, &mut of.emotes),
+        (guilds, &mut of.guilds),
     ]
 }

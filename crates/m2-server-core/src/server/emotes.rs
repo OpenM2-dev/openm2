@@ -36,6 +36,8 @@ pub(super) mod refusals {
     pub const WHISPERS: u8 = 16;
     /// Emotes together.
     pub const EMOTES: u8 = 32;
+    /// To come into a guild.
+    pub const GUILDS: u8 = 64;
 }
 
 /// EmoteNotice's notices (`emotes.md`).

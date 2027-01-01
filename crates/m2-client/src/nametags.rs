@@ -5,15 +5,18 @@
 //! players' levels are the server's (EntityInfo); monsters' are the asset
 //! folder's monster names and levels, as in the target window. A game
 //! master whose mark shows has it over its name: the client's picture,
-//! fading in and out as the client's effect does, else `GM`. `play` puts
-//! them over the heads as labels; the Settings window turns them off.
+//! fading in and out as the client's effect does, else `GM`. A player in a
+//! guild has the guild's name over its own, its mark before that
+//! ([`guild`]). `play` puts them over the heads as labels; the Settings
+//! window turns them off.
 
 use m2_assets::items::Monsters;
-use m2_core::{Entity, EntityKind};
+use m2_core::{Entity, EntityKind, GUILD_MARK, World};
 use m2_ui::text::line_height;
 use m2_ui::{Colour, Label, LabelImage};
 
 use crate::interface::{printable, text};
+use crate::marks;
 
 /// How far from our character names show, in centimetres.
 pub(crate) const NAME_REACH: f32 = 5_000.0;
@@ -36,6 +39,8 @@ pub(crate) const NPC: Colour = [150, 215, 255, 255];
 pub(crate) const RIVAL: Colour = [238, 54, 223, 255];
 /// A monster's or a metin stone's name.
 pub(crate) const MONSTER: Colour = [255, 160, 130, 255];
+/// The name of a player's guild, as the client has it.
+pub(crate) const GUILD: Colour = [239, 211, 255, 255];
 /// The level before a name.
 pub(crate) const LEVEL: Colour = [235, 205, 110, 255];
 
@@ -90,19 +95,22 @@ pub(crate) fn mark(at: (f32, f32), millis: u64) -> Label {
             size: MARK_SIZE,
             alpha: mark_alpha(millis),
         }),
+        icon: None,
         board: None,
     }
 }
 
 /// How far above a name the sign of a player's shop is, in layout pixels
-/// (times the interface's scale): its board clear of the name, and of the
-/// mark over it when that shows (`marked`).
-pub(crate) fn sign_line(marked: bool) -> f32 {
-    if marked {
+/// (times the interface's scale): its board clear of the name, and of a
+/// game master's mark and the guild's name over it when those show
+/// (`marked`, `guild`).
+pub(crate) fn sign_line(marked: bool, guild: bool) -> f32 {
+    let over = if marked {
         mark_top() + SIGN_HEIGHT / 2.0 + 1.0
     } else {
         26.0
-    }
+    };
+    over + if guild { NAME_LINE } else { 0.0 }
 }
 /// How far above a name the picture of the mark over it ends: a picture
 /// stands on the bottom of its line.
@@ -117,6 +125,29 @@ const SIGN_HEIGHT: f32 = 32.0;
 const SIGN_BOARD: &str = "thin_board";
 const SIGN: Colour = [255, 255, 255, 255];
 
+/// The guild of player `vid`, centred on `at`: its mark and its name, once
+/// we know them.
+pub(crate) fn guild(world: &World, vid: u32, at: (f32, f32)) -> Option<Label> {
+    let entity = world.entities.get(&vid).filter(|entity| !entity.dead)?;
+    let id = entity.info.as_ref()?.guild;
+    let known = world.guilds.get(&id)?;
+    let (width, height) = GUILD_MARK;
+    Some(Label {
+        at,
+        text: printable(&known.name),
+        colour: GUILD,
+        size: 0.0,
+        lead: None,
+        image: None,
+        icon: known.mark.as_ref().map(|_| LabelImage {
+            look: marks::picture_name(id),
+            size: (width as f32, height as f32),
+            alpha: 255,
+        }),
+        board: None,
+    })
+}
+
 /// The sign of a player's shop, centred on `at`.
 pub(crate) fn sign(at: (f32, f32), name: &str) -> Label {
     Label {
@@ -126,6 +157,7 @@ pub(crate) fn sign(at: (f32, f32), name: &str) -> Label {
         size: 0.0,
         lead: None,
         image: None,
+        icon: None,
         board: Some(SIGN_BOARD.to_owned()),
     }
 }
@@ -334,6 +366,34 @@ mod tests {
     }
 
     #[test]
+    fn a_players_guild_is_over_it_with_its_mark() {
+        use m2_core::KnownGuild;
+        let mut world = World::default();
+        let mut hero = entity(EntityKind::Player, 0, Some(("Hero", 30)));
+        let at = (400.0, 285.0);
+        world.entities.insert(7, hero.clone());
+        assert_eq!(guild(&world, 7, at), None, "in none");
+        hero.info.as_mut().unwrap().guild = 12;
+        world.entities.insert(7, hero.clone());
+        assert_eq!(guild(&world, 7, at), None, "not told of it yet");
+        let mut known = KnownGuild {
+            name: "Wolves".to_owned(),
+            mark: None,
+        };
+        world.guilds.insert(12, known.clone());
+        let label = guild(&world, 7, at).unwrap();
+        assert_eq!((label.text.as_str(), label.colour), ("Wolves", GUILD));
+        assert_eq!((label.at, label.icon), (at, None));
+        known.mark = Some(vec![1; 768].into());
+        world.guilds.insert(12, known);
+        let icon = guild(&world, 7, at).unwrap().icon.unwrap();
+        assert_eq!((icon.look.as_str(), icon.size), ("@mark12", (16.0, 12.0)));
+        hero.dead = true;
+        world.entities.insert(7, hero);
+        assert_eq!(guild(&world, 7, at), None);
+    }
+
+    #[test]
     fn a_shops_sign_is_its_name_on_a_board_of_the_skin() {
         let sign = sign((400.0, 285.0), "Blades,\ncheap");
         assert_eq!(sign.text, printable("Blades,\ncheap"));
@@ -342,9 +402,11 @@ mod tests {
         let skins = m2_ui::Skins::parse(crate::interface::SKIN).unwrap();
         assert!(skins.skins.contains_key(&board), "{board}");
         // Clear of the name's 14 pixels, and of a game master's mark.
-        assert!(sign_line(false) - SIGN_HEIGHT / 2.0 >= 7.0);
+        assert!(sign_line(false, false) - SIGN_HEIGHT / 2.0 >= 7.0);
+        assert!(sign_line(false, true) - SIGN_HEIGHT / 2.0 >= NAME_LINE + 7.0);
         assert_eq!(FONT_SIZE, skins.font.size);
-        assert!(sign_line(true) - SIGN_HEIGHT / 2.0 > mark_top());
+        assert!(sign_line(true, false) - SIGN_HEIGHT / 2.0 > mark_top());
+        assert!(sign_line(true, true) - SIGN_HEIGHT / 2.0 > mark_top() + NAME_LINE);
     }
 
     #[test]

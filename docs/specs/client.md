@@ -74,6 +74,7 @@ What the player chooses in the game's Settings window ([`ui.md`](ui.md), "The ga
   refuse_friend_requests = false
   refuse_whispers = false
   refuse_emotes = false           # emotes together
+  refuse_guild_invitations = false
   ```
 - **Nothing in it stops the game:** a missing file gives the defaults above; one that can't be read (not TOML, another format, too large) gives them with a note; a value out of its range is brought into it, a key left out is its default, and a key this version doesn't know (a later one's) is left alone.
 - **When it is written:** half a second after a change in the Settings window (a slider dragged writes it a few times, not every frame), and when the game closes; through a file beside it renamed into place, making its folder if need be. A failed write is a note; the game goes on.

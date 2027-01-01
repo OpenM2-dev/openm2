@@ -154,6 +154,11 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::StallClosed { .. }
         | Event::Duel { .. }
         | Event::DuelOver { .. }
+        | Event::GuildOffered { .. }
+        | Event::GuildJoined { .. }
+        | Event::GuildMember { .. }
+        | Event::GuildEnded { .. }
+        | Event::GuildNotice { .. }
         | Event::UpgradeDone { .. }
         | Event::SkillGroupChanged { .. }
         | Event::WhisperRefused { .. }
@@ -214,6 +219,7 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::Friends
         | Event::FriendAsked { .. }
         | Event::PartyAsked { .. }
+        | Event::GuildAsked { .. }
         | Event::TradeAsked { .. }
         | Event::EmoteAsked { .. }
         | Event::LoggedOut
@@ -457,6 +463,26 @@ mod tests {
             },
             Event::PartyShare(m2_core::PartyShare::Even),
             Event::PartyEnded(m2_core::PartyEnd::Ended),
+            Event::GuildOffered {
+                vid: 9,
+                level: 40,
+                gold: 1,
+            },
+            Event::GuildJoined {
+                name: "Wolves".to_owned(),
+            },
+            Event::GuildMember {
+                name: "Bob".to_owned(),
+                change: m2_core::GuildChange::Joined,
+            },
+            Event::GuildEnded {
+                name: "Wolves".to_owned(),
+                end: m2_core::GuildEnd::Disbanded,
+            },
+            Event::GuildNotice {
+                name: "Bob".to_owned(),
+                notice: m2_core::GuildNotice::Invited,
+            },
             Event::FriendNotice {
                 name: "Bob".to_owned(),
                 notice: m2_core::FriendNotice::Sent,

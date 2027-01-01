@@ -11,13 +11,13 @@ use std::time::Duration;
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
     AccountCharacters, AccountId, Character, CreateRefusal, Grown, QuickSlot, Save, StoreAnswer,
-    StoreError, StoreRequest, StoredFriend, StoredItem, StoredSkill,
+    StoreError, StoreRequest, StoredFriend, StoredGuild, StoredItem, StoredSkill,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 use sqlx::Row as _;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPool, PgPoolOptions, PgRow, PgSslMode};
 
-use super::identity_account_name;
+use super::{guilds, identity_account_name};
 
 /// The migrations, in order: a version, a name, the SQL.
 const MIGRATIONS: &[(i32, &str, &str)] = &[
@@ -75,6 +75,7 @@ const MIGRATIONS: &[(i32, &str, &str)] = &[
         "storerooms",
         include_str!("migrations/0014_storerooms.sql"),
     ),
+    (15, "guilds", include_str!("migrations/0015_guilds.sql")),
 ];
 
 /// The advisory lock that keeps two servers from migrating at once.
@@ -260,6 +261,11 @@ impl PgStore {
         Ok(done)
     }
 
+    /// The world's guilds, by number.
+    pub async fn guilds(&self) -> Result<Vec<StoredGuild>, StoreError> {
+        guilds::load(&self.pool).await.map_err(failed)
+    }
+
     /// Closes every connection.
     pub async fn close(&self) {
         self.pool.close().await;
@@ -290,6 +296,11 @@ impl PgStore {
             StoreRequest::RemoveFriendship { characters } => {
                 StoreAnswer::FriendshipWritten(self.remove_friendship(characters).await)
             }
+            StoreRequest::SaveGuilds {
+                guilds: changed,
+                gone,
+                saves,
+            } => StoreAnswer::GuildsSaved(guilds::save(&self.pool, &changed, &gone, &saves).await),
             // Build mode is a save's: `--building` needs `--save`.
             StoreRequest::SavePlacements { .. } => StoreAnswer::PlacementsSaved(Err(StoreError(
                 "a database keeps no placements: Build mode needs a save".to_owned(),
@@ -646,7 +657,7 @@ impl PgStore {
 /// in place of the stored ones, and its account's storeroom if that changed,
 /// if its save count is higher than the one stored, inside the caller's
 /// transaction; an older save is skipped.
-async fn save_character(tx: &mut PgConnection, save: &Save) -> Result<(), StoreError> {
+pub(super) async fn save_character(tx: &mut PgConnection, save: &Save) -> Result<(), StoreError> {
     let (account, character) = (save.account, &save.character);
     let id = i32::try_from(character.id)
         .map_err(|_| StoreError("a character id past i32".to_owned()))?;
@@ -926,7 +937,7 @@ fn constraint(error: &sqlx::Error) -> Option<&str> {
     }
 }
 
-fn failed(error: sqlx::Error) -> StoreError {
+pub(super) fn failed(error: sqlx::Error) -> StoreError {
     StoreError(error.to_string())
 }
 
@@ -947,7 +958,7 @@ fn account_id(account: AccountId) -> Result<i64, sqlx::Error> {
 
 /// A number from the database in the type the core uses, or a decoding error
 /// if it does not fit (the schema's checks keep that from happening).
-fn convert<T, U>(value: T, what: &str) -> Result<U, sqlx::Error>
+pub(super) fn convert<T, U>(value: T, what: &str) -> Result<U, sqlx::Error>
 where
     T: Copy + std::fmt::Display,
     U: TryFrom<T>,

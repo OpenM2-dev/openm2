@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::fishing::{Fishing, FishingParts};
 use crate::formula::Formula;
+use crate::guild::{GuildParts, Guilds};
 use crate::storeroom::{StoreroomParts, Storerooms};
 use crate::walk::WalkMap;
 
@@ -2232,6 +2233,8 @@ pub struct Parts {
     pub fishing: FishingParts,
     /// The storerooms (`storeroom.toml`).
     pub storerooms: StoreroomParts,
+    /// The guilds (`guild.toml`).
+    pub guilds: GuildParts,
     /// The skills.
     pub skills: Vec<Skill>,
     /// The packs spawn files' groups may name.
@@ -2373,6 +2376,7 @@ pub struct Content {
     pub(crate) safe: BTreeMap<String, WalkMap>,
     pub(crate) fishing: Fishing,
     pub(crate) storerooms: Storerooms,
+    pub(crate) guilds: Guilds,
 }
 
 impl Content {
@@ -2563,6 +2567,12 @@ impl Content {
     /// The storerooms (`storeroom.toml`): without keepers nobody opens one.
     pub fn storerooms(&self) -> &Storerooms {
         &self.storerooms
+    }
+
+    /// The guilds' rules (`guild.toml`): without registrars nobody founds
+    /// one.
+    pub fn guilds(&self) -> &Guilds {
+        &self.guilds
     }
 
     /// What item `vnum` upgrades to and the set that says what it takes:
@@ -2777,6 +2787,7 @@ impl fmt::Debug for Content {
             .field("safe", &self.safe.len())
             .field("fishing", &!self.fishing.is_empty())
             .field("keepers", &self.storerooms.keepers.len())
+            .field("registrars", &self.guilds.registrars.len())
             .finish()
     }
 }

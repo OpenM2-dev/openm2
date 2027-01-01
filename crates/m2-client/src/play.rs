@@ -3104,6 +3104,7 @@ impl Game {
                     size: 0.0,
                     lead: None,
                     image: None,
+                    icon: None,
                     board: None,
                 };
                 Some((body.vid, label))
@@ -3147,7 +3148,8 @@ impl Game {
                 let marked = self.names
                     && nametags::name_tag(entity, self.monsters.as_ref())
                         .is_some_and(|tag| tag.master);
-                let line = nametags::sign_line(marked) * scale;
+                let guild = self.names && nametags::guild(world, body.vid, at).is_some();
+                let line = nametags::sign_line(marked, guild) * scale;
                 let label = nametags::sign((at.0, at.1 - line), &sign.name);
                 (distance <= NAME_REACH).then_some((distance, body.vid, label))
             })
@@ -3157,9 +3159,11 @@ impl Game {
             let Some(at) = screen(body.feet + Vec3::Z * (body.height + NAME_HEIGHT)) else {
                 return Vec::new();
             };
+            let guild = nametags::guild(world, body.vid, (at.0, at.1 - NAME_LINE * scale));
+            let line = if guild.is_some() { 2.0 } else { 1.0 };
             let mark = tag
                 .master
-                .then(|| nametags::mark((at.0, at.1 - NAME_LINE * scale), now.0));
+                .then(|| nametags::mark((at.0, at.1 - line * NAME_LINE * scale), now.0));
             let name = Label {
                 at,
                 lead: tag.lead(),
@@ -3167,9 +3171,10 @@ impl Game {
                 colour: tag.colour,
                 size: 0.0,
                 image: None,
+                icon: None,
                 board: None,
             };
-            std::iter::once(name).chain(mark).collect()
+            std::iter::once(name).chain(guild).chain(mark).collect()
         });
         let mut labels: Vec<Label> = tags.collect();
         let mut named = Named {
@@ -3636,6 +3641,9 @@ impl<'a> Client<'a> {
         }
         let settings = player_settings(args, player.settings.as_deref());
         interface.set_settings(settings);
+        if let Some(path) = &args.settings {
+            interface.set_mark_folder(path.with_file_name(crate::marks::FOLDER));
+        }
         interface.set_emotes(&game.source.emote_icons());
         interface
             .ui

@@ -8,6 +8,7 @@
 //!
 //! - [`session`]: the login → character select (or create) → game flow
 //!   ([`Session::step`]).
+//! - [`guild`]: the guild our character is in, and those of others.
 //! - [`party`]: the party our character is in.
 //! - [`trade`]: the trade our character is in.
 //! - [`world`]: what the session has learned (characters, our character,
@@ -24,6 +25,7 @@
 
 pub mod duel;
 pub mod emote;
+pub mod guild;
 pub mod party;
 pub mod session;
 pub mod time;
@@ -32,6 +34,11 @@ pub mod world;
 
 pub use duel::{Duel, DuelEnd, DuelStage};
 pub use emote::{EMOTE_ASKS, Emote, EmoteAsk, EmoteNotice, Emoting, Refusals};
+pub use guild::{
+    GUILD_ASKS, GUILD_LEADER, GUILD_MARK, GUILD_NAME, GUILD_POST, GUILD_RANKS, Guild, GuildAsk,
+    GuildChange, GuildEnd, GuildMember, GuildNotice, GuildPost, GuildRank, GuildRights, KnownGuild,
+    is_mark,
+};
 pub use party::{
     PARTY_ASKS, Party, PartyAsk, PartyChange, PartyEnd, PartyMember, PartyNotice, PartyRole,
     PartyShare,
