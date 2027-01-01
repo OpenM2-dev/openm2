@@ -15,7 +15,7 @@ A duel is the only way one player hurts another: openm2 has no fights nobody agr
 
 ## The fight
 - While two fight, each may hit the other as it would a monster: the same checks of reach, rate, arrows, mana, cooldowns and how many a skill hits ([`world.md`](world.md), "Fighting"). Skills that hit around their target or their user hit every player their user duels with, and nobody else. A skill that stays on goes for a player only while that is its user's target.
-- **Not where it is safe:** while either stands in a map's safe place ([`content.md`](content.md), "Walk masks"), nothing of either reaches the other. Who hits hears why, at most every 3 s: `You cannot fight here.`, or `They stand where nobody fights.` The duel goes on.
+- **Not where it is safe:** while either stands in a map's safe place ([`content.md`](content.md), "Walk masks"), nothing of either reaches the other, and fire one set on the other burns on without taking anything. Who hits hears why, at most every 3 s: `You cannot fight here.`, or `They stand where nobody fights.` The duel goes on.
 - Nor while the other keeps a shop, or lies dead of something else.
 
 ## A hit
@@ -27,8 +27,8 @@ Its attack, hit rating, roll and defence are a monster's hit's ([`world.md`](wor
 5. More by the bonus for hits or for skills (72, 71 and 51), less by the other's against them (74, 73, at most 99 %), and the mana shield takes its part.
 
 - **What it gives:** health back by the skills that do; one hit in 10 a part of its damage as health (23), and one in 10 a part as mana (24), of at most the mana the other has, which loses it. A swing or a shot may burn 50 mana (25).
-- **What it does besides:** the states a skill or the gear brings ([`world.md`](world.md), "Skill effects"), on a player as on a monster: poison (less the chance what is worn resists of it, 41), slowness, a stun, and fire, which burns on while the two fight and see each other. A state on someone already doesn't begin again. Poison never takes the last of a player's health; fire may.
-- **The blow:** one that throws puts the other on the ground, up to as far away as it would a monster, for its race's `falls` times, by the rules of a monster's heavy attack ([`world.md`](world.md), "Hits that push and throw down"). One that only pushes moves no player (openm2: it would cut every step and swing of who is hit).
+- **What it does besides:** the states a skill or the gear brings ([`world.md`](world.md), "Skill effects"), on a player as on a monster: poison (less the chance what is worn resists of it, 41), slowness, a stun, and fire, which burns on while the two fight and see each other, and goes out with the fight: none of it is left for the revenge. A state on someone already doesn't begin again. Poison never takes the last of a player's health; fire may.
+- **The blow:** one that throws puts the other on the ground, up to as far away as it would a monster, for its race's `falls` times, and at least as long as it slides, by the rules of a monster's heavy attack ([`world.md`](world.md), "Hits that push and throw down"). One that only pushes moves no player (openm2: it would cut every step and swing of who is hit).
 - **Reflection** (39 and the skills that raise it): its part of a swing's damage, before luck, comes back to who swung, who may die of it.
 - **Who hears:** both get each Damage; the players looking at the one hit its TargetHealth.
 

@@ -329,8 +329,10 @@ impl Server {
     }
 
     /// The fire on the player on `conn` takes its part of its most health
-    /// each second up to `now`. It may die of it. The fire goes out once its
-    /// duel with who set it is over, or that one no longer sees it.
+    /// each second up to `now`. It may die of it. It takes nothing while who
+    /// set it could not hit the player either: one of them stands where
+    /// nobody fights, say. The fire goes out once its duel with who set it
+    /// is over, or that one no longer sees it.
     pub(super) fn burn(&mut self, now: Millis, conn: ConnId) {
         let (rule, tick) = (self.config.burning, self.config.state_tick.max(1));
         while let Some(player) = self.player_mut(conn)
@@ -342,13 +344,23 @@ impl Server {
             let damage = share(player.max_hp, i64::from(rule.amount)).max(1);
             let sees = self.player(by).is_some_and(|by| by.seen.contains(&vid));
             if !sees || !self.duelling(conn, by) {
-                if let Some(player) = self.player_mut(conn) {
-                    player.burning = None;
-                }
-                self.send_update(conn);
+                self.quench(conn, by);
                 return;
             }
-            self.hurt_rival(now, by, conn, damage, BURNING_HIT);
+            if self.hittable(now, by, vid).is_some() {
+                self.hurt_rival(now, by, conn, damage, BURNING_HIT);
+            }
+        }
+    }
+
+    /// The fire the player on `by` set on the one on `conn`, if it burns,
+    /// goes out. Another's burns on.
+    pub(super) fn quench(&mut self, conn: ConnId, by: ConnId) {
+        let fire = self
+            .player_mut(conn)
+            .and_then(|player| player.burning.take_if(|fire| fire.by == by));
+        if fire.is_some() {
+            self.send_update(conn);
         }
     }
 

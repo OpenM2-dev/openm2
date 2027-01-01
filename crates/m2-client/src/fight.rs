@@ -111,13 +111,19 @@ pub(crate) fn ahead(
 
 /// How far a swing that carries its actor `forward` centimetres does carry
 /// the one numbered `vid`, at `feet` in the scene and facing `angle`
-/// degrees: up to [`BESIDE`] one we can fight in its way.
-pub(crate) fn step_forward(bodies: &[Body], vid: u32, feet: Vec3, angle: u16, forward: f32) -> f32 {
+/// degrees: up to [`BESIDE`] one we can fight in its way, or us (`rival`)
+/// when it is a player we duel with.
+pub(crate) fn step_forward(
+    bodies: &[Body],
+    (vid, rival): (u32, Option<u32>),
+    (feet, angle): (Vec3, u16),
+    forward: f32,
+) -> f32 {
     let (east, south) = f32::from(angle).to_radians().sin_cos();
     let ahead = Vec3::new(east, -south, 0.0);
     bodies
         .iter()
-        .filter(|body| body.foe && body.vid != vid)
+        .filter(|body| (body.foe || Some(body.vid) == rival) && body.vid != vid)
         .filter_map(|body| {
             let to = (body.feet - feet).with_z(0.0);
             let along = to.dot(ahead);
@@ -858,7 +864,7 @@ impl Fighter {
         let motion = stance.fight.get(once)?;
         let forward = motion.forward();
         let feet = stance.place.transform_point3(Vec3::ZERO);
-        let room = step_forward(stance.bodies, me.vid, feet, angle, forward);
+        let room = step_forward(stance.bodies, (me.vid, None), (feet, angle), forward);
         let (east, south) = f64::from(angle).to_radians().sin_cos();
         // As far as no wall is in the way.
         [room, room / 2.0].into_iter().find_map(|far| {
@@ -1604,7 +1610,8 @@ mod tests {
             foe,
         };
         // Facing south, from the origin.
-        let step = |bodies: &[Body], forward| step_forward(bodies, ME, Vec3::ZERO, 0, forward);
+        let step =
+            |bodies: &[Body], forward| step_forward(bodies, (ME, None), (Vec3::ZERO, 0), forward);
         assert_eq!(step(&[], 130.0), 130.0);
         assert_eq!(step(&[], 400.0), LONGEST_STEP);
         // 1.5 m ahead: to 40 cm from its edge.
@@ -1626,8 +1633,17 @@ mod tests {
                 "{other:?}"
             );
         }
+        // We are in the way of one we duel with, and of no one else.
+        let us = [body(ME, 0.0, 150.0, false)];
+        let theirs = |rival| step_forward(&us, (WOLF, rival), (Vec3::ZERO, 0), 130.0);
+        assert_eq!((theirs(Some(ME)), theirs(None)), (70.0, 130.0));
         // East, as the world's angles turn.
-        let east = step_forward(&[body(WOLF, 150.0, 0.0, true)], ME, Vec3::ZERO, 90, 130.0);
+        let east = step_forward(
+            &[body(WOLF, 150.0, 0.0, true)],
+            (ME, None),
+            (Vec3::ZERO, 90),
+            130.0,
+        );
         assert!((east - 70.0).abs() < 0.01, "{east}");
     }
 

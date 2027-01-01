@@ -2064,7 +2064,13 @@ impl Game {
                 && let Some(motion) = model.fight.get(once).filter(|_| once.is_attack())
             {
                 let forward = motion.forward();
-                let far = step_forward(&self.bodies, *vid, position, entity.angle, forward);
+                let rival = world.duels_with(*vid).then_some(me.vid);
+                let far = step_forward(
+                    &self.bodies,
+                    (*vid, rival),
+                    (position, entity.angle),
+                    forward,
+                );
                 let (east, south) = f64::from(entity.angle).to_radians().sin_cos();
                 view.step = (far > 0.0).then(|| Step {
                     began: entity.began(),

@@ -268,6 +268,9 @@ impl Server {
             self.event(Event::DuelWon { winner, loser });
         }
         self.tell_duel(pair);
+        // No fire of this fight burns on into the next.
+        self.quench(winner, loser);
+        self.quench(loser, winner);
     }
 
     /// The duel under `pair` is over, because of `why`: both hear of it, but
@@ -278,7 +281,9 @@ impl Server {
         }
         for conn in [pair.0, pair.1] {
             if Some(conn) != leaving {
-                self.send_duel(conn, other_of(pair, conn), stage::NONE, why);
+                let other = other_of(pair, conn);
+                self.send_duel(conn, other, stage::NONE, why);
+                self.quench(conn, other);
             }
         }
     }

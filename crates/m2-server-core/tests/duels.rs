@@ -954,6 +954,89 @@ fn fire_goes_out_once_who_set_it_is_out_of_sight() {
     assert_eq!(stands(&h, ann, bob), (FIGHT, 0), "the duel goes on");
 }
 
+/// As [`harness`], where fire burns for a minute.
+fn long_fire() -> Harness {
+    let config = Config::default();
+    let config = Config {
+        burning: StateRule {
+            lasts: 60_000,
+            ..sure(config.burning)
+        },
+        ..config
+    };
+    let mut h = Harness::with_content(config, content(&[], &[]));
+    h.quiet_ticks = true;
+    h
+}
+
+#[test]
+fn fire_takes_nothing_where_nobody_fights() {
+    let mut h = long_fire();
+    let ann = warrior(&mut h, "Ann", 0, |_| {});
+    let bob = warrior(&mut h, "Bob", 2, |_| {});
+    begin(&mut h, ann, bob);
+    skill_on(&mut h, ann, bob, 3);
+    run_for(&mut h, 2_000);
+    // It burns on in the square, and takes nothing there.
+    h.go(bob, (START.0 + 200, START.1), SQUARE);
+    h.tick();
+    let from = h.sent.len();
+    run_for(&mut h, 3_000);
+    assert_eq!(
+        (affects(&h, bob, bob), damage(&h, from, bob)),
+        (BURNS, vec![])
+    );
+    // Nor while the one who set it stands there.
+    let beside = (SQUARE.0 - 150, SQUARE.1);
+    h.go(ann, START, SQUARE);
+    h.go(bob, SQUARE, beside);
+    h.tick();
+    let from = h.sent.len();
+    run_for(&mut h, 3_000);
+    assert_eq!(damage(&h, from, bob), []);
+    h.go(ann, SQUARE, beside);
+    run_for(&mut h, 2_000);
+    assert!(!damage(&h, from, bob).is_empty(), "outside it does again");
+}
+
+#[test]
+fn fire_ends_with_the_fight() {
+    let mut h = long_fire();
+    let ann = warrior(&mut h, "Ann", 0, |_| {});
+    let bob = warrior(&mut h, "Bob", 2, |_| {});
+    let cid = warrior(&mut h, "Cid", 1, |_| {});
+    begin(&mut h, ann, bob);
+    begin(&mut h, ann, cid);
+    // Who won burns no more of the one who lost, before any revenge.
+    skill_on(&mut h, bob, ann, 3);
+    assert_eq!(affects(&h, ann, ann), BURNS);
+    beat(&mut h, ann, bob);
+    assert_eq!(affects(&h, ann, ann), 0);
+    // But the fire of another fight burns on.
+    skill_on(&mut h, cid, ann, 3);
+    h.restart(bob, false);
+    ask(&mut h, bob, ann);
+    beat(&mut h, ann, bob);
+    assert_eq!(affects(&h, ann, ann), BURNS);
+    // Coming into one party ends a fight, and its fire, too.
+    h.restart(bob, false);
+    ask(&mut h, bob, ann);
+    skill_on(&mut h, ann, bob, 3);
+    assert_eq!(affects(&h, bob, bob), BURNS);
+    let guest = vid(&h, bob);
+    h.send(
+        ann,
+        ClientMessage::InviteToParty(InviteToParty { vid: guest }),
+    );
+    let answer = AnswerParty {
+        name: "Ann".to_owned(),
+        accept: true,
+    };
+    h.send(bob, ClientMessage::AnswerParty(answer));
+    assert_eq!(stands(&h, ann, bob), (NONE, PARTY));
+    assert_eq!((affects(&h, bob, bob), affects(&h, ann, ann)), (0, BURNS));
+}
+
 #[test]
 fn asking_outside_the_game_closes_the_connection() {
     let (mut h, ann, _) = pair(&[], &[]);
@@ -1132,12 +1215,17 @@ fn throw(h: &mut Harness, ann: ConnId, bob: ConnId, step: u8) -> Option<EntityPu
 fn a_combos_last_swing_throws_the_other_down() {
     let (mut h, ann, bob) = fighting(&[], &[]);
     let him = vid(&h, bob);
+    // Cid is about to come back into the game.
+    let cid = warrior(&mut h, "Cid", 1, |_| {});
+    h.send(cid, ClientMessage::LeaveGame(LeaveGame));
+    h.select(cid, 0);
     // The light ones move no player.
     for step in 1..=3 {
         assert_eq!(throw(&mut h, ann, bob, step), None);
         h.wait(600);
     }
-    // 4 m away over a second, on his face: he looked the same way.
+    // 4 m away over a second, on his face: he looked the same way. He lies
+    // as long as he slides, though his race's falls are shorter.
     let there = START.0 + 600;
     let push = EntityPushed {
         vid: him,
@@ -1145,15 +1233,34 @@ fn a_combos_last_swing_throws_the_other_down() {
         y: START.1,
         slide: 1_000,
         fall: 2,
-        lies: 700,
+        lies: 1_000,
     };
     assert_eq!(throw(&mut h, ann, bob, 4), Some(push));
     // A walk from before he heard of it doesn't get him up half-way, and
     // the end of his slide is where he is.
     h.wait(100);
     h.walk(bob, WALK, START.0 + 200, START.1 + 300);
-    h.wait(500);
-    assert_eq!(hit(&mut h, bob, ann), [], "he lies");
+    let (from, her) = (h.sent.len(), vid(&h, ann));
+    h.attack(bob, her);
+    assert_eq!(damage(&h, from, bob), [], "she is in reach, but he lies");
+    h.wait(700);
+    h.walk(bob, WALK, START.0 + 200, START.1 + 300);
+    // Who comes to see him now sees him slide the rest of the way.
+    let from = h.sent.len();
+    h.enter(cid);
+    let seen = h.sent[from..]
+        .iter()
+        .filter_map(|(to, message)| match message {
+            _ if *to != cid => None,
+            ServerMessage::EntitySpawn(s) if s.vid == him => Some((s.x, s.y, 0, 0)),
+            ServerMessage::EntityPushed(p) if p.vid == him => Some((p.x, p.y, p.slide, p.lies)),
+            _ => None,
+        });
+    let at = START.0 + 200 + 384;
+    assert_eq!(
+        seen.collect::<Vec<_>>(),
+        [(at, START.1, 0, 0), (there, START.1, 200, 200)]
+    );
     h.wait(1_000);
     h.tick();
     h.walk(bob, WALK, there, START.1 + 300);

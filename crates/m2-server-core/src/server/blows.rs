@@ -46,6 +46,15 @@ impl Fall {
         }
     }
 
+    /// The fall of one that slides for `slide` milliseconds from `now`: it
+    /// lies at least as long.
+    fn sliding(mut self, slide: u32, now: Millis) -> Self {
+        let longer = now.plus(slide.into()).since(self.until);
+        self.until = self.until.plus(longer);
+        self.stands = self.stands.plus(longer);
+        self
+    }
+
     /// It gets up at `now`: a player that walks off.
     pub fn ends(&mut self, now: Millis) {
         self.until = self.until.min(now);
@@ -313,12 +322,13 @@ impl Server {
         (slide > 0 || fall.is_some()).then(|| pushed(vid, mob.at, slide, fall, now))
     }
 
-    /// The player on `of`, if it lies, to the player on `to`, who comes to
-    /// see it.
+    /// What is left of the push and the fall of the player on `of`, if it
+    /// slides or lies, to the player on `to`, who comes to see it.
     pub(super) fn show_fall(&mut self, of: ConnId, to: ConnId, now: Millis) {
         let message = self.player(of).and_then(|player| {
-            let fall = player.fall.filter(|fall| fall.lies(now))?;
-            Some(pushed(player.vid, player.at(), 0, Some(fall), now))
+            let slide = remaining(player.walk.filter(|walk| walk.glide), now);
+            let fall = player.fall.filter(|fall| fall.lies(now));
+            (slide > 0 || fall.is_some()).then(|| pushed(player.vid, player.at(), slide, fall, now))
         });
         if let Some(message) = message {
             self.send(to, message);
@@ -435,7 +445,7 @@ impl Server {
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        let fall = Fall::new(falls, from_behind(faces, player.angle), now);
+        let fall = Fall::new(falls, from_behind(faces, player.angle), now).sliding(slide, now);
         let there = to.unwrap_or(here);
         player.stop_walking(now);
         player.character.x = there.0;
