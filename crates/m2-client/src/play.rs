@@ -2732,9 +2732,6 @@ impl Game {
     /// our character when nothing else does (a fight, a pick-up, a talk, a
     /// skill's motion, the scripted walks).
     fn steer(&mut self, world: &World, now: Millis, remote: &Remote) {
-        if world.keeps_stall() {
-            return;
-        }
         let none = FightMotions::default();
         let fight = world
             .my_entity()

@@ -207,10 +207,13 @@ pub(crate) fn nearest_npc(
 enum Trade {
     /// Buying what lies in a place of the shop, as it was when asked, so
     /// many times.
+    /// A player's shop is told by its number: another one may have the same
+    /// in that place, with other stones in it.
     Buy {
         position: u8,
         good: ShopGood,
         times: u32,
+        stall: Option<u32>,
     },
     /// Selling so many of the item in a slot of the bag, as it was when
     /// asked.
@@ -336,6 +339,7 @@ impl ShopWindow {
                 position,
                 good,
                 times,
+                stall: self.number(),
             });
         }
     }
@@ -379,8 +383,13 @@ impl ShopWindow {
         }
         match asked {
             Trade::Buy {
-                position, times, ..
-            } => (0..times).map(|_| Command::Buy { position }).collect(),
+                position,
+                times,
+                stall,
+                ..
+            } => (0..times)
+                .map(|_| Command::Buy { position, stall })
+                .collect(),
             Trade::Close => vec![Command::CloseStall],
             Trade::Sell { slot, count, .. } => {
                 self.sounds.push(InterfaceSound::Gold);
@@ -412,9 +421,19 @@ impl ShopWindow {
         );
     }
 
+    /// The number of the player's shop shown; none for an NPC's.
+    fn number(&self) -> Option<u32> {
+        self.stall.as_ref().map(|stall| stall.number)
+    }
+
     fn still_there(&self, asked: Trade) -> bool {
         match asked {
-            Trade::Buy { position, good, .. } => self.goods.get(&position) == Some(&good),
+            Trade::Buy {
+                position,
+                good,
+                stall,
+                ..
+            } => self.number() == stall && self.goods.get(&position) == Some(&good),
             Trade::Sell { slot, vnum, .. } => self
                 .bag
                 .get(&(Window::Inventory, slot))
@@ -864,8 +883,22 @@ mod tests {
         window.ask_buy(&mut ui, 5);
         assert_eq!(
             window.answer(&mut ui, true),
-            vec![Command::Buy { position: 5 }]
+            vec![Command::Buy {
+                position: 5,
+                stall: Some(7)
+            }]
         );
+        // Another shop with the same there for as much, but another stone in
+        // it: the question was about the first.
+        window.ask_buy(&mut ui, 5);
+        let mut other = world.clone();
+        let stall = other.shop.as_mut().unwrap().stall.as_mut().unwrap();
+        stall.number = 8;
+        stall.items.get_mut(&5).unwrap().sockets = [1, 1, 0];
+        window.update(&mut ui, &other, None);
+        assert!(!ui.is_visible(ids::TRADE));
+        assert_eq!(window.answer(&mut ui, true), vec![]);
+        window.update(&mut ui, &world, None);
         // What the pointer is over is told as the item it is.
         let lines = window.tooltip(5).unwrap();
         let lines: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
@@ -1001,7 +1034,13 @@ mod tests {
             Some("Buy 5 Red Potion (S) for 50 gold?")
         );
         assert_eq!(ui.text(ids::TRADE_YES), Some("Buy"));
-        assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
+        assert_eq!(
+            window.answer(&mut ui, true),
+            [Command::Buy {
+                position: 0,
+                stall: None
+            }]
+        );
         assert!(!ui.is_visible(ids::TRADE));
         // Cancel and Escape buy nothing.
         window.ask_buy(&mut ui, 0);
@@ -1070,7 +1109,13 @@ mod tests {
         );
         assert_eq!(
             window.answer(&mut ui, true),
-            vec![Command::Buy { position: 0 }; 3]
+            vec![
+                Command::Buy {
+                    position: 0,
+                    stall: None
+                };
+                3
+            ]
         );
         // Our gold went meanwhile.
         window.ask_buy_times(&mut ui, position, good, 5);
@@ -1117,7 +1162,13 @@ mod tests {
         let (position, good) = window.good_at(0).unwrap();
         assert_eq!(window.most_times(position, good), 1, "five at a time");
         window.ask_buy(&mut ui, 0);
-        assert_eq!(window.answer(&mut ui, true), [Command::Buy { position: 0 }]);
+        assert_eq!(
+            window.answer(&mut ui, true),
+            [Command::Buy {
+                position: 0,
+                stall: None
+            }]
+        );
         // Not onto a stack whose sockets hold something.
         let short = (Window::Inventory, 40);
         world.items.get_mut(&short).unwrap().sockets = [0, 0, 1];

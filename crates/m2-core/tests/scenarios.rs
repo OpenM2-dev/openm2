@@ -2113,7 +2113,7 @@ fn many_purchases_go_out_over_a_few_seconds() {
     open(&mut s, 200, SHOPKEEPER);
     let buy = |s: &mut Script, at, position, times: usize| -> usize {
         (0..times)
-            .map(|_| sent(&command(s, at, Command::Buy { position })).len())
+            .map(|_| sent(&command(s, at, buy(position, None))).len())
             .sum()
     };
     let places = |effects: &[Effect]| -> Vec<u8> {
@@ -2176,7 +2176,7 @@ fn buying_and_selling_in_a_shop() {
         ignored("Talk", "neither an NPC nor a player's shop")
     );
     assert_eq!(
-        command(&mut s, 200, Command::Buy { position: 0 }),
+        command(&mut s, 200, buy(0, None)),
         ignored("Buy", "no shop is open")
     );
     let effects = command(&mut s, 210, Command::Talk { vid: SHOPKEEPER });
@@ -2230,11 +2230,11 @@ fn buying_and_selling_in_a_shop() {
         (5, "it costs more than our gold"),
     ] {
         assert_eq!(
-            command(&mut s, 300, Command::Buy { position }),
+            command(&mut s, 300, buy(position, None)),
             ignored("Buy", why)
         );
     }
-    let effects = command(&mut s, 310, Command::Buy { position: 0 });
+    let effects = command(&mut s, 310, buy(0, None));
     let buy = ShopBuy { position: 0 };
     assert_eq!(sent(&effects), vec![ClientMessage::ShopBuy(buy)]);
     // What we bought and our gold come back as ItemSet and PointsChanged.
@@ -2459,6 +2459,11 @@ fn a_storeroom_opens_takes_items_and_closes() {
     );
 }
 
+/// Buys what lies at `position` of a shop, a player's numbered `stall`.
+fn buy(position: u8, stall: Option<u32>) -> Command {
+    Command::Buy { position, stall }
+}
+
 /// Bob beside us, with a shop open, and what it sells.
 const BOB: u32 = 30_005;
 
@@ -2493,6 +2498,22 @@ fn stall_opened(stall: u32, vid: u32) -> ServerMessage {
             good(3, 0, 0, 1),
         ],
     })
+}
+
+#[test]
+fn our_own_shop_takes_the_place_of_the_one_we_looked_at() {
+    let mut s = in_game();
+    let me = s.session.world().me.as_ref().unwrap().vid;
+    let near = Point::new(START.x + 200, START.y);
+    s.message(141, GAME, spawn(BOB, 6, 0, near, 0));
+    s.message(142, GAME, stall_opened(7, BOB));
+    assert!(s.session.world().shop.is_some());
+    // His opening another changes nothing.
+    s.message(143, GAME, stall_sign(BOB, "Wares"));
+    assert!(s.session.world().shop.is_some());
+    let effects = s.message(150, GAME, stall_sign(me, "Ours"));
+    assert!(effects.contains(&Effect::Event(Event::ShopClosed)));
+    assert_eq!(s.session.world().shop, None);
 }
 
 #[test]
@@ -2555,12 +2576,19 @@ fn another_players_shop_is_seen_looked_at_and_bought_from() {
     // A purchase names the shop; it buys nothing from us.
     s.message(171, GAME, item(4, 27_001, 20));
     assert_eq!(
-        sent(&command(&mut s, 180, Command::Buy { position: 2 })),
+        sent(&command(&mut s, 180, buy(2, Some(7)))),
         vec![ClientMessage::BuyFromStall(msg::BuyFromStall {
             stall: 7,
             place: 2
         })]
     );
+    // One seen in the shop before this one, or at an NPC, is not made.
+    for seen in [Some(6), None] {
+        assert_eq!(
+            command(&mut s, 180, buy(2, seen)),
+            ignored("Buy", "it was seen in another shop")
+        );
+    }
     let sell = Command::Sell {
         slot: 4,
         count: None,
@@ -2596,7 +2624,7 @@ fn another_players_shop_is_seen_looked_at_and_bought_from() {
     assert_eq!(shop.goods.len(), 1);
     assert_eq!(shop.stall.unwrap().items.len(), 1);
     assert_eq!(
-        command(&mut s, 191, Command::Buy { position: 2 }),
+        command(&mut s, 191, buy(2, Some(7))),
         ignored("Buy", "nothing in that place")
     );
     let closed = |stall| ServerMessage::StallClosed(msg::StallClosed { stall });
@@ -2704,9 +2732,12 @@ fn our_own_shop_opens_keeps_us_there_and_closes() {
             ignored("OpenStall", why)
         );
     }
+    // The spaces around it are not sent: 25 letters are all the message has
+    // room for.
     let name = "é".repeat(25);
+    let spaced = format!("{}{name} ", " ".repeat(100));
     assert_eq!(
-        sent(&command(&mut s, 170, open(&name, 1))),
+        sent(&command(&mut s, 170, open(&spaced, 1))),
         vec![ClientMessage::OpenStall(msg::OpenStall {
             slot: 5,
             name,

@@ -92,6 +92,7 @@ impl Connection {
         let shared = Arc::new(Mutex::new(Shared::new(args.agent)));
         let publisher = Publisher {
             shared: Arc::clone(&shared),
+            events: Vec::new(),
         };
         let net = PageNet::start(Session::new(config), net, Box::new(publisher))
             .map_err(|why| anyhow!("starting the session: {why}"))?;

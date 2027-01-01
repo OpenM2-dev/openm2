@@ -10,6 +10,7 @@
 
 use m2_assets::items::Monsters;
 use m2_core::{Entity, EntityKind};
+use m2_ui::text::line_height;
 use m2_ui::{Colour, Label, LabelImage};
 
 use crate::interface::{printable, text};
@@ -96,11 +97,18 @@ pub(crate) fn mark(at: (f32, f32), millis: u64) -> Label {
 /// mark over it when that shows (`marked`).
 pub(crate) fn sign_line(marked: bool) -> f32 {
     if marked {
-        NAME_LINE + (MARK_SIZE.1 + SIGN_HEIGHT) / 2.0
+        mark_top() + SIGN_HEIGHT / 2.0 + 1.0
     } else {
         26.0
     }
 }
+/// How far above a name the picture of the mark over it ends: a picture
+/// stands on the bottom of its line.
+fn mark_top() -> f32 {
+    NAME_LINE - line_height(FONT_SIZE) / 2.0 + MARK_SIZE.1
+}
+/// The skin's font, in layout pixels.
+const FONT_SIZE: f32 = 12.0;
 /// The height of a sign's board: its corners', the least a board has.
 const SIGN_HEIGHT: f32 = 32.0;
 /// The board behind a sign's text, a look of the skin, and the text's colour.
@@ -333,8 +341,8 @@ mod tests {
         assert!(skins.skins.contains_key(&board), "{board}");
         // Clear of the name's 14 pixels, and of a game master's mark.
         assert!(sign_line(false) - SIGN_HEIGHT / 2.0 >= 7.0);
-        let mark_top = NAME_LINE + MARK_SIZE.1 / 2.0;
-        assert!(sign_line(true) - SIGN_HEIGHT / 2.0 >= mark_top);
+        assert_eq!(FONT_SIZE, skins.font.size);
+        assert!(sign_line(true) - SIGN_HEIGHT / 2.0 > mark_top());
     }
 
     #[test]

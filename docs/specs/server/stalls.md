@@ -21,7 +21,7 @@ Then one of the item is used up, unless it lasts (`stall_lasts`), and its owner 
 
 ## While it is open
 - **Its goods stay in the bag, held**, as what is put into a trade ([`trades.md`](trades.md)): nothing that takes from the bag or adds to its stacks touches them, and saves keep them as ever. So a server that stops, or a connection that is lost, leaves them where they are.
-- **Its owner** can talk, whisper, answer, and change its party. All that handles items, fights or goes anywhere gets `Close your shop first.`, and a move puts it back where it stands. It can't be asked to trade or for an emote together (they can't now), no warp takes it, and no blow throws it down. Monsters hurt it as ever.
+- **Its owner** can talk, whisper, answer, and change its party. All that handles items, fights or goes anywhere gets `Close your shop first.`, and a move puts it back where it stands. An attack skill that stays on rests until the shop is closed, and a burst of its skill that is due does nothing. It can't be asked to trade or for an emote together (they can't now), no warp takes it, and no blow throws it down. Monsters hurt it as ever.
 - **Who looks at it** is within 5 m (`Config::talk_reach`), alive, in no trade (`Finish or close your trade first.`) and keeps no shop itself (`Close your shop first.`). It looks at one shop at a time, an NPC's or a player's; a trade, a teacher, a stable, a storeroom or a cast ends that, and no warp takes who looks.
 
 ## Buying

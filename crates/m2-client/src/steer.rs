@@ -139,8 +139,8 @@ impl Steering {
     /// One frame: the walk the keys ask for now, with the camera at `yaw`
     /// and the map's `walls`. `others` is true while something else leads
     /// our character (a fight, a pick-up, a talk, a skill, a scripted walk):
-    /// the keys wait for it. Letting go of the keys stops the walk they
-    /// asked for where we are.
+    /// the keys wait for it, and while we are stunned or keep a shop.
+    /// Letting go of the keys stops the walk they asked for where we are.
     pub fn frame(
         &mut self,
         world: &World,
@@ -154,7 +154,8 @@ impl Steering {
             return Vec::new();
         };
         self.fallen &= me.lying(now).is_some();
-        if me.dead || others || self.fallen || me.shows(EntityState::Stunned) {
+        let held = me.shows(EntityState::Stunned) || world.keeps_stall();
+        if me.dead || others || self.fallen || held {
             self.sent = None;
             return Vec::new();
         }
@@ -368,6 +369,26 @@ mod tests {
         world.entities.get_mut(&ME).unwrap().affects = EntityState::Stunned.bit();
         assert_eq!(ask(&mut steering, &world, 0), None);
         world.entities.get_mut(&ME).unwrap().affects = 0;
+        assert!(ask(&mut steering, &world, 2_000).is_some());
+    }
+
+    #[test]
+    fn a_key_held_while_our_shop_is_open_walks_on_once_it_closes() {
+        let mut world = standing(Point::new(50_000, 50_000));
+        let mut steering = Steering::default();
+        steering.press(Way::Forward);
+        let ask = |steering: &mut Steering, world: &World, now: u64| {
+            walk(&steering.frame(world, Millis(now), 0.0, None, false))
+        };
+        // On the way as it opens: the server stops us where we are.
+        assert!(ask(&mut steering, &world, 0).is_some());
+        let sign = m2_core::StallSign {
+            look: 30_000,
+            name: "Wares".to_owned(),
+        };
+        world.entities.get_mut(&ME).unwrap().stall = Some(sign);
+        assert_eq!(ask(&mut steering, &world, 1_000), None);
+        world.entities.get_mut(&ME).unwrap().stall = None;
         assert!(ask(&mut steering, &world, 2_000).is_some());
     }
 

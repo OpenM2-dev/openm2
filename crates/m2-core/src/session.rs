@@ -1302,6 +1302,10 @@ pub enum Command {
     Buy {
         /// The place, below [`SHOP_PLACES`].
         position: u8,
+        /// The number of the player's shop it was seen in
+        /// ([`crate::Stall`]), none in an NPC's: nothing is bought from
+        /// another one that opened since.
+        stall: Option<u32>,
     },
     /// Sell some of the item in a slot of the bag to the open shop.
     Sell {
@@ -2410,7 +2414,7 @@ impl Session {
             Command::Drop { slot, count } => self.drop_item(slot, count, out),
             Command::DropGold { amount } => self.drop_gold(amount, out),
             Command::Talk { vid } => self.talk(vid, out),
-            Command::Buy { position } => self.buy(now, position, out),
+            Command::Buy { position, stall } => self.buy(now, position, stall, out),
             Command::Sell { slot, count } => self.sell(slot, count, out),
             Command::CloseShop => {
                 if self.world.shop.is_none() {
@@ -2419,7 +2423,7 @@ impl Session {
                     self.close_shop(out);
                 }
             }
-            Command::OpenStall { slot, name, goods } => self.open_stall(slot, name, goods, out),
+            Command::OpenStall { slot, name, goods } => self.open_stall(slot, &name, goods, out),
             Command::CloseStall => self.close_stall(out),
             Command::LearnSkillGroup { vid } => {
                 if self.world.teacher.is_some_and(|teacher| teacher.vid == vid) {
@@ -2786,7 +2790,7 @@ impl Session {
 
     /// Buys from the open shop (`shops.md`): only what lies there and we
     /// can pay for. Many at once are sent over a few seconds.
-    fn buy(&mut self, now: Millis, position: u8, out: &mut Vec<Effect>) {
+    fn buy(&mut self, now: Millis, position: u8, stall: Option<u32>, out: &mut Vec<Effect>) {
         if let Some(why) = self.cannot_act() {
             out.push(ignored("Buy", why));
             return;
@@ -2795,6 +2799,10 @@ impl Session {
             out.push(ignored("Buy", "no shop is open"));
             return;
         };
+        if shop.stall.as_ref().map(|stall| stall.number) != stall {
+            out.push(ignored("Buy", "it was seen in another shop"));
+            return;
+        }
         let gold = self.world.points.get(&GOLD_POINT).copied().unwrap_or(0);
         match shop.goods.get(&position) {
             None => out.push(ignored("Buy", "nothing in that place")),

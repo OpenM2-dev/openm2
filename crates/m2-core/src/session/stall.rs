@@ -16,16 +16,17 @@ use crate::world::{
 pub(super) const KEEPS_STALL: &str = "our own shop is open";
 
 impl Session {
-    /// Opens a shop of our own named `name` with the item in `slot` of the
-    /// bag. The server checks what it sells; EntityStall says it is open.
+    /// Opens a shop of our own named `name`, without the spaces around it,
+    /// with the item in `slot` of the bag. The server checks what it sells; EntityStall says it is open.
     pub(super) fn open_stall(
         &mut self,
         slot: u16,
-        name: String,
+        name: &str,
         goods: Vec<StallOffer>,
         out: &mut Vec<Effect>,
     ) {
-        let letters = name.trim().chars().count();
+        let name = name.trim();
+        let letters = name.chars().count();
         let why = if let Some(why) = self.cannot_act() {
             why
         } else if self.world.trade.is_some() {
@@ -44,7 +45,7 @@ impl Session {
             });
             let open = msg::OpenStall {
                 slot,
-                name,
+                name: name.to_owned(),
                 goods: goods.collect(),
             };
             self.send(ClientMessage::OpenStall(open), out);
@@ -85,7 +86,8 @@ impl Session {
         out.push(Effect::Event(Event::StallSetUp { slot }));
     }
 
-    /// A player opened a shop where it stands, or closed it; ours stops us.
+    /// A player opened a shop where it stands, or closed it; ours stops us,
+    /// and the server has forgotten the shop we looked at.
     pub(super) fn on_entity_stall(
         &mut self,
         now: Millis,
@@ -105,6 +107,9 @@ impl Session {
         self.world.end_emote(vid);
         if open && self.is_me(vid) {
             self.stop(now, out);
+            if self.world.shop.take().is_some() {
+                out.push(Effect::Event(Event::ShopClosed));
+            }
         }
         out.push(Effect::Event(Event::StallShown { vid, open }));
     }

@@ -1067,6 +1067,19 @@ fn an_item_opens_a_players_shop() {
         errors(&items("stall_lasts = true\n")).trim(),
         "items.toml:3:1: stall_lasts without a stall: it opens no player's shop"
     );
+    // Nor is it one that helps training: using it would do that instead.
+    for training in [
+        "[stones]\nitems = [2501]\nchance = 50\n",
+        "[[help]]\nitem = 2501\nskip_wait = true\n",
+    ] {
+        let mut sources = items("stall = 30000\n");
+        let text = format!("format = 1\n\n{training}");
+        sources.insert("training.toml", &text).unwrap();
+        let told = errors(&sources);
+        let why =
+            "item 2501 is an item that opens a player's shop: a training item has no other use";
+        assert!(told.contains(why), "{told}");
+    }
     // What may not be given is not sold by players either, nor what its own
     // flag keeps out.
     for (flags, sold) in [

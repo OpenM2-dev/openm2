@@ -979,6 +979,7 @@ impl PlayInterface {
                     self.stall.update(&mut self.ui, world);
                     self.inventory.set_wares(self.stall.slots());
                     self.inventory.update(&mut self.ui, world);
+                    self.stall.show_tooltip(&mut self.ui);
                     self.character.update(&mut self.ui, world);
                     self.skills.set_clock(unix_now());
                     self.skills.update(&mut self.ui, world);
@@ -4105,7 +4106,10 @@ mod tests {
         interface.follow(Progress::Playing, &world);
         assert_eq!(
             commands(click(&mut interface, ids::TRADE_YES)),
-            [Command::Buy { position: 11 }]
+            [Command::Buy {
+                position: 11,
+                stall: None
+            }]
         );
         // With it, how many times: 33 for 1,000 gold.
         click_cell(&mut interface, ids::SHOP_GOODS, 11, true);
@@ -4134,7 +4138,13 @@ mod tests {
         );
         assert_eq!(
             commands(click(&mut interface, ids::TRADE_YES)),
-            vec![Command::Buy { position: 11 }; 4]
+            vec![
+                Command::Buy {
+                    position: 11,
+                    stall: None
+                };
+                4
+            ]
         );
         // Ten of the 40 sold.
         click_cell(&mut interface, ids::INVENTORY_BAG, 6, true);
@@ -4164,14 +4174,19 @@ mod tests {
         assert!(!interface.ui.is_visible(ids::AMOUNT));
     }
 
-    /// A right click on cell `cell` of the 5 wide grid `id`.
-    fn right_click_cell(interface: &mut PlayInterface, id: &str, cell: u16) -> Vec<Action> {
+    /// The pointer goes onto cell `cell` of the 5 wide grid `id`.
+    fn point_at(interface: &mut PlayInterface, id: &str, cell: u16) {
         interface.ui.layout(1280.0, 800.0);
         let rect = interface.ui.rect(id).unwrap();
         interface.ui.pointer_moved(
             rect.x + 16.0 + 32.0 * f32::from(cell % 5),
             rect.y + 16.0 + 32.0 * f32::from(cell / 5),
         );
+    }
+
+    /// A right click on cell `cell` of the 5 wide grid `id`.
+    fn right_click_cell(interface: &mut PlayInterface, id: &str, cell: u16) -> Vec<Action> {
+        point_at(interface, id, cell);
         interface.ui.press_secondary();
         interface.take_actions()
     }
@@ -4240,8 +4255,12 @@ mod tests {
         interface.take_actions();
         next(&mut interface, &world);
         assert_eq!(interface.ui.slot(ids::STALL_GOODS, 0).unwrap().count, 40);
-        // It lies dimmed in the bag. One dragged there from the bag.
+        // Under the pointer, what it is and its price.
+        point_at(&mut interface, ids::STALL_GOODS, 0);
         next(&mut interface, &world);
+        let told = interface.ui.tooltip().last().map(|(line, _)| line.as_str());
+        assert_eq!(told, Some("Price: 80 gold"));
+        // It lies dimmed in the bag. One dragged there from the bag.
         assert!(interface.ui.slot(ids::INVENTORY_BAG, 6).unwrap().dimmed);
         assert!(!interface.ui.slot(ids::INVENTORY_BAG, 7).unwrap().dimmed);
         click_cell(&mut interface, ids::INVENTORY_BAG, 7, false);

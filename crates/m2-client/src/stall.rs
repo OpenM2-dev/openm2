@@ -16,6 +16,7 @@
 //!   by the piece.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use m2_assets::folder::InterfaceSound;
 use m2_assets::items::Items;
@@ -43,8 +44,25 @@ pub(crate) struct Ware {
     pub vnum: u32,
     /// All of them are sold together.
     pub count: u8,
+    /// What else the item was: its stones and bonuses ([`made_of`]).
+    pub made: u64,
     /// Its place in the shop.
     pub place: u8,
+}
+
+impl Ware {
+    /// Whether `item` is still what was put in.
+    fn is(&self, item: &Item) -> bool {
+        (item.vnum, item.count, made_of(item)) == (self.vnum, self.count, self.made)
+    }
+}
+
+/// A number for an item's stones and bonuses: another one when they change,
+/// and with them what it is worth.
+fn made_of(item: &Item) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (item.sockets, &item.bonuses).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The shop we are setting up.
@@ -198,6 +216,7 @@ impl StallWindow {
             slot,
             vnum: item.vnum,
             count: item.count,
+            made: made_of(item),
             place,
         };
         // As it is in there, else as it was last sold.
@@ -232,7 +251,7 @@ impl StallWindow {
     /// Whether `ware` lies in the bag as it did when it was put in.
     pub fn is_there(&self, ware: Ware) -> bool {
         let item = self.bag.get(&ware.slot);
-        self.is_open() && item.is_some_and(|i| (i.vnum, i.count) == (ware.vnum, ware.count))
+        self.is_open() && item.is_some_and(|item| ware.is(item))
     }
 
     /// A click on `cell` of the shop: the item that covers it is taken out.
@@ -370,7 +389,7 @@ impl StallWindow {
         let bag = &self.bag;
         set.goods.retain(|_, (ware, _)| {
             let item = bag.get(&ware.slot);
-            item.is_some_and(|item| (item.vnum, item.count) == (ware.vnum, ware.count))
+            item.is_some_and(|item| ware.is(item))
         });
         ui.clear_slots(ids::STALL_GOODS);
         let goods = self.set_up.iter().flat_map(|set| &set.goods);
@@ -378,6 +397,11 @@ impl StallWindow {
             let shown = self.slot_item(ware);
             ui.set_slot(ids::STALL_GOODS, usize::from(*place), Some(shown));
         }
+    }
+
+    /// The lines over the good the pointer is on. After the bag wrote its
+    /// own, which clears them elsewhere.
+    pub fn show_tooltip(&self, ui: &mut Ui) {
         if let Some(lines) = ui
             .hovered_slot()
             .filter(|(id, _)| *id == ids::STALL_GOODS)
@@ -659,6 +683,20 @@ mod tests {
         window.price(ware, 60);
         assert_eq!(window.slots(), [0].into());
         assert!(ui.slot(ids::STALL_GOODS, 1).is_none());
+        // Another stone in the blade: it is worth another price.
+        let (ware, _) = window.put(&mut ui, (0, 1), Some(9)).unwrap();
+        let blade = world.items.get_mut(&(Window::Inventory, 0)).unwrap();
+        blade.sockets = [28_430, 0, 0];
+        window.update(&mut ui, &world);
+        assert!(window.slots().is_empty() && !window.is_there(ware));
+        window.price(ware, 300);
+        assert!(window.slots().is_empty());
+        // So with a bonus.
+        put(&mut window, &mut ui, 0, None, 300);
+        let blade = world.items.get_mut(&(Window::Inventory, 0)).unwrap();
+        blade.bonuses = vec![(7, 5)];
+        window.update(&mut ui, &world);
+        assert!(window.slots().is_empty());
         // One of what opens it less changes nothing; all of it does.
         world.items.insert((Window::Inventory, 5), item(BUNDLE, 1));
         window.update(&mut ui, &world);

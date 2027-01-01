@@ -1194,7 +1194,8 @@ fn check_training(ctx: &mut Ctx<'_>, loc: &Loc, chance: u8, wait: u32) {
 }
 
 /// A soul stone or a help item: an item of `items.toml` with no other use
-/// (worn, a potion, a skill book, a book that forgets).
+/// (worn, a potion, a book, one that opens a player's shop). What its own
+/// fields would do to another item's sockets gives way to it.
 fn check_training_item(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, vnum: u32) -> bool {
     let Some(item) = content.item(vnum) else {
         if !ctx.broken.contains("items.toml") {
@@ -1202,21 +1203,14 @@ fn check_training_item(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, vnum: u3
         }
         return false;
     };
-    let other = if item.wear_position().is_some() {
-        Some("worn")
-    } else if item.potion().is_some() {
-        Some("a potion")
-    } else if item.is_skill_book() {
-        Some("a skill book")
-    } else if item.forgets_skills() {
-        Some("a book that forgets skills")
-    } else {
-        None
-    };
+    let other = item_own_use(item).filter(|other| !matches!(other, ItemUse::Sockets(_)));
     if let Some(other) = other {
         ctx.error(
             loc,
-            format!("item {vnum} is {other}: a training item has no other use"),
+            format!(
+                "item {vnum} is {}: a training item has no other use",
+                other.what()
+            ),
         );
         return false;
     }

@@ -33,9 +33,9 @@ A player's shop buys nothing: ShopSell with one open is ignored.
 
 ## In the client
 - `m2_core::Entity::stall`: what stands there and its sign, from EntityStall until the next one or a spawn. `World::keeps_stall` says whether our own is open: our character then stops, and `MoveTo`, `Attack`, `UseSkill` and `Cast` do nothing.
-- `World::shop` is the shop we look at, a player's as an NPC's; its `stall` has the number and the goods as the items they are, and is none for an NPC's. All that closes an NPC's shop closes it ([`shops.md`](shops.md)).
+- `World::shop` is the shop we look at, a player's as an NPC's; its `stall` has the number and the goods as the items they are, and is none for an NPC's. All that closes an NPC's shop closes it ([`shops.md`](shops.md)), and so does our own opening.
 - Events: `StallSetUp`, `StallShown`, `ShopOpened`, `StallSold`, `StallClosed`, `ShopRefused` (`Sold` and `OwnerTooRich` besides).
-- `Command::OpenStall`, `CloseStall`, and as for an NPC's shop `Talk`, `Buy` and `CloseShop`.
+- `Command::OpenStall` (the spaces around the name are not sent), `CloseStall`, and as for an NPC's shop `Talk`, `Buy` and `CloseShop`. `Buy` names the shop its good was seen in: when another one is open by then, nothing is asked.
 
 ## Out of turn
 OpenStall, CloseStall and BuyFromStall outside the game close the connection.

@@ -232,6 +232,7 @@ mod tests {
                 slot: 3,
                 vnum: 27_001,
                 count,
+                made: 0,
                 place: 0,
             })
         };

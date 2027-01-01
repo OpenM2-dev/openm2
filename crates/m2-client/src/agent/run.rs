@@ -692,7 +692,8 @@ impl Runner {
                 if !shop.goods.contains_key(&position) {
                     return Err(format!("the shop sells nothing in place {position}"));
                 }
-                player.send(Command::Buy { position })?;
+                let stall = shop.stall.as_ref().map(|stall| stall.number);
+                player.send(Command::Buy { position, stall })?;
                 done
             }
             Step::Sell(slot) => {

@@ -87,7 +87,7 @@ Players' launchers update them to the latest release, and a server that falls be
 1. **Back up** (below).
 2. **The release's files:** `git fetch --tags && git checkout vX.Y.Z`, and `OPENM2_IMAGE` in `.env` set to its image.
 3. **Start it:** `docker compose pull server && docker compose up -d`. Compose stops the old server, which saves everyone, before it starts the new one, and the new one migrates the database.
-4. **The content:** `openm2 content current local/content`, with the release's `openm2`, says whether the folder holds its import. When it doesn't, import again with `--force` (your own files stay).
+4. **The content:** `openm2 content current local/content`, with the release's `openm2`, says whether the folder holds its import. When it doesn't, import again with `--force` (your own files stay), then check the folder and restart the server ([step 5](#5-build-the-world), 3 and 4): it read the old content as it started.
 
 A database a newer server migrated is refused by an older one ([`specs/server/storage.md`](specs/server/storage.md), "Postgres"): to go back to an older release, restore the backup of before the update.
 

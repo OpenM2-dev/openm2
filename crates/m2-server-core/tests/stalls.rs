@@ -294,11 +294,24 @@ fn looks_at(h: &Harness, conn: ConnId) -> Option<(u32, Vec<StallGood>)> {
             ServerMessage::StallClosed(closed) => {
                 seen.take_if(|(stall, _)| *stall == closed.stall);
             }
+            // A trade or its own shop opens in its place.
+            ServerMessage::Trade(_) => seen = None,
+            ServerMessage::EntityStall(s) if s.vid == vid(h, conn) && !s.name.is_empty() => {
+                seen = None;
+            }
             ServerMessage::Phase(p) if p.phase < 3 => seen = None,
             _ => {}
         }
     }
     seen
+}
+
+/// The vid of whose shop `conn` looked at last.
+fn seller(h: &Harness, conn: ConnId) -> Option<u32> {
+    h.sent.iter().rev().find_map(|(to, message)| match message {
+        ServerMessage::StallOpened(opened) if *to == conn => Some(opened.vid),
+        _ => None,
+    })
 }
 
 /// The places and prices of what the shop `conn` looks at still sells.
@@ -1166,6 +1179,32 @@ sp_cost = "1"
 cooldown = "5"
 max_hit = 2
 splash_range = 3
+
+[[skill]]
+vnum = 2
+name = "Fire Spirit"
+job = "warrior"
+kind = "magic"
+flags = ["attack", "toggle"]
+point = "hp"
+amount = "-100"
+sp_cost = "1"
+cooldown = "1"
+target_range = 5
+
+[[skill]]
+vnum = 3
+name = "Burst"
+job = "warrior"
+kind = "magic"
+flags = ["attack", "selfonly", "splash"]
+point = "hp"
+amount = "-100"
+sp_cost = "1"
+cooldown = "1"
+max_hit = 1
+splash_range = 5
+lands = 1
 "#;
 
 const GOODS: [StallOffer; 1] = [StallOffer {
@@ -1363,6 +1402,66 @@ fn none_opens_while_an_attack_skill_runs() {
     h.wait(3_100);
     open(&mut h, ann, 1, &GOODS);
     assert_eq!(sign(&h, ann, me), wares());
+}
+
+#[test]
+fn what_its_owner_started_hits_nothing_while_it_is_open() {
+    // The monster comes before the two NPCs there.
+    const FOE: u32 = 1;
+    const SPIRIT: u8 = 2;
+    const BURST: u8 = 3;
+    let fighter = |h: &mut Harness| {
+        character(h, "Ann", &[item(0, PEBBLE, 9), item(1, SILK, 1)], 0);
+        let ann = stored_mut(h, "Ann");
+        ann.level = 5;
+        ann.skill_group = 1;
+        ann.skills = [SPIRIT, BURST]
+            .map(|skill| StoredSkill {
+                skill,
+                level: 1,
+                next_read: 0,
+            })
+            .to_vec();
+        come_in(h, "Ann")
+    };
+    let run = |h: &mut Harness, ms: u64| {
+        for _ in 0..ms / 100 {
+            h.wait(100);
+            h.tick();
+        }
+    };
+    let health = |h: &Harness| h.server.mob_hp(FOE, h.now).unwrap();
+
+    // A skill that stays on rests, and goes on once the shop closes.
+    let mut h = busy_harness(Some(""));
+    let ann = fighter(&mut h);
+    h.set_target(ann, FOE);
+    h.use_skill(ann, SPIRIT, None);
+    run(&mut h, 4_100);
+    let left = health(&h);
+    assert!(left < 100_000, "it hits by itself");
+    open(&mut h, ann, 1, &GOODS);
+    assert_eq!(sign(&h, ann, vid(&h, ann)), wares());
+    run(&mut h, 6_100);
+    assert_eq!(health(&h), left);
+    close(&mut h, ann);
+    run(&mut h, 2_100);
+    assert!(health(&h) < left);
+
+    // A burst that is due and not done yet as the shop opens: a tick came
+    // late.
+    for opens in [false, true] {
+        let mut h = busy_harness(Some(""));
+        let ann = fighter(&mut h);
+        h.use_skill(ann, BURST, None);
+        h.wait(4_000);
+        if opens {
+            open(&mut h, ann, 1, &GOODS);
+            assert_eq!(sign(&h, ann, vid(&h, ann)), wares());
+        }
+        run(&mut h, 1_000);
+        assert_eq!(health(&h) < 100_000, !opens);
+    }
 }
 
 #[test]
@@ -1597,10 +1696,16 @@ proptest! {
             // What each is told is on sale, its owner has.
             for conn in conns {
                 let Some((_, goods)) = looks_at(&h, conn) else { continue };
-                let has = total(conns.iter().map(|conn| (bag(&h, *conn), 0)));
+                let owner = conns.into_iter().find(|owner| Some(vid(&h, *owner)) == seller(&h, conn));
+                let Some(owner) = owner else {
+                    return Err(TestCaseError::fail("a shop of nobody's"));
+                };
+                let mut has: Vec<(u32, u8)> =
+                    bag(&h, owner).into_iter().map(|(_, vnum, count)| (vnum, count)).collect();
                 for good in goods {
-                    let there = has.get(&good.vnum).copied().unwrap_or_default();
-                    prop_assert!(good.vnum == BUNDLE || there >= u32::from(good.count));
+                    let stack = has.iter().position(|has| *has == (good.vnum, good.count));
+                    prop_assert!(stack.is_some(), "{good:?} is not its owner's");
+                    has.swap_remove(stack.unwrap_or_default());
                 }
             }
         }
