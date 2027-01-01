@@ -24,6 +24,7 @@ use m2_ui::{Cooldown, ImageId, Label, Length, PointerButton, Rect, Skins, Sprite
 
 use crate::affects::AffectsBar;
 use crate::amount::{AmountWindow, Counted};
+use crate::bonuses::BonusWindow;
 use crate::build::{self, BuildAim, BuildList, BuildWindow};
 use crate::build_button;
 use crate::character::{CharacterWindow, Tab};
@@ -32,7 +33,7 @@ use crate::duel::duel_line;
 use crate::emotes::{EmoteWindow, emote_line};
 use crate::guild::{GuildWindow, guild_line};
 use crate::interface::{
-    AGENT, AMOUNT, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME,
+    AGENT, AMOUNT, BONUSES, BUILD, CHARACTER as CHARACTER_WINDOW, CHOOSE_SKILL, EMOTES, GAME,
     GUILD as GUILD_WINDOW, GpuInterface, Hud, INTRO, INVENTORY, LOGIN, MENU, MESSENGER,
     PARTY as PARTY_WINDOW, SELECT, SERVERS, SHOP, SOCKETS, STABLE, STALL, STOREROOM, TEACHER,
     TRADING, UPGRADE, WHISPER, chat_colour, ids, new_ui, printable, ui_key,
@@ -235,6 +236,7 @@ pub(crate) fn play_ui(skins: Skins) -> anyhow::Result<Ui> {
             STABLE,
             UPGRADE,
             SOCKETS,
+            BONUSES,
             CHARACTER_WINDOW,
             MENU,
             WHISPER,
@@ -465,6 +467,7 @@ pub(crate) struct PlayInterface {
     storeroom: StoreroomWindow,
     upgrade: UpgradeWindow,
     sockets: SocketWindow,
+    bonuses: BonusWindow,
     whispers: WhisperWindows,
     friends: FriendsWindow,
     guild: GuildWindow,
@@ -551,6 +554,7 @@ impl PlayInterface {
             storeroom: StoreroomWindow::default(),
             upgrade: UpgradeWindow::new(),
             sockets: SocketWindow::new(),
+            bonuses: BonusWindow::new(),
             whispers: WhisperWindows::new(),
             friends: FriendsWindow::new(),
             guild: GuildWindow::new(),
@@ -651,6 +655,7 @@ impl PlayInterface {
         self.stable.set_items(items.clone());
         self.upgrade.set_items(items.clone());
         self.sockets.set_items(items.clone());
+        self.bonuses.set_items(items.clone());
         self.affects.set_items(items.clone());
         self.build.set_items(&items);
         self.inventory.set_items(items);
@@ -858,6 +863,7 @@ impl PlayInterface {
             self.storeroom.reset(&mut self.ui);
             self.upgrade.reset(&mut self.ui);
             self.sockets.reset(&mut self.ui);
+            self.bonuses.reset(&mut self.ui);
             self.whispers.reset(&mut self.ui);
             self.friends.reset(&mut self.ui);
             self.guild.reset(&mut self.ui);
@@ -1046,6 +1052,7 @@ impl PlayInterface {
                     });
                     self.upgrade.update(&mut self.ui, world, title);
                     self.sockets.update(&mut self.ui, world);
+                    self.bonuses.update(&mut self.ui, world, self.hud.now);
                     let me = world.me.as_ref().map(|me| me.name.as_str()).unwrap_or("");
                     self.whispers.update(&mut self.ui, world, me, self.hud.now);
                     self.friends.update(&mut self.ui, world);
@@ -1715,6 +1722,10 @@ impl PlayInterface {
                     self.actions.push(Action::Command(Command::CloseSockets));
                     return true;
                 }
+                if self.bonuses.is_open() {
+                    self.actions.push(Action::Command(Command::CloseBonuses));
+                    return true;
+                }
                 if self.guild.cancel(&mut self.ui)
                     || self.party.cancel()
                     || self.whispers.cancel(&mut self.ui)
@@ -2211,6 +2222,13 @@ impl PlayInterface {
                     self.actions.push(Action::Command(command));
                 }
             }
+            ids::BONUSES_CLOSE | ids::BONUSES_CANCEL => {
+                self.actions.push(Action::Command(Command::CloseBonuses));
+            }
+            ids::BONUSES_OK => {
+                let change = self.bonuses.accept();
+                self.actions.extend(change.map(Action::Command));
+            }
             ids::STABLE_TRAIN => {
                 if let Some(command) = self.stable.train() {
                     self.actions.push(Action::Command(command));
@@ -2651,6 +2669,7 @@ mod tests {
             STABLE,
             UPGRADE,
             SOCKETS,
+            BONUSES,
             CHARACTER_WINDOW,
             MENU,
             WHISPER,

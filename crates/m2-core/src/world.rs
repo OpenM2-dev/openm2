@@ -1413,6 +1413,51 @@ pub struct SocketOffer {
     pub chance: u8,
 }
 
+/// What an item put onto gear does to its bonuses (BonusOffer's `work`,
+/// `docs/specs/protocol/openm2/bonuses.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BonusWork {
+    /// It adds one (0).
+    Add,
+    /// It adds the last one (1).
+    AddLast,
+    /// It changes them all for as many others (2).
+    Change,
+}
+
+impl BonusWork {
+    /// The wire's number; `None` for one this build does not know.
+    pub fn from_wire(number: u8) -> Option<Self> {
+        match number {
+            0 => Some(BonusWork::Add),
+            1 => Some(BonusWork::AddLast),
+            2 => Some(BonusWork::Change),
+            _ => None,
+        }
+    }
+}
+
+/// What an item of our bag would do to the bonuses of another, as the
+/// server offered it (`BonusOffer`,
+/// `docs/specs/protocol/openm2/bonuses.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BonusOffer {
+    /// What it does to them.
+    pub work: BonusWork,
+    /// The bag slot of the item put onto the other.
+    pub slot: u16,
+    /// That item.
+    pub used: u32,
+    /// The bag slot of the item with the bonuses.
+    pub onto: u16,
+    /// That item.
+    pub vnum: u32,
+    /// The percent chance it works; 0 when it can do no more.
+    pub chance: u8,
+    /// Whether the change we asked for before worked; `None` when none was.
+    pub last: Option<bool>,
+}
+
 /// A point a skill raises on our character for now, as the server said
 /// (`Affects`, `docs/specs/protocol/openm2/skills.md`, "What skills
 /// raise").
@@ -1663,6 +1708,11 @@ pub struct World {
     /// take or close the offer, either's slot changes, or an upgrade, shop,
     /// teacher or stable opens.
     pub sockets: Option<SocketOffer>,
+    /// What an item of our bag would do to the bonuses of another, until we
+    /// take or close the offer, either's slot changes, or another offer, a
+    /// shop, teacher or stable opens. The server offers again after each
+    /// change, so it stays open from one to the next.
+    pub bonuses: Option<BonusOffer>,
     /// Our character's mount, once it has one.
     pub mount: Option<Mount>,
     /// What skills raise on our character for now, in the server's order.

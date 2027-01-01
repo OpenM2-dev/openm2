@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use m2_content::{Content, FREE_SOCKET, Sources, parse};
 use m2_protocol::profile::openm2::{
     AnswerEmote, AnswerFriend, AnswerParty, AskEconomy, AskFriend, AskToDuel, AskToJoinParty,
-    ChangeSockets, ClientMessage, CreateCharacter, Emote, InviteToParty, LayItem, LeaveGame,
-    LeaveParty, Loot, LootDrop, PROTOCOL, PartyMember, Place, Placement, RemoveFriend,
+    ChangeBonuses, ChangeSockets, ClientMessage, CreateCharacter, Emote, InviteToParty, LayItem,
+    LeaveGame, LeaveParty, Loot, LootDrop, PROTOCOL, PartyMember, Place, Placement, RemoveFriend,
     RemoveFromParty, SendWhisper, ServerMessage, SetLoot, SetPartyRole, SetPartyShare, SetRefusals,
     SetShop, SetStart, ShopOffer, Start, StartItem, Unplace,
 };
@@ -128,6 +128,8 @@ enum Action {
     /// ChangeSockets: a place and what it should hold, onto another and
     /// what that should.
     ChangeSockets(usize, (u16, u32), (u16, u32)),
+    /// ChangeBonuses: as ChangeSockets.
+    ChangeBonuses(usize, (u16, u32), (u16, u32)),
     /// Upgrade: by a smith's vid, a scroll's place, both or neither, the
     /// item's place and the number it should be.
     Upgrade(usize, Option<u32>, Option<u16>, u16, u32),
@@ -284,6 +286,20 @@ fn action() -> impl Strategy<Value = Action> {
             ]
         )
             .prop_map(|(c, used, onto)| Action::ChangeSockets(c, used, onto)),
+        (
+            0..6usize,
+            prop_oneof![
+                Just((14u16, 3115u32)),
+                Just((14, 3115)),
+                Just((15, 3116)),
+                (slot(), 3_115..3_118u32)
+            ],
+            prop_oneof![
+                Just((0u16, 3103u32)),
+                (slot(), prop_oneof![Just(3101u32), Just(3109), Just(3103)])
+            ]
+        )
+            .prop_map(|(c, used, onto)| Action::ChangeBonuses(c, used, onto)),
         (
             0..6usize,
             proptest::option::of(0..12u32),
@@ -569,6 +585,26 @@ fn check_sockets(content: &Content, vnum: u32, sockets: [u32; 3], free: u32, who
     }
 }
 
+/// Checks the bonuses of a copy of an item: up to five on gear, each of
+/// another kind the content lists for it.
+fn check_bonuses(content: &Content, vnum: u32, bonuses: &[(u8, u16)], whose: &str) {
+    let item = content.item(vnum).expect("an item of the content");
+    let kinds: BTreeSet<u8> = bonuses.iter().map(|(kind, _)| *kind).collect();
+    assert!(
+        kinds.len() == bonuses.len() && kinds.len() <= 5,
+        "{whose}: {bonuses:?} on {vnum}"
+    );
+    for (kind, value) in bonuses {
+        let gear = item.gear_kind();
+        let listed = content.rolls().kinds().iter().any(|listed| {
+            listed.kind == *kind
+                && listed.values.contains(value)
+                && gear.is_some_and(|gear| listed.on.on(gear) > 0)
+        });
+        assert!(listed, "{whose}: {kind} {value} on {vnum}");
+    }
+}
+
 /// Checks every bag as its client sees it after each ItemSet (a client
 /// forgets its items at the select and loading phases), and every stored
 /// bag.
@@ -585,6 +621,8 @@ fn check_bags(h: &Harness, content: &Content) {
                     bag.remove(&i.slot);
                 } else {
                     check_sockets(content, i.vnum, i.sockets, FREE_SOCKET, &conn.to_string());
+                    let bonuses: Vec<_> = i.bonuses.iter().map(|b| (b.kind, b.value)).collect();
+                    check_bonuses(content, i.vnum, &bonuses, &conn.to_string());
                     bag.insert(i.slot, (i.vnum, i.count));
                 }
                 check_bag(content, bag, &conn.to_string());
@@ -595,6 +633,8 @@ fn check_bags(h: &Harness, content: &Content) {
     for (_, character) in h.store.characters.values() {
         for item in &character.items {
             check_sockets(content, item.vnum, item.sockets, 0, &character.name);
+            let bonuses: Vec<_> = item.bonuses.iter().map(|b| (b.kind, b.value)).collect();
+            check_bonuses(content, item.vnum, &bonuses, &character.name);
         }
         let bag = character
             .items
@@ -824,6 +864,7 @@ vnum = 3103
 name = "Coat"
 kind = 2
 size = 3
+magic_percent = 60
 socket_percent = 3
 wear_flags = 1
 values = [0, 4, 0, 0, 0, 0]
@@ -875,6 +916,23 @@ name = "Brush"
 kind = 3
 subtype = 17
 flags = 4
+[[item]]
+vnum = 3115
+name = "Paint"
+kind = 3
+subtype = 19
+flags = 4
+[[item]]
+vnum = 3116
+name = "Odd Paint"
+kind = 3
+subtype = 18
+flags = 4
+[[item]]
+vnum = 3117
+name = "Gold Paint"
+kind = 3
+subtype = 22
 "#;
     // Short waits, so that sessions see them end.
     const TRAINING: &str = r#"format = 1
@@ -1041,12 +1099,22 @@ count = 3
 [[item]]
 item = 3114
 count = 3
+[[item]]
+item = 3115
+count = 9
+[[item]]
+item = 3116
+count = 9
 "#;
     const DROPS: &str = r#"format = 1
 [[drop]]
 monster = 1001
 item = 3102
 count = 2
+chance = 50
+[[drop]]
+monster = 1001
+item = 3103
 chance = 50
 "#;
     let mut sources = Sources::new();
@@ -1249,7 +1317,7 @@ fn check_builders(h: &Harness) {
 
 /// The numbers of the content's items, and of none.
 fn item_vnum() -> impl Strategy<Value = u32> {
-    prop_oneof![3_101..3_115u32, 3_201..3_203u32, Just(1), Just(9_999)]
+    prop_oneof![3_101..3_118u32, 3_201..3_203u32, Just(1), Just(9_999)]
 }
 
 /// SetShop, SetLoot or SetStart, as `kind` says, with `items`.
@@ -1493,6 +1561,7 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
         | Action::SetEconomy(c, ..)
         | Action::UseOnItem(c, ..)
         | Action::ChangeSockets(c, ..)
+        | Action::ChangeBonuses(c, ..)
         | Action::Upgrade(c, ..)
         | Action::Skill(c, ..)
         | Action::Raise(c, _)
@@ -1622,6 +1691,15 @@ fn run(h: &mut Harness, conns: &mut Vec<ConnId>, action: Action) {
                 vnum,
             };
             h.send(conn, ClientMessage::ChangeSockets(change));
+        }
+        Action::ChangeBonuses(_, (slot, used), (onto, vnum)) => {
+            let change = ChangeBonuses {
+                slot,
+                used,
+                onto,
+                vnum,
+            };
+            h.send(conn, ClientMessage::ChangeBonuses(change));
         }
         Action::Upgrade(_, smith, scroll, slot, vnum) => {
             h.upgrade(conn, smith, scroll, slot, vnum);

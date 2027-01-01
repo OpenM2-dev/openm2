@@ -23,6 +23,7 @@ What openm2's own server knows about its world, as a folder of TOML files and wa
 | `upgrades.toml` | the operator | `[[smith]]`, `[[scroll]]` and `[[set]]`: the NPCs and scrolls that upgrade items, and what each upgrade set takes. Optional: without it nothing upgrades |
 | `storeroom.toml` | the operator | `[storeroom]` and `[[keeper]]`: how large every account's storeroom is, and the NPCs that keep them. Optional: without it nobody opens one |
 | `guild.toml` | the operator | `[guild]` and `[[registrar]]`: what founding a guild takes, how many members one may have, and the NPCs where they are founded. Optional: without it nobody founds one |
+| `bonuses.toml` | the operator | `[rules]` and `[[bonus]]`: the bonuses copies of items may have, and how they are rolled. Optional: without it openm2's own ([below](#bonuses-of-one-copy-bonusestoml)) |
 | `packs.toml` | the operator | `[[pack]]` entries: monsters that live together, a leader and the others. Optional |
 | `spawns/imported.toml` | the import | `[[group]]` and `[[npc]]` entries: the spawn lists the client's maps carry ("The import") |
 | `spawns/<name>.toml` | the operator | `[[group]]` and `[[npc]]` entries |
@@ -141,6 +142,7 @@ magic_percent = 0
 socket_percent = 0
 specular = 0
 teaches = 0               # the skill a book teaches; left out when 0
+gear_up_to = 0            # for an item that changes bonuses: only on gear up to this level; left out when 0
 ```
 - Required: `vnum`, `name`. Defaults: `size` 1, the rest 0 or empty.
 - Kinds, flags, limits, applies and values keep the client's numbering (`docs/specs/formats/proto.md`): the client describes items from its own table, so the server must mean the same thing.
@@ -157,6 +159,8 @@ teaches = 0               # the skill a book teaches; left out when 0
 | `kind` 1 (weapon) | `values` 3 and 4: its damage roll; 1 and 2: its magic attack's, when it has one; value 5: its bonus, on both |
 | `kind` 2 (armour) | `values` 1 + 2 × value 5: its defence |
 | `socket_percent` | how many sockets for spirit stones a weapon (but arrows) or a body armour has, 0 to 3, none if it stacks: the client's name for it says a chance, but every such item has them |
+| `magic_percent` | the percent chance that one found has bonuses of its own ("Bonuses of one copy", below) |
+| `gear_up_to` | for an item that adds or changes bonuses: it works only on weapons and body armour whose lowest level is at most this; 0, the default, on any gear. The client's table doesn't say which items do, only their descriptions: the import writes 40 for 71151, 71152, 76023 and 76024 |
 | `kind` 3, `subtype` 0 (potion) | `values` 0 and 1: the health and mana it gives back |
 | `anti_flags` | what a party's member may not take for another ([`parties.md`](parties.md)): not dropped 128, not given 8192; and, not given, what two players may not trade ([`trades.md`](trades.md)); what may not go into a storeroom 131,072 ([`storerooms.md`](storerooms.md)); what may not be sold in a player's own shop 65,536, nor what is not given ([`stalls.md`](stalls.md)) |
 | `stall`, `stall_lasts` | using it opens a shop of the player's own, and this monster's look stands there in the player's place ([`stalls.md`](stalls.md)); 0, the default, opens none. One is used up each time, unless `stall_lasts` is true. The client's table doesn't say which items do: the import writes it for 50200, which is used up, and 71049, which lasts, with look 30000 |
@@ -164,7 +168,7 @@ teaches = 0               # the skill a book teaches; left out when 0
 | `buy_price`, `sell_price` | a good's price without one of its own (buy price × count); what one sells for, at most the buy price when there is one |
 | `upgrade`, `upgrade_set` | the item it upgrades to, and the set of `upgrades.toml` that says what that takes; 0 for none. An item that names itself or an item that isn't there does not upgrade. Read backwards, `upgrade` also gives the item one goes down to (the lowest number when several name it) and an item's level: how many upgrades lead to it |
 
-- **A spirit stone** (kind 10) is not worn: its `wear_flags` say what it goes into, 16 weapons and 1 body armour, and its `applies` what it adds there. Its value 5 is its sort, the same for each of its grades: an item holds one of a sort. The first without wear flags is the broken stone, what one that breaks leaves in a socket. An item to use (kind 3) of subtype 14 takes the stones out of an item, one of subtype 17 clears the broken ones away ([`world.md`](world.md), "Spirit stones"). (The soul stones that train a grand master's skill are others: "Training".)
+- **A spirit stone** (kind 10) is not worn: its `wear_flags` say what it goes into, 16 weapons and 1 body armour, and its `applies` what it adds there. Its value 5 is its sort, the same for each of its grades: an item holds one of a sort. The first without wear flags is the broken stone, what one that breaks leaves in a socket. An item to use (kind 3) of subtype 14 takes the stones out of an item, one of subtype 17 clears the broken ones away ([`world.md`](world.md), "Spirit stones"). One of subtype 18 changes the bonuses of a copy of an item, 19 adds one, 22 adds the last one ([`world.md`](world.md), "Bonuses of one copy"). (The soul stones that train a grand master's skill are others: "Training".)
 - Item 1 is gold on the ground (GroundItemAdd's number for it): drops and starting items give gold with their own fields.
 
 #### Bonuses
@@ -422,6 +426,25 @@ npc = 11000               # an NPC where guilds are founded: an npc without a sh
 ```
 The numbers above are the defaults. Talking to any NPC of a registrar's number offers a guild ([`guilds.md`](guilds.md)). Without a `[[registrar]]` nobody founds one; those there stay. With fewer `members` than a guild has, nobody more joins it, and nobody has to leave.
 
+### Bonuses of one copy (`bonuses.toml`)
+```toml
+[rules]                   # optional, and so is each line of it
+add = [100, 75, 50, 35]           # percent an item that adds one gives the 1st, 2nd, 3rd and 4th
+last = 30                         # percent an item that adds the last one gives the 5th
+added = [35, 35, 20, 10, 0]       # how often an added bonus is of each strength, weakest first
+changed = [5, 15, 35, 30, 15]     # so for each bonus of an item whose bonuses are changed
+found = [10, 25, 35, 20, 10]      # and for those of an item found
+second = 25                       # percent an item found with a bonus has a second
+third = 8                         # and a third
+
+[[bonus]]
+kind = 1                          # the bonus's number ("Bonuses", above)
+weight = 10                       # how often it comes, beside the others' weights
+values = [120, 300, 550, 900, 1400]   # what it adds at each strength
+on = { body = 5, bracelet = 5, shoes = 3 }   # the gear that may have it, and its highest strength there
+```
+Gear is `weapon`, `body`, `helmet`, `shield`, `shoes`, `bracelet`, `necklace` and `earrings`. The rules above are the defaults. Without the file, or without a `[[bonus]]`, the bonuses are openm2's own: [`crates/m2-content/bonuses.toml`](../../../../crates/m2-content/bonuses.toml), 42 of them, which can be copied into the folder and changed. Any `[[bonus]]` takes the place of all of openm2's. The numbers are openm2's own: a client says nothing of them. What the server does with them: [`world.md`](world.md), "Bonuses of one copy". An item keeps the bonuses it has when the file changes.
+
 ### Skill
 ```toml
 [[skill]]
@@ -521,7 +544,8 @@ Everything is checked before the server starts, and every problem is listed as `
 - **Fishing**: `[rules]`' ranges; each fisher once, an npc that is no smith, teacher or stable; each timing once, a word, 1 to 64 points, times from 0 never going back, percents 0 to 100; each fish once, an item that exists, a difficulty from 1, a timing the file has, caught on some water; each water with maps (each existing, once among the waters), at most 256 catches, each a fish once, the weights not all 0; each item that opens or lights the fire once, existing, with no other use; an opening's gifts at most 32, each existing with a count fitting its stack and a chance above 0, at most 100 % in all; the fire's NPC an npc and its seconds 1 to 3600; each grilled item once, it and what it becomes existing. `content check` counts the maps with water and with fish, the poles, the bait, the fish, the fishers, the items that open and those grilled.
 - **Storerooms:** `pages` 1 to 3. Each keeper once: the NPC exists, is an npc, has no shop, does not teach, keeps no stable and is no smith or fisher.
 - **Guilds:** `level` at least 1, `gold` at most 2,000,000,000, `members` 2 to 100. Each registrar once: as a keeper, and no keeper itself.
-- **One use an item:** an item is worn (it has wear flags), a potion, a skill book, a book that forgets skills or teaches one, a soul stone, an item that helps training, the mount's call, mount food, an upgrade scroll or what opens a player's own shop, never two of these; one that `teaches` has none of the others; a spirit stone and the items that work on sockets give way to what these files make of them (`Content::item_use`) ([`world.md`](world.md), "Items").
+- **Bonuses of one copy:** percents at most 100; the five numbers of `added`, `changed` and `found` at most 1,000 each, not all 0. Each `[[bonus]]` once: a number of "Bonuses" that does something, but for 51; `weight` 1 to 1,000; `values` 1 to 30,000; each strength of `on` at most 5, and one above 0. `gear_up_to` only on an item that adds or changes bonuses.
+- **One use an item:** an item is worn (it has wear flags), a potion, a skill book, a book that forgets skills or teaches one, a soul stone, an item that helps training, the mount's call, mount food, an upgrade scroll or what opens a player's own shop, never two of these; one that `teaches` has none of the others; a spirit stone and the items that work on sockets or on bonuses give way to what these files make of them (`Content::item_use`) ([`world.md`](world.md), "Items").
 - **Skills:** numbers unique, from 1 to 254 (the messages carry a skill in a byte); a name as above; at most 32 flags; flags and points lower-case ASCII letters, digits and `_`, at most 32 bytes; formulas that read; ranges 0 to 1,000 m.
 - **Packs:** numbers unique, from 1; the leader and every member a monster of kind `monster`; a member's `count` at least 1; at most 64 monsters in a pack, its leader included (and so at most 64 members).
 - **Groups:** a `monster` or a `pack`, not both; the map exists; the monster exists and is not an npc (NPCs go under `[[npc]]`), or the pack exists; `count` 1 to 1,000; a `radius` or a `size`, not both: `radius` 0 to 500 m, `size` 0 to 8,192 m each way, and for a group of one monster half the rectangle's diagonal at most 500 m (packs may live in larger areas); the whole circle or rectangle inside the map; `respawn` 0 to a day; `rotation` from 0 to below 360.
@@ -557,7 +581,7 @@ Everything is checked before the server starts, and every problem is listed as `
   - In a TMP4 client: 13 maps' lists; 27 groups (warps, and five monsters on `metin2_map_a1`) and 25 NPCs from monster lines; 443 group lines naming packs 1 to 68 (Chunjo's and Jinno's first maps 1 to 19, the three empires' third maps 20 to 44, the snow maps 45 to 55, the desert 62 to 65, the fire land 66 to 68); 668 collection lines of one dungeon.
 - A number seen twice keeps its first record.
 - Every file starts with `# openm2 content import: from the operator's own client; never commit (docs/source-policy.md)`. `just no-assets` refuses any file in the tree that starts so.
-- It refuses to replace files (walk masks and `spawns/imported.toml` too) without `--force`, and never touches `levels.toml`, `drops.toml`, `start.toml`, `shops.toml`, `teachers.toml`, `training.toml`, `mounts.toml`, `upgrades.toml`, `storeroom.toml`, `guild.toml`, `packs.toml` or the other spawn files. With `--force`, an earlier import's `spawns/imported.toml` is removed when the client now carries no spawns.
+- It refuses to replace files (walk masks and `spawns/imported.toml` too) without `--force`, and never touches `levels.toml`, `drops.toml`, `start.toml`, `shops.toml`, `teachers.toml`, `training.toml`, `mounts.toml`, `upgrades.toml`, `storeroom.toml`, `guild.toml`, `bonuses.toml`, `packs.toml` or the other spawn files. With `--force`, an earlier import's `spawns/imported.toml` is removed when the client now carries no spawns.
 - It prints what it wrote and what it left out.
 - **In a page:** the page's import runs the same import after the assets, with no packs, and keeps its files among the import's under `content/` ([`../assets.md`](../assets.md), "The import in a page").
 - **The import's number:** `content.toml` gets `import = N`, a number openm2 raises whenever its import writes something else from the same client. The server reads nothing from it. `openm2 content current DIR` says whether a folder holds this openm2's import: exit code 0 when it does; 1, with a line saying why not (no import yet, an import of another number, a folder written by hand or before imports had numbers, a file that does not read). The launcher asks it before it hosts a save ([`../update.md`](../update.md), "Local saves").

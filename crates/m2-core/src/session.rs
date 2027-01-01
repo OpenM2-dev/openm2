@@ -29,13 +29,14 @@ use crate::party::{PartyChange, PartyEnd, PartyNotice, PartyRole, PartyShare};
 use crate::time::{ConnId, Millis};
 use crate::trade::{TradeEnd, TradeNotice};
 use crate::world::{
-    Affect, BAG_SLOTS, CharacterClass, CharacterSummary, ChatKind, ChatLine, Empire, Entity,
-    EntityEffectKind, EntityInfo, EntityKind, EntityState, FRIEND_REQUESTS, Fall, FishingLine,
-    FishingStep, FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item, ItemBoost, Me,
-    Mount, MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS, QuickSlot,
-    QuickSlotKind, SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice, SocketOffer,
-    SocketWork, Stable, StallOffer, Teacher, Track, UpgradeCost, UpgradeFailure, UpgradeOffer,
-    WORN_FROM, WORN_SLOTS, WhisperKind, WhisperLine, WhisperRefusal, Window, World, skill_motion,
+    Affect, BAG_SLOTS, BonusOffer, BonusWork, CharacterClass, CharacterSummary, ChatKind, ChatLine,
+    Empire, Entity, EntityEffectKind, EntityInfo, EntityKind, EntityState, FRIEND_REQUESTS, Fall,
+    FishingLine, FishingStep, FlightKind, Friend, FriendNotice, GOLD_POINT, GroundItem, Item,
+    ItemBoost, Me, Mount, MountCost, MountOffer, MoveKind, Pace, Path, Point, QUICK_SLOTS,
+    QuickSlot, QuickSlotKind, SHOP_PLACES, ServerClock, Shop, ShopGood, Skill, SkillChoice,
+    SocketOffer, SocketWork, Stable, StallOffer, Teacher, Track, UpgradeCost, UpgradeFailure,
+    UpgradeOffer, WORN_FROM, WORN_SLOTS, WhisperKind, WhisperLine, WhisperRefusal, Window, World,
+    skill_motion,
 };
 
 /// A connection that sends nothing for this long is given up.
@@ -880,6 +881,19 @@ pub enum Event {
     /// The offer to change sockets closed: we took or closed it, either
     /// item's slot changed, or an upgrade, shop, teacher or stable opened.
     SocketsClosed,
+    /// The server offered to add to the bonuses of an item of our bag, or to
+    /// change them (`bonuses.md`); [`World::bonuses`] holds the offer.
+    BonusesOffered {
+        /// The slot of the item with the bonuses.
+        slot: u16,
+        /// Whether the change we asked for just before worked; `None` when
+        /// we asked for none.
+        last: Option<bool>,
+    },
+    /// The offer to change bonuses closed: we took or closed it, either
+    /// item's slot changed, or another offer, a shop, teacher or stable
+    /// opened.
+    BonusesClosed,
     /// A player got on or off its mount (`mounts.md`): [`Entity::mount`].
     MountChanged {
         /// The player.
@@ -1521,6 +1535,16 @@ pub enum Command {
     },
     /// Close the offer to change sockets.
     CloseSockets,
+    /// Do what the offer open does to an item's bonuses (in game only;
+    /// `bonuses.md`); the offer closes. The server checks it all again; the
+    /// items change when it says so, and it offers the next.
+    ChangeBonuses {
+        /// The offer it was asked for: nothing is sent when another is open
+        /// by now.
+        offer: BonusOffer,
+    },
+    /// Close the offer to change bonuses.
+    CloseBonuses,
     /// Upgrade the item of the offer open, at its costs (in game only;
     /// `upgrades.md`); the offer closes. The server checks it all again;
     /// the result comes back as the item's ItemSet and a line.
@@ -2831,6 +2855,30 @@ impl Session {
                     self.close_sockets(out);
                 }
             }
+            Command::ChangeBonuses { offer } => match self.world.bonuses {
+                Some(open) if open == offer && offer.chance == 0 => {
+                    out.push(ignored("ChangeBonuses", "it can do no more"));
+                }
+                Some(open) if open == offer => {
+                    let message = ClientMessage::ChangeBonuses(msg::ChangeBonuses {
+                        slot: offer.slot,
+                        used: offer.used,
+                        onto: offer.onto,
+                        vnum: offer.vnum,
+                    });
+                    self.send_in_game("ChangeBonuses", message, out);
+                    self.close_bonuses(out);
+                }
+                Some(_) => out.push(ignored("ChangeBonuses", "another offer is open now")),
+                None => out.push(ignored("ChangeBonuses", "no change is offered")),
+            },
+            Command::CloseBonuses => {
+                if self.world.bonuses.is_none() {
+                    out.push(ignored("CloseBonuses", "no change is offered"));
+                } else {
+                    self.close_bonuses(out);
+                }
+            }
             Command::SkillUp { skill } => {
                 let message = ClientMessage::RaiseSkill(msg::RaiseSkill { skill });
                 self.send_in_game("SkillUp", message, out);
@@ -3213,8 +3261,15 @@ impl Session {
         out.push(Effect::Event(Event::SocketsClosed));
     }
 
-    /// Closes the offer to upgrade an item or to change its sockets, if one
-    /// is open (a shop, teacher or stable opened).
+    /// Forgets the offer to change bonuses; the server keeps nothing of it.
+    fn close_bonuses(&mut self, out: &mut Vec<Effect>) {
+        self.world.bonuses = None;
+        out.push(Effect::Event(Event::BonusesClosed));
+    }
+
+    /// Closes the offer to upgrade an item, or to change its sockets or its
+    /// bonuses, if one is open (another offer, a shop, teacher or stable
+    /// opened).
     fn close_any_offer(&mut self, out: &mut Vec<Effect>) {
         if self.world.upgrade.is_some() {
             self.close_upgrade(out);
@@ -3222,6 +3277,42 @@ impl Session {
         if self.world.sockets.is_some() {
             self.close_sockets(out);
         }
+        if self.world.bonuses.is_some() {
+            self.close_bonuses(out);
+        }
+    }
+
+    /// The server offered to change the bonuses of an item of our bag
+    /// (`bonuses.md`), in place of any other offer open.
+    fn on_bonus_offer(&mut self, offer: &msg::BonusOffer, out: &mut Vec<Effect>) {
+        let work = BonusWork::from_wire(offer.work);
+        let bag = offer.slot < BAG_SLOTS && offer.onto < BAG_SLOTS && offer.slot != offer.onto;
+        let Some(work) = work.filter(|_| bag) else {
+            out.push(ignored(
+                "BonusOffer",
+                "not two bag slots, or a work this build does not know",
+            ));
+            return;
+        };
+        if self.world.bonuses.is_none() {
+            self.close_any_offer(out);
+        }
+        let last = match offer.last {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        };
+        self.world.bonuses = Some(BonusOffer {
+            work,
+            slot: offer.slot,
+            used: offer.used,
+            onto: offer.onto,
+            vnum: offer.vnum,
+            chance: offer.chance.min(100),
+            last,
+        });
+        let slot = offer.onto;
+        out.push(Effect::Event(Event::BonusesOffered { slot, last }));
     }
 
     /// The server offered to change the sockets of an item of our bag
@@ -3236,8 +3327,8 @@ impl Session {
             ));
             return;
         };
-        if self.world.upgrade.is_some() {
-            self.close_upgrade(out);
+        if self.world.sockets.is_none() {
+            self.close_any_offer(out);
         }
         self.world.sockets = Some(SocketOffer {
             work,
@@ -3261,8 +3352,8 @@ impl Session {
             ));
             return;
         }
-        if self.world.sockets.is_some() {
-            self.close_sockets(out);
+        if self.world.upgrade.is_none() {
+            self.close_any_offer(out);
         }
         let slot = offer.slot;
         self.world.upgrade = Some(UpgradeOffer {
@@ -3936,6 +4027,14 @@ impl Session {
                 if at_sockets {
                     self.close_sockets(out);
                 }
+                // And of the offer to change bonuses.
+                let at_bonuses = self.world.bonuses.is_some_and(|offer| {
+                    Window::from_wire(item.window) == Window::Inventory
+                        && (offer.slot == item.slot || offer.onto == item.slot)
+                });
+                if at_bonuses {
+                    self.close_bonuses(out);
+                }
                 self.on_item_set(&item);
             }
             ServerMessage::GroundItemAdd(item) => {
@@ -4005,6 +4104,7 @@ impl Session {
             ServerMessage::ChooseSkill(choose) => self.on_choose_skill(&choose, out),
             ServerMessage::UpgradeOffer(offer) => self.on_upgrade_offer(&offer, out),
             ServerMessage::SocketOffer(offer) => self.on_socket_offer(&offer, out),
+            ServerMessage::BonusOffer(offer) => self.on_bonus_offer(&offer, out),
             ServerMessage::UpgradeResult(result) => {
                 out.push(Effect::Event(Event::UpgradeDone {
                     slot: result.slot,
@@ -4240,6 +4340,7 @@ impl Session {
             self.world.storeroom = None;
             self.world.upgrade = None;
             self.world.sockets = None;
+            self.world.bonuses = None;
             self.world.mount = None;
             self.world.affects.clear();
             self.world.item_boosts.clear();

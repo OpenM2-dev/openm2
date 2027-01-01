@@ -13,6 +13,7 @@ use m2_protocol::profile::openm2::{
     TradeNotice,
 };
 
+use super::bonuses::shown_bonuses;
 use super::emotes::refusals;
 use super::grid::within;
 use super::items::{BAG, Bag, Held, INVENTORY, item_set, size_of};
@@ -252,6 +253,7 @@ impl Server {
             ClientMessage::GiveItem(m) => [Some(m.slot), None],
             ClientMessage::UseItemOnItem(m) => [Some(m.slot), Some(m.onto)],
             ClientMessage::ChangeSockets(m) => [Some(m.slot), Some(m.onto)],
+            ClientMessage::ChangeBonuses(m) => [Some(m.slot), Some(m.onto)],
             ClientMessage::Upgrade(m) => [Some(m.slot), m.scroll],
             ClientMessage::UseItemOnSkill(m) => [Some(m.slot), None],
             _ => [None, None],
@@ -579,7 +581,7 @@ impl Server {
                 vnum: item.held.vnum,
                 count: item.held.count,
                 sockets: shown_sockets(&self.content, item.held),
-                bonuses: Vec::new(),
+                bonuses: shown_bonuses(item.held),
             })
             .collect();
         msg::TradeSide {

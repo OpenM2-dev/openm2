@@ -425,6 +425,11 @@ pub const CLIENT_MESSAGES: &[MessageSpec] = &[
         id: 85,
         secrets: &[],
     },
+    MessageSpec {
+        name: "ChangeBonuses",
+        id: 86,
+        secrets: &[],
+    },
 ];
 
 /// The messages the server sends in the `openm2` profile, by id.
@@ -937,6 +942,11 @@ pub const SERVER_MESSAGES: &[MessageSpec] = &[
     MessageSpec {
         name: "GuildNotice",
         id: 103,
+        secrets: &[],
+    },
+    MessageSpec {
+        name: "BonusOffer",
+        id: 104,
         secrets: &[],
     },
 ];
@@ -4426,6 +4436,45 @@ impl Message for SetGuildMark {
     const NAME: &'static str = "SetGuildMark";
 }
 
+/// Does what a BonusOffer showed: the item put onto another adds to its bonuses or changes them, and one of it is used up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeBonuses {
+    /// The place in the bag of the item put on it, from BonusOffer.
+    pub slot: u16,
+    /// The item the offer showed there: nothing happens if another lies there now.
+    pub used: u32,
+    /// The place in the bag of the item with the bonuses.
+    pub onto: u16,
+    /// The item the offer showed there, as used.
+    pub vnum: u32,
+}
+
+impl Decode for ChangeBonuses {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            slot: Decode::decode(r)?,
+            used: Decode::decode(r)?,
+            onto: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for ChangeBonuses {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.slot.encode(w)?;
+        self.used.encode(w)?;
+        self.onto.encode(w)?;
+        self.vnum.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for ChangeBonuses {
+    const ID: u16 = 86;
+    const NAME: &'static str = "ChangeBonuses";
+}
+
 /// The server speaks the client's protocol: the session goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Welcome {
@@ -7824,6 +7873,57 @@ impl Message for GuildNotice {
     const NAME: &'static str = "GuildNotice";
 }
 
+/// What the item we put onto another of our bag would do to its bonuses: add one, or change them all. Nothing is done before ChangeBonuses, which gets the next offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BonusOffer {
+    /// 0 it adds one, 1 it adds the last one, 2 it changes them all.
+    pub work: u8,
+    /// The place in the bag of the item put on it; one of it is used up.
+    pub slot: u16,
+    /// That item.
+    pub used: u32,
+    /// The place in the bag of the item with the bonuses.
+    pub onto: u16,
+    /// That item.
+    pub vnum: u32,
+    /// The percent chance it works; 0 when it can do no more, after a ChangeBonuses.
+    pub chance: u8,
+    /// What the ChangeBonuses this answers did: 0 none was asked, 1 it worked, 2 it failed.
+    pub last: u8,
+}
+
+impl Decode for BonusOffer {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            work: Decode::decode(r)?,
+            slot: Decode::decode(r)?,
+            used: Decode::decode(r)?,
+            onto: Decode::decode(r)?,
+            vnum: Decode::decode(r)?,
+            chance: Decode::decode(r)?,
+            last: Decode::decode(r)?,
+        })
+    }
+}
+
+impl Encode for BonusOffer {
+    fn encode(&self, w: &mut Writer) -> Result<(), EncodeError> {
+        self.work.encode(w)?;
+        self.slot.encode(w)?;
+        self.used.encode(w)?;
+        self.onto.encode(w)?;
+        self.vnum.encode(w)?;
+        self.chance.encode(w)?;
+        self.last.encode(w)?;
+        Ok(())
+    }
+}
+
+impl Message for BonusOffer {
+    const ID: u16 = 104;
+    const NAME: &'static str = "BonusOffer";
+}
+
 /// Every message the client sends in the `openm2` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 // Messages live only while they are handled; boxing the big ones would make every match awkward.
@@ -7997,6 +8097,8 @@ pub enum ClientMessage {
     RemoveGuildPost(RemoveGuildPost),
     /// Gives our guild a mark, or takes it away; for who has the right.
     SetGuildMark(SetGuildMark),
+    /// Does what a BonusOffer showed: the item put onto another adds to its bonuses or changes them, and one of it is used up.
+    ChangeBonuses(ChangeBonuses),
 }
 
 impl ClientMessage {
@@ -8088,6 +8190,7 @@ impl ClientMessage {
             83 => PostToGuild::from_bytes(bytes).map(Self::PostToGuild),
             84 => RemoveGuildPost::from_bytes(bytes).map(Self::RemoveGuildPost),
             85 => SetGuildMark::from_bytes(bytes).map(Self::SetGuildMark),
+            86 => ChangeBonuses::from_bytes(bytes).map(Self::ChangeBonuses),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -8179,6 +8282,7 @@ impl ClientMessage {
             Self::PostToGuild(m) => m.to_bytes(),
             Self::RemoveGuildPost(m) => m.to_bytes(),
             Self::SetGuildMark(m) => m.to_bytes(),
+            Self::ChangeBonuses(m) => m.to_bytes(),
         }
     }
 
@@ -8269,6 +8373,7 @@ impl ClientMessage {
             Self::PostToGuild(_) => PostToGuild::ID,
             Self::RemoveGuildPost(_) => RemoveGuildPost::ID,
             Self::SetGuildMark(_) => SetGuildMark::ID,
+            Self::ChangeBonuses(_) => ChangeBonuses::ID,
         }
     }
 
@@ -8359,6 +8464,7 @@ impl ClientMessage {
             Self::PostToGuild(_) => PostToGuild::NAME,
             Self::RemoveGuildPost(_) => RemoveGuildPost::NAME,
             Self::SetGuildMark(_) => SetGuildMark::NAME,
+            Self::ChangeBonuses(_) => ChangeBonuses::NAME,
         }
     }
 
@@ -8449,6 +8555,7 @@ impl ClientMessage {
             Self::PostToGuild(m) => Self::PostToGuild(m.clone()),
             Self::RemoveGuildPost(m) => Self::RemoveGuildPost(m.clone()),
             Self::SetGuildMark(m) => Self::SetGuildMark(m.clone()),
+            Self::ChangeBonuses(m) => Self::ChangeBonuses(m.clone()),
         }
     }
 }
@@ -8662,6 +8769,8 @@ pub enum ServerMessage {
     GuildAsked(GuildAsked),
     /// What became of something we asked about guilds.
     GuildNotice(GuildNotice),
+    /// What the item we put onto another of our bag would do to its bonuses: add one, or change them all. Nothing is done before ChangeBonuses, which gets the next offer.
+    BonusOffer(BonusOffer),
 }
 
 impl ServerMessage {
@@ -8771,6 +8880,7 @@ impl ServerMessage {
             101 => GuildBoard::from_bytes(bytes).map(Self::GuildBoard),
             102 => GuildAsked::from_bytes(bytes).map(Self::GuildAsked),
             103 => GuildNotice::from_bytes(bytes).map(Self::GuildNotice),
+            104 => BonusOffer::from_bytes(bytes).map(Self::BonusOffer),
             id => Err(DecodeError::UnknownId { id }),
         }
     }
@@ -8880,6 +8990,7 @@ impl ServerMessage {
             Self::GuildBoard(m) => m.to_bytes(),
             Self::GuildAsked(m) => m.to_bytes(),
             Self::GuildNotice(m) => m.to_bytes(),
+            Self::BonusOffer(m) => m.to_bytes(),
         }
     }
 
@@ -8988,6 +9099,7 @@ impl ServerMessage {
             Self::GuildBoard(_) => GuildBoard::ID,
             Self::GuildAsked(_) => GuildAsked::ID,
             Self::GuildNotice(_) => GuildNotice::ID,
+            Self::BonusOffer(_) => BonusOffer::ID,
         }
     }
 
@@ -9096,6 +9208,7 @@ impl ServerMessage {
             Self::GuildBoard(_) => GuildBoard::NAME,
             Self::GuildAsked(_) => GuildAsked::NAME,
             Self::GuildNotice(_) => GuildNotice::NAME,
+            Self::BonusOffer(_) => BonusOffer::NAME,
         }
     }
 
@@ -9204,6 +9317,7 @@ impl ServerMessage {
             Self::GuildBoard(m) => Self::GuildBoard(m.clone()),
             Self::GuildAsked(m) => Self::GuildAsked(m.clone()),
             Self::GuildNotice(m) => Self::GuildNotice(m.clone()),
+            Self::BonusOffer(m) => Self::BonusOffer(m.clone()),
         }
     }
 }

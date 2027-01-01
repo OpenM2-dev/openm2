@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use m2_protocol::profile::openm2::{RunSpeed, ServerMessage};
 
-use super::items::item_set;
+use super::items::{Held, item_set};
 use super::points::{EFFECT_LEVEL_UP, SKILL_POINTS_PER_LEVEL, maxima, stat_points_by};
 use super::{Event, Server};
 use crate::time::{ConnId, Millis};
@@ -235,10 +235,11 @@ impl Server {
             );
             return;
         }
+        let held = self.found(Held::new(vnum, count));
         let Some(player) = self.player_mut(conn) else {
             return;
         };
-        let Some(changes) = player.bag.give(&content, vnum, count) else {
+        let Some(changes) = player.bag.give_held(&content, held) else {
             self.info(conn, "No room in the bag.");
             return;
         };

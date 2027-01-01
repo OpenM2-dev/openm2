@@ -10,35 +10,36 @@
 use m2_protocol::message::{Message, spec_of};
 use m2_protocol::profile::openm2::{
     AcceptTrade, Affect, Affects, AnswerEmote, AnswerFriend, AnswerGuild, AnswerParty, AnswerTrade,
-    AskEconomy, AskFriend, AskToDuel, AskToJoinParty, AskToTrade, BuyFromStall, CLIENT_MESSAGES,
-    CanBuild, Cast, ChangeSockets, Channel, Character, CharacterCreateFailed, CharacterCreated,
-    CharacterList, CharacterMove, CharacterStart, Chat, ChooseSkill, ClearQuickSlot, ClientMessage,
-    CloseStall, CloseStoreroom, CloseTrade, CreateCharacter, Damage, DisbandGuild, DropGold,
-    DropItem, Duel, Emote, EmoteAsked, EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect,
-    EntityEmote, EntityInfo, EntityMount, EntityMove, EntityPushed, EntityRemove, EntitySkills,
-    EntitySpawn, EntityStall, EntityUpdate, Fishing, Flight, FoundGuild, Friend, FriendAsked,
-    FriendChanged, FriendNotice, Friends, GameTime, GiveItem, GroundItemAdd, GroundItemRemove,
-    Guild, GuildAsked, GuildBoard, GuildEnded, GuildMember, GuildMemberChanged, GuildMemberLeft,
-    GuildNotice, GuildOffer, GuildPost, GuildRank, GuildRankChanged, GuildShown, Hello, Hit,
-    InviteToGuild, InviteToParty, ItemBonus, ItemBoost, ItemBoosts, ItemOwnership, ItemSet,
-    KeyLogin, LayItem, LearnSkillGroup, LeaveGame, LeaveGuild, LeaveParty, LoginRefused, Loot,
-    LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME, MainCharacter, MonsterLoot, MountCost,
-    MountOffer, MountState, MoveItem, MoveRefused, OfferGold, OfferItem, OpenStall, Party,
-    PartyAsked, PartyEnded, PartyMember, PartyMemberChanged, PartyMemberHealth, PartyMemberLeft,
-    PartyNotice, PartyRoles, PartyShare, Phase, PickUp, Ping, Place, Placeable, Placeables, Placed,
-    Placement, PointValue, Points, PointsChanged, Pong, PostToGuild, Projectile, Provider,
-    ProviderLogin, QuickSlotCleared, QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus,
-    ReelIn, Refused, RemoveFriend, RemoveFromGuild, RemoveFromParty, RemoveGuildPost, Restart,
-    RideMount, RunSpeed, SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper, ServerMessage,
-    SetGuildMark, SetGuildRank, SetLoot, SetMemberRank, SetPartyRole, SetPartyShare, SetQuickSlot,
-    SetRefusals, SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened,
-    ShopRefused, ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills,
-    SocketOffer, StableOpened, StallClosed, StallGood, StallOffer, StallOpened, StallSetUp,
-    StallSold, Start, StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots,
-    TakeBackItem, Talk, TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded,
-    TradeItem, TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost,
-    UpgradeOffer, UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable,
-    Wearables, Welcome, Whisper, WhisperRefused,
+    AskEconomy, AskFriend, AskToDuel, AskToJoinParty, AskToTrade, BonusOffer, BuyFromStall,
+    CLIENT_MESSAGES, CanBuild, Cast, ChangeBonuses, ChangeSockets, Channel, Character,
+    CharacterCreateFailed, CharacterCreated, CharacterList, CharacterMove, CharacterStart, Chat,
+    ChooseSkill, ClearQuickSlot, ClientMessage, CloseStall, CloseStoreroom, CloseTrade,
+    CreateCharacter, Damage, DisbandGuild, DropGold, DropItem, Duel, Emote, EmoteAsked,
+    EmoteNotice, Empire, EnterGame, EntityDied, EntityEffect, EntityEmote, EntityInfo, EntityMount,
+    EntityMove, EntityPushed, EntityRemove, EntitySkills, EntitySpawn, EntityStall, EntityUpdate,
+    Fishing, Flight, FoundGuild, Friend, FriendAsked, FriendChanged, FriendNotice, Friends,
+    GameTime, GiveItem, GroundItemAdd, GroundItemRemove, Guild, GuildAsked, GuildBoard, GuildEnded,
+    GuildMember, GuildMemberChanged, GuildMemberLeft, GuildNotice, GuildOffer, GuildPost,
+    GuildRank, GuildRankChanged, GuildShown, Hello, Hit, InviteToGuild, InviteToParty, ItemBonus,
+    ItemBoost, ItemBoosts, ItemOwnership, ItemSet, KeyLogin, LayItem, LearnSkillGroup, LeaveGame,
+    LeaveGuild, LeaveParty, LoginRefused, Loot, LootDrop, MAX_CLIENT_FRAME, MAX_SERVER_FRAME,
+    MainCharacter, MonsterLoot, MountCost, MountOffer, MountState, MoveItem, MoveRefused,
+    OfferGold, OfferItem, OpenStall, Party, PartyAsked, PartyEnded, PartyMember,
+    PartyMemberChanged, PartyMemberHealth, PartyMemberLeft, PartyNotice, PartyRoles, PartyShare,
+    Phase, PickUp, Ping, Place, Placeable, Placeables, Placed, Placement, PointValue, Points,
+    PointsChanged, Pong, PostToGuild, Projectile, Provider, ProviderLogin, QuickSlotCleared,
+    QuickSlotSet, QuickSlotsSwapped, RaiseSkill, RaiseStatus, ReelIn, Refused, RemoveFriend,
+    RemoveFromGuild, RemoveFromParty, RemoveGuildPost, Restart, RideMount, RunSpeed,
+    SERVER_MESSAGES, SelectCharacter, SendChat, SendWhisper, ServerMessage, SetGuildMark,
+    SetGuildRank, SetLoot, SetMemberRank, SetPartyRole, SetPartyShare, SetQuickSlot, SetRefusals,
+    SetShop, SetStart, SetTarget, ShopBuy, ShopClose, ShopGood, ShopOffer, ShopOpened, ShopRefused,
+    ShopSell, ShopStock, SignInOptions, SignedIn, SkillGroup, SkillState, Skills, SocketOffer,
+    StableOpened, StallClosed, StallGood, StallOffer, StallOpened, StallSetUp, StallSold, Start,
+    StartItem, StartSignIn, StoreroomClosed, StoreroomOpened, SwapQuickSlots, TakeBackItem, Talk,
+    TargetHealth, TeacherOpened, TicketLogin, Trade, TradeAsked, TradeEnded, TradeItem,
+    TradeNotice, TradeSide, TrainMount, Unplace, Unplaced, Upgrade, UpgradeCost, UpgradeOffer,
+    UpgradeResult, UseItem, UseItemOnItem, UseItemOnSkill, UseSkill, Wearable, Wearables, Welcome,
+    Whisper, WhisperRefused,
 };
 use m2_protocol::wire::{Deframer, WireError, frame};
 use m2_protocol::{DecodeError, EncodeError};
@@ -670,6 +671,27 @@ fn change_sockets() {
     ];
     check_c2s(
         ClientMessage::ChangeSockets(ChangeSockets {
+            slot: 3,
+            used: 2411,
+            onto: 12,
+            vnum: 2401,
+        }),
+        &wire,
+    );
+}
+
+#[test]
+fn change_bonuses() {
+    let wire = [
+        0x0D, // frame length = 13
+        0x56, // id = 86
+        0x03, 0x00, // slot = 3
+        0x6B, 0x09, 0x00, 0x00, // used = 2411
+        0x0C, 0x00, // onto = 12
+        0x61, 0x09, 0x00, 0x00, // vnum = 2401
+    ];
+    check_c2s(
+        ClientMessage::ChangeBonuses(ChangeBonuses {
             slot: 3,
             used: 2411,
             onto: 12,
@@ -1770,6 +1792,31 @@ fn socket_offer() {
 }
 
 #[test]
+fn bonus_offer() {
+    let wire = [
+        0x10, // frame length = 16
+        0x68, // id = 104
+        0x02, // work = 2 (it changes them all)
+        0x03, 0x00, // slot = 3
+        0x6B, 0x09, 0x00, 0x00, // used = 2411
+        0x0C, 0x00, // onto = 12
+        0x61, 0x09, 0x00, 0x00, // vnum = 2401
+        0x64, // chance = 100
+        0x01, // last = 1 (it worked)
+    ];
+    let offer = BonusOffer {
+        work: 2,
+        slot: 3,
+        used: 2411,
+        onto: 12,
+        vnum: 2401,
+        chance: 100,
+        last: 1,
+    };
+    check_s2c(ServerMessage::BonusOffer(offer), &wire);
+}
+
+#[test]
 fn upgrade_result() {
     let wire = concat(&[
         &[0x04],       // length = 4
@@ -2350,11 +2397,11 @@ fn ids_skip_only_the_retired_ones_and_the_hello_never_moves() {
     // c2s 3 and s2c 5 are reserved: no message has them.
     assert_eq!(
         ids(CLIENT_MESSAGES),
-        (1..=85).filter(|id| *id != 3).collect::<Vec<_>>()
+        (1..=86).filter(|id| *id != 3).collect::<Vec<_>>()
     );
     assert_eq!(
         ids(SERVER_MESSAGES),
-        (1..=103).filter(|id| *id != 5).collect::<Vec<_>>()
+        (1..=104).filter(|id| *id != 5).collect::<Vec<_>>()
     );
     assert_eq!(
         ClientMessage::decode(&[0x03, 0x00, 0x00, 0x00, 0x00]),
@@ -3344,6 +3391,19 @@ fn server_message() -> impl Strategy<Value = ServerMessage> {
                 })
             }
         ),
+        any::<(u8, u16, u32, u16, u32, u8, u8)>().prop_map(
+            |(work, slot, used, onto, vnum, chance, last)| {
+                ServerMessage::BonusOffer(BonusOffer {
+                    work,
+                    slot,
+                    used,
+                    onto,
+                    vnum,
+                    chance,
+                    last,
+                })
+            }
+        ),
         (any::<u16>(), any::<bool>()).prop_map(|(slot, worked)| ServerMessage::UpgradeResult(
             UpgradeResult { slot, worked }
         )),
@@ -3852,6 +3912,14 @@ fn client_message() -> impl Strategy<Value = ClientMessage> {
             .prop_map(|(slot, onto)| ClientMessage::UseItemOnItem(UseItemOnItem { slot, onto })),
         any::<(u16, u32, u16, u32)>().prop_map(|(slot, used, onto, vnum)| {
             ClientMessage::ChangeSockets(ChangeSockets {
+                slot,
+                used,
+                onto,
+                vnum,
+            })
+        }),
+        any::<(u16, u32, u16, u32)>().prop_map(|(slot, used, onto, vnum)| {
+            ClientMessage::ChangeBonuses(ChangeBonuses {
                 slot,
                 used,
                 onto,

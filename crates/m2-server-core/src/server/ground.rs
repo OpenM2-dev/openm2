@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use m2_content::{GOLD_VNUM, Item, bonus};
+use m2_content::{GOLD_VNUM, Item, Rolled, bonus};
 use m2_protocol::profile::openm2::{
     DropItem, GroundItemAdd, GroundItemRemove, ItemOwnership, PickUp, ServerMessage,
 };
@@ -28,8 +28,9 @@ pub(super) struct GroundItem {
     vnum: u32,
     /// How many of the item; 0 for gold.
     count: u8,
-    /// The item's sockets.
+    /// The item's sockets, and the bonuses of this copy of it.
     sockets: [u32; 3],
+    bonuses: Rolled,
     /// How much gold, for gold.
     gold: u32,
     at: (i32, i32),
@@ -64,7 +65,8 @@ impl Server {
 
     /// DropItem: some or all of a bag item (never a worn one) goes to the
     /// ground where the player stands, with no owner (QCX). The count must
-    /// be 1 to its stack, all of it when its sockets hold something. Nothing while dead or when [`Server::may_drop`]
+    /// be 1 to its stack, all of it when something sets it apart
+    /// ([`Held::is_plain`]). Nothing while dead or when [`Server::may_drop`]
     /// says no. The player is saved at once, so the item leaves storage
     /// before anyone can pick it up and be saved with it.
     pub(super) fn drop_item(&mut self, now: Millis, conn: ConnId, drop: DropItem) {
@@ -137,7 +139,8 @@ impl Server {
         }
         let me = player.character.id;
         let content = Arc::clone(&self.content);
-        let (vnum, count, gold, sockets) = (item.vnum, item.count, item.gold, item.sockets);
+        let (vnum, count, gold) = (item.vnum, item.count, item.gold);
+        let (sockets, bonuses) = (item.sockets, item.bonuses);
         // Someone else's: a fellow of our party's may be taken for it.
         let theirs = item
             .owner
@@ -162,6 +165,7 @@ impl Server {
                 vnum,
                 count,
                 sockets,
+                bonuses,
             };
             let name = content
                 .item(vnum)
@@ -312,6 +316,7 @@ impl Server {
                     let whose = turns.next().copied().unwrap_or(first);
                     let whose = self.loot_turn(whose, at, now);
                     let owner = self.owner(whose);
+                    let item = self.found(item);
                     self.lay(item, 0, place, owner, now);
                 }
             }
@@ -361,6 +366,7 @@ impl Server {
                 vnum: item.vnum,
                 count: item.count,
                 sockets: item.sockets,
+                bonuses: item.bonuses,
                 gold,
                 at,
                 owner,

@@ -8,11 +8,11 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use m2_content::{Content, Sources, WalkMap, parse};
+use m2_content::{Content, Rolled, RolledBonus, Sources, WalkMap, parse};
 use m2_protocol::profile::openm2::{
     AcceptTrade, AnswerTrade, AskToTrade, BuyFromStall, Cast, ClientMessage, CloseStall,
-    CloseTrade, Emote, GiveItem, InviteToParty, LeaveGame, OfferItem, OpenStall, ServerMessage,
-    StallGood, StallOffer, TrainMount, UseItemOnItem,
+    CloseTrade, Emote, GiveItem, InviteToParty, ItemBonus, LeaveGame, OfferItem, OpenStall,
+    ServerMessage, StallGood, StallOffer, TrainMount, UseItemOnItem,
 };
 use m2_server_core::{
     Character, Config, ConnId, Event, Input, StoreRequest, StoredItem, StoredSkill,
@@ -160,6 +160,7 @@ fn item(slot: u16, vnum: u32, count: u8) -> StoredItem {
         vnum,
         count,
         sockets: [0; 3],
+        bonuses: Default::default(),
     }
 }
 
@@ -354,11 +355,13 @@ fn last_line(h: &Harness, conn: ConnId) -> Option<&str> {
 
 const OPEN: &str = "Your shop is open. Click it to see what is left in it, or to close it.";
 
-/// Ann, who sells a blade with a stone in it for 300 at place 2, and 20
+/// Ann, who sells a blade with a stone in it and a bonus of its own for 300
+/// at place 2, and 20
 /// potions for 50 at place 0, and Bob with 400 gold.
 fn two(h: &mut Harness) -> (ConnId, ConnId) {
     let blade = StoredItem {
         sockets: [3002, 1, 0],
+        bonuses: Rolled::of([RolledBonus { kind: 15, value: 7 }]),
         ..item(0, BLADE, 1)
     };
     let anns = [blade, item(1, DROP, 20), item(2, BUNDLE, 2)];
@@ -435,7 +438,7 @@ fn buying_changes_both_bags_and_purses_and_storage_at_once() {
         count: 1,
         price: 300,
         sockets: [3002, 1, 0],
-        bonuses: Vec::new(),
+        bonuses: vec![ItemBonus { kind: 15, value: 7 }],
     };
     assert_eq!(goods.len(), 2);
     assert_eq!(goods[1], blade);
@@ -446,12 +449,12 @@ fn buying_changes_both_bags_and_purses_and_storage_at_once() {
     assert_eq!(bag(&h, bob), [(0, DROP, 190), (1, BLADE, 1)]);
     assert_eq!(bag(&h, ann), [(1, DROP, 20), (2, BUNDLE, 1)]);
     assert_eq!((h.point(ann, GOLD), h.point(bob, GOLD)), (400, 100));
-    // The stone went with it.
+    // The stone and the bonus went with it.
     let set = h.sent[before..].iter().find_map(|(to, m)| match m {
-        ServerMessage::ItemSet(set) if *to == bob => Some(set.sockets),
+        ServerMessage::ItemSet(set) if *to == bob => Some((set.sockets, set.bonuses.clone())),
         _ => None,
     });
-    assert_eq!(set, Some([3002, 1, 0]));
+    assert_eq!(set, Some((blade.sockets, blade.bonuses)));
     // Everyone that looks sees it gone, and she hears of it.
     assert_eq!(
         (prices(&h, bob), prices(&h, cid)),
@@ -677,6 +680,12 @@ fn its_owner_does_nothing_else_while_it_is_open() {
         ClientMessage::GiveItem(GiveItem { vid: 1, slot: 2 }),
         ClientMessage::UseItemOnItem(slots(2, 0)),
         ClientMessage::ChangeSockets(m2_protocol::profile::openm2::ChangeSockets {
+            slot: 2,
+            used: BUNDLE,
+            onto: 0,
+            vnum: BLADE,
+        }),
+        ClientMessage::ChangeBonuses(m2_protocol::profile::openm2::ChangeBonuses {
             slot: 2,
             used: BUNDLE,
             onto: 0,

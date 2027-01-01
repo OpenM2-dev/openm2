@@ -458,6 +458,7 @@ fn skills_on_a_weapon_end_with_it() {
         vnum,
         count: 1,
         sockets: [0; 3],
+        bonuses: Default::default(),
     };
     let skills = [(61, 20), (63, 20), (64, 20)];
     let alice = player(&mut h, "alice", 2, &skills, |c| {
@@ -528,6 +529,7 @@ fn skills_on_a_weapon_end_when_it_joins_a_stack() {
         vnum: 2004,
         count,
         sockets: [0; 3],
+        bonuses: Default::default(),
     };
     let alice = player(&mut h, "alice", 2, &[(63, 20)], |c| {
         c.sp = 330;

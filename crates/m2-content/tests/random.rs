@@ -4,15 +4,15 @@
 use m2_content::{
     Blow, Books, Content, Drop, Falls, Formula, GoldDrop, Good, Group, GuildRules, Header, Item,
     ItemBonus, Keeper, Level, MAX_BLOWS, MAX_PRICE, Map, Monster, MonsterAttack, MonsterKind,
-    MountCost, MountFeed, MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, Pack,
-    PackMember, Parts, Race, Regen, Registrar, Resists, Skill, SkillJob, SkillKind, SocketRules,
-    Sources, SpawnFile, Start, StartItem, Stats, StoreroomRules, Swings, Teacher, UpgradeCost,
-    UpgradeParts, UpgradeScroll, UpgradeSet, parse,
+    MountCost, MountFeed, MountGrade, MountLevel, MountParts, MountRules, Npc, OnFail, OnGear,
+    Pack, PackMember, Parts, Race, Regen, Registrar, Resists, RollKind, RollRules, Skill, SkillJob,
+    SkillKind, SocketRules, Sources, SpawnFile, Start, StartItem, Stats, StoreroomRules, Swings,
+    Teacher, UpgradeCost, UpgradeParts, UpgradeScroll, UpgradeSet, parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree as _;
 
-const FILES: [&str; 18] = [
+const FILES: [&str; 19] = [
     "content.toml",
     "maps.toml",
     "monsters.toml",
@@ -28,6 +28,7 @@ const FILES: [&str; 18] = [
     "upgrades.toml",
     "storeroom.toml",
     "guild.toml",
+    "bonuses.toml",
     "skills.toml",
     "packs.toml",
     "spawns/a.toml",
@@ -340,6 +341,7 @@ fn item(vnum: u32) -> impl Strategy<Value = Item> {
                     teaches: 0,
                     stall: 0,
                     stall_lasts: false,
+                    gear_up_to: 0,
                 }
             },
         )
@@ -655,6 +657,25 @@ fn content() -> impl Strategy<Value = Parts> {
                     gold: vnum * 7,
                     members: 2 + u8::try_from(vnum % 99).unwrap(),
                 });
+                // Bonuses of copies: openm2's own, or some of their own.
+                parts.rolls.rules = (vnum % 2 == 0).then(|| RollRules {
+                    last: u8::try_from(vnum % 101).unwrap(),
+                    ..RollRules::default()
+                });
+                parts.rolls.kinds = (1..=vnum % 4)
+                    .map(|n| {
+                        let n = u16::try_from(n).unwrap();
+                        RollKind {
+                            kind: u8::try_from(n).unwrap(),
+                            weight: n,
+                            values: [n, n + 1, n + 2, n + 3, 30_000],
+                            on: OnGear {
+                                shield: 5,
+                                ..OnGear::default()
+                            },
+                        }
+                    })
+                    .collect();
                 if parts.goods.is_empty() && vnum % 5 == 0 {
                     parts.storerooms.keepers.push(Keeper { npc: keeper_vnum });
                 } else if parts.goods.is_empty() && vnum % 5 == 1 {

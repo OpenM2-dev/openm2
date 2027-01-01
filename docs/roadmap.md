@@ -25,7 +25,7 @@ What openm2 does today, what comes next, and what is still unknown. When you fin
   - A storeroom at its keepers, for all characters of an account.
   - Players' own shops, opened with an item where they stand: a sign, goods from the bag, a price for each.
   - Duels: asking another player, agreeing, the fight, and revenge for who lost.
-  - NPC shops, upgrades at smiths and with scrolls, with the shine and glows of upgraded items, and spirit stones put into the sockets of weapons and armour.
+  - NPC shops, upgrades at smiths and with scrolls, with the shine and glows of upgraded items, spirit stones put into the sockets of weapons and armour, and bonuses of one copy of an item, found with it, added or changed.
   - Potions' and level-ups' effects.
 - **Skills:**
   - The character window with stats and status points, and the Skills tab.

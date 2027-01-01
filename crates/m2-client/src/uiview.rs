@@ -32,6 +32,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::WindowId;
 
 use crate::affects::AffectsBar;
+use crate::bonuses::BonusWindow;
 use crate::character::{CharacterWindow, Tab};
 use crate::choose_skill::SkillChoiceWindow;
 use crate::emotes::EmoteWindow;
@@ -139,6 +140,14 @@ pub struct UiArgs {
     /// STONEs are in it already (repeatable, 3 at most)
     #[arg(long, value_name = "STONE")]
     socket: Vec<u32>,
+    /// With --screen game: the bag's first `--item` has bonus KIND as this
+    /// copy, adding VALUE, KIND=VALUE (repeatable, 5 at most)
+    #[arg(long, value_name = "KIND=VALUE")]
+    bonus: Vec<String>,
+    /// With --screen game: item ITEM offered to the bag's first `--item`, to
+    /// add a bonus to it at 50 %
+    #[arg(long, value_name = "ITEM")]
+    add_bonus: Option<u32>,
     /// With --screen game: one of our skills at a level (1-19 normal, 20-29
     /// master, 30-39 grand master, 40 perfect master), SKILL=LEVEL
     /// (repeatable): the character window's Skills tab (`--show skills`)
@@ -540,6 +549,34 @@ fn items_world(args: &UiArgs, items: Option<&m2_assets::items::Items>) -> Result
             chance: 30,
         });
     }
+    if !args.bonus.is_empty() || args.add_bonus.is_some() {
+        let (onto, item) = world
+            .items
+            .iter_mut()
+            .find(|((window, slot), _)| {
+                *window == m2_core::Window::Inventory && *slot < m2_core::BAG_SLOTS
+            })
+            .map(|((_, slot), item)| (*slot, item))
+            .context("--bonus and --add-bonus need an --item in the bag")?;
+        for text in &args.bonus {
+            let (kind, value) = pair(text)?;
+            let number = |text: &str| {
+                text.parse::<u16>()
+                    .with_context(|| format!("`{text}` is not a number (in a --bonus)"))
+            };
+            let kind = u8::try_from(number(kind)?).context("a bonus's number is at most 255")?;
+            item.bonuses.push((kind, number(value)?));
+        }
+        world.bonuses = args.add_bonus.map(|used| m2_core::BonusOffer {
+            work: m2_core::BonusWork::Add,
+            slot: onto + 1,
+            used,
+            onto,
+            vnum: item.vnum,
+            chance: 50,
+            last: None,
+        });
+    }
     Ok(world)
 }
 
@@ -589,6 +626,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     let mut stable = StableWindow::new();
     let mut upgrade = UpgradeWindow::new();
     let mut sockets = SocketWindow::new();
+    let mut bonuses = BonusWindow::new();
     let mut trading = TradingWindow::new();
     let mut skills = SkillWindow::new();
     let mut character = CharacterWindow::new();
@@ -604,6 +642,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
                 stable.set_items(read.clone());
                 upgrade.set_items(read.clone());
                 sockets.set_items(read.clone());
+                bonuses.set_items(read.clone());
                 trading.set_items(read.clone());
                 items = Some(read);
             }
@@ -644,6 +683,7 @@ fn fill_inventory(args: &UiArgs, ui: &mut Ui, source: Option<&Source>) -> Result
     stable.update(ui, &world, None);
     upgrade.update(ui, &world, None);
     sockets.update(ui, &world);
+    bonuses.update(ui, &world, m2_core::Millis(0));
     trading.update(ui, &world);
     StoreroomWindow::default().update(ui, &world);
     if let Some(mount) = world.mount {

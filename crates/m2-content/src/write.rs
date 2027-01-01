@@ -10,6 +10,7 @@ use crate::model::{
     Content, Drop, GoldDrop, Group, Item, ItemBonus, Level, Map, Monster, Mounts, Npc, OnFail,
     Pack, Race, ShopGood, Skill, SocketRules, StartItem, Upgrades,
 };
+use crate::rolled::{GearKind, Rolls};
 use crate::sources::SPAWNS_DIR;
 use crate::walk::WalkError;
 
@@ -36,8 +37,8 @@ impl Content {
     /// anything, `teachers.toml` if NPCs teach, `training.toml` if skills
     /// train otherwise than by default, `mounts.toml` if there are mounts,
     /// `storeroom.toml` if NPCs keep storerooms, `guild.toml` if NPCs found
-    /// guilds,
-    /// `skills.toml` if there are skills, `packs.toml` if there are packs,
+    /// guilds, `bonuses.toml` if copies of items may have other bonuses than
+    /// openm2's own, `skills.toml` if there are skills, `packs.toml` if there are packs,
     /// then one file per spawn file.
     pub fn to_files(&self, header: Header) -> Vec<(String, String)> {
         let mut files = Vec::new();
@@ -202,6 +203,12 @@ impl Content {
                 let _ = writeln!(text, "npc = {npc}");
             }
             files.push(("guild.toml".to_owned(), text));
+        }
+
+        if self.rolls != *Rolls::built_in() {
+            let mut text = start(header);
+            write_rolls(&mut text, &self.rolls);
+            files.push(("bonuses.toml".to_owned(), text));
         }
 
         if !self.packs.is_empty() {
@@ -545,6 +552,34 @@ fn write_item(out: &mut String, i: &Item) {
     if i.stall_lasts {
         let _ = writeln!(out, "stall_lasts = true");
     }
+    if i.gear_up_to != 0 {
+        let _ = writeln!(out, "gear_up_to = {}", i.gear_up_to);
+    }
+}
+
+fn write_rolls(out: &mut String, rolls: &Rolls) {
+    let rules = rolls.rules();
+    let _ = writeln!(out, "\n[rules]");
+    let _ = writeln!(out, "add = {}", ints(&rules.add));
+    let _ = writeln!(out, "last = {}", rules.last);
+    let _ = writeln!(out, "added = {}", ints(&rules.added));
+    let _ = writeln!(out, "changed = {}", ints(&rules.changed));
+    let _ = writeln!(out, "found = {}", ints(&rules.found));
+    let _ = writeln!(out, "second = {}", rules.second);
+    let _ = writeln!(out, "third = {}", rules.third);
+    for kind in rolls.kinds() {
+        let on: Vec<String> = GearKind::ALL
+            .iter()
+            .map(|(gear, name)| (kind.on.on(*gear), name))
+            .filter(|(most, _)| *most > 0)
+            .map(|(most, name)| format!("{name} = {most}"))
+            .collect();
+        let _ = writeln!(out, "\n[[bonus]]");
+        let _ = writeln!(out, "kind = {}", kind.kind);
+        let _ = writeln!(out, "weight = {}", kind.weight);
+        let _ = writeln!(out, "values = {}", ints(&kind.values));
+        let _ = writeln!(out, "on = {{ {} }}", on.join(", "));
+    }
 }
 
 fn write_race(out: &mut String, race: &Race) {
@@ -820,8 +855,8 @@ fn floats(values: &[f64]) -> String {
     format!("[{}]", parts.join(", "))
 }
 
-fn ints(values: &[i32]) -> String {
-    let parts: Vec<String> = values.iter().map(i32::to_string).collect();
+fn ints<T: ToString>(values: &[T]) -> String {
+    let parts: Vec<String> = values.iter().map(T::to_string).collect();
     format!("[{}]", parts.join(", "))
 }
 

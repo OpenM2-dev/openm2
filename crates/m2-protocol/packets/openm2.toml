@@ -1111,6 +1111,18 @@ fields = [
 ]
 
 [[message]]
+name = "ChangeBonuses"
+dir = "c2s"
+id = 86
+doc = "Does what a BonusOffer showed: the item put onto another adds to its bonuses or changes them, and one of it is used up."
+fields = [
+  { name = "slot", type = "u16", doc = "The place in the bag of the item put on it, from BonusOffer." },
+  { name = "used", type = "u32", doc = "The item the offer showed there: nothing happens if another lies there now." },
+  { name = "onto", type = "u16", doc = "The place in the bag of the item with the bonuses." },
+  { name = "vnum", type = "u32", doc = "The item the offer showed there, as used." },
+]
+
+[[message]]
 name = "Welcome"
 dir = "s2c"
 id = 1
@@ -2179,4 +2191,19 @@ doc = "What became of something we asked about guilds."
 fields = [
   { name = "name", type = "string<24>", doc = "The player it is about; empty for none." },
   { name = "notice", type = "u8", doc = "1 our invitation went out, 2 nobody we see is that player, 3 they are in a guild, 4 our rank may not do that, 5 the guild is full, 6 they are of another empire, 7 too many requests or messages, 8 they declined, 9 our invitation ended unanswered, 10 theirs to us ended, 11 they take no invitations, 12 no guild or rank may have that name, 13 another guild has it, 14 our level is too low, 15 we have not enough gold, 16 not now: in a moment, 17 a leader can't leave its guild." },
+]
+
+[[message]]
+name = "BonusOffer"
+dir = "s2c"
+id = 104
+doc = "What the item we put onto another of our bag would do to its bonuses: add one, or change them all. Nothing is done before ChangeBonuses, which gets the next offer."
+fields = [
+  { name = "work", type = "u8", doc = "0 it adds one, 1 it adds the last one, 2 it changes them all." },
+  { name = "slot", type = "u16", doc = "The place in the bag of the item put on it; one of it is used up." },
+  { name = "used", type = "u32", doc = "That item." },
+  { name = "onto", type = "u16", doc = "The place in the bag of the item with the bonuses." },
+  { name = "vnum", type = "u32", doc = "That item." },
+  { name = "chance", type = "u8", doc = "The percent chance it works; 0 when it can do no more, after a ChangeBonuses." },
+  { name = "last", type = "u8", doc = "What the ChangeBonuses this answers did: 0 none was asked, 1 it worked, 2 it failed." },
 ]

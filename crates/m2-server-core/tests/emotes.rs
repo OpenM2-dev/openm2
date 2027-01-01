@@ -379,6 +379,7 @@ fn none_from_a_mount() {
             vnum: 2001,
             count: 1,
             sockets: [0; 3],
+            bonuses: Default::default(),
         }];
     };
     let ann = player_with(&mut h, "Ann", START, rider);

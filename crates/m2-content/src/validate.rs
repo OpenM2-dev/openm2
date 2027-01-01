@@ -16,9 +16,13 @@ use crate::model::{
     UpgradeSet, Upgrades, cm, rotation_steps, shop,
 };
 use crate::model::{Blow, Falls, item_own_use};
+use crate::rolled::{
+    GearKind, MAX_ROLLED_VALUE, MAX_WEIGHT, RollKind, RollRules, Rolls, STRENGTHS,
+};
 use crate::sources::{SPAWNS_DIR, WALK_DIR, valid_spawn_name, walk_file};
 use crate::storeroom::{Keeper, MAX_STOREROOM_PAGES, StoreroomRules, Storerooms};
 use crate::walk::{MAX_WALK_SIDE, WalkMap};
+use crate::worn::bonus;
 
 /// The most maps.
 pub const MAX_MAPS: usize = 1_024;
@@ -204,6 +208,11 @@ impl Content {
                 .rules
                 .map(|rules| Located::new(rules, "guild.toml", None)),
             registrars: located(parts.guilds.registrars, "guild.toml"),
+            roll_rules: parts
+                .rolls
+                .rules
+                .map(|rules| Located::new(rules, "bonuses.toml", None)),
+            roll_kinds: located(parts.rolls.kinds, "bonuses.toml"),
             skills: located(parts.skills, "skills.toml"),
             packs: located(parts.packs, "packs.toml"),
             spawns,
@@ -508,6 +517,7 @@ pub(crate) fn check(parts: LocatedParts, mut ctx: Ctx<'_>) -> Result<Content, Er
     content.fishing = check_fishing(&mut ctx, &content, parts.fishing);
     content.storerooms = check_storerooms(&mut ctx, &content, parts.storeroom, parts.keepers);
     content.guilds = check_guilds(&mut ctx, &content, parts.guild, parts.registrars);
+    content.rolls = check_rolls(&mut ctx, parts.roll_rules, parts.roll_kinds);
 
     let mut first: BTreeMap<u32, Loc> = BTreeMap::new();
     for pack in capped(&mut ctx, parts.packs, MAX_PACKS, "packs.toml", "packs") {
@@ -881,6 +891,12 @@ fn check_item(ctx: &mut Ctx<'_>, item: &Located<Item>) {
             ),
         );
     }
+    if i.gear_up_to != 0 && i.bonus_work().is_none() {
+        ctx.error(
+            loc,
+            "gear_up_to without bonuses to add or change: it is put onto no gear",
+        );
+    }
     if i.stall_lasts && i.stall == 0 {
         ctx.error(
             loc,
@@ -1208,7 +1224,7 @@ fn check_training(ctx: &mut Ctx<'_>, loc: &Loc, chance: u8, wait: u32) {
 
 /// A soul stone or a help item: an item of `items.toml` with no other use
 /// (worn, a potion, a book, one that opens a player's shop). What its own
-/// fields would do to another item's sockets gives way to it.
+/// fields would do to another item gives way to it.
 fn check_training_item(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, vnum: u32) -> bool {
     let Some(item) = content.item(vnum) else {
         if !ctx.broken.contains("items.toml") {
@@ -1216,7 +1232,7 @@ fn check_training_item(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, vnum: u3
         }
         return false;
     };
-    let other = item_own_use(item).filter(|other| !matches!(other, ItemUse::Sockets(_)));
+    let other = item_own_use(item).filter(|other| !goes_onto(other));
     if let Some(other) = other {
         ctx.error(
             loc,
@@ -1383,11 +1399,11 @@ fn check_mounts(ctx: &mut Ctx<'_>, content: &Content, mounts: LocatedMounts) -> 
 
 /// An item the mounts use has no other use: not worn, a potion, a book or
 /// a training item (`Content::item_use`, before the mounts are in it). What
-/// its own fields would do to another item's sockets gives way to it.
+/// its own fields would do to another item gives way to it.
 fn check_no_use(ctx: &mut Ctx<'_>, content: &Content, loc: &Loc, item: &Item, what: &str) {
     let other = content
         .item_use(item.vnum)
-        .filter(|other| !matches!(other, ItemUse::Sockets(_)));
+        .filter(|other| !goes_onto(other));
     if let Some(other) = other {
         ctx.error(
             loc,
@@ -2061,6 +2077,102 @@ fn check_guilds(
         first.insert(npc, registrar.loc.clone());
         check_registrar(ctx, content, &registrar.loc, npc);
         checked.registrars.insert(npc);
+    }
+    checked
+}
+
+/// Whether what an item does is to another item it is put onto.
+fn goes_onto(what: &ItemUse) -> bool {
+    matches!(what, ItemUse::Sockets(_) | ItemUse::Bonuses(_))
+}
+
+/// `bonuses.toml`: how bonuses are rolled, and each once. What it leaves
+/// out is openm2's own.
+fn check_rolls(
+    ctx: &mut Ctx<'_>,
+    rules: Option<Located<RollRules>>,
+    kinds: Vec<Located<RollKind>>,
+) -> Rolls {
+    let mut checked = Rolls::built_in().clone();
+    if let Some(rules) = rules {
+        let r = rules.value;
+        for (what, percent) in [("last", r.last), ("second", r.second), ("third", r.third)]
+            .into_iter()
+            .chain(r.add.map(|percent| ("add", percent)))
+        {
+            if percent > 100 {
+                ctx.error(&rules.loc, format!("{what} {percent}: at most 100 percent"));
+            }
+        }
+        for (what, weights) in [
+            ("added", r.added),
+            ("changed", r.changed),
+            ("found", r.found),
+        ] {
+            if weights.iter().any(|weight| *weight > MAX_WEIGHT) {
+                ctx.error(&rules.loc, format!("{what}: each at most {MAX_WEIGHT}"));
+            }
+            if weights.iter().all(|weight| *weight == 0) {
+                ctx.error(&rules.loc, format!("{what}: one must be above 0"));
+            }
+        }
+        checked.rules = r;
+    }
+    if kinds.is_empty() {
+        return checked;
+    }
+    checked.kinds.clear();
+    let mut first: BTreeMap<u8, Loc> = BTreeMap::new();
+    for kind in capped(ctx, kinds, usize::from(u8::MAX), "bonuses.toml", "bonuses") {
+        let RollKind {
+            kind: number,
+            weight,
+            values,
+            on,
+        } = kind.value.clone();
+        if let Some(earlier) = first.get(&number) {
+            let place = ctx.place(earlier);
+            ctx.error(
+                &kind.loc,
+                format!("bonus {number} again (first at {place})"),
+            );
+            continue;
+        }
+        first.insert(number, kind.loc.clone());
+        if !bonus::rolls(number) {
+            ctx.error(
+                &kind.loc,
+                format!("bonus {number}: a copy of an item has none of that number"),
+            );
+        }
+        if weight == 0 || weight > MAX_WEIGHT {
+            ctx.error(
+                &kind.loc,
+                format!("weight {weight}: from 1 to {MAX_WEIGHT}"),
+            );
+        }
+        if values
+            .iter()
+            .any(|value| *value == 0 || *value > MAX_ROLLED_VALUE)
+        {
+            ctx.error(
+                &kind.loc,
+                format!("values: each from 1 to {MAX_ROLLED_VALUE}"),
+            );
+        }
+        let strongest = GearKind::ALL.map(|(gear, name)| (on.on(gear), name));
+        for (most, name) in strongest {
+            if usize::from(most) > STRENGTHS {
+                ctx.error(
+                    &kind.loc,
+                    format!("on {name} {most}: a strength from 1 to {STRENGTHS}, or 0"),
+                );
+            }
+        }
+        if strongest.iter().all(|(most, _)| *most == 0) {
+            ctx.error(&kind.loc, format!("bonus {number} is on no gear"));
+        }
+        checked.kinds.push(kind.value);
     }
     checked
 }

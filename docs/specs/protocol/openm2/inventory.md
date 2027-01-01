@@ -33,7 +33,7 @@ An item is 1 to 3 cells tall: its size in the item table ([`formats/proto.md`](.
 ## Items arriving
 - **Entering the game:** an ItemSet for each item, the bag's then the worn ones, after our own EntitySpawn and EntityInfo ([`session.md`](session.md), "Entering the game").
 - **A slot changes** (an item used, moved, dropped, picked up, bought or sold): an ItemSet for each slot that changed. A slot emptied: ItemSet with `vnum` 0 and `count` 0.
-- openm2's server fills `window`, `slot`, `vnum`, `count` and `sockets` (a weapon's or a body armour's sockets for spirit stones, [`sockets.md`](sockets.md); a fishing pole's points in socket 0 and its bait's item number in socket 2, [`fishing.md`](fishing.md); 0 for every other item); flags are 0, and the bonuses empty.
+- openm2's server fills `window`, `slot`, `vnum`, `count` and `sockets` (a weapon's or a body armour's sockets for spirit stones, [`sockets.md`](sockets.md); a fishing pole's points in socket 0 and its bait's item number in socket 2, [`fishing.md`](fishing.md); 0 for every other item), and `bonuses`, those of this copy of the item ([`bonuses.md`](bonuses.md)); flags are 0.
 
 ## Using an item
 - **UseItem** `window`, `slot`: wear the item, take it off, or use it up. The client sends it in the game only. The server works out what happens ([`server/world.md`](../../server/world.md), "Items"):

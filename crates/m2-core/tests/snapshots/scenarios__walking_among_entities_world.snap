@@ -139,6 +139,7 @@ World {
     storeroom: None,
     upgrade: None,
     sockets: None,
+    bonuses: None,
     mount: None,
     affects: [],
     item_boosts: [],

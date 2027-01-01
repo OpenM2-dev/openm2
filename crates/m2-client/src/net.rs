@@ -203,6 +203,8 @@ pub(crate) fn handed_on(event: &Event) -> bool {
         | Event::UpgradeClosed
         | Event::SocketsOffered { .. }
         | Event::SocketsClosed
+        | Event::BonusesOffered { .. }
+        | Event::BonusesClosed
         | Event::MountChanged { .. }
         | Event::MountStateChanged
         | Event::RunSpeedChanged { .. }

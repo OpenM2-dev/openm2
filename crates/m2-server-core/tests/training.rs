@@ -192,6 +192,7 @@ fn items(list: &[(u32, u8)]) -> Vec<StoredItem> {
             vnum,
             count,
             sockets: [0; 3],
+            bonuses: Default::default(),
         })
         .collect()
 }

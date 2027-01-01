@@ -233,6 +233,7 @@ fn a_full_bag_takes_nothing() {
                 vnum: PEBBLE,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             })
             .collect();
     });
@@ -253,24 +254,28 @@ fn selling() {
                 vnum: RED_DROP,
                 count: 20,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
             StoredItem {
                 slot: 1,
                 vnum: IRON_BLADE,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
             StoredItem {
                 slot: 94,
                 vnum: IRON_BLADE,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
             StoredItem {
                 slot: 2,
                 vnum: BLUE_DROP,
                 count: 10,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             },
         ];
     });
@@ -303,6 +308,7 @@ fn selling_past_the_most_gold_is_refused() {
             vnum: RED_DROP,
             count: 20,
             sockets: [0; 3],
+            bonuses: Default::default(),
         }];
     });
     h.talk(game, KEEPER);

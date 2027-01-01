@@ -1,0 +1,43 @@
+// What an item put onto gear would do to its bonuses, in `openm2 play`: one
+// added, or all of them changed. The item and the bonuses it has now, the
+// chance and what it costs, then the button that does it and Cancel. It
+// stays open from one change to the next. Skins are in skin.ron; the format
+// is in docs/specs/ui.md ("Bonuses of one copy"). The ids are what `play`
+// fills in (crates/m2-client/src/interface.rs, `ids`).
+(
+    windows: [
+        (
+            // Where the upgrade window stands: one of them is open.
+            id: "bonuses",
+            anchor: Center,
+            pos: (0, -40),
+            size: (330, 268),
+            hidden: true,
+            movable: true,
+            kind: Panel(skin: "board"),
+            children: [
+                (pos: (8, 8), size: (Fill(8), 32), kind: Panel(skin: "title_bar"), children: [
+                    // the item put on it, and how many are left; stops short of the X
+                    (id: "bonuses.title", pos: (6, 0), size: (Fill(18), 21), kind: Text(text: "", align: Center, size: 11)),
+                    // over the X drawn in the bar's right end
+                    (id: "bonuses.close", anchor: TopRight, pos: (3, 2), size: (15, 15), kind: Button(skin: "close", text: "")),
+                ]),
+                // The item with the bonuses, as tall as it is.
+                (id: "bonuses.icon", pos: (16, 70), size: (32, 96), kind: Slots(skin: "slot", columns: 1, rows: 3)),
+                (id: "bonuses.name", anchor: Top, pos: (0, 46), size: (Fill(16), 18), kind: Text(text: "", align: Center)),
+                // Its own bonuses, a row each.
+                (id: "bonuses.line0", pos: (62, 72), size: (Fill(12), 16), kind: Text(text: "")),
+                (id: "bonuses.line1", pos: (62, 92), size: (Fill(12), 16), kind: Text(text: "")),
+                (id: "bonuses.line2", pos: (62, 112), size: (Fill(12), 16), kind: Text(text: "")),
+                (id: "bonuses.line3", pos: (62, 132), size: (Fill(12), 16), kind: Text(text: "")),
+                (id: "bonuses.line4", pos: (62, 152), size: (Fill(12), 16), kind: Text(text: "")),
+                // What became of the change before, or what it costs; and the
+                // chance of the next, or why there is none.
+                (id: "bonuses.last", anchor: Top, pos: (0, 180), size: (Fill(16), 16), kind: Text(text: "", align: Center)),
+                (id: "bonuses.next", anchor: Top, pos: (0, 198), size: (Fill(16), 16), kind: Text(text: "", align: Center)),
+                (id: "bonuses.ok", anchor: BottomLeft, pos: (60, 14), size: (88, 21), kind: Button(skin: "large_button", text: "Add")),
+                (id: "bonuses.cancel", anchor: BottomRight, pos: (60, 14), size: (88, 21), kind: Button(skin: "large_button", text: "Cancel")),
+            ],
+        ),
+    ],
+)

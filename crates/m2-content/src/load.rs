@@ -16,6 +16,7 @@ use crate::model::{
     MountLevel, MountRules, Npc, Pack, Race, Skill, Smith, SocketRules, Stable, StartItem, Stones,
     Teacher, UpgradeScroll, UpgradeSet,
 };
+use crate::rolled::{RollKind, RollRules};
 use crate::sources::{Sources, spawn_name};
 use crate::storeroom::{Keeper, StoreroomRules};
 use crate::walk::WalkMap;
@@ -92,6 +93,9 @@ pub(crate) struct LocatedParts {
     /// `guild.toml`'s `[guild]` and `[[registrar]]`.
     pub guild: Option<Located<GuildRules>>,
     pub registrars: Vec<Located<Registrar>>,
+    /// `bonuses.toml`'s `[rules]` and `[[bonus]]`.
+    pub roll_rules: Option<Located<RollRules>>,
+    pub roll_kinds: Vec<Located<RollKind>>,
     pub skills: Vec<Located<Skill>>,
     pub packs: Vec<Located<Pack>>,
     pub spawns: Vec<LocatedSpawns>,
@@ -387,6 +391,17 @@ struct GuildFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BonusesFile {
+    #[allow(dead_code)]
+    format: i64,
+    #[serde(default)]
+    rules: Option<Spanned<RollRules>>,
+    #[serde(default)]
+    bonus: Vec<Spanned<RollKind>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PacksFile {
     #[allow(dead_code)]
     format: i64,
@@ -503,6 +518,11 @@ pub fn parse(sources: &Sources) -> Result<Content, Errors> {
         let path = "guild.toml";
         parts.guild = file.guild.map(|rules| Located::spanned(rules, path));
         parts.registrars = all(file.registrar, path);
+    }
+    if let Some(file) = read_file::<BonusesFile>(&mut ctx, sources, "bonuses.toml") {
+        let path = "bonuses.toml";
+        parts.roll_rules = file.rules.map(|rules| Located::spanned(rules, path));
+        parts.roll_kinds = all(file.bonus, path);
     }
     if let Some(file) = read_file::<SkillsFile>(&mut ctx, sources, "skills.toml") {
         parts.skills = all(file.skill, "skills.toml");

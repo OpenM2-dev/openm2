@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use m2_content::{Bonuses, Content, Item, ItemUse, Resists, WeaponDamage, bonus, wear};
+use m2_content::{Bonuses, Content, Item, ItemUse, Resists, Rolled, WeaponDamage, bonus, wear};
 use m2_protocol::profile::openm2::{
     ClearQuickSlot, EntityUpdate, ItemSet, MoveItem, QuickSlotCleared, QuickSlotSet,
     QuickSlotsSwapped, ServerMessage, SetQuickSlot, SwapQuickSlots, UseItem,
 };
 
+use super::bonuses::shown_bonuses;
 use super::emotes::is_emote;
 use super::mobs::slower;
 use super::parties::role;
@@ -44,38 +45,69 @@ const QUICK_ITEM: u8 = 1;
 pub(super) const QUICK_SKILL: u8 = 2;
 const QUICK_EMOTE: u8 = 3;
 
-/// An item in a place: its number, how many, and its sockets.
+/// An item in a place: its number, how many, its sockets, and the bonuses of
+/// this copy of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Held {
     pub vnum: u32,
     pub count: u8,
     pub sockets: [u32; 3],
+    pub bonuses: Rolled,
 }
 
 impl Held {
-    /// `count` of item `vnum`, with no sockets.
+    /// `count` of item `vnum`, with nothing in its sockets and no bonuses
+    /// of its own.
     pub fn new(vnum: u32, count: u8) -> Self {
         Self {
             vnum,
             count,
             sockets: [0; 3],
+            bonuses: Rolled::default(),
         }
     }
 
+    /// An item as stored.
+    pub fn of(stored: &StoredItem) -> Self {
+        Self {
+            vnum: stored.vnum,
+            count: stored.count,
+            sockets: stored.sockets,
+            bonuses: stored.bonuses,
+        }
+    }
+
+    /// It, as stored at `slot`.
+    pub fn stored(self, slot: u16) -> StoredItem {
+        StoredItem {
+            slot,
+            vnum: self.vnum,
+            count: self.count,
+            sockets: self.sockets,
+            bonuses: self.bonuses,
+        }
+    }
+
+    /// Whether nothing sets it apart from any other of its number: its
+    /// sockets hold nothing, and it has no bonuses of its own.
+    pub fn is_plain(&self) -> bool {
+        self.sockets == [0; 3] && self.bonuses.is_empty()
+    }
+
     /// Whether it may stack with `other`: the same item with the same
-    /// sockets.
+    /// sockets and bonuses.
     pub fn stacks_with(&self, other: &Held) -> bool {
-        self.vnum == other.vnum && self.sockets == other.sockets
+        (self.vnum, self.sockets, self.bonuses) == (other.vnum, other.sockets, other.bonuses)
     }
 
     /// `count` of it, and what is left. `None` when it can't be parted so:
-    /// none of it, more than there is, or some of a stack whose sockets
-    /// hold something (a pole's bait, which would be there twice).
+    /// none of it, more than there is, or some of a stack that something
+    /// sets apart (a pole's bait, which would be there twice).
     pub fn parts(self, count: u8) -> Option<(Held, Option<Held>)> {
         if count == self.count {
             return Some((self, None));
         }
-        if count == 0 || count > self.count || self.sockets != [0; 3] {
+        if count == 0 || count > self.count || !self.is_plain() {
             return None;
         }
         let left = Held {
@@ -196,6 +228,7 @@ pub(super) fn item_set_in(
     let (vnum, count, sockets) = held.map_or((0, 0, [0; 3]), |held| {
         (held.vnum, held.count, shown_sockets(content, held))
     });
+    let bonuses = held.map(shown_bonuses).unwrap_or_default();
     ServerMessage::ItemSet(ItemSet {
         window,
         slot,
@@ -204,7 +237,7 @@ pub(super) fn item_set_in(
         flags: 0,
         anti_flags: 0,
         sockets,
-        bonuses: Vec::new(),
+        bonuses,
     })
 }
 
@@ -219,6 +252,12 @@ impl Bag {
         let mut worn = Bonuses::default();
         for item in self.worn_with_stones(content) {
             worn.wear(item);
+        }
+        for held in self
+            .worn_items()
+            .filter(|held| content.item(held.vnum).is_some())
+        {
+            worn.wear_rolled(&held.bonuses);
         }
         worn
     }
@@ -243,11 +282,7 @@ impl Bag {
         let mut bag = Bag::default();
         let mut homeless = Vec::new();
         for item in stored {
-            let held = Held {
-                vnum: item.vnum,
-                count: item.count,
-                sockets: item.sockets,
-            };
+            let held = Held::of(item);
             if item.vnum != 0 && item.count != 0 && bag.may_lie(content, item.slot, held) {
                 bag.items.insert(item.slot, held);
             } else {
@@ -261,14 +296,7 @@ impl Bag {
                 .flatten();
             match place {
                 Some(slot) => {
-                    bag.items.insert(
-                        slot,
-                        Held {
-                            vnum: item.vnum,
-                            count: item.count,
-                            sockets: item.sockets,
-                        },
-                    );
+                    bag.items.insert(slot, Held::of(&item));
                 }
                 None => lost.push(item),
             }
@@ -294,12 +322,7 @@ impl Bag {
     pub fn stored(&self) -> Vec<StoredItem> {
         self.items
             .iter()
-            .map(|(slot, held)| StoredItem {
-                slot: *slot,
-                vnum: held.vnum,
-                count: held.count,
-                sockets: held.sockets,
-            })
+            .map(|(slot, held)| held.stored(*slot))
             .collect()
     }
 
@@ -449,7 +472,7 @@ impl Bag {
                 if left == 0 {
                     break;
                 }
-                if there.sockets != [0; 3] || there.count >= stack {
+                if !there.is_plain() || there.count >= stack {
                     continue;
                 }
                 let moved = (stack - there.count).min(left);
@@ -473,10 +496,10 @@ impl Bag {
         Some(changes)
     }
 
-    /// Puts `held` in the bag as [`Bag::give`] does, its sockets kept: an
-    /// item with sockets takes the first free place of its own.
+    /// Puts `held` in the bag as [`Bag::give`] does, its sockets and
+    /// bonuses kept: an item with any takes the first free place of its own.
     pub fn give_held(&mut self, content: &Content, held: Held) -> Option<Vec<(u16, Held)>> {
-        if held.sockets == [0; 3] {
+        if held.is_plain() {
             return self.give(content, held.vnum, held.count);
         }
         let slot = self.free_place(content, size_of(content, held.vnum), None)?;
@@ -865,7 +888,8 @@ impl Server {
     /// item that helps training helps (`training.rs`), the mount's call
     /// calls the mount or sends it away, mount food feeds it (`mounts.rs`),
     /// an upgrade scroll says it goes onto an item (`upgrades.rs`), and so
-    /// does a spirit stone (`sockets.rs`), one that opens a stall sets it up
+    /// does a spirit stone (`sockets.rs`) and an item that adds or changes
+    /// bonuses (`bonuses.rs`), one that opens a stall sets it up
     /// (`stalls.rs`);
     /// anything else does nothing: each item has one use
     /// (`Content::item_use`). Refusals are silent unless the bag is full or
@@ -923,6 +947,7 @@ impl Server {
             Some(ItemUse::Cure) => self.use_cure(conn, slot, held),
             Some(ItemUse::Guard) => self.use_guard(now, conn, slot, held),
             Some(ItemUse::Sockets(work)) => self.say_where_it_goes(conn, held, work),
+            Some(ItemUse::Bonuses(work)) => self.say_bonuses_go_onto_gear(conn, work),
             Some(ItemUse::Stall) => self.set_up_stall(now, conn, slot),
             None => {}
         }
@@ -1320,6 +1345,7 @@ mod tests {
             teaches: 0,
             stall: 0,
             stall_lasts: false,
+            gear_up_to: 0,
         };
         Content::build(Parts {
             name: "bag".to_owned(),
@@ -1390,6 +1416,7 @@ mod tests {
                 vnum: 20,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             },
             // Overlaps the first: moves to the first free place.
             StoredItem {
@@ -1397,6 +1424,7 @@ mod tests {
                 vnum: 10,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             },
             // A weapon worn as a weapon, a stackable item worn as armour.
             StoredItem {
@@ -1404,24 +1432,28 @@ mod tests {
                 vnum: 20,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             },
             StoredItem {
                 slot: 90,
                 vnum: 30,
                 count: 4,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             },
             StoredItem {
                 slot: 500,
                 vnum: 10,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             },
             StoredItem {
                 slot: 7,
                 vnum: 10,
                 count: 0,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             },
         ];
         let (bag, lost) = Bag::from_stored(&content, &stored);
@@ -1434,6 +1466,7 @@ mod tests {
                 vnum: 10,
                 count: 0,
                 sockets: [0; 3],
+                bonuses: Rolled::default(),
             }]
         );
     }

@@ -618,6 +618,7 @@ fn a_medal_takes_the_price_of_one_death() {
             vnum: MEDAL,
             count: 2,
             sockets: [0; 3],
+            bonuses: Default::default(),
         }];
     });
     assert_eq!(boosts(&h, conn), None);
@@ -675,6 +676,7 @@ fn an_item_that_has_ended_is_not_told_beside_a_new_one() {
                 vnum,
                 count: 1,
                 sockets: [0; 3],
+                bonuses: Default::default(),
             })
             .collect();
     });

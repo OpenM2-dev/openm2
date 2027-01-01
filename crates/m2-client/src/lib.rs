@@ -32,6 +32,7 @@ mod actors;
 mod affects;
 pub mod agent;
 mod amount;
+mod bonuses;
 mod build;
 mod build_button;
 mod build_items;

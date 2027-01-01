@@ -97,6 +97,7 @@ fn bites(battle: u8, coat: bool, skill: bool) -> (usize, usize, usize) {
             vnum: 3003,
             count: 1,
             sockets: [0; 3],
+            bonuses: Default::default(),
         });
     }
     let alice: ConnId = h.join("alice");

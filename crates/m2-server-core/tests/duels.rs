@@ -272,6 +272,7 @@ fn item(slot: u16, vnum: u32, count: u8) -> StoredItem {
         vnum,
         count,
         sockets: [0; 3],
+        bonuses: Default::default(),
     }
 }
 

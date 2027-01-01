@@ -39,7 +39,7 @@ use m2_content::{
     MAX_MONSTER_VNUM, MAX_NAME, MAX_PUSH, MAX_RADIUS, MAX_REACH, MAX_RESPAWN, MAX_RUN_SPEED,
     MAX_SKILL_VNUM, MAX_SPLASH_DAMAGE, MAX_WORD, Map, Monster, MonsterAttack, MonsterKind, Npc,
     Pack, Parts, Race, Regen, Resists, SPAWNS_DIR, Skill, SkillJob, SkillKind, SpawnFile, Stats,
-    Swings, WALK_DIR, WalkMap,
+    Swings, WALK_DIR, WalkMap, bonus_work,
 };
 use m2_formats::map::AREA_CELLS;
 use m2_formats::proto::TypeValue;
@@ -55,7 +55,7 @@ use crate::Client;
 /// whenever the import writes something else from the same client (a file
 /// more or less, other values, another layout), so launchers import their
 /// players' clients again (`content current`, `docs/specs/update.md`).
-pub const IMPORT: u32 = 8;
+pub const IMPORT: u32 = 9;
 
 /// The items that teach Leadership. The item table gives them the levels
 /// they teach, but not the skill: only their numbers say it.
@@ -64,6 +64,9 @@ const LEADERSHIP_BOOKS: RangeInclusive<u32> = 50_301..=50_303;
 /// The items a player opens a shop of its own with, and whether each is kept
 /// as it opens: again, only their numbers say it.
 const STALL_ITEMS: [(u32, bool); 2] = [(50_200, false), (71_049, true)];
+/// The items that change or add bonuses only on weapons and body armour up to
+/// a level, and that level: their descriptions say it, not the table.
+const BONUSES_UP_TO: ([u32; 4], u8) = ([71_151, 71_152, 76_023, 76_024], 40);
 /// What such a shop looks like: the client's stall, by its monster's number.
 const STALL_LOOK: u16 = 30_000;
 
@@ -257,6 +260,7 @@ pub fn import(client: Client<'_>, name: &str, packs: Vec<Pack>) -> Result<Import
         fishing: m2_content::FishingParts::default(),
         storerooms: m2_content::StoreroomParts::default(),
         guilds: m2_content::GuildParts::default(),
+        rolls: m2_content::RollParts::default(),
         skills,
         packs,
         spawns: if spawns.groups.is_empty() && spawns.npcs.is_empty() {
@@ -1502,6 +1506,14 @@ fn bonuses(values: &[TypeValue]) -> Vec<ItemBonus> {
         .collect()
 }
 
+/// The highest level of the gear whose bonuses an item changes or adds to;
+/// 0 for any, and for an item that does neither.
+fn gear_up_to(record: &ItemRecord) -> u8 {
+    let (items, level) = BONUSES_UP_TO;
+    let limited = bonus_work(record.kind, record.subtype).is_some() && items.contains(&record.vnum);
+    if limited { level } else { 0 }
+}
+
 /// One item table record.
 fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
     let fallback = format!("item {}", record.vnum);
@@ -1534,6 +1546,7 @@ fn item(record: &ItemRecord, codepage: u32, tally: &mut Tally) -> Item {
         },
         stall: stall.map_or(0, |_| STALL_LOOK),
         stall_lasts: stall.is_some_and(|(_, lasts)| *lasts),
+        gear_up_to: gear_up_to(record),
     }
 }
 

@@ -44,6 +44,7 @@ use m2_core::{
 };
 use m2_ui::{Colour, Cooldown, PointerButton, SlotItem, Ui, UiEvent};
 
+use crate::bonuses::rolled_lines;
 use crate::ground::item_name;
 use crate::interface::ids;
 use crate::item_sounds;
@@ -1175,7 +1176,8 @@ impl Inventory {
 }
 
 /// The lines over an item: its name, how many, from which level it is used,
-/// what it adds, its sockets, and what a fishing pole has gathered.
+/// what it adds, the bonuses of this copy, its sockets, and what a fishing
+/// pole has gathered.
 pub(crate) fn item_lines(items: &Items, item: &Item) -> Vec<(String, Colour)> {
     let mut lines = Vec::new();
     let info = items.get(item.vnum);
@@ -1192,6 +1194,7 @@ pub(crate) fn item_lines(items: &Items, item: &Item) -> Vec<(String, Colour)> {
         lines.push((format!("From level {}", level.value), DETAIL_COLOUR));
     }
     lines.extend(value_lines(items, item.vnum));
+    lines.extend(rolled_lines(item));
     lines.extend(socket_lines(items, item.vnum, item.sockets));
     // A fishing pole: its points, the bait on it, and when it is full,
     // who betters it.

@@ -8,6 +8,7 @@
 use std::str::FromStr as _;
 use std::time::Duration;
 
+use m2_content::{Rolled, RolledBonus};
 use m2_server_core::rules::MAX_CHARACTERS;
 use m2_server_core::{
     AccountCharacters, AccountId, Character, CreateRefusal, Grown, QuickSlot, Save, StoreAnswer,
@@ -76,6 +77,11 @@ const MIGRATIONS: &[(i32, &str, &str)] = &[
         include_str!("migrations/0014_storerooms.sql"),
     ),
     (15, "guilds", include_str!("migrations/0015_guilds.sql")),
+    (
+        16,
+        "item bonuses",
+        include_str!("migrations/0016_item_bonuses.sql"),
+    ),
 ];
 
 /// The advisory lock that keeps two servers from migrating at once.
@@ -446,7 +452,7 @@ impl PgStore {
             .map(|c| convert(c.id, "character id"))
             .collect::<Result<Vec<i32>, _>>()?;
         let items = sqlx::query(
-            "SELECT character_id, slot, vnum, count, socket0, socket1, socket2 FROM items
+            "SELECT character_id, slot, vnum, count, socket0, socket1, socket2, bonuses FROM items
              WHERE character_id = ANY($1) ORDER BY character_id, slot",
         )
         .bind(&ids)
@@ -521,7 +527,7 @@ impl PgStore {
             }
         }
         let storeroom = sqlx::query(
-            "SELECT slot, vnum, count, socket0, socket1, socket2 FROM storeroom_items
+            "SELECT slot, vnum, count, socket0, socket1, socket2, bonuses FROM storeroom_items
              WHERE account_id = $1 ORDER BY slot",
         )
         .bind(account_id(account)?)
@@ -732,6 +738,19 @@ pub(super) async fn save_character(tx: &mut PgConnection, save: &Save) -> Result
 
 /// The item in a row of `items` or `storeroom_items`.
 fn item_of(row: &PgRow) -> Result<StoredItem, sqlx::Error> {
+    // A bonus's number, then what it adds, for each.
+    let bonuses = row
+        .try_get::<Vec<i32>, _>("bonuses")?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[kind, value]| {
+            Ok(RolledBonus {
+                kind: convert(kind, "bonus")?,
+                value: convert(value, "bonus")?,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
     Ok(StoredItem {
         slot: convert(row.try_get::<i32, _>("slot")?, "slot")?,
         vnum: convert(row.try_get::<i64, _>("vnum")?, "vnum")?,
@@ -741,6 +760,7 @@ fn item_of(row: &PgRow) -> Result<StoredItem, sqlx::Error> {
             convert(row.try_get::<i64, _>("socket1")?, "socket")?,
             convert(row.try_get::<i64, _>("socket2")?, "socket")?,
         ],
+        bonuses: Rolled::of(bonuses),
     })
 }
 
@@ -750,6 +770,9 @@ struct ItemColumns {
     vnums: Vec<i64>,
     counts: Vec<i16>,
     sockets: [Vec<i64>; 3],
+    /// Each item's bonuses as Postgres writes an array: UNNEST takes none
+    /// of arrays of other lengths.
+    bonuses: Vec<String>,
 }
 
 impl ItemColumns {
@@ -760,8 +783,20 @@ impl ItemColumns {
             vnums: items.iter().map(|i| i64::from(i.vnum)).collect(),
             counts: items.iter().map(|i| i16::from(i.count)).collect(),
             sockets: [socket(0), socket(1), socket(2)],
+            bonuses: items.iter().map(bonuses_text).collect(),
         }
     }
+}
+
+/// The bonuses of `item` as Postgres writes an array: `{15,8,1,500}`.
+fn bonuses_text(item: &StoredItem) -> String {
+    let numbers: Vec<String> = item
+        .bonuses
+        .iter()
+        .flat_map(|bonus| [u16::from(bonus.kind), bonus.value])
+        .map(|number| number.to_string())
+        .collect();
+    format!("{{{}}}", numbers.join(","))
 }
 
 /// Replaces what lies in `account`'s storeroom with `items`, inside the
@@ -783,11 +818,15 @@ async fn write_storeroom(
         vnums,
         counts,
         sockets: [socket0, socket1, socket2],
+        bonuses,
     } = ItemColumns::of(items);
     sqlx::query(
-        "INSERT INTO storeroom_items (account_id, slot, vnum, count, socket0, socket1, socket2)
-         SELECT $1, * FROM UNNEST($2::integer[], $3::bigint[], $4::smallint[],
-                                  $5::bigint[], $6::bigint[], $7::bigint[])",
+        "INSERT INTO storeroom_items (account_id, slot, vnum, count, socket0, socket1, socket2,
+                                      bonuses)
+         SELECT $1, slot, vnum, count, socket0, socket1, socket2, bonuses::integer[]
+         FROM UNNEST($2::integer[], $3::bigint[], $4::smallint[], $5::bigint[], $6::bigint[],
+                     $7::bigint[], $8::text[])
+              AS item (slot, vnum, count, socket0, socket1, socket2, bonuses)",
     )
     .bind(account)
     .bind(slots)
@@ -796,6 +835,7 @@ async fn write_storeroom(
     .bind(socket0)
     .bind(socket1)
     .bind(socket2)
+    .bind(bonuses)
     .execute(&mut *tx)
     .await?;
     Ok(())
@@ -853,11 +893,14 @@ async fn write_belongings(
             vnums,
             counts,
             sockets: [socket0, socket1, socket2],
+            bonuses,
         } = ItemColumns::of(&character.items);
         sqlx::query(
-            "INSERT INTO items (character_id, slot, vnum, count, socket0, socket1, socket2)
-             SELECT $1, * FROM UNNEST($2::integer[], $3::bigint[], $4::smallint[],
-                                      $5::bigint[], $6::bigint[], $7::bigint[])",
+            "INSERT INTO items (character_id, slot, vnum, count, socket0, socket1, socket2, bonuses)
+             SELECT $1, slot, vnum, count, socket0, socket1, socket2, bonuses::integer[]
+             FROM UNNEST($2::integer[], $3::bigint[], $4::smallint[], $5::bigint[], $6::bigint[],
+                         $7::bigint[], $8::text[])
+                  AS item (slot, vnum, count, socket0, socket1, socket2, bonuses)",
         )
         .bind(id)
         .bind(slots)
@@ -866,6 +909,7 @@ async fn write_belongings(
         .bind(socket0)
         .bind(socket1)
         .bind(socket2)
+        .bind(bonuses)
         .execute(&mut *tx)
         .await?;
     }
